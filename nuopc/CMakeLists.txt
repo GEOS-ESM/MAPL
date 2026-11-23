@@ -1,6 +1,7 @@
 esma_set_this (OVERRIDE MAPL.nuopc)
 
 set(srcs
+    NuopcBoundary.F90
     GenericNuopcModel.F90
 )
 
@@ -9,7 +10,7 @@ find_package (GFTL_SHARED REQUIRED)
 
 esma_add_library (${this}
     SRCS ${srcs}
-    DEPENDENCIES MAPL.component MAPL.utils MAPL.generic GFTL_SHARED::gftl-shared-v2 GFTL::gftl-v2
+    DEPENDENCIES MAPL.component MAPL.enums MAPL.state MAPL.utils MAPL.generic GFTL_SHARED::gftl-shared-v2 GFTL::gftl-v2
     TYPE SHARED
 )
 

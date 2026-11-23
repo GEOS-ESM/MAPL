@@ -164,7 +164,6 @@ add_dependencies(MAPL.generic.aspects proto_extdata_gc proto_stat_gc)
 set(components_test_srcs
   Test_DescriptorMaterialize.pf
   Test_GenericGridComp.pf
-  Test_NuopcUserGridComp.pf
   Test_ComponentSpec.pf
   Test_VariableSpecMembers.pf
   Test_VariableSpecCallback.pf

@@ -1,285 +1,311 @@
 #include "MAPL.h"
 
-#  ifdef _RC
-#    undef _RC
-#  endif
-#  define _RC rc=rc
-
-! Move NUOPC methods here.
-! Will field mirroring work/help here?
-! Set metadata
-! Could NUOPC_Mediator be useful here instead of NUOPC_Model
+! A NUOPC_Model that runs an ordinary MAPL component.
+!
+! The model is a cap, like CapDriver: it creates a generic MAPL component
+! (outer "[name]" GridComp, its OuterMetaComponent and the user GridComp named
+! in the hconfig), keeps its GriddedComponentDriver in private state, and
+! drives it with MAPL phase indices from the NUOPC specializations. The model
+! itself is not a generic GridComp and holds no MAPL meta object.
+!
+! NUOPC sets a model's internal clock only at IPDvXp07 (SetClock), after
+! RealizeAccepted, and specializations do not see the clock the driver passes
+! to earlier phases. So the MAPL SET_CLOCK phase runs in label_SetClock, after
+! the MAPL structure is complete: MAPL components under NUOPC must not read
+! their clock before INIT_USER.
+!
+! Every boundary field is offered "will provide", so the whole MAPL
+! post-advertise sequence runs in label_RealizeProvided and the fields are
+! realized there. Geometry is provided by the MAPL component; accepting a
+! geometry from NUOPC is not supported yet.
 module mapl_GenericNuopcModel_mod
-   use :: mapl_NuopcMetaModel_mod
-   use :: mapl_InnerMetaComponent_mod, only: attach_inner_meta
-   use :: mapl_GriddedComponentDriver_mod
    use esmf
-   use nuopc
-   use NUOPC_Model, modelSS => SetServices
-   use :: mapl_KeywordEnforcer_mod, only: KeywordEnforcer
-   use :: mapl_ErrorHandling_mod
+   use NUOPC, only: NUOPC_CompDerive, NUOPC_CompSpecialize, NUOPC_CompGet
+   use NUOPC, only: NUOPC_CompAttributeSet, NUOPC_GetStateMemberLists
+   use NUOPC, only: NUOPC_SetTimestamp, NUOPC_IsAtTime
+   use NUOPC_Model, only: modelSS => SetServices, NUOPC_ModelGet
+   use NUOPC_Model, only: label_Advertise, label_ModifyAdvertised
+   use NUOPC_Model, only: label_RealizeProvided, label_SetClock
+   use NUOPC_Model, only: label_DataInitialize, label_CheckImport
+   use NUOPC_Model, only: label_Advance, label_Finalize
+   use mapl_generic_api, only: mapl_GridCompCreate, mapl_GenericSetServices
+   use mapl_generic_api, only: MAPL_GridCompGetRegistry, MAPL_GridCompGetOuterMeta
+   use mapl_component_api, only: MAPL_GriddedComponentDriver, MAPL_DriverInitializePhases
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_SET_CLOCK, MAPL_GENERIC_INIT_ADVERTISE
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_MODIFY_ADVERTISED
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_GEOM_A, MAPL_GENERIC_INIT_GEOM_B
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_REALIZE_PROVIDED, MAPL_GENERIC_INIT_ACCEPT_TRANSFER
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_REALIZE_ACCEPTED, MAPL_GENERIC_INIT_GRAPH_FREEZE
+   use mapl_enums_api, only: MAPL_GENERIC_INIT_READ_RESTART, MAPL_GENERIC_INIT_USER
+   use mapl_enums_api, only: MAPL_GENERIC_RUN_USER, MAPL_GENERIC_RUN_CLOCK_ADVANCE
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
+   use mapl_StateRegistry_mod, only: StateRegistry
+   use mapl_MultiState_mod, only: MultiState
+   use mapl_NuopcBoundary_mod, only: advertise_boundary, realize_boundary
+   use mapl_NuopcBoundary_mod, only: BoundaryCopy, collect_import_copies, copy_imports
+   use mapl_ErrorHandling_mod
    implicit none(type,external)
    private
 
-   ! Procedures
    public :: SetServices
 
-   interface set_subclass
-      module procedure :: set_subclass_nuopc
-   end interface set_subclass
+   type :: NuopcCap
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(BoundaryCopy), allocatable :: import_copies(:)
+   end type NuopcCap
+
+   character(len=*), parameter :: CAP_PRIVATE_STATE = "MAPL::NuopcCap::private"
+
+   ! Order of GENERIC_INIT_PHASE_SEQUENCE from GEOM_A through GRAPH_FREEZE,
+   ! including the second realize/accept/realize pass. The geometry check
+   ! runs after the first two.
+   integer, parameter :: REALIZE_PHASES(*) = [ &
+        MAPL_GENERIC_INIT_GEOM_A, &
+        MAPL_GENERIC_INIT_GEOM_B, &
+        MAPL_GENERIC_INIT_REALIZE_PROVIDED, &
+        MAPL_GENERIC_INIT_ACCEPT_TRANSFER, &
+        MAPL_GENERIC_INIT_REALIZE_ACCEPTED, &
+        MAPL_GENERIC_INIT_REALIZE_PROVIDED, &
+        MAPL_GENERIC_INIT_ACCEPT_TRANSFER, &
+        MAPL_GENERIC_INIT_REALIZE_ACCEPTED, &
+        MAPL_GENERIC_INIT_GRAPH_FREEZE]
 
 contains
 
-   recursive subroutine SetServices(model, rc)
+   subroutine SetServices(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
-      integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
-      type(GriddedComponentDriver) :: user_gc_driver
-      type(esmf_GridComp) :: user_gridcomp
-      type(esmf_HConfig) :: hconfig
+
+      integer :: status, user_status
+      type(NuopcCap), pointer :: cap
+      type(ESMF_GridComp) :: mapl_gc
+      type(ESMF_HConfig) :: hconfig
       character(len=ESMF_MAXSTR) :: name
 
       call NUOPC_CompDerive(model, modelSS, _RC)
       call NUOPC_CompGet(model, name=name, _RC)
-      call esmf_GridCompGet(model, hconfig=hconfig, _RC)
-      user_gridcomp = ESMF_GridCompCreate(name=trim(name), _RC)
-      call set_is_generic(user_gridcomp, flag=.FALSE., _RC)
-      call set_subclass(user_gridcomp,subclass='user_gridcomp', _RC)
-      call attach_inner_meta(user_gridcomp, model, _RC)
-      user_gc_driver = GriddedComponentDriver(user_gridcomp)
-      call set_is_generic(model, _RC)
-      call attach_meta_model(model, _RC)
-      meta_model => get_meta_model(model, _RC)
+      call ESMF_GridCompGet(model, hconfig=hconfig, _RC)
 
-#ifndef __GFORTRAN__
-      meta_model = NuopcMetaModel(model, user_gc_driver, hconfig)
-#else
-      ! GFortran 12 & 13 cannot directly assign to meta_model.  But
-      ! the assignment works for an object without the POINTER
-      ! attribute.  An internal procedure is a workaround, but
-      ! ... ridiculous.
-      call ridiculous(meta_model, NuopcMetaModel(model, user_gc_driver, hconfig))
-#endif
-!      call meta_model%init_user_gc(_RC) !wdb fixme deleteme Should be internal to NuopcMetaModel
-      call meta_model%setServices(_RC)
-      if(rc /= ESMF_SUCCESS) return
-      call set_entry_points(model, _RC)
-      if(rc /= ESMF_SUCCESS) return
+      ! No petlist: the MAPL component shares the model's VM.
+      mapl_gc = mapl_GridCompCreate(trim(name), config=hconfig, _RC)
+      call ESMF_GridCompSetServices(mapl_gc, mapl_GenericSetServices, _USERRC)
 
-      _RETURN(ESMF_SUCCESS)
+      _SET_NAMED_PRIVATE_STATE(model, NuopcCap, CAP_PRIVATE_STATE)
+      cap => get_cap(model, _RC)
+      ! The clock is set in label_SetClock, once NUOPC has one.
+      cap%driver = MAPL_GriddedComponentDriver(mapl_gc)
 
-   contains
+      call NUOPC_CompSpecialize(model, specLabel=label_Advertise, specRoutine=advertise, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_ModifyAdvertised, specRoutine=modify_advertise, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_RealizeProvided, specRoutine=realize_provided, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_SetClock, specRoutine=set_clock, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_DataInitialize, specRoutine=data_initialize, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_CheckImport, specRoutine=check_import, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_Advance, specRoutine=advance, _RC)
+      call NUOPC_CompSpecialize(model, specLabel=label_Finalize, specRoutine=finalize, _RC)
 
-      subroutine set_entry_points(model, rc)
-         type(ESMF_GridComp), intent(inout) :: model
-         integer, intent(out) :: rc
-         integer :: status
-         integer :: phase_idx
-         character(len=:), pointer :: phase_label
-
-         ! Entry points
-         ! Initialize specs
-         call NUOPC_CompSpecialize(model, specLabel=label_Advertise, specRoutine=Advertise, _RC)
-         call NUOPC_CompSpecialize(model, specLabel=label_ModifyAdvertised, specRoutine=ModifyAdvertise, _RC)
-         call NUOPC_CompSpecialize(model, specLabel=label_RealizeAccepted, specRoutine=RealizeAccept, _RC)
-         call NUOPC_CompSpecialize(model, specLabel=label_RealizeProvided, specRoutine=RealizeProvided, _RC)
-         call NUOPC_CompSpecialize(model, specLabel=label_DataInitialize, specRoutine=DataInitialize, _RC)
-         call NUOPC_CompSpecialize(model, specLabel=label_CheckImport, specRoutine=CheckImport, _RC)
-         
-         ! Advance specs
-         ! MAPL Framework phases
-         call NUOPC_CompSpecialize(model, specLabel=label_AdvanceClock, specRoutine=AdvanceClock, _RC)
-         ! specPhaseLabel='GENERIC::WRITE_RESTART'
-         call NUOPC_CompSpecialize(model, specLabel=label_Advance, specRoutine=write_restart, _RC)
-         ! User phases: Advance dispatches on the phase index internally
-         ! (NuopcMetaModel::advance_), so one specialization is enough.
-         call NUOPC_CompSpecialize(model, specLabel=label_Advance, specRoutine=Advance, _RC)
-
-         ! Finalize specs
-         call NUOPC_CompSpecialize(model, specLabel=label_Finalize, specRoutine=Finalize, _RC)
-
-         _RETURN(ESMF_SUCCESS)
-      end subroutine set_entry_points
-
-#ifdef __GFORTRAN__
-      subroutine ridiculous(a, b)
-         type(NuopcMetaModel), intent(out) :: a
-         type(NuopcMetaModel), intent(in) :: b
-         a = b
-      end subroutine ridiculous
-#endif
+      _RETURN(_SUCCESS)
    end subroutine SetServices
 
-   recursive subroutine Advertise(model, rc)
+   subroutine advertise(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      type(NuopcCap), pointer :: cap
+      type(ESMF_GridComp) :: mapl_gc
+      type(StateRegistry), pointer :: registry
+      type(ESMF_State) :: import_state, export_state
+      character(len=ESMF_MAXSTR) :: name
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%advertise(_RC)
+      cap => get_cap(model, _RC)
+      call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_ADVERTISE, _RC)
+
+      mapl_gc = cap%driver%get_gridcomp()
+      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
+      call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
+      call NUOPC_CompGet(model, name=name, _RC)
+      call advertise_boundary(registry, import_state, ESMF_STATEINTENT_IMPORT, trim(name), _RC)
+      call advertise_boundary(registry, export_state, ESMF_STATEINTENT_EXPORT, trim(name), _RC)
 
       _RETURN(_SUCCESS)
+   end subroutine advertise
 
-   end subroutine Advertise
-
-   recursive subroutine ModifyAdvertise(model, rc)
+   subroutine modify_advertise(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      type(NuopcCap), pointer :: cap
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%modify_advertise(_RC)
+      cap => get_cap(model, _RC)
+      call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_MODIFY_ADVERTISED, _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine ModifyAdvertise
+   end subroutine modify_advertise
 
-   recursive subroutine RealizeAccept(model, rc)
+   subroutine realize_provided(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
-      type(ESMF_State) :: importState, exportState
+      type(NuopcCap), pointer :: cap
+      type(ESMF_State) :: import_state, export_state
+      type(MultiState) :: mapl_states
+      type(ESMF_GridComp) :: mapl_gc
+      type(StateRegistry), pointer :: registry
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%realize_accept(_RC)
+      cap => get_cap(model, _RC)
 
-      _RETURN(_SUCCESS)
-   end subroutine RealizeAccept
+      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(1:2), _RC)
+      call check_has_geom(cap, _RC)
+      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:), _RC)
 
-   recursive subroutine RealizeProvided(model, rc)
-      type(ESMF_GridComp) :: model
-      integer, intent(out) :: rc
-      integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
+      mapl_states = cap%driver%get_states()
+      call realize_boundary(import_state, mapl_states%importState, _RC)
+      call realize_boundary(export_state, mapl_states%exportState, _RC)
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%realize_provided(_RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine RealizeProvided
-
-   recursive subroutine DataInitialize(model, rc)
-      type(ESMF_GridComp) :: model
-      integer, intent(out) :: rc
-
-      integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
-
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%data_initialize(_RC)
+      mapl_gc = cap%driver%get_gridcomp()
+      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
+      call collect_import_copies(registry, cap%import_copies, _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine DataInitialize
+   end subroutine realize_provided
 
-   recursive subroutine CheckImport(model, rc)
+   ! NUOPC has just set the model's internal clock from the driver's.
+   subroutine set_clock(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      type(NuopcCap), pointer :: cap
+      type(ESMF_Clock) :: model_clock, mapl_clock
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%check_import(_RC)
+      cap => get_cap(model, _RC)
+      call NUOPC_ModelGet(model, modelClock=model_clock, _RC)
+      mapl_clock = ESMF_ClockCreate(model_clock, _RC)
+      call cap%driver%set_clock(mapl_clock)
+      call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_SET_CLOCK, _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine CheckImport
+   end subroutine set_clock
 
-   recursive subroutine Advance(model, rc)
+   subroutine data_initialize(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
-      integer :: phaseIndex
-      character(ESMF_MAXSTR) :: phaseLabel
+      type(NuopcCap), pointer :: cap
+      type(ESMF_Clock) :: model_clock
+      type(ESMF_State) :: export_state
+      type(ESMF_Field), pointer :: export_fields(:)
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%advance(_RC)
+      cap => get_cap(model, _RC)
+      call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_READ_RESTART, _RC)
+      call copy_imports(cap%import_copies, _RC)
+      call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_USER, _RC)
+
+      ! As NUOPC_ModelBase's default: stamp exports and report completion, so
+      ! the driver's data-dependency loop can make progress.
+      call NUOPC_ModelGet(model, modelClock=model_clock, exportState=export_state, _RC)
+      export_fields => null()
+      call NUOPC_GetStateMemberLists(export_state, fieldList=export_fields, _RC)
+      if (associated(export_fields)) then
+         call NUOPC_SetTimestamp(export_fields, model_clock, _RC)
+         deallocate(export_fields)
+      end if
+      call NUOPC_CompAttributeSet(model, name="InitializeDataComplete", value="true", _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine Advance
+   end subroutine data_initialize
 
-   recursive subroutine AdvanceClock(model, rc)
+   ! Replaces the NUOPC_ModelBase default: imports must be stamped at the
+   ! model clock's current time, i.e. connectors run before the model.
+   subroutine check_import(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      type(ESMF_Clock) :: model_clock
+      type(ESMF_State) :: import_state
+      type(ESMF_Time) :: current_time
+      logical :: all_at_time
+      character(len=ESMF_MAXSTR) :: name
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%advance_clock(_RC)
+      call NUOPC_ModelGet(model, modelClock=model_clock, importState=import_state, _RC)
+      call ESMF_ClockGet(model_clock, currTime=current_time, _RC)
+      all_at_time = NUOPC_IsAtTime(import_state, current_time, _RC)
+      call NUOPC_CompGet(model, name=name, _RC)
+      _ASSERT(all_at_time, 'Import fields not at expected time for model <'//trim(name)//'>')
 
       _RETURN(_SUCCESS)
-   end subroutine AdvanceClock
+   end subroutine check_import
 
-   recursive subroutine Finalize(model, rc)
+   ! One driver step of the MAPL component, as CapDriver does it. NUOPC
+   ! advances the model clock itself afterwards.
+   subroutine advance(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
-      type(NuopcMetaModel), pointer :: meta_model
+      type(NuopcCap), pointer :: cap
 
-      meta_model => get_meta_model(model, _RC)
-      call meta_model%finalize(_RC)
+      cap => get_cap(model, _RC)
+      ! Only the first user run phase is run; NUOPC run phases are not yet
+      ! mapped to MAPL user phases.
+      call copy_imports(cap%import_copies, _RC)
+      call cap%driver%run(phase_idx=MAPL_GENERIC_RUN_USER, _RC)
+      call cap%driver%run(phase_idx=MAPL_GENERIC_RUN_CLOCK_ADVANCE, _RC)
+      call cap%driver%clock_advance(_RC)
 
       _RETURN(_SUCCESS)
-   end subroutine Finalize
+   end subroutine advance
 
-   !wdb fixme deleteme do we need this in this type
-   recursive subroutine write_restart(model, rc)
+   ! The MAPL component is finalized but not destroyed, as in CapDriver.
+   subroutine finalize(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
+
       integer :: status
+      type(NuopcCap), pointer :: cap
+
+      cap => get_cap(model, _RC)
+      call cap%driver%finalize(_RC)
+
       _RETURN(_SUCCESS)
-   end subroutine write_restart
+   end subroutine finalize
 
-   ! Parent components name their children, but such names should
-   ! apply to the (inner) user grid comp.  The MAPL wrapper gridcomp,
-   ! has a different name derived from that name.
-   ! "A" -->   "[A]"
-   function outer_name(inner_name)
-      character(:), allocatable :: outer_name
-      character(*), intent(in) :: inner_name
+   ! Under NUOPC nothing above the MAPL component can supply a geometry yet.
+   subroutine check_has_geom(cap, rc)
+      type(NuopcCap), intent(inout) :: cap
+      integer, optional, intent(out) :: rc
 
-      outer_name = "[" // inner_name // "]"
-   end function outer_name
+      integer :: status
+      type(ESMF_GridComp) :: mapl_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      character(len=:), allocatable :: msg
 
-   subroutine set_subclass_nuopc(model, subclass, rc)
+      mapl_gc = cap%driver%get_gridcomp()
+      call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
+      msg = 'MAPL component <' // cap%driver%get_name() // '> has no geometry. Under ' // &
+           'NUOPC it must declare one (mapl: geometry:); accepting a geometry from ' // &
+           'NUOPC is not supported.'
+      _ASSERT(outer_meta%has_geom(), msg)
+
+      _RETURN(_SUCCESS)
+   end subroutine check_has_geom
+
+   function get_cap(model, rc) result(cap)
+      type(NuopcCap), pointer :: cap
       type(ESMF_GridComp), intent(inout) :: model
-      character(*), intent(in) :: subclass
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(ESMF_Info) :: info
 
-      call ESMF_InfoGetFromHost(model, info, _RC)
-      call ESMF_InfoSet(info, key='mapl/subclass', value=subclass, _RC)
+      _GET_NAMED_PRIVATE_STATE(model, NuopcCap, CAP_PRIVATE_STATE, cap)
 
       _RETURN(_SUCCESS)
-   end subroutine set_subclass_nuopc
-
-   subroutine set_is_generic(gridcomp, flag, rc)
-      type(ESMF_GridComp), intent(inout) :: gridcomp
-      logical, optional, intent(in) :: flag
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      logical :: flag_
-      type(ESMF_Info) :: info
-
-      flag_ = .true.
-      if (present(flag)) flag_ = flag
-
-      call ESMF_InfoGetFromHost(gridcomp, info, _RC)
-      call ESMF_InfoSet(info, key='MAPL/GRIDCOMP_IS_GENERIC', value=flag_, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine set_is_generic
+   end function get_cap
 
 end module mapl_GenericNuopcModel_mod

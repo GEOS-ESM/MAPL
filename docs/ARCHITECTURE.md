@@ -23,6 +23,7 @@ Layer directories (each links to its document):
 - [`superstructure/`](../superstructure/ARCHITECTURE.md): `component/`, `generic/`, `state/` ("Tier 4"). Target `MAPL.superstructure`. Generic layer: [docs/generic/ARCHITECTURE.md](generic/ARCHITECTURE.md).
 - [`mapl/`](../mapl/ARCHITECTURE.md): the `use MAPL` umbrella module, the framework object, the `GEOS.x` driver (section 4).
 - [`gridcomps/`](../gridcomps/ARCHITECTURE.md): framework gridded components: `cap/` ([doc](../gridcomps/cap/ARCHITECTURE.md)), `history/` ([doc](../gridcomps/history/ARCHITECTURE.md)), `extdata/` ([doc](../gridcomps/extdata/ARCHITECTURE.md)), `orbit/`, `statistics/`, `configurable/`, `FakeParent/`, `componentDriverGridComp/` (`gridcomps/CMakeLists.txt`).
+- [`nuopc/`](../nuopc/ARCHITECTURE.md): a `NUOPC_Model` that runs a MAPL component (cap design, phase schedule, NUOPC boundary). Target `MAPL.nuopc`, added after `gridcomps` in the top `CMakeLists.txt`; not part of the `MAPL` umbrella.
 
 Other directories: section 8. Non-source: `@GEOS_FieldDictionary/` (an external repository checkout; its `geos_field_dictionary.yaml` is installed to `etc`, top `CMakeLists.txt`), `openspec/` (change proposals), `docs/`.
 
