@@ -8,10 +8,14 @@
 ! drives it with MAPL phase indices from the NUOPC specializations. The model
 ! itself is not a generic GridComp and holds no MAPL meta object.
 !
-! NUOPC sets a model's internal clock only at IPDvXp07 (SetClock), after
-! RealizeAccepted, and specializations do not see the clock the driver passes
-! to earlier phases. So the MAPL SET_CLOCK phase runs in label_SetClock, after
-! the MAPL structure is complete: MAPL components under NUOPC must not read
+! Configuration: the NUOPC driver passes the MAPL component's configuration
+! as the model hconfig, or a wrapper naming its YAML file (config_file).
+!
+! Clock: NUOPC sets a model's internal clock at IPDvXp07 (SetClock), after
+! RealizeAccepted, unless the NUOPC driver set it earlier; specializations do
+! not see the clock the driver passes to earlier phases. If the model has a
+! clock at Advertise, MAPL SET_CLOCK runs first, as under the MAPL cap.
+! Otherwise it runs in label_SetClock, and the MAPL components must not read
 ! their clock before INIT_USER.
 !
 ! Every boundary field is offered "will provide", so the whole MAPL
@@ -41,6 +45,7 @@ module mapl_GenericNuopcModel_mod
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
    use mapl_StateRegistry_mod, only: StateRegistry
    use mapl_MultiState_mod, only: MultiState
+   use mapl_HConfigUtilities_mod, only: merge_hconfig
    use mapl_NuopcBoundary_mod, only: advertise_boundary, realize_boundary
    use mapl_NuopcBoundary_mod, only: BoundaryCopy, collect_import_copies, copy_imports
    use mapl_ErrorHandling_mod
@@ -52,9 +57,12 @@ module mapl_GenericNuopcModel_mod
    type :: NuopcCap
       type(MAPL_GriddedComponentDriver) :: driver
       type(BoundaryCopy), allocatable :: import_copies(:)
+      logical :: clock_is_set = .false.
    end type NuopcCap
 
    character(len=*), parameter :: CAP_PRIVATE_STATE = "MAPL::NuopcCap::private"
+   ! Same key a MAPL parent uses to name a child's YAML file.
+   character(len=*), parameter :: CONFIG_FILE_KEY = "config_file"
 
    ! Order of GENERIC_INIT_PHASE_SEQUENCE from GEOM_A through GRAPH_FREEZE,
    ! including the second realize/accept/realize pass. The geometry check
@@ -79,12 +87,13 @@ contains
       integer :: status, user_status
       type(NuopcCap), pointer :: cap
       type(ESMF_GridComp) :: mapl_gc
-      type(ESMF_HConfig) :: hconfig
+      type(ESMF_HConfig) :: driver_hconfig, hconfig
       character(len=ESMF_MAXSTR) :: name
 
       call NUOPC_CompDerive(model, modelSS, _RC)
       call NUOPC_CompGet(model, name=name, _RC)
-      call ESMF_GridCompGet(model, hconfig=hconfig, _RC)
+      call ESMF_GridCompGet(model, hconfig=driver_hconfig, _RC)
+      hconfig = make_component_hconfig(driver_hconfig, trim(name), _RC)
 
       ! No petlist: the MAPL component shares the model's VM.
       mapl_gc = mapl_GridCompCreate(trim(name), config=hconfig, _RC)
@@ -117,8 +126,13 @@ contains
       type(StateRegistry), pointer :: registry
       type(ESMF_State) :: import_state, export_state
       character(len=ESMF_MAXSTR) :: name
+      logical :: has_clock
 
       cap => get_cap(model, _RC)
+      ! A NUOPC driver that sets the model clock before initialization gets
+      ! the normal MAPL order: SET_CLOCK before ADVERTISE.
+      call ESMF_GridCompGet(model, clockIsPresent=has_clock, _RC)
+      if (has_clock) call start_mapl_clock(model, cap, 'Advertise', _RC)
       call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_ADVERTISE, _RC)
 
       mapl_gc = cap%driver%get_gridcomp()
@@ -173,23 +187,43 @@ contains
       _RETURN(_SUCCESS)
    end subroutine realize_provided
 
-   ! NUOPC has just set the model's internal clock from the driver's.
+   ! NUOPC has just set the model's internal clock from the driver's, unless
+   ! the driver had set it already and SET_CLOCK ran at Advertise.
    subroutine set_clock(model, rc)
       type(ESMF_GridComp) :: model
       integer, intent(out) :: rc
 
       integer :: status
       type(NuopcCap), pointer :: cap
-      type(ESMF_Clock) :: model_clock, mapl_clock
 
       cap => get_cap(model, _RC)
+      if (.not. cap%clock_is_set) call start_mapl_clock(model, cap, 'SetClock', _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine set_clock
+
+   ! where names the NUOPC phase, for the log.
+   subroutine start_mapl_clock(model, cap, where, rc)
+      type(ESMF_GridComp), intent(inout) :: model
+      type(NuopcCap), intent(inout) :: cap
+      character(*), intent(in) :: where
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Clock) :: model_clock, mapl_clock
+      character(len=ESMF_MAXSTR) :: name
+
       call NUOPC_ModelGet(model, modelClock=model_clock, _RC)
       mapl_clock = ESMF_ClockCreate(model_clock, _RC)
       call cap%driver%set_clock(mapl_clock)
       call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_SET_CLOCK, _RC)
+      cap%clock_is_set = .true.
+
+      call NUOPC_CompGet(model, name=name, _RC)
+      call ESMF_LogWrite(trim(name)//': MAPL clock set at '//where, ESMF_LOGMSG_INFO, _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine set_clock
+   end subroutine start_mapl_clock
 
    subroutine data_initialize(model, rc)
       type(ESMF_GridComp) :: model
@@ -295,6 +329,45 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_has_geom
+
+   ! The NUOPC driver passes either the MAPL component's configuration itself,
+   ! or a wrapper naming its YAML file under CONFIG_FILE_KEY. For a file, this
+   ! model plays the part of a MAPL parent: the file is loaded and the
+   ! wrapper's other keys are merged in with the rules a MAPL child gets
+   ! (component keys win, the wrapper's mapl section is ignored).
+   function make_component_hconfig(driver_hconfig, model_name, rc) result(hconfig)
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_HConfig), intent(in) :: driver_hconfig
+      character(*), intent(in) :: model_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: has_file, file_exists
+      character(len=:), allocatable :: config_file, msg
+      type(ESMF_HConfig) :: component_hconfig, inherited
+
+      has_file = ESMF_HConfigIsDefined(driver_hconfig, keyString=CONFIG_FILE_KEY, _RC)
+      if (.not. has_file) then
+         hconfig = driver_hconfig
+         _RETURN(_SUCCESS)
+      end if
+
+      config_file = ESMF_HConfigAsString(driver_hconfig, keyString=CONFIG_FILE_KEY, _RC)
+      inquire(file=config_file, exist=file_exists)
+      msg = 'Configuration file <' // config_file // '> for NUOPC model <' // model_name // &
+           '> not found.'
+      _ASSERT(file_exists, msg)
+      component_hconfig = ESMF_HConfigCreate(filename=config_file, _RC)
+
+      ! Keys that address this interface are not part of the component's
+      ! configuration.
+      inherited = ESMF_HConfigCreate(driver_hconfig, _RC)
+      call ESMF_HConfigRemove(inherited, keyString=CONFIG_FILE_KEY, _RC)
+      ! Not destroyed: the merged hconfig may share nodes with both inputs.
+      hconfig = merge_hconfig(inherited, component_hconfig, _RC)
+
+      _RETURN(_SUCCESS)
+   end function make_component_hconfig
 
    function get_cap(model, rc) result(cap)
       type(NuopcCap), pointer :: cap

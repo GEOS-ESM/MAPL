@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers running MAPL components in a NUOPC application.
 **Describes:** the MAPL3 line, branch `feature/#5255-generic-nuopc`.
-**Verified against:** `MAPL` @ `1f3a7f1d` plus the uncommitted cap rewrite (2026-11-23).
+**Verified against:** `MAPL` @ `2e14c5e3` plus configuration by file name and the early-clock path (2026-11-24).
 
 Up: [repository architecture](../docs/ARCHITECTURE.md), [AGENTS.md](../AGENTS.md).
 Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTURE.md).
@@ -12,8 +12,13 @@ Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTU
 `nuopc/` (library `MAPL.nuopc`) lets a NUOPC driver run a MAPL component as a
 `NUOPC_Model`. A NUOPC application adds it with
 `NUOPC_DriverAddComp(driver, "OCN", SetServices, hconfig=...)`, where
-`SetServices` is `mapl_GenericNuopcModel_mod`'s and the hconfig is the MAPL
-component's configuration (`mapl:` section, user `setServices`, children).
+`SetServices` is `mapl_GenericNuopcModel_mod`'s and the hconfig configures
+the MAPL component (section 2.1).
+
+The MAPL component is an ordinary MAPL component, written for MAPL
+applications: its YAML is the one a MAPL application would use and carries no
+NUOPC-specific information. It lists every NUOPC import and export (section 4).
+All NUOPC adaptation is in `nuopc/`; the user writes no NUOPC component.
 
 ## 2. Design: a NUOPC cap
 
@@ -31,28 +36,58 @@ type:
   the driver, using only public interfaces (`mapl_generic_api`,
   `mapl_component_api`, `mapl_enums_api`). The generic layer has no NUOPC code.
 
+### 2.1 Configuration
+
+The NUOPC driver passes, as the model's hconfig, either:
+
+- the MAPL component's configuration itself, or
+- a wrapper naming its YAML file under `config_file`, the key a MAPL parent
+  uses for a child:
+  ```yaml
+  config_file: ocn.yaml   # the component's MAPL YAML, unchanged
+  ```
+
+For a file, `GenericNuopcModel` does what a MAPL parent does for a child
+(`parse_child`, `add_child_by_spec`): it loads the file and merges the
+wrapper's other keys in with `merge_hconfig` (the component's keys win, the
+wrapper's `mapl:` section is ignored). `config_file` itself is not passed on.
+A missing file fails in `SetServices`, naming the path and the model; a
+relative path resolves against the working directory.
+
+The NUOPC driver's component label names the MAPL component, as a MAPL
+parent's `children:` key names a child.
+
 ## 3. Phase schedule
 
 | NUOPC label | MAPL work |
 |---|---|
-| `label_Advertise` | `INIT_ADVERTISE`; advertise the boundary (section 4) |
+| `label_Advertise` | `INIT_SET_CLOCK` if the model already has a clock; `INIT_ADVERTISE`; advertise the boundary (section 4) |
 | `label_ModifyAdvertised` | `INIT_MODIFY_ADVERTISED` |
 | `label_RealizeProvided` | `INIT_GEOM_A`, `INIT_GEOM_B`, geometry check, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, `INIT_REALIZE_ACCEPTED` (twice, as in `GENERIC_INIT_PHASE_SEQUENCE`), `INIT_GRAPH_FREEZE`; realize the boundary |
-| `label_SetClock` | copy the model clock into the driver; `INIT_SET_CLOCK` |
+| `label_SetClock` | if not done at Advertise: copy the model clock into the driver; `INIT_SET_CLOCK` |
 | `label_DataInitialize` | `INIT_READ_RESTART`, copy boundary imports, `INIT_USER`; timestamp exports; `InitializeDataComplete` |
 | `label_CheckImport` | imports must be at the model clock's current time |
 | `label_Advance` | copy boundary imports to child imports (section 4); `RUN_USER`, `RUN_CLOCK_ADVANCE`, driver `clock_advance` (as `CapDriver`); NUOPC advances the model clock |
 | `label_Finalize` | driver `finalize` |
 
-Two deviations from `GENERIC_INIT_PHASE_SEQUENCE`, both forced by NUOPC:
+Deviations from `GENERIC_INIT_PHASE_SEQUENCE`, forced by NUOPC:
 
-- **The clock comes late.** NUOPC sets a model's internal clock at `IPDvXp07`
-  (SetClock), after RealizeAccepted, and a specialization cannot see the clock
-  the driver passes to earlier phases. So `INIT_SET_CLOCK` runs last before
-  DataInitialize. MAPL's own init phases up to `INIT_GRAPH_FREEZE` do not read
-  the clock, and ESMF accepts an uncreated clock argument. **Rule: a MAPL
-  component under NUOPC must not read its clock before `INIT_USER`** (in
-  `setServices` or custom `GENERIC::INIT_*` phases).
+- **The clock, two paths.** NUOPC sets a model's internal clock at `IPDvXp07`
+  (SetClock), after RealizeAccepted, unless it is already present, and a
+  specialization cannot see the clock the driver passes to earlier phases.
+  - *Early (normal MAPL order):* if the NUOPC driver gives the model a clock
+    before initialization (`NUOPC_CompSetClock(model, clock)` after
+    `NUOPC_DriverAddComp`), `INIT_SET_CLOCK` runs at Advertise, before
+    `INIT_ADVERTISE`, as under the MAPL cap. This is the recommended setup:
+    the MAPL component may then use its clock as in a MAPL application.
+  - *Late (fallback):* otherwise `INIT_SET_CLOCK` runs in `label_SetClock`,
+    just before DataInitialize. MAPL's own init phases up to
+    `INIT_GRAPH_FREEZE` do not read the clock, and ESMF accepts an uncreated
+    clock argument, but **the MAPL component must not read its clock before
+    `INIT_USER`** (in `setServices` or custom `GENERIC::INIT_*` phases).
+
+  The ESMF log records which path ran (`<model>: MAPL clock set at
+  Advertise|SetClock`).
 - **All MAPL realize work happens in RealizeProvided.** Boundary fields are
   offered `will provide`, so NUOPC expects them realized there; MAPL's
   accept-transfer passes are internal and unrelated to NUOPC's AcceptTransfer.
@@ -96,5 +131,10 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
 - Logging: MAPL logs through whatever pflogger setup the application provides
   (no `MAPL_Initialize`, no `mapl.yaml` logging configuration).
 - Teardown finalizes but destroys nothing, as `CapDriver`.
+- The late-clock path keeps the rule above; only a NUOPC driver that sets the
+  model clock early gives the normal MAPL order.
+- No NUOPC-specific interface settings exist yet; when one is needed it comes
+  from the NUOPC driver side (a reserved key in the wrapper hconfig that is not
+  passed on, NUOPC attributes, or ESMF Info), never from the component's YAML.
 - No unit tests: the cap needs a NUOPC driver. The `NUOPC_MAPL` prototype
-  application is the test.
+  application and its `scripts/test_nuopc_mapl.sh` are the test.

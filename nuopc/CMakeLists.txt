@@ -10,7 +10,7 @@ find_package (GFTL_SHARED REQUIRED)
 
 esma_add_library (${this}
     SRCS ${srcs}
-    DEPENDENCIES MAPL.component MAPL.enums MAPL.state MAPL.utils MAPL.generic GFTL_SHARED::gftl-shared-v2 GFTL::gftl-v2
+    DEPENDENCIES MAPL.component MAPL.enums MAPL.esmf MAPL.state MAPL.utils MAPL.generic GFTL_SHARED::gftl-shared-v2 GFTL::gftl-v2
     TYPE SHARED
 )
 
