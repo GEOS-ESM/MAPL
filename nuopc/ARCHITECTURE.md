@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers running MAPL components in a NUOPC application.
 **Describes:** the MAPL3 line, branch `feature/#5255-generic-nuopc`.
-**Verified against:** `MAPL` @ `2e14c5e3` plus configuration by file name and the early-clock path (2026-11-24).
+**Verified against:** `MAPL` @ `6958fcce` plus the build option and the boundary tests (2026-11-25).
 
 Up: [repository architecture](../docs/ARCHITECTURE.md), [AGENTS.md](../AGENTS.md).
 Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTURE.md).
@@ -33,8 +33,27 @@ type:
 - The NUOPC model is not a generic GridComp and holds no `OuterMetaComponent`.
   The MAPL root is `[OCN]`: it owns the hierarchy, and graph freeze runs there.
 - The specializations drive the MAPL component with MAPL phase indices through
-  the driver, using only public interfaces (`mapl_generic_api`,
-  `mapl_component_api`, `mapl_enums_api`). The generic layer has no NUOPC code.
+  the driver. The generic layer has no NUOPC code: nothing in MAPL depends on
+  this directory.
+
+### 2.0 What the bridge uses from MAPL
+
+`GenericNuopcModel.F90` drives the component through `mapl_generic_api`
+(`mapl_GridCompCreate`, `mapl_GenericSetServices`, `MAPL_GridCompGetRegistry`,
+`MAPL_GridCompGetOuterMeta`), `mapl_component_api` (`MAPL_GriddedComponentDriver`,
+`MAPL_DriverInitializePhases`) and `mapl_enums_api`. It also uses
+`mapl_OuterMetaComponent_mod`, `mapl_StateRegistry_mod`, `mapl_MultiState_mod` and
+`mapl_HConfigUtilities_mod`, which are not part of those APIs.
+
+`NuopcBoundary.F90` reads the legacy registry and spec classes directly. None of
+these modules is exported through `mapl_generic_api`:
+`mapl_StateRegistry_mod`, `mapl_VirtualConnectionPt_mod`,
+`mapl_VirtualConnectionPtVector_mod`, `mapl_ExtensionFamily_mod`,
+`mapl_StateItemSpec_mod`, `mapl_StateItemAspect_mod`, `mapl_FieldClassAspect_mod`,
+`mapl_StandardNameAspect_mod`, `mapl_UnitsAspect_mod` and `mapl_AspectId_mod`.
+The boundary is therefore coupled to the generic layer's internals: a change to
+the registry or the aspects can break it. The boundary tests (section 6) cover
+that code, and the dependency is confined to this one file.
 
 ### 2.1 Configuration
 
@@ -136,5 +155,37 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
 - No NUOPC-specific interface settings exist yet; when one is needed it comes
   from the NUOPC driver side (a reserved key in the wrapper hconfig that is not
   passed on, NUOPC attributes, or ESMF Info), never from the component's YAML.
-- No unit tests: the cap needs a NUOPC driver. The `NUOPC_MAPL` prototype
-  application and its `scripts/test_nuopc_mapl.sh` are the test.
+- `GenericNuopcModel` itself has no unit test: it needs a NUOPC driver. The
+  `NUOPC_MAPL` prototype application and its `scripts/test_nuopc_mapl.sh` test
+  it (section 6).
+
+## 6. Build and tests
+
+**Build option.** `BUILD_WITH_NUOPC` (cache variable, `cmake/CheckNuopc.cmake`):
+
+| Value | Effect |
+|---|---|
+| `AUTO` (default) | Build `nuopc/` if the compiler can use the NUOPC modules the bridge needs (`cmake/support_for_nuopc.F90`: `NUOPC`, `NUOPC_Model` and the labels used here); otherwise skip it |
+| `ON` | Build it; stop with an error if those modules are not usable |
+| `OFF` | Do not build it |
+
+The configure log shows the decision (`NUOPC bridge (nuopc/): TRUE|FALSE`). The
+NUOPC_MAPL prototype links `MAPL.nuopc` and needs it built.
+
+**Boundary tests.** `nuopc/tests/Test_NuopcBoundary.pf` (ctest `MAPL.nuopc.tests`,
+label `ESSENTIAL`, built with the other pFUnit tests when `PFUNIT_FOUND`) tests
+`NuopcBoundary.F90` without a NUOPC driver. Each test creates a MAPL component
+from a YAML file under `nuopc/tests/scenarios/`, drives it with MAPL phase
+indices as `GenericNuopcModel` does (`SET_CLOCK`, `ADVERTISE`, boundary, then the
+realize phases), and advertises and realizes into plain ESMF states:
+
+| Test | Checks |
+|---|---|
+| declared items | the top component's imports and exports, with standard names and units, and nothing else, are advertised |
+| re-exported child exports | only a re-exported child export is advertised, under the re-export's name |
+| undeclared child import | the error for an import nothing provides and the top component does not declare; exports are unaffected |
+| realized fields | after realization the NUOPC field and the MAPL field are the same data, in both directions |
+| same-name child import | one NUOPC import for the family; the child's own field receives the declared field's data through `collect_import_copies` and `copy_imports` |
+
+**Prototype tests.** `scripts/test_nuopc_mapl.sh` in the NUOPC_MAPL prototype
+runs the full configurations through a real NUOPC driver.
