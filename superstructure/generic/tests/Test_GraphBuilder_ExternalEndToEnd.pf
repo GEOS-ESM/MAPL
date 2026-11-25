@@ -4,10 +4,11 @@
 ! End to end, with real components, of an import that outside code writes: the
 ! root declares import T, its child declares T too, and nothing inside
 ! provides it. The test plays the outside code: it writes the root's Field and
-! tells GraphBuilder (mark_external_import_updated). Fixtures:
+! tells GraphBuilder (mark_external_import_updated); it reads the root's
+! export E, which nothing in the graph consumes. Fixtures:
 ! graph-scenarios/external_import_exact and external_import_units.
 !
-! The wiring is requested between the first REALIZE_PROVIDED and
+! The wiring and the export's completion are requested between the first REALIZE_PROVIDED and
 ! ACCEPT_TRANSFER, where a coupler realizes the root's imports.
 module Test_GraphBuilder_ExternalEndToEnd
 
@@ -78,6 +79,7 @@ contains
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             if (phase == GENERIC_INIT_ACCEPT_TRANSFER .and. .not. wired) then
                call gb%wire_to_same_name_imports(cap_meta, 'T', _RC)
+               call gb%complete_external_export(cap_meta, 'E', _RC)
                wired = .true.
             end if
             call ESMF_GridCompInitialize(cap_gc, &
@@ -224,5 +226,38 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_units_mismatch_converts_after_the_import_is_marked
+
+   ! An export that only outside code reads has no consumer in the graph, so
+   ! it needs completing; once complete, the user component writes to the same
+   ! memory outside code reads.
+   @test(npes=[0])
+   subroutine test_export_read_by_outside_code_is_complete(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: cap_gc
+      type(OuterMetaComponent), pointer :: cap_meta, child_meta
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(ESMF_Field) :: field
+      type(ESMF_FieldStatus_Flag) :: field_status
+      integer :: status
+
+      call initialize_hierarchy('./graph-scenarios/external_import_exact/cap.yaml', &
+           cap_gc, cap_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      driver => cap_meta%get_user_gc_driver()
+      states = driver%get_states()
+      call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldGet(field, status=field_status, rc=status)
+      @assertEqual(0, status)
+      @assert_that(field_status == ESMF_FIELDSTATUS_COMPLETE, is(true()))
+      call fill(field, 3., status)
+      @assertEqual(0, status)
+      @assertEqual(3., first_value(field, status), TOLERANCE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_read_by_outside_code_is_complete
 
 end module Test_GraphBuilder_ExternalEndToEnd

@@ -100,6 +100,64 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_mark_external_import_updated
 
+   ! Gives the export named item_name, one of this component's own or a
+   ! re-export of a descendant's (the name is that of the export port), a
+   ! complete Field. A descendant's export is completed where it is: the
+   ! user component writes to that Field. An export that something in the
+   ! graph consumes is completed when its connection resolves; one that only
+   ! outside code reads has no consumer, so nothing else completes it. Needs
+   ! the geometry, so run it after geometry is known, and before the accept
+   ! phase. A no-op in the registry graph mode.
+   module subroutine graphbuilder_complete_external_export(this, item_name, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: node_id
+      type(StateItemDescriptor), pointer :: item
+      character(:), allocatable :: failure
+
+      graph => this%get_component_graph()
+      node_id = export_port_node(graph, item_name, _RC)
+      item => mutable_descriptor(graph, node_id, _RC)
+      _ASSERT(item%get_declared_item_type() == MAPL_STATEITEM_FIELD, 'GraphBuilder: complete_external_export - external export is not a Field: ' // item_name)
+
+      call ensure_export_payload(this, '', item_name, graph, node_id, item, item, item_name, .false., failure, _RC)
+      _ASSERT(failure == '', 'GraphBuilder: complete_external_export - no Field can be created for ' // item_name // ': ' // failure)
+
+      _RETURN(_SUCCESS)
+   end subroutine graphbuilder_complete_external_export
+
+   function export_port_node(graph, item_name, rc) result(node_id)
+      type(NodeId) :: node_id
+      type(ComponentGraph), target, intent(in) :: graph
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+      type(PortIdNodeIdMap), target :: export_ports
+      type(PortIdNodeIdMapIterator) :: iter
+      logical :: found
+
+      found = .false.
+      export_ports = graph%get_export_ports()
+      associate (e => export_ports%ftn_end())
+         iter = export_ports%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            if (graph%get_export_port_name(iter%first()) == item_name) then
+               node_id = iter%second()
+               found = .true.
+               exit
+            end if
+         end do
+      end associate
+      _ASSERT(found, 'GraphBuilder: this component has no export named ' // item_name)
+
+      _RETURN(_SUCCESS)
+   end function export_port_node
+
    function declared_import(graph, item_name, rc) result(node_id)
       type(NodeId) :: node_id
       type(ComponentGraph), target, intent(in) :: graph

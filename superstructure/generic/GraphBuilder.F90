@@ -212,6 +212,10 @@ module mapl_GraphBuilder_mod
       ! provides, and records that outside code wrote it.
       procedure, nopass :: wire_to_same_name_imports => graphbuilder_wire_to_same_name_imports
       procedure, nopass :: mark_external_import_updated => graphbuilder_mark_external_import_updated
+      ! An export, or a re-export, that outside code reads: gives it a
+      ! complete Field, which only an export with a consumer in the graph
+      ! otherwise gets.
+      procedure, nopass :: complete_external_export => graphbuilder_complete_external_export
       ! Pulls the component's own imports through the forward network
       ! before its run (ComponentGraph%update() only, never a
       ! MethodGraphNode or a second driver%run()), and advances its own
@@ -852,6 +856,13 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine graphbuilder_mark_external_import_updated
+
+   module subroutine graphbuilder_complete_external_export(this, item_name, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+   end subroutine graphbuilder_complete_external_export
 
       ! Ordinary-phase MethodGraphNode construction procedures (GraphBuilder_RunPhaseNode_smod.F90)
    module subroutine graphbuilder_build_run_phase_node(this, rc)

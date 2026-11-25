@@ -295,4 +295,47 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_mark_updated_requires_a_declared_import
 
+   @test(npes=[0])
+   subroutine test_complete_export_requires_a_declared_export(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_export_undeclared', 'm', 'm', parent_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      call gb%complete_external_export(parent_meta, 'E', rc=status)
+      @assertExceptionRaised('GraphBuilder: this component has no export named E')
+      @assertExceptionRaised('status=1')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_complete_export_requires_a_declared_export
+
+   ! Nothing is created outside the graph modes, as for the other payload work.
+   @test(npes=[0])
+   subroutine test_complete_export_is_a_noop_in_registry_mode(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentSpec), pointer :: parent_spec
+      type(ESMF_GridComp) :: parent_gc
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('ext_export_registry', parent_gc, parent_meta, _RC)
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'E', units='m'))
+      call gb%advertise(parent_meta, status)
+      @assertEqual(0, status)
+
+      call gb%complete_external_export(parent_meta, 'E', rc=status)
+      @assertEqual(0, status)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(child_meta)
+   end subroutine test_complete_export_is_a_noop_in_registry_mode
+
 end module Test_GraphBuilder_External
