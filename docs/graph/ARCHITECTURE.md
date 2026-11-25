@@ -369,6 +369,7 @@ holding helpers shared by more than one of the other five — see
 | `GraphBuilder_CallbackWiring_smod.F90` | Wildcard/regex callback-argument wiring against the flattened qualified-export namespace. Get arguments join the forward network; each method gets its own put (write-back) network (`:384-427`) |
 | `GraphBuilder_LifecycleHooks_smod.F90` | Wrappers called from `OuterMetaComponent` lifecycle sites: advertise, activate, connect, populate-state hooks; logs `GraphResolutionEntry` results |
 | `GraphBuilder_RunPhaseNode_smod.F90`, `GraphBuilder_RunPhasePull_smod.F90` | Dormant `MethodGraphNode` construction (no lifecycle hook builds the run-phase node; nothing reads or invokes it); run-phase pull and advance. `run_pull_hook` runs `ComponentGraph%update` on each of the component's own advertised imports before its user run, through the hierarchy's forward network, so it reaches a producer wherever the connection was declared; `run_advance_hook` advances the revision of its own advertised exports after a successful run. Both are no-ops outside `GRAPH` mode (`GraphBuilder_RunPhasePull_smod.F90:25-93`) |
+| `GraphBuilder_External_smod.F90` | Imports that outside code writes. `wire_to_same_name_imports` connects a component's declared import to the same-name imports of descendants that nothing inside provides (the ones its import-port table mirrors): a direct edge, or the extension chain a connection would build. Outside the `registry` mode it first completes the declared import's Field, because state population aliases an import to a producer's Field only once that Field is complete. `mark_external_import_updated` advances the declared import's revision. Both require a Field item and no other producer in the graph; the graph core is unchanged |
 | `GraphBuilder_StatePopulation_smod.F90` | Populates the real `ESMF_State` from graph nodes (`graph` mode only; a no-op in `registry` and `both`). Optional `own_only` for advertise time; `populate_descendants` walks every descendant; `graphbuilder_populate_outer_state` fills the parent-visible outer states at realize_accepted (switch on) |
 | `GraphBuilder_Visualization_smod.F90` | DOT/JSON enrichment |
 
@@ -382,6 +383,8 @@ tests and `apps/graph_diagnostic`), `OuterMetaComponent.F90` +
 submodule area), `Test_GraphBuilderPropagation.pf`,
 `Test_GraphBuilderEquivalence.pf`, `Test_GraphEquivalenceHarness.pf`,
 `Test_GraphModeDemonstration.pf`, `Test_GraphMode.pf`,
+`Test_GraphBuilder_External.pf` (external-import wiring and update marking on synthetic hierarchies) and
+`Test_GraphBuilder_ExternalEndToEnd.pf` (the same with real components under `tests/graph-scenarios/external_import_*`),
 `Test_GraphBuilderMaterializeGate.pf` (materialization gates, export
 aliasing by owner walk and for bundle exports `test_alias_*`, graph-created
 VECTOR and BRACKET bundles for exact-match exports and chain inputs, bundle
