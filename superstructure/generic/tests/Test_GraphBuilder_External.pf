@@ -1,0 +1,298 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! External imports: a component declares an import that outside code writes,
+! and GraphBuilder wires it to the same-name imports of its descendants
+! (wire_to_same_name_imports) and records that outside code wrote it
+! (mark_external_import_updated). Nothing here involves NUOPC: the "outside
+! code" is the test.
+!
+! Test-only OuterMetaComponent instances are built the way
+! Test_GraphBuilderPropagation.pf builds them (bypassing SetServices).
+module Test_GraphBuilder_External
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphBuilder_mod
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_NodeRevision_mod, only: NodeRevision, operator(==)
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE
+   use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use esmf
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   ! Builds parent_meta with one child that declares import 'T'. The parent
+   ! declares 'T' too unless parent_units is absent from the call chain
+   ! (declare_in_parent false), and advertises and mirrors as the lifecycle does.
+   subroutine make_hierarchy(name, parent_units, child_units, parent_meta, child_meta, rc, &
+        declare_in_parent, child_itemtype)
+      character(*), intent(in) :: name
+      character(*), intent(in) :: parent_units
+      character(*), intent(in) :: child_units
+      type(OuterMetaComponent), pointer, intent(out) :: parent_meta
+      type(OuterMetaComponent), pointer, intent(out) :: child_meta
+      integer, intent(out) :: rc
+      logical, optional, intent(in) :: declare_in_parent
+      type(ESMF_StateItem_Flag), optional, intent(in) :: child_itemtype
+
+      integer :: status
+      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(GriddedComponentDriver) :: child_driver
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: parent_spec, child_spec_obj
+      type(VariableSpec) :: var
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta(name, parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child', child_spec, _RC)
+      child_driver = parent_meta%get_child('child', _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      var = make_var(ESMF_STATEINTENT_IMPORT, 'T', units=child_units)
+      if (present(child_itemtype)) var%itemtype = child_itemtype
+      child_spec_obj => child_meta%get_component_spec()
+      call child_spec_obj%add_var_spec(var)
+      call gb%advertise(child_meta, _RC)
+
+      parent_spec => parent_meta%get_component_spec()
+      if (.not. present(declare_in_parent)) then
+         call parent_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'T', units=parent_units))
+      else if (declare_in_parent) then
+         call parent_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'T', units=parent_units))
+      end if
+      call gb%advertise(parent_meta, _RC)
+      call gb%run_propagate_hook(parent_meta)
+
+      rc = 0
+   end subroutine make_hierarchy
+
+   ! An exactly matching same-name descendant import is wired directly from
+   ! the declared import, and wiring twice changes nothing (the lifecycle runs
+   ! its accept phases twice).
+   @test(npes=[0])
+   subroutine test_wire_exact_match_adds_direct_edge(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentGraph), pointer :: parent_graph, child_graph
+      type(DependencyNetwork), pointer :: net
+      type(NodeId), pointer :: parent_id, child_id
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_exact', 'm', 'm', parent_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertEqual(0, status)
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertEqual(0, status)
+
+      parent_graph => parent_meta%get_component_graph()
+      child_graph => child_meta%get_component_graph()
+      parent_id => parent_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      child_id => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      @assert_that(associated(parent_id), is(true()))
+      @assert_that(associated(child_id), is(true()))
+
+      net => parent_graph%get_network(parent_graph%get_forward_network_id())
+      @assert_that(net%contains_dependency(parent_id, child_id), is(true()))
+      @assert_that(net%has_predecessors(parent_id), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wire_exact_match_adds_direct_edge
+
+   ! A descendant import that differs in units is reached through the same
+   ! extension chain a connection would build, not a direct edge.
+   @test(npes=[0])
+   subroutine test_wire_units_mismatch_builds_chain(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentGraph), pointer :: parent_graph, child_graph
+      type(DependencyNetwork), pointer :: net
+      type(NodeId), pointer :: parent_id, child_id
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_units', 'm', 'km', parent_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertEqual(0, status)
+
+      parent_graph => parent_meta%get_component_graph()
+      child_graph => child_meta%get_component_graph()
+      parent_id => parent_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      child_id => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+
+      net => parent_graph%get_network(parent_graph%get_forward_network_id())
+      @assert_that(net%contains_dependency(parent_id, child_id), is(false()))
+      @assert_that(net%has_successors(parent_id), is(true()))
+      @assert_that(net%has_predecessors(child_id), is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wire_units_mismatch_builds_chain
+
+   @test(npes=[0])
+   subroutine test_wire_requires_a_declared_import(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_undeclared', 'm', 'm', parent_meta, child_meta, status, &
+           declare_in_parent=.false.)
+      @assertEqual(0, status)
+
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('GraphBuilder: this component declares no import named T')
+      @assertExceptionRaised('status=1')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wire_requires_a_declared_import
+
+   ! The first version carries Fields only.
+   @test(npes=[0])
+   subroutine test_wire_rejects_a_non_field_descendant(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_nonfield', 'm', 'm', parent_meta, child_meta, status, &
+           child_itemtype=MAPL_STATEITEM_STATE)
+      @assertEqual(0, status)
+
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('GraphBuilder: wire_to_same_name_imports - import T of a descendant is not a Field')
+      @assertExceptionRaised('status=1')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wire_rejects_a_non_field_descendant
+
+   ! Something else already produces the descendant's import: the external
+   ! source would be a second producer, so wiring fails instead of leaving the
+   ! last writer to win.
+   @test(npes=[0])
+   subroutine test_wire_rejects_a_descendant_with_another_producer(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentGraph), pointer :: parent_graph, child_graph, other_graph
+      type(NodeId), pointer :: child_id, other_id
+      type(GriddedComponentDriver) :: other_driver
+      type(ESMF_GridComp) :: other_gc
+      type(OuterMetaComponent), pointer :: other_meta
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: other_spec
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_second_producer', 'm', 'm', parent_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      child_spec = ChildSpec()
+      call parent_meta%add_child('other', child_spec, _RC)
+      other_driver = parent_meta%get_child('other', _RC)
+      other_gc = other_driver%get_gridcomp()
+      other_meta => get_outer_meta(other_gc, _RC)
+      other_spec => other_meta%get_component_spec()
+      call other_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'T', units='m'))
+      call gb%advertise(other_meta, _RC)
+
+      parent_graph => parent_meta%get_component_graph()
+      child_graph => child_meta%get_component_graph()
+      child_id => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      other_graph => other_meta%get_component_graph()
+      other_id => other_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'T'))
+      call parent_graph%add_dependency(parent_graph%get_forward_network_id(), other_id, child_id, _RC)
+
+      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('GraphBuilder: wire_to_same_name_imports - import T of a descendant already has a producer')
+      @assertExceptionRaised('status=1')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wire_rejects_a_descendant_with_another_producer
+
+   ! Recording that outside code wrote the import advances its revision, once
+   ! per call.
+   @test(npes=[0])
+   subroutine test_mark_updated_advances_the_revision(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentGraph), pointer :: parent_graph
+      type(NodeId), pointer :: parent_id
+      class(GraphNode), pointer :: node
+      type(NodeRevision) :: before, after_one, after_two
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_mark', 'm', 'm', parent_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      parent_graph => parent_meta%get_component_graph()
+      parent_id => parent_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      node => parent_graph%get_node(parent_id)
+      select type (node)
+      class is (StateItemNode)
+         before = node%get_revision()
+      end select
+
+      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
+      @assertEqual(0, status)
+      select type (node)
+      class is (StateItemNode)
+         after_one = node%get_revision()
+      end select
+      @assert_that(after_one == before, is(false()))
+
+      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
+      @assertEqual(0, status)
+      select type (node)
+      class is (StateItemNode)
+         after_two = node%get_revision()
+      end select
+      @assert_that(after_two == after_one, is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_mark_updated_advances_the_revision
+
+   @test(npes=[0])
+   subroutine test_mark_updated_requires_a_declared_import(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_hierarchy('ext_mark_undeclared', 'm', 'm', parent_meta, child_meta, status, &
+           declare_in_parent=.false.)
+      @assertEqual(0, status)
+
+      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('GraphBuilder: this component declares no import named T')
+      @assertExceptionRaised('status=1')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_mark_updated_requires_a_declared_import
+
+end module Test_GraphBuilder_External

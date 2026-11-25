@@ -179,6 +179,7 @@ set(components_test_srcs
   Test_GraphBuilder_ConnectionResolution.pf
   Test_GraphBuilder_CallbackWiring.pf
   Test_GraphBuilder_RunPhaseNode.pf
+  Test_GraphBuilder_External.pf
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
