@@ -25,7 +25,8 @@ module mapl_NuopcBoundary_mod
    use mapl_FieldClassAspect_mod, only: FieldClassAspect
    use mapl_StandardNameAspect_mod, only: StandardNameAspect
    use mapl_UnitsAspect_mod, only: UnitsAspect
-   use mapl_AspectId_mod, only: CLASS_ASPECT_ID, STANDARD_NAME_ASPECT_ID, UNITS_ASPECT_ID
+   use mapl_AspectId_mod, only: AspectId, CLASS_ASPECT_ID, STANDARD_NAME_ASPECT_ID, UNITS_ASPECT_ID
+   use mapl_ActualConnectionPt_mod, only: ActualConnectionPt
    use mapl_state_api, only: MAPL_StateGet
    use mapl_ErrorHandling_mod
    implicit none(type,external)
@@ -33,17 +34,7 @@ module mapl_NuopcBoundary_mod
 
    public :: advertise_boundary
    public :: realize_boundary
-   public :: BoundaryCopy
-   public :: collect_import_copies
-   public :: copy_imports
-
-   ! NUOPC fills only the declared import's field (the family primary).
-   ! A child import with the same name is a further member of that family
-   ! with its own field, which MAPL would otherwise fill from a producer.
-   type :: BoundaryCopy
-      type(ESMF_Field) :: src
-      type(ESMF_Field) :: dst
-   end type BoundaryCopy
+   public :: share_imports
 
 contains
 
@@ -93,7 +84,7 @@ contains
 
          ! NUOPC is the consumer of a boundary export and the producer of a
          ! boundary import, so MAPL must allocate both. Child imports joined to
-         ! a declared import are consumers too; copy_imports feeds them.
+         ! a declared import are consumers too; share_imports feeds them.
          call primary%activate(_RC)
          if (is_import) call activate_extensions(family, _RC)
          call get_field_metadata(primary, short_name, standard_name, units, _RC)
@@ -131,11 +122,21 @@ contains
       _RETURN(_SUCCESS)
    end subroutine realize_boundary
 
-   ! Pairs each boundary import's field with the fields of the other members
-   ! of its family. Call after MAPL has allocated the fields.
-   subroutine collect_import_copies(registry, copies, rc)
+   ! NUOPC fills only the declared import's field, the primary of its family.
+   ! A descendant import with the same name that nothing inside provides joins
+   ! that family as a further member with a field of its own. Connect each
+   ! member to the primary, as MAPL connects an export to the imports it
+   ! feeds: the member takes the primary's field.
+   !
+   ! Run after the first ACCEPT_TRANSFER, when the primary is allocated and
+   ! the geometry is set, and before the REALIZE_ACCEPTED that puts the
+   ! members' fields into their components' states.
+   !
+   ! A member that differs from the primary in an aspect that needs a
+   ! conversion (units, typekind, geometry, ...) is an error: the bridge
+   ! shares the field and has no coupler to convert it.
+   subroutine share_imports(registry, rc)
       type(StateRegistry), target, intent(inout) :: registry
-      type(BoundaryCopy), allocatable, intent(out) :: copies(:)
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -145,9 +146,8 @@ contains
       type(VirtualConnectionPt), pointer :: v_pt
       type(ExtensionFamily), pointer :: family
       type(StateItemSpec), pointer :: primary, member
-      type(ESMF_Field) :: src, dst
+      type(ActualConnectionPt) :: actual_pt
 
-      allocate(copies(0))
       pattern = VirtualConnectionPt(ESMF_STATEINTENT_IMPORT, '^.*$')
       v_pts = registry%filter(pattern)
 
@@ -159,32 +159,49 @@ contains
          primary => family%get_primary(_RC)
          if (.not. is_field_spec(primary)) cycle
 
-         src = get_field(primary, _RC)
+         actual_pt = ActualConnectionPt(v_pt)
          do j = 2, family%num_variants()
             member => family%get_spec(j)
             if (.not. is_field_spec(member)) cycle
-            dst = get_field(member, _RC)
-            copies = [copies, BoundaryCopy(src, dst)]
+            call require_same_aspects(primary, member, v_pt%get_esmf_name(), _RC)
+            call member%connect(primary, actual_pt, _RC)
          end do
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine collect_import_copies
+   end subroutine share_imports
 
-   ! Run after the NUOPC connectors have updated the boundary imports.
-   subroutine copy_imports(copies, rc)
-      type(BoundaryCopy), intent(inout) :: copies(:)
+   subroutine require_same_aspects(primary, member, name, rc)
+      type(StateItemSpec), pointer, intent(in) :: primary, member
+      character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status
       integer :: i
+      type(AspectId), allocatable :: ids(:)
+      class(StateItemAspect), pointer :: src_aspect, dst_aspect
+      character(:), allocatable :: differing, msg
 
-      do i = 1, size(copies)
-         call ESMF_FieldCopy(fieldOut=copies(i)%dst, fieldIn=copies(i)%src, _RC)
+      ids = primary%get_aspect_order(member, _RC)
+      differing = ''
+      do i = 1, size(ids)
+         src_aspect => primary%get_aspect(ids(i), _RC)
+         dst_aspect => member%get_aspect(ids(i), _RC)
+         _ASSERT(associated(src_aspect) .and. associated(dst_aspect), 'aspect missing from a boundary import')
+         if (src_aspect%needs_extension_for(dst_aspect)) then
+            differing = differing // ' ' // ids(i)%to_string()
+         end if
       end do
 
+      if (differing /= '') then
+         msg = 'A descendant import named <' // name // '> differs from the top-level import in:' // &
+              differing // '. The NUOPC bridge shares the field and cannot convert it; ' // &
+              'declare the same item in both.'
+         _FAIL(msg)
+      end if
+
       _RETURN(_SUCCESS)
-   end subroutine copy_imports
+   end subroutine require_same_aspects
 
    subroutine activate_extensions(family, rc)
       type(ExtensionFamily), target, intent(inout) :: family
@@ -202,28 +219,6 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine activate_extensions
-
-   function get_field(spec, rc) result(field)
-      type(ESMF_Field) :: field
-      type(StateItemSpec), pointer, intent(in) :: spec
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      class(StateItemAspect), pointer :: aspect
-      type(ESMF_Field), allocatable :: payload
-
-      aspect => spec%get_aspect_by_id(CLASS_ASPECT_ID, _RC)
-      select type (aspect)
-      type is (FieldClassAspect)
-         call aspect%get_payload(field=payload, _RC)
-      class default
-         _FAIL('boundary item is not a Field')
-      end select
-      _ASSERT(allocated(payload), 'boundary Field has no payload')
-      field = payload
-
-      _RETURN(_SUCCESS)
-   end function get_field
 
    ! Only Field items cross the boundary: NUOPC connectors operate on fields,
    ! and there is no agreed mapping for the composite item types yet.

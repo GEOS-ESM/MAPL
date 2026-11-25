@@ -29,13 +29,15 @@ module Test_NuopcBoundary
    character(*), parameter :: COMP_NAME = 'OCN'
 
    ! The phases after ADVERTISE that GenericNuopcModel runs before it realizes
-   ! the boundary.
-   integer, parameter :: AFTER_ADVERTISE(*) = [ &
+   ! the boundary, split where it shares the imports: after the first
+   ! ACCEPT_TRANSFER and before the REALIZE_ACCEPTED that fills the states.
+   integer, parameter :: BEFORE_SHARING(*) = [ &
         MAPL_GENERIC_INIT_MODIFY_ADVERTISED, &
         MAPL_GENERIC_INIT_GEOM_A, &
         MAPL_GENERIC_INIT_GEOM_B, &
         MAPL_GENERIC_INIT_REALIZE_PROVIDED, &
-        MAPL_GENERIC_INIT_ACCEPT_TRANSFER, &
+        MAPL_GENERIC_INIT_ACCEPT_TRANSFER]
+   integer, parameter :: AFTER_SHARING(*) = [ &
         MAPL_GENERIC_INIT_REALIZE_ACCEPTED, &
         MAPL_GENERIC_INIT_REALIZE_PROVIDED, &
         MAPL_GENERIC_INIT_ACCEPT_TRANSFER, &
@@ -82,8 +84,16 @@ contains
       integer, intent(out) :: rc
 
       integer :: status
+      type(ESMF_GridComp) :: gc
+      type(StateRegistry), pointer :: registry
 
-      call MAPL_DriverInitializePhases(driver, phases=AFTER_ADVERTISE, _RC)
+      call MAPL_DriverInitializePhases(driver, phases=BEFORE_SHARING, _RC)
+
+      gc = driver%get_gridcomp()
+      call MAPL_GridCompGetRegistry(gc, registry=registry, _RC)
+      call share_imports(registry, _RC)
+
+      call MAPL_DriverInitializePhases(driver, phases=AFTER_SHARING, _RC)
 
       rc = 0
    end subroutine finish_initialize
@@ -316,22 +326,20 @@ contains
 
    ! A child import with the same name as a declared import joins its family
    ! with a field of its own. NUOPC fills only the declared import, so the
-   ! boundary copies it into the child's field.
+   ! child takes the declared import's field, as it would take an export's.
    @test(npes=[0])
-   subroutine test_declared_import_reaches_same_name_child_import(this)
+   subroutine test_same_name_child_import_shares_the_declared_field(this)
       class(MpiTestMethod), intent(inout) :: this
 
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver, child_driver
-      type(ESMF_State) :: import_state, export_state, child_import
+      type(ESMF_State) :: import_state, export_state
       type(MultiState) :: mapl_states, child_states
       type(ESMF_Field) :: top_field, child_field
       real(ESMF_KIND_R4), pointer :: top_ptr(:,:), child_ptr(:,:)
       type(ESMF_GridComp) :: gc, child_gc
-      type(StateRegistry), pointer :: registry
       type(OuterMetaComponent), pointer :: outer_meta, child_meta
       type(GriddedComponentDriver), pointer :: child_user
-      type(BoundaryCopy), allocatable :: copies(:)
 
       call start_component('./scenarios/shared/top.yaml', driver, status)
       @assert_that(status, is(0))
@@ -351,12 +359,6 @@ contains
       @assert_that(status, is(0))
 
       gc = driver%get_gridcomp()
-      call MAPL_GridCompGetRegistry(gc, registry=registry, rc=status)
-      @assert_that(status, is(0))
-      call collect_import_copies(registry, copies, rc=status)
-      @assert_that(status, is(0))
-      @assert_that(size(copies), is(1))
-
       outer_meta => get_outer_meta(gc, rc=status)
       @assert_that(status, is(0))
       child_driver = outer_meta%get_child('child_A', rc=status)
@@ -375,15 +377,53 @@ contains
       call get_field_pointer(child_field, child_ptr, status)
       @assert_that(status, is(0))
 
-      ! different fields, so the child does not see the top component's data
+      ! what NUOPC writes into the declared import is what the child reads
       top_ptr = 5.0
-      child_ptr = 0.0
-      @assert_that(all(child_ptr == 0.0), is(true()))
-
-      call copy_imports(copies, rc=status)
-      @assert_that(status, is(0))
       @assert_that(all(child_ptr == 5.0), is(true()))
+      top_ptr = 6.0
+      @assert_that(all(child_ptr == 6.0), is(true()))
 
-   end subroutine test_declared_import_reaches_same_name_child_import
+      ! and it is the same memory, not a copy made at a particular time
+      child_ptr = 9.0
+      @assert_that(all(top_ptr == 9.0), is(true()))
+
+   end subroutine test_same_name_child_import_shares_the_declared_field
+
+   ! The bridge shares the field; it cannot convert it. A child import that
+   ! differs from the declared one in an aspect that needs a conversion is an
+   ! error, not a silent copy of unconverted data.
+   @test(npes=[0])
+   subroutine test_mismatched_same_name_child_import_is_an_error(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+      type(ESMF_GridComp) :: gc
+      type(StateRegistry), pointer :: registry
+      character(:), allocatable :: expected
+
+      call start_component('./scenarios/mismatched/top.yaml', driver, status)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+
+      call MAPL_DriverInitializePhases(driver, phases=BEFORE_SHARING, rc=status)
+      @assert_that(status, is(0))
+      gc = driver%get_gridcomp()
+      call MAPL_GridCompGetRegistry(gc, registry=registry, rc=status)
+      @assert_that(status, is(0))
+
+      call share_imports(registry, rc=status)
+      expected = 'A descendant import named <I_SH> differs from the top-level import in: TYPEKIND. ' // &
+           'The NUOPC bridge shares the field and cannot convert it; declare the same item in both.'
+      ! Each error frame raises its own exception, innermost first.
+      @assertExceptionRaised(expected)
+      @assertExceptionRaised('status=1')
+      @assert_that(status /= 0, is(true()))
+
+   end subroutine test_mismatched_same_name_child_import_is_an_error
 
 end module Test_NuopcBoundary

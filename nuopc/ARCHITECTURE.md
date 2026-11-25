@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers running MAPL components in a NUOPC application.
 **Describes:** the MAPL3 line, branch `feature/#5255-generic-nuopc`.
-**Verified against:** `MAPL` @ `6958fcce` plus the build option and the boundary tests (2026-11-25).
+**Verified against:** `MAPL` @ `d673e8d6` plus field sharing for same-name imports (2026-11-25).
 
 Up: [repository architecture](../docs/ARCHITECTURE.md), [AGENTS.md](../AGENTS.md).
 Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTURE.md).
@@ -82,11 +82,11 @@ parent's `children:` key names a child.
 |---|---|
 | `label_Advertise` | `INIT_SET_CLOCK` if the model already has a clock; `INIT_ADVERTISE`; advertise the boundary (section 4) |
 | `label_ModifyAdvertised` | `INIT_MODIFY_ADVERTISED` |
-| `label_RealizeProvided` | `INIT_GEOM_A`, `INIT_GEOM_B`, geometry check, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, `INIT_REALIZE_ACCEPTED` (twice, as in `GENERIC_INIT_PHASE_SEQUENCE`), `INIT_GRAPH_FREEZE`; realize the boundary |
+| `label_RealizeProvided` | `INIT_GEOM_A`, `INIT_GEOM_B`, geometry check, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, then share the imports (section 4), then `INIT_REALIZE_ACCEPTED`, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, `INIT_REALIZE_ACCEPTED`, `INIT_GRAPH_FREEZE` (the order of `GENERIC_INIT_PHASE_SEQUENCE`); realize the boundary |
 | `label_SetClock` | if not done at Advertise: copy the model clock into the driver; `INIT_SET_CLOCK` |
-| `label_DataInitialize` | `INIT_READ_RESTART`, copy boundary imports, `INIT_USER`; timestamp exports; `InitializeDataComplete` |
+| `label_DataInitialize` | `INIT_READ_RESTART`, `INIT_USER`; timestamp exports; `InitializeDataComplete` |
 | `label_CheckImport` | imports must be at the model clock's current time |
-| `label_Advance` | copy boundary imports to child imports (section 4); `RUN_USER`, `RUN_CLOCK_ADVANCE`, driver `clock_advance` (as `CapDriver`); NUOPC advances the model clock |
+| `label_Advance` | `RUN_USER`, `RUN_CLOCK_ADVANCE`, driver `clock_advance` (as `CapDriver`); NUOPC advances the model clock |
 | `label_Finalize` | driver `finalize` |
 
 Deviations from `GENERIC_INIT_PHASE_SEQUENCE`, forced by NUOPC:
@@ -129,13 +129,23 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
   connectors read and write MAPL's data.
 - Child imports of a declared import: a child import that nothing inside
   provides is propagated up and joins the top-level component's import family
-  of the same name as a further member with its own field. MAPL would feed every
-  member from the producer; here NUOPC fills only the declared import's field.
-  `advertise_boundary` activates the other members, `collect_import_copies`
-  pairs them with the declared field after allocation, and `copy_imports`
-  (`ESMF_FieldCopy`) runs before `INIT_USER` and before each `RUN_USER`. The
-  members must match the declared import in typekind and shape; no unit or
-  regrid transform is applied.
+  of the same name as a further member with a field of its own. MAPL connects a
+  producer to every member of such a family; here NUOPC is the producer and
+  fills only the declared import's field, which is the family's primary.
+  `advertise_boundary` activates the other members, and `share_imports` then
+  connects each member to the primary with `StateItemSpec%connect`, as MAPL
+  connects an export to the imports it feeds: the member drops its own field
+  and takes the primary's. The child therefore reads the same memory NUOPC
+  writes, with no copy and no second buffer.
+  - **When:** after the first `INIT_ACCEPT_TRANSFER` (the primary is allocated and
+    the geometry is set) and before the `INIT_REALIZE_ACCEPTED` that puts the
+    members' fields into their components' states, which is where MAPL connects
+    the imports of a child to a producer in the parent.
+  - **No conversion:** an import is shared only if it needs no conversion
+    (`needs_extension_for` is false for every aspect: units, typekind, geometry,
+    vertical grid, ...). A member that differs in such an aspect is an error
+    that names the aspects; declare the same item in both. The bridge has no
+    coupler to convert the data.
 
 ## 5. Limitations
 
@@ -185,7 +195,8 @@ realize phases), and advertises and realizes into plain ESMF states:
 | re-exported child exports | only a re-exported child export is advertised, under the re-export's name |
 | undeclared child import | the error for an import nothing provides and the top component does not declare; exports are unaffected |
 | realized fields | after realization the NUOPC field and the MAPL field are the same data, in both directions |
-| same-name child import | one NUOPC import for the family; the child's own field receives the declared field's data through `collect_import_copies` and `copy_imports` |
+| same-name child import | one NUOPC import for the family; after `share_imports` the child's import is the declared field (same memory, both directions) |
+| mismatched same-name child import | `share_imports` fails, naming the differing aspect (`TYPEKIND`) |
 
 **Prototype tests.** `scripts/test_nuopc_mapl.sh` in the NUOPC_MAPL prototype
 runs the full configurations through a real NUOPC driver.

@@ -47,7 +47,7 @@ module mapl_GenericNuopcModel_mod
    use mapl_MultiState_mod, only: MultiState
    use mapl_HConfigUtilities_mod, only: merge_hconfig
    use mapl_NuopcBoundary_mod, only: advertise_boundary, realize_boundary
-   use mapl_NuopcBoundary_mod, only: BoundaryCopy, collect_import_copies, copy_imports
+   use mapl_NuopcBoundary_mod, only: share_imports
    use mapl_ErrorHandling_mod
    implicit none(type,external)
    private
@@ -56,7 +56,6 @@ module mapl_GenericNuopcModel_mod
 
    type :: NuopcCap
       type(MAPL_GriddedComponentDriver) :: driver
-      type(BoundaryCopy), allocatable :: import_copies(:)
       logical :: clock_is_set = .false.
    end type NuopcCap
 
@@ -66,7 +65,7 @@ module mapl_GenericNuopcModel_mod
 
    ! Order of GENERIC_INIT_PHASE_SEQUENCE from GEOM_A through GRAPH_FREEZE,
    ! including the second realize/accept/realize pass. The geometry check
-   ! runs after the first two.
+   ! runs after the first two, the sharing of imports after the fourth.
    integer, parameter :: REALIZE_PHASES(*) = [ &
         MAPL_GENERIC_INIT_GEOM_A, &
         MAPL_GENERIC_INIT_GEOM_B, &
@@ -173,16 +172,20 @@ contains
 
       call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(1:2), _RC)
       call check_has_geom(cap, _RC)
-      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:), _RC)
+      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:4), _RC)
+
+      ! The fields of same-name descendant imports are replaced here, before
+      ! REALIZE_ACCEPTED puts them into the components' states.
+      mapl_gc = cap%driver%get_gridcomp()
+      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
+      call share_imports(registry, _RC)
+
+      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(5:), _RC)
 
       call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
       mapl_states = cap%driver%get_states()
       call realize_boundary(import_state, mapl_states%importState, _RC)
       call realize_boundary(export_state, mapl_states%exportState, _RC)
-
-      mapl_gc = cap%driver%get_gridcomp()
-      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
-      call collect_import_copies(registry, cap%import_copies, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine realize_provided
@@ -237,7 +240,6 @@ contains
 
       cap => get_cap(model, _RC)
       call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_READ_RESTART, _RC)
-      call copy_imports(cap%import_copies, _RC)
       call cap%driver%initialize(phase_idx=MAPL_GENERIC_INIT_USER, _RC)
 
       ! As NUOPC_ModelBase's default: stamp exports and report completion, so
@@ -288,7 +290,6 @@ contains
       cap => get_cap(model, _RC)
       ! Only the first user run phase is run; NUOPC run phases are not yet
       ! mapped to MAPL user phases.
-      call copy_imports(cap%import_copies, _RC)
       call cap%driver%run(phase_idx=MAPL_GENERIC_RUN_USER, _RC)
       call cap%driver%run(phase_idx=MAPL_GENERIC_RUN_CLOCK_ADVANCE, _RC)
       call cap%driver%clock_advance(_RC)
