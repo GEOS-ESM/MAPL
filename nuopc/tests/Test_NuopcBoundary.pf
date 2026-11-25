@@ -189,6 +189,7 @@ contains
       gc = driver%get_gridcomp()
       meta => get_outer_meta(gc, _RC)
       call wire_boundary_imports(meta, _RC)
+      call complete_boundary_exports(meta, _RC)
 
       call MAPL_DriverInitializePhases(driver, phases=AFTER_WIRING, _RC)
 
@@ -714,5 +715,65 @@ contains
 
       call select_path(.false.)
    end subroutine test_graph_mismatched_child_import_is_converted
+
+   ! What NUOPC connectors need at the end of initialization: every realized
+   ! boundary Field is complete, with memory, and shares it with MAPL.
+   @test(npes=[0])
+   subroutine test_graph_realized_declared_fields_are_complete_and_shared(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+      type(MultiState) :: mapl_states
+      type(ESMF_Field) :: nuopc_field, mapl_field
+      real(ESMF_KIND_R4), pointer :: nuopc_ptr(:,:), mapl_ptr(:,:)
+      type(ESMF_FieldStatus_Flag) :: field_status
+
+      call start_component('./scenarios/declared/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both_graph(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+      call finish_initialize_graph(driver, status)
+      @assert_that(status, is(0))
+
+      mapl_states = driver%get_states()
+      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      @assert_that(status, is(0))
+      call realize_boundary(export_state, mapl_states%exportState, rc=status)
+      @assert_that(status, is(0))
+
+      call ESMF_StateGet(import_state, itemName='I_TOP', field=nuopc_field, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_FieldGet(nuopc_field, status=field_status, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(field_status == ESMF_FIELDSTATUS_COMPLETE, is(true()))
+      call MAPL_StateGet(mapl_states%importState, 'I_TOP', field=mapl_field, rc=status)
+      @assert_that(status, is(0))
+      call get_field_pointer(nuopc_field, nuopc_ptr, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(mapl_field, mapl_ptr, status)
+      @assert_that(status, is(0))
+      nuopc_ptr = 3.0
+      @assert_that(all(mapl_ptr == 3.0), is(true()))
+
+      call ESMF_StateGet(export_state, itemName='E_TOP', field=nuopc_field, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_FieldGet(nuopc_field, status=field_status, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(field_status == ESMF_FIELDSTATUS_COMPLETE, is(true()))
+      call MAPL_StateGet(mapl_states%exportState, 'E_TOP', field=mapl_field, rc=status)
+      @assert_that(status, is(0))
+      call get_field_pointer(nuopc_field, nuopc_ptr, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(mapl_field, mapl_ptr, status)
+      @assert_that(status, is(0))
+      mapl_ptr = 7.0
+      @assert_that(all(nuopc_ptr == 7.0), is(true()))
+
+      call select_path(.false.)
+   end subroutine test_graph_realized_declared_fields_are_complete_and_shared
 
 end module Test_NuopcBoundary

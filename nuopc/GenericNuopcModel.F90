@@ -49,7 +49,7 @@ module mapl_GenericNuopcModel_mod
    use mapl_NuopcBoundary_mod, only: advertise_boundary, realize_boundary
    use mapl_NuopcBoundary_mod, only: share_imports
    use mapl_NuopcBoundary_mod, only: advertise_boundary_graph, wire_boundary_imports
-   use mapl_NuopcBoundary_mod, only: mark_boundary_imports_updated
+   use mapl_NuopcBoundary_mod, only: mark_boundary_imports_updated, complete_boundary_exports
    use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
    use mapl_ErrorHandling_mod
    implicit none(type,external)
@@ -186,11 +186,13 @@ contains
 
       mapl_gc = cap%driver%get_gridcomp()
       if (graph_mode() == GRAPH_MODE_GRAPH) then
-         ! The declared imports are wired to the descendants' before the
-         ! ACCEPT_TRANSFER that fills the descendants' states.
+         ! The declared imports are wired to the descendants', and the exports
+         ! completed, before the ACCEPT_TRANSFER that fills the descendants'
+         ! states.
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:3), _RC)
          call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
          call wire_boundary_imports(outer_meta, _RC)
+         call complete_boundary_exports(outer_meta, _RC)
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(4:4), _RC)
       else
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:4), _RC)

@@ -16,7 +16,8 @@
 !
 ! Two ways to find these items. The registry path above reads the legacy
 ! StateRegistry. The graph path (advertise_boundary_graph,
-! wire_boundary_imports, mark_boundary_imports_updated) reads the component's
+! wire_boundary_imports, complete_boundary_exports,
+! mark_boundary_imports_updated) reads the component's
 ! dependency graph and uses GraphBuilder's external-import entry points; it
 ! needs the graph mode.
 module mapl_NuopcBoundary_mod
@@ -49,6 +50,7 @@ module mapl_NuopcBoundary_mod
    use mapl_PortId_mod, only: PortId
    use mapl_NodeId_mod, only: NodeId
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD
+   use gFTL2_StringVector, only: StringVector
    use mapl_ErrorHandling_mod
    implicit none(type,external)
    private
@@ -58,6 +60,7 @@ module mapl_NuopcBoundary_mod
    public :: share_imports
    public :: advertise_boundary_graph
    public :: wire_boundary_imports
+   public :: complete_boundary_exports
    public :: mark_boundary_imports_updated
 
 contains
@@ -203,15 +206,35 @@ contains
       integer :: status
       integer :: i
       type(GraphBuilder) :: gb
-      character(len=:), allocatable :: names(:)
+      type(StringVector) :: names
 
-      names = declared_field_import_names(meta, _RC)
-      do i = 1, size(names)
-         call gb%wire_to_same_name_imports(meta, trim(names(i)), _RC)
+      names = boundary_field_names(meta, ESMF_STATEINTENT_IMPORT, _RC)
+      do i = 1, names%size()
+         call gb%wire_to_same_name_imports(meta, names%of(i), _RC)
       end do
 
       _RETURN(_SUCCESS)
    end subroutine wire_boundary_imports
+
+   ! Gives each boundary export (declared or re-exported) a complete Field:
+   ! NUOPC reads it, and nothing in the graph consumes it. Run with
+   ! wire_boundary_imports.
+   subroutine complete_boundary_exports(meta, rc)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+      type(StringVector) :: names
+
+      names = boundary_field_names(meta, ESMF_STATEINTENT_EXPORT, _RC)
+      do i = 1, names%size()
+         call gb%complete_external_export(meta, names%of(i), _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine complete_boundary_exports
 
    ! Tells the graph that NUOPC has delivered new data in the declared
    ! imports, so work downstream of them runs again.
@@ -222,58 +245,69 @@ contains
       integer :: status
       integer :: i
       type(GraphBuilder) :: gb
-      character(len=:), allocatable :: names(:)
+      type(StringVector) :: names
 
-      names = declared_field_import_names(meta, _RC)
-      do i = 1, size(names)
-         call gb%mark_external_import_updated(meta, trim(names(i)), _RC)
+      names = boundary_field_names(meta, ESMF_STATEINTENT_IMPORT, _RC)
+      do i = 1, names%size()
+         call gb%mark_external_import_updated(meta, names%of(i), _RC)
       end do
 
       _RETURN(_SUCCESS)
    end subroutine mark_boundary_imports_updated
 
-   ! Names of the import nodes the component's own graph owns that are Fields.
-   function declared_field_import_names(meta, rc) result(names)
-      character(len=:), allocatable :: names(:)
+   ! Names of the boundary Field items of one intent: the imports the
+   ! component's own graph owns, or its export ports without a qualified name.
+   function boundary_field_names(meta, state_intent, rc) result(names)
+      type(StringVector) :: names
       class(OuterMetaComponent), target, intent(inout) :: meta
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
       integer, optional, intent(out) :: rc
 
       integer :: status
-      integer, parameter :: LEN_NAME = 256
+      logical :: is_import
       type(ComponentGraph), pointer :: graph
       type(PortIdNodeIdMap) :: ports
       type(PortIdNodeIdMapIterator) :: iter
       type(NodeId) :: node_id
       class(GraphNode), pointer :: node
       type(StateItemDescriptor), pointer :: descriptor
-      character(len=LEN_NAME), allocatable :: found(:)
+      character(len=:), allocatable :: name
 
-      allocate(found(0))
+      is_import = (state_intent == ESMF_STATEINTENT_IMPORT)
       graph => meta%get_component_graph()
-      ports = graph%get_import_ports()
+      if (is_import) then
+         ports = graph%get_import_ports()
+      else
+         ports = graph%get_export_ports()
+      end if
+
       associate (e => ports%ftn_end())
          iter = ports%ftn_begin()
          do while (iter /= e)
             call iter%next()
             node_id = iter%second()
-            if (.not. graph%owns_node(node_id)) cycle
+            if (is_import) then
+               if (.not. graph%owns_node(node_id)) cycle
+            end if
             node => graph%get_node(node_id)
             if (.not. associated(node)) cycle
             select type (node)
             class is (StateItemNode)
+               if (is_import) then
+                  name = node%get_short_name()
+               else
+                  name = graph%get_export_port_name(iter%first())
+                  if (index(name, '/') > 0) cycle
+               end if
                descriptor => node%get_descriptor()
                if (.not. (descriptor%get_declared_item_type() == MAPL_STATEITEM_FIELD)) cycle
-               _ASSERT(len(node%get_short_name()) <= LEN_NAME, 'NUOPC boundary: an import name is too long')
-               found = [character(len=LEN_NAME) :: found, node%get_short_name()]
+               call names%push_back(name)
             end select
          end do
       end associate
 
-      allocate(character(len=LEN_NAME) :: names(size(found)))
-      names = found
-
       _RETURN(_SUCCESS)
-   end function declared_field_import_names
+   end function boundary_field_names
 
    ! NUOPC accepts an empty Units; without a declared standard name the short
    ! name is used.
