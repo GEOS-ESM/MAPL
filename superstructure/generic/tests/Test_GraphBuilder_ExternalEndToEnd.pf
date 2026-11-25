@@ -1,0 +1,228 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! End to end, with real components, of an import that outside code writes: the
+! root declares import T, its child declares T too, and nothing inside
+! provides it. The test plays the outside code: it writes the root's Field and
+! tells GraphBuilder (mark_external_import_updated). Fixtures:
+! graph-scenarios/external_import_exact and external_import_units.
+!
+! The wiring is requested between the first REALIZE_PROVIDED and
+! ACCEPT_TRANSFER, where a coupler realizes the root's imports.
+module Test_GraphBuilder_ExternalEndToEnd
+
+   use mapl_Generic_mod
+   use mapl_GenericPhases_mod
+   use mapl_OuterMetaComponent_mod
+   use mapl_MultiState_mod
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_GraphBuilder_mod, only: GraphBuilder, item_key
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_Generic_api, only: mapl_GenericSetServices
+   use mapl_FieldCreate_mod, only: FieldsAreAliased
+   use esmf
+   use nuopc
+   use pfunit
+   implicit none(type, external)
+
+   real, parameter :: TOLERANCE = 1.e-4
+
+contains
+
+   ! Runs the root's initialize phases, wiring T after REALIZE_PROVIDED, and
+   ! returns the root and its child.
+   subroutine initialize_hierarchy(cap_yaml, cap_gc, cap_meta, child_meta, rc)
+      character(*), intent(in) :: cap_yaml
+      type(ESMF_GridComp), intent(out) :: cap_gc
+      type(OuterMetaComponent), pointer, intent(out) :: cap_meta, child_meta
+      integer, intent(out) :: rc
+
+      integer :: status, user_status, i
+      type(ESMF_HConfig) :: config
+      type(ESMF_Config) :: config_cf
+      type(ESMF_Clock) :: clock
+      type(ESMF_Time) :: t0, t1
+      type(ESMF_TimeInterval) :: dt
+      type(ESMF_State) :: importState, exportState
+      type(GriddedComponentDriver) :: child_driver
+      type(ESMF_GridComp) :: child_gc
+      type(GraphBuilder) :: gb
+      logical :: wired
+
+      call NUOPC_FieldDictionarySetup(filename='./scenarios/FieldDictionary.yml', _RC)
+
+      config = ESMF_HConfigCreate(filename=cap_yaml, _RC)
+      config_cf = ESMF_ConfigCreate(hconfig=config, _RC)
+      cap_gc = ESMF_GridCompCreate(name='CAP_EXTERNAL_IMPORT', config=config_cf, _RC)
+      call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
+      _VERIFY(user_status)
+
+      call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
+      call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
+      call ESMF_TimeIntervalSet(dt, h=1)
+      clock = ESMF_ClockCreate(timestep=dt, startTime=t0, stoptime=t1, refTime=t0, _RC)
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+
+      cap_meta => get_outer_meta(cap_gc, _RC)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_materialize_extensions(.true.)
+      call set_graph_owns_user_states(.true.)
+      wired = .false.
+      do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
+         associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
+            if (phase == GENERIC_INIT_ACCEPT_TRANSFER .and. .not. wired) then
+               call gb%wire_to_same_name_imports(cap_meta, 'T', _RC)
+               wired = .true.
+            end if
+            call ESMF_GridCompInitialize(cap_gc, &
+                 importState=importState, exportState=exportState, clock=clock, &
+                 phase=phase, userRC=user_status, _RC)
+            _VERIFY(user_status)
+         end associate
+      end do
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.false.)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+
+      child_driver = cap_meta%get_child('child', _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      rc = 0
+   end subroutine initialize_hierarchy
+
+   subroutine get_import_field(meta, field, rc)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      type(ESMF_Field), intent(out) :: field
+      integer, intent(out) :: rc
+
+      integer :: status
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call ESMF_StateGet(states%importState, 'T', field, _RC)
+
+      rc = 0
+   end subroutine get_import_field
+
+   subroutine fill(field, value, rc)
+      type(ESMF_Field), intent(inout) :: field
+      real, intent(in) :: value
+      integer, intent(out) :: rc
+
+      integer :: status
+      real(ESMF_KIND_R4), pointer :: p(:,:)
+
+      call ESMF_FieldGet(field, farrayPtr=p, _RC)
+      p = value
+
+      rc = 0
+   end subroutine fill
+
+   real function first_value(field, rc) result(value)
+      type(ESMF_Field), intent(inout) :: field
+      integer, intent(out) :: rc
+
+      integer :: status
+      real(ESMF_KIND_R4), pointer :: p(:,:)
+
+      value = -1.
+      call ESMF_FieldGet(field, farrayPtr=p, _RC)
+      value = p(1,1)
+
+      rc = 0
+   end function first_value
+
+   ! The child reads the memory the outside code writes.
+   @test(npes=[0])
+   subroutine test_exact_match_shares_the_field(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: cap_gc
+      type(OuterMetaComponent), pointer :: cap_meta, child_meta
+      type(ESMF_Field) :: root_field, child_field
+      integer :: status
+
+      call initialize_hierarchy('./graph-scenarios/external_import_exact/cap.yaml', &
+           cap_gc, cap_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      call get_import_field(cap_meta, root_field, status)
+      @assertEqual(0, status)
+      call get_import_field(child_meta, child_field, status)
+      @assertEqual(0, status)
+      @assert_that(FieldsAreAliased(root_field, child_field), is(true()))
+
+      call fill(root_field, 42., status)
+      @assertEqual(0, status)
+      @assertEqual(42., first_value(child_field, status), TOLERANCE)
+      @assertEqual(0, status)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_exact_match_shares_the_field
+
+   ! The child has its own Field, in km. The conversion runs after outside code
+   ! writes and marks the import, and not before.
+   @test(npes=[0])
+   subroutine test_units_mismatch_converts_after_the_import_is_marked(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: cap_gc
+      type(OuterMetaComponent), pointer :: cap_meta, child_meta
+      type(ComponentGraph), pointer :: cap_graph, child_graph
+      type(NodeId), pointer :: child_id
+      type(ESMF_Field) :: root_field, child_field
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call initialize_hierarchy('./graph-scenarios/external_import_units/cap.yaml', &
+           cap_gc, cap_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      call get_import_field(cap_meta, root_field, status)
+      @assertEqual(0, status)
+      call get_import_field(child_meta, child_field, status)
+      @assertEqual(0, status)
+      @assert_that(FieldsAreAliased(root_field, child_field), is(false()))
+
+      cap_graph => cap_meta%get_component_graph()
+      child_graph => child_meta%get_component_graph()
+      child_id => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      @assert_that(associated(child_id), is(true()))
+
+      call fill(root_field, 5000., status)
+      @assertEqual(0, status)
+      call gb%mark_external_import_updated(cap_meta, 'T', rc=status)
+      @assertEqual(0, status)
+      call cap_graph%update(child_id, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(5., first_value(child_field, status), TOLERANCE)
+      @assertEqual(0, status)
+
+      ! Written but not marked: the graph does not know, so nothing re-runs.
+      call fill(root_field, 9000., status)
+      @assertEqual(0, status)
+      call cap_graph%update(child_id, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(5., first_value(child_field, status), TOLERANCE)
+      @assertEqual(0, status)
+
+      call gb%mark_external_import_updated(cap_meta, 'T', rc=status)
+      @assertEqual(0, status)
+      call cap_graph%update(child_id, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(9., first_value(child_field, status), TOLERANCE)
+      @assertEqual(0, status)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_units_mismatch_converts_after_the_import_is_marked
+
+end module Test_GraphBuilder_ExternalEndToEnd

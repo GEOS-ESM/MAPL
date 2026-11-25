@@ -11,7 +11,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_External_smod
    use esmf, only: operator(==)
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
-   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain
+   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain, materialize_extensions_enabled
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
@@ -26,7 +26,14 @@ contains
    ! those), adds the edge from this component's own declared import: direct
    ! when the two match, through an extension chain when a characteristic
    ! differs. Run it after geometry is known, so that no characteristic is
-   ! still deferred. Repeating it changes nothing.
+   ! still deferred, and before the accept phase, which fills the descendants'
+   ! states. Repeating it changes nothing.
+   !
+   ! Outside the registry graph mode it also gives the declared import a
+   ! complete Field, first: a descendant's state takes its Field from a
+   ! producer only once that Field is complete, and a Field that is only
+   ! created is no producer, so without this a descendant keeps a Field of
+   ! its own that outside code never writes.
    module subroutine graphbuilder_wire_to_same_name_imports(this, item_name, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: item_name
@@ -38,12 +45,17 @@ contains
       type(NodeId), allocatable :: member_ids(:)
       type(StateItemDescriptor), pointer :: source_item
       type(DependencyNetworkId) :: net_id
+      character(:), allocatable :: failure
       integer :: i
 
       graph => this%get_component_graph()
       source_id = declared_import(graph, item_name, _RC)
       source_item => mutable_descriptor(graph, source_id, _RC)
       _ASSERT(source_item%get_declared_item_type() == MAPL_STATEITEM_FIELD, 'GraphBuilder: wire_to_same_name_imports - external import is not a Field: ' // item_name)
+
+      call ensure_export_payload(this, '', item_name, graph, source_id, source_item, source_item, &
+           item_name, .false., failure, _RC)
+      _ASSERT(failure == '', 'GraphBuilder: wire_to_same_name_imports - no Field can be created for ' // item_name // ': ' // failure)
 
       member_ids = same_name_import_ids(graph, source_id, item_name, _RC)
       net_id = graph%get_forward_network_id()
@@ -155,7 +167,7 @@ contains
       integer :: status
       type(StateItemDescriptor), pointer :: member_item
       type(StateItemCharacteristicKind), allocatable :: mismatched(:)
-      character(:), allocatable :: conflict, unsupported, producer
+      character(:), allocatable :: conflict, unsupported, producer, failure
       logical :: waiting
       type(NodeId) :: final_id
       type(NodeId), allocatable :: intermediate_ids(:)
@@ -178,6 +190,10 @@ contains
               conflict=conflict, _RC)
          _ASSERT(conflict == '', prefix // 'cannot be converted from the external import: ' // conflict)
          _ASSERT(unsupported == '', prefix // 'needs a conversion that is not supported: ' // unsupported)
+         if (materialize_extensions_enabled()) then
+            call materialize_extension_chain(source_item, member_item, intermediate_ids, graph, failure, _RC)
+            _ASSERT(failure == '', prefix // 'cannot get a Field for its conversion: ' // failure)
+         end if
       end if
 
       producer = graph%forward_producer_conflict(final_id, member_id)

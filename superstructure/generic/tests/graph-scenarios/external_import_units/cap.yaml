@@ -1,0 +1,26 @@
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 12
+      jm_world: 13
+      pole: PC
+      dateline: DC
+
+    vertical_grid:
+      class: basic
+      num_levels: 5
+
+  children:
+    child:
+      config_file: graph-scenarios/external_import_units/child.yaml
+
+  states:
+    import:
+      T:
+        standard_name: 'A1 standard name'
+        units: 'm'
+        vertical_dim_spec: NONE
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
