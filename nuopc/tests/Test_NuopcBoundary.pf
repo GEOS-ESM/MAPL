@@ -23,6 +23,10 @@ module Test_NuopcBoundary
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NuopcBoundary_mod
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_enums_api, only: MAPL_GENERIC_RUN_USER
    use mapl_state_api, only: MAPL_StateGet
    implicit none
 
@@ -44,14 +48,35 @@ module Test_NuopcBoundary
         MAPL_GENERIC_INIT_REALIZE_ACCEPTED, &
         MAPL_GENERIC_INIT_GRAPH_FREEZE]
 
+   ! Graph path: the declared imports are wired to the descendants' between
+   ! the first REALIZE_PROVIDED and the ACCEPT_TRANSFER that fills their states.
+   integer, parameter :: BEFORE_WIRING(*) = BEFORE_SHARING(1:4)
+   integer, parameter :: AFTER_WIRING(*) = [MAPL_GENERIC_INIT_ACCEPT_TRANSFER, AFTER_SHARING]
+
 contains
+
+   ! Selects the registry or the graph path. The graph mode, whether the graph
+   ! fills the states, and extension materialization are process-wide, so
+   ! every test sets all three.
+   subroutine select_path(use_graph)
+      logical, intent(in) :: use_graph
+
+      if (use_graph) then
+         call set_graph_mode(GRAPH_MODE_GRAPH)
+      else
+         call set_graph_mode(GRAPH_MODE_REGISTRY)
+      end if
+      call set_graph_owns_user_states(use_graph)
+      call set_materialize_extensions(use_graph)
+   end subroutine select_path
 
    ! Creates the MAPL component from a YAML file and runs SET_CLOCK and
    ! ADVERTISE, the point at which the boundary is advertised.
-   subroutine start_component(config_file, driver, rc)
+   subroutine start_component(config_file, driver, rc, graph)
       character(*), intent(in) :: config_file
       type(MAPL_GriddedComponentDriver), intent(out) :: driver
       integer, intent(out) :: rc
+      logical, optional, intent(in) :: graph
 
       integer :: status, user_status
       type(ESMF_HConfig) :: hconfig
@@ -59,8 +84,13 @@ contains
       type(ESMF_Clock) :: clock
       type(ESMF_Time) :: t
       type(ESMF_TimeInterval) :: dt
+      logical :: use_graph
 
       call NUOPC_FieldDictionarySetup('./scenarios/FieldDictionary.yml', _RC)
+
+      use_graph = .false.
+      if (present(graph)) use_graph = graph
+      call select_path(use_graph)
 
       hconfig = ESMF_HConfigCreate(filename=config_file, _RC)
       gc = mapl_GridCompCreate(COMP_NAME, config=hconfig, _RC)
@@ -126,6 +156,69 @@ contains
 
       rc = 0
    end subroutine advertise_both
+
+
+   ! The graph path's counterparts of advertise_both and finish_initialize.
+   subroutine advertise_both_graph(driver, import_state, export_state, rc)
+      type(MAPL_GriddedComponentDriver), intent(inout) :: driver
+      type(ESMF_State), intent(inout) :: import_state, export_state
+      integer, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+
+      gc = driver%get_gridcomp()
+      meta => get_outer_meta(gc, _RC)
+      call advertise_boundary_graph(meta, import_state, ESMF_STATEINTENT_IMPORT, COMP_NAME, _RC)
+      call advertise_boundary_graph(meta, export_state, ESMF_STATEINTENT_EXPORT, COMP_NAME, _RC)
+
+      rc = 0
+   end subroutine advertise_both_graph
+
+   subroutine finish_initialize_graph(driver, rc)
+      type(MAPL_GriddedComponentDriver), intent(inout) :: driver
+      integer, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+
+      call MAPL_DriverInitializePhases(driver, phases=BEFORE_WIRING, _RC)
+
+      gc = driver%get_gridcomp()
+      meta => get_outer_meta(gc, _RC)
+      call wire_boundary_imports(meta, _RC)
+
+      call MAPL_DriverInitializePhases(driver, phases=AFTER_WIRING, _RC)
+
+      rc = 0
+   end subroutine finish_initialize_graph
+
+   subroutine get_child_import_field(driver, child_name, item, field, rc)
+      type(MAPL_GriddedComponentDriver), intent(inout) :: driver
+      character(*), intent(in) :: child_name, item
+      type(ESMF_Field), intent(out) :: field
+      integer, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: gc, child_gc
+      type(OuterMetaComponent), pointer :: meta, child_meta
+      type(MAPL_GriddedComponentDriver) :: child_driver
+      type(GriddedComponentDriver), pointer :: child_user
+      type(MultiState) :: child_states
+
+      gc = driver%get_gridcomp()
+      meta => get_outer_meta(gc, _RC)
+      child_driver = meta%get_child(child_name, _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+      child_user => child_meta%get_user_gc_driver()
+      child_states = child_user%get_states()
+      call MAPL_StateGet(child_states%importState, item, field=field, _RC)
+
+      rc = 0
+   end subroutine get_child_import_field
 
    integer function num_items(state) result(n)
       type(ESMF_State), intent(in) :: state
@@ -425,5 +518,201 @@ contains
       @assert_that(status /= 0, is(true()))
 
    end subroutine test_mismatched_same_name_child_import_is_an_error
+
+   ! The graph path finds the same boundary as the registry path.
+   @test(npes=[0])
+   subroutine test_graph_declared_items_are_advertised(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+
+      call start_component('./scenarios/declared/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both_graph(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+
+      @assert_that(num_items(import_state), is(1))
+      @assert_that(has_item(import_state, 'I_TOP'), is(true()))
+      @assert_that(trim(get_attribute(import_state, 'I_TOP', 'StandardName')), is('nb_import_top'))
+      @assert_that(trim(get_attribute(import_state, 'I_TOP', 'Units')), is('m'))
+
+      @assert_that(num_items(export_state), is(1))
+      @assert_that(has_item(export_state, 'E_TOP'), is(true()))
+      @assert_that(trim(get_attribute(export_state, 'E_TOP', 'StandardName')), is('nb_export_top'))
+
+      call select_path(.false.)
+   end subroutine test_graph_declared_items_are_advertised
+
+   @test(npes=[0])
+   subroutine test_graph_only_reexported_child_exports_are_advertised(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+
+      call start_component('./scenarios/reexport/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both_graph(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+
+      @assert_that(num_items(import_state), is(0))
+      @assert_that(num_items(export_state), is(1))
+      @assert_that(has_item(export_state, 'E_RE'), is(true()))
+      @assert_that(has_item(export_state, 'E_A1'), is(false()))
+      @assert_that(has_item(export_state, 'E_A2'), is(false()))
+      @assert_that(trim(get_attribute(export_state, 'E_RE', 'StandardName')), is('nb_export_a1'))
+
+      call select_path(.false.)
+   end subroutine test_graph_only_reexported_child_exports_are_advertised
+
+   @test(npes=[0])
+   subroutine test_graph_undeclared_child_import_is_an_error(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      character(:), allocatable :: expected
+
+      call start_component('./scenarios/undeclared/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+
+      gc = driver%get_gridcomp()
+      meta => get_outer_meta(gc, rc=status)
+      @assert_that(status, is(0))
+      call advertise_boundary_graph(meta, import_state, ESMF_STATEINTENT_IMPORT, COMP_NAME, rc=status)
+      expected = 'Unsatisfied import <I_A1> is needed by a child of <' // COMP_NAME // &
+           '> but is not provided within the hierarchy and is not declared by it. ' // &
+           'Declare it as an import of the top-level MAPL component.'
+      @assertExceptionRaised(expected)
+      @assert_that(status /= 0, is(true()))
+      @assert_that(num_items(import_state), is(0))
+
+      call advertise_boundary_graph(meta, export_state, ESMF_STATEINTENT_EXPORT, COMP_NAME, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(num_items(export_state), is(0))
+
+      call select_path(.false.)
+   end subroutine test_graph_undeclared_child_import_is_an_error
+
+   ! The NUOPC import, the declared import and the child's same-name import
+   ! are one Field.
+   @test(npes=[0])
+   subroutine test_graph_realized_fields_are_shared_with_mapl_and_the_child(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+      type(MultiState) :: mapl_states
+      type(ESMF_Field) :: top_field, mapl_field, child_field
+      real(ESMF_KIND_R4), pointer :: top_ptr(:,:), mapl_ptr(:,:), child_ptr(:,:)
+
+      call start_component('./scenarios/shared/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both_graph(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+      @assert_that(num_items(import_state), is(1))
+      @assert_that(has_item(import_state, 'I_SH'), is(true()))
+
+      call finish_initialize_graph(driver, status)
+      @assert_that(status, is(0))
+      mapl_states = driver%get_states()
+      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      @assert_that(status, is(0))
+
+      call ESMF_StateGet(import_state, itemName='I_SH', field=top_field, rc=status)
+      @assert_that(status, is(0))
+      call MAPL_StateGet(mapl_states%importState, 'I_SH', field=mapl_field, rc=status)
+      @assert_that(status, is(0))
+      call get_child_import_field(driver, 'child_A', 'I_SH', child_field, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(top_field, top_ptr, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(mapl_field, mapl_ptr, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(child_field, child_ptr, status)
+      @assert_that(status, is(0))
+
+      top_ptr = 5.0
+      @assert_that(all(mapl_ptr == 5.0), is(true()))
+      @assert_that(all(child_ptr == 5.0), is(true()))
+      child_ptr = 9.0
+      @assert_that(all(top_ptr == 9.0), is(true()))
+
+      call select_path(.false.)
+   end subroutine test_graph_realized_fields_are_shared_with_mapl_and_the_child
+
+   ! Unlike the registry path, the graph converts: the child declares the
+   ! item as R8, and receives NUOPC's R4 data converted once the import is
+   ! marked updated and the child's user run pulls it.
+   @test(npes=[0])
+   subroutine test_graph_mismatched_child_import_is_converted(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: status
+      type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_State) :: import_state, export_state
+      type(MultiState) :: mapl_states
+      type(ESMF_Field) :: top_field, child_field
+      real(ESMF_KIND_R4), pointer :: top_ptr(:,:)
+      real(ESMF_KIND_R8), pointer :: child_ptr(:,:)
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+
+      call start_component('./scenarios/mismatched/top.yaml', driver, status, graph=.true.)
+      @assert_that(status, is(0))
+      call make_nuopc_states(import_state, export_state, status)
+      @assert_that(status, is(0))
+      call advertise_both_graph(driver, import_state, export_state, status)
+      @assert_that(status, is(0))
+      call finish_initialize_graph(driver, status)
+      @assert_that(status, is(0))
+      mapl_states = driver%get_states()
+      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      @assert_that(status, is(0))
+
+      call ESMF_StateGet(import_state, itemName='I_SH', field=top_field, rc=status)
+      @assert_that(status, is(0))
+      call get_child_import_field(driver, 'child_A', 'I_SH', child_field, status)
+      @assert_that(status, is(0))
+      call get_field_pointer(top_field, top_ptr, status)
+      @assert_that(status, is(0))
+      call ESMF_FieldGet(child_field, localDe=0, farrayPtr=child_ptr, rc=status)
+      @assert_that(status, is(0))
+
+      gc = driver%get_gridcomp()
+      meta => get_outer_meta(gc, rc=status)
+      @assert_that(status, is(0))
+
+      top_ptr = 3.0
+      call mark_boundary_imports_updated(meta, rc=status)
+      @assert_that(status, is(0))
+      call driver%run(phase_idx=MAPL_GENERIC_RUN_USER, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(all(child_ptr == 3.0d0), is(true()))
+
+      top_ptr = 4.0
+      call mark_boundary_imports_updated(meta, rc=status)
+      @assert_that(status, is(0))
+      call driver%run(phase_idx=MAPL_GENERIC_RUN_USER, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(all(child_ptr == 4.0d0), is(true()))
+
+      call select_path(.false.)
+   end subroutine test_graph_mismatched_child_import_is_converted
 
 end module Test_NuopcBoundary

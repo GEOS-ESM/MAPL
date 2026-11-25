@@ -13,6 +13,12 @@
 ! hidden. An import at this level with no primary is a child import that
 ! nothing in the hierarchy provides and that the component never declared;
 ! that is an error, since NUOPC would otherwise import it silently.
+!
+! Two ways to find these items. The registry path above reads the legacy
+! StateRegistry. The graph path (advertise_boundary_graph,
+! wire_boundary_imports, mark_boundary_imports_updated) reads the component's
+! dependency graph and uses GraphBuilder's external-import entry points; it
+! needs the graph mode.
 module mapl_NuopcBoundary_mod
    use esmf
    use NUOPC, only: NUOPC_Advertise, NUOPC_Realize, NUOPC_GetStateMemberLists
@@ -28,6 +34,21 @@ module mapl_NuopcBoundary_mod
    use mapl_AspectId_mod, only: AspectId, CLASS_ASPECT_ID, STANDARD_NAME_ASPECT_ID, UNITS_ASPECT_ID
    use mapl_ActualConnectionPt_mod, only: ActualConnectionPt
    use mapl_state_api, only: MAPL_StateGet
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_GraphBuilder_mod, only: GraphBuilder, item_key
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
+   use mapl_StateItemCharacteristicKind_mod, only: STANDARD_NAME_CHARACTERISTIC_KIND
+   use mapl_StateItemCharacteristicKind_mod, only: PHYSICAL_UNITS_CHARACTERISTIC_KIND
+   use mapl_StandardNameCharacteristic_mod, only: StandardNameCharacteristic, UNKNOWN_STANDARD_NAME
+   use mapl_PhysicalUnitsCharacteristic_mod, only: PhysicalUnitsCharacteristic
+   use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
+   use mapl_PortId_mod, only: PortId
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD
    use mapl_ErrorHandling_mod
    implicit none(type,external)
    private
@@ -35,6 +56,9 @@ module mapl_NuopcBoundary_mod
    public :: advertise_boundary
    public :: realize_boundary
    public :: share_imports
+   public :: advertise_boundary_graph
+   public :: wire_boundary_imports
+   public :: mark_boundary_imports_updated
 
 contains
 
@@ -94,6 +118,197 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine advertise_boundary
+
+   ! The graph path's advertise_boundary: the boundary is the top component's
+   ! own declared imports and exports, and its re-exports (an export port
+   ! with a qualified name, such as <child>/<name>, is a descendant's export
+   ! passed up, and stays hidden). An import that a descendant needs, that is
+   ! not provided inside, and that the component did not declare is an error.
+   ! NUOPC advertises every declared Field import and export; items that are
+   ! not Fields do not cross the boundary.
+   subroutine advertise_boundary_graph(meta, nuopc_state, state_intent, comp_name, rc)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      type(ESMF_State), intent(inout) :: nuopc_state
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
+      character(*), intent(in) :: comp_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: is_import
+      type(ComponentGraph), pointer :: graph
+      type(PortIdNodeIdMap) :: ports
+      type(PortIdNodeIdMapIterator) :: iter
+      type(PortId) :: port
+      type(NodeId) :: node_id
+      type(NodeId), pointer :: declared_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      character(len=:), allocatable :: short_name, standard_name, units, msg
+
+      is_import = (state_intent == ESMF_STATEINTENT_IMPORT)
+      graph => meta%get_component_graph()
+      if (is_import) then
+         ports = graph%get_import_ports()
+      else
+         ports = graph%get_export_ports()
+      end if
+
+      associate (e => ports%ftn_end())
+         iter = ports%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            port = iter%first()
+            node_id = iter%second()
+
+            node => graph%get_node(node_id)
+            _ASSERT(associated(node), 'NUOPC boundary: a port refers to a node that does not exist')
+            select type (node)
+            class is (StateItemNode)
+               if (is_import) then
+                  short_name = node%get_short_name()
+                  ! A descendant's import that nothing provides.
+                  if (.not. graph%owns_node(node_id)) then
+                     declared_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, short_name))
+                     msg = 'Unsatisfied import <' // short_name // '> is needed by a child of <' // &
+                          comp_name // '> but is not provided within the hierarchy and is not ' // &
+                          'declared by it. Declare it as an import of the top-level MAPL component.'
+                     _ASSERT(associated(declared_id), msg)
+                     cycle
+                  end if
+               else
+                  short_name = graph%get_export_port_name(port)
+                  if (index(short_name, '/') > 0) cycle
+               end if
+
+               descriptor => node%get_descriptor()
+               if (.not. (descriptor%get_declared_item_type() == MAPL_STATEITEM_FIELD)) cycle
+
+               call get_descriptor_metadata(descriptor, short_name, standard_name, units, _RC)
+               call NUOPC_Advertise(nuopc_state, StandardName=standard_name, Units=units, &
+                    name=short_name, _RC)
+            end select
+         end do
+      end associate
+
+      _RETURN(_SUCCESS)
+   end subroutine advertise_boundary_graph
+
+   ! Wires each declared Field import of the top component to the same-name
+   ! imports of its descendants. After the geometry is known and before the
+   ! ACCEPT_TRANSFER that fills the descendants' states.
+   subroutine wire_boundary_imports(meta, rc)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+      character(len=:), allocatable :: names(:)
+
+      names = declared_field_import_names(meta, _RC)
+      do i = 1, size(names)
+         call gb%wire_to_same_name_imports(meta, trim(names(i)), _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine wire_boundary_imports
+
+   ! Tells the graph that NUOPC has delivered new data in the declared
+   ! imports, so work downstream of them runs again.
+   subroutine mark_boundary_imports_updated(meta, rc)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+      character(len=:), allocatable :: names(:)
+
+      names = declared_field_import_names(meta, _RC)
+      do i = 1, size(names)
+         call gb%mark_external_import_updated(meta, trim(names(i)), _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine mark_boundary_imports_updated
+
+   ! Names of the import nodes the component's own graph owns that are Fields.
+   function declared_field_import_names(meta, rc) result(names)
+      character(len=:), allocatable :: names(:)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer, parameter :: LEN_NAME = 256
+      type(ComponentGraph), pointer :: graph
+      type(PortIdNodeIdMap) :: ports
+      type(PortIdNodeIdMapIterator) :: iter
+      type(NodeId) :: node_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      character(len=LEN_NAME), allocatable :: found(:)
+
+      allocate(found(0))
+      graph => meta%get_component_graph()
+      ports = graph%get_import_ports()
+      associate (e => ports%ftn_end())
+         iter = ports%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            node_id = iter%second()
+            if (.not. graph%owns_node(node_id)) cycle
+            node => graph%get_node(node_id)
+            if (.not. associated(node)) cycle
+            select type (node)
+            class is (StateItemNode)
+               descriptor => node%get_descriptor()
+               if (.not. (descriptor%get_declared_item_type() == MAPL_STATEITEM_FIELD)) cycle
+               _ASSERT(len(node%get_short_name()) <= LEN_NAME, 'NUOPC boundary: an import name is too long')
+               found = [character(len=LEN_NAME) :: found, node%get_short_name()]
+            end select
+         end do
+      end associate
+
+      allocate(character(len=LEN_NAME) :: names(size(found)))
+      names = found
+
+      _RETURN(_SUCCESS)
+   end function declared_field_import_names
+
+   ! NUOPC accepts an empty Units; without a declared standard name the short
+   ! name is used.
+   subroutine get_descriptor_metadata(descriptor, short_name, standard_name, units, rc)
+      type(StateItemDescriptor), intent(in) :: descriptor
+      character(len=*), intent(in) :: short_name
+      character(len=:), allocatable, intent(out) :: standard_name
+      character(len=:), allocatable, intent(out) :: units
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(StateItemCharacteristic), allocatable :: characteristic
+
+      standard_name = short_name
+      units = ''
+
+      if (descriptor%has_characteristic(STANDARD_NAME_CHARACTERISTIC_KIND)) then
+         call descriptor%get_characteristic(STANDARD_NAME_CHARACTERISTIC_KIND, characteristic, _RC)
+         select type (characteristic)
+         type is (StandardNameCharacteristic)
+            standard_name = characteristic%get_standard_name()
+            if (standard_name == '' .or. standard_name == UNKNOWN_STANDARD_NAME) standard_name = short_name
+         end select
+      end if
+
+      if (descriptor%has_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND)) then
+         call descriptor%get_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND, characteristic, _RC)
+         select type (characteristic)
+         type is (PhysicalUnitsCharacteristic)
+            units = characteristic%get_units()
+         end select
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine get_descriptor_metadata
 
    ! Realizes every item advertised in nuopc_state with the MAPL field of the
    ! same name in mapl_state. The field object is shared, so connectors read
