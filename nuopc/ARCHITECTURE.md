@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers running MAPL components in a NUOPC application.
 **Describes:** the MAPL3 line, branch `feature/#5255-generic-nuopc`.
-**Verified against:** `MAPL` @ `d673e8d6` plus field sharing for same-name imports (2026-11-25).
+**Verified against:** `MAPL` @ `87f17a24`, registry and graph paths (2026-11-25).
 
 Up: [repository architecture](../docs/ARCHITECTURE.md), [AGENTS.md](../AGENTS.md).
 Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTURE.md).
@@ -82,11 +82,11 @@ parent's `children:` key names a child.
 |---|---|
 | `label_Advertise` | `INIT_SET_CLOCK` if the model already has a clock; `INIT_ADVERTISE`; advertise the boundary (section 4) |
 | `label_ModifyAdvertised` | `INIT_MODIFY_ADVERTISED` |
-| `label_RealizeProvided` | `INIT_GEOM_A`, `INIT_GEOM_B`, geometry check, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, then share the imports (section 4), then `INIT_REALIZE_ACCEPTED`, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, `INIT_REALIZE_ACCEPTED`, `INIT_GRAPH_FREEZE` (the order of `GENERIC_INIT_PHASE_SEQUENCE`); realize the boundary |
+| `label_RealizeProvided` | `INIT_GEOM_A`, `INIT_GEOM_B`, geometry check, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, then share the imports (section 4), then `INIT_REALIZE_ACCEPTED`, `INIT_REALIZE_PROVIDED`, `INIT_ACCEPT_TRANSFER`, `INIT_REALIZE_ACCEPTED`, `INIT_GRAPH_FREEZE` (the order of `GENERIC_INIT_PHASE_SEQUENCE`); realize the boundary. On the graph path the imports are wired and the exports completed between the first `INIT_REALIZE_PROVIDED` and `INIT_ACCEPT_TRANSFER` instead (section 4.1) |
 | `label_SetClock` | if not done at Advertise: copy the model clock into the driver; `INIT_SET_CLOCK` |
 | `label_DataInitialize` | `INIT_READ_RESTART`, `INIT_USER`; timestamp exports; `InitializeDataComplete` |
 | `label_CheckImport` | imports must be at the model clock's current time |
-| `label_Advance` | `RUN_USER`, `RUN_CLOCK_ADVANCE`, driver `clock_advance` (as `CapDriver`); NUOPC advances the model clock |
+| `label_Advance` | graph path only: mark the declared imports updated (section 4.1); `RUN_USER`, `RUN_CLOCK_ADVANCE`, driver `clock_advance` (as `CapDriver`); NUOPC advances the model clock |
 | `label_Finalize` | driver `finalize` |
 
 Deviations from `GENERIC_INIT_PHASE_SEQUENCE`, forced by NUOPC:
@@ -147,6 +147,39 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
     that names the aspects; declare the same item in both. The bridge has no
     coupler to convert the data.
 
+### 4.1 The graph path
+
+The path above reads the legacy `StateRegistry`. When the graph mode is
+`GRAPH` (`mapl_GraphMode_mod`), the cap reads the component's dependency
+graph instead and uses `GraphBuilder`'s external-import entry points
+(`docs/graph/graph-builder.md`), which know nothing about NUOPC. The boundary
+is the same: the top component's declared Field imports and exports, and its
+re-exports; an export port with a qualified name (`<child>/<name>`) is a
+descendant's export passed up and stays hidden; a descendant's import that
+nothing provides and the component did not declare is the same error.
+
+- `advertise_boundary_graph`: standard name and units come from the item's
+  descriptor.
+- `wire_boundary_imports` (`wire_to_same_name_imports` for each declared
+  import): connects the declared import to each same-name import of a
+  descendant, directly or through the extension chain a connection would
+  build, and completes the declared import's Field. The descendant's state
+  takes its Field from the declared import, so it reads the memory NUOPC
+  writes. Unlike `share_imports`, a descendant that needs a conversion
+  (units, typekind, ...) is converted, not an error.
+- `complete_boundary_exports` (`complete_external_export` for each declared or
+  re-exported export): NUOPC reads the export and nothing in the graph
+  consumes it, so nothing else would give it a complete Field.
+- `mark_boundary_imports_updated` (`mark_external_import_updated` for each
+  declared import), in `label_Advance` before the user run: the graph then
+  runs the conversions to descendants' imports again at the pull before the
+  component's run. Without it a conversion would not know that NUOPC wrote.
+
+The graph mode, graph-owned states and extension materialization are
+process-wide switches that only test code sets today; `NUOPC_MAPL_GRAPH=1`
+sets them in the prototype application. All MAPL components in the process
+then use the graph.
+
 ## 5. Limitations
 
 - Geometry: provide only. The top-level MAPL component must declare
@@ -197,6 +230,7 @@ realize phases), and advertises and realizes into plain ESMF states:
 | realized fields | after realization the NUOPC field and the MAPL field are the same data, in both directions |
 | same-name child import | one NUOPC import for the family; after `share_imports` the child's import is the declared field (same memory, both directions) |
 | mismatched same-name child import | `share_imports` fails, naming the differing aspect (`TYPEKIND`) |
+| graph path: the same scenarios | the boundary, the undeclared-import error, the shared fields (NUOPC, declared, child) and complete boundary Fields; and, unlike the registry path, the typekind conversion that follows a marked update |
 
 **Prototype tests.** `scripts/test_nuopc_mapl.sh` in the NUOPC_MAPL prototype
 runs the full configurations through a real NUOPC driver.
