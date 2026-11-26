@@ -23,6 +23,8 @@ module Test_NuopcBoundary
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NuopcBoundary_mod
+   use mapl_NuopcRegistryBoundary_mod
+   use mapl_generic_api, only: MAPL_ExternalConnect, MAPL_ExternalMarkImportsUpdated
    use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
@@ -166,12 +168,10 @@ contains
 
       integer :: status
       type(ESMF_GridComp) :: gc
-      type(OuterMetaComponent), pointer :: meta
 
       gc = driver%get_gridcomp()
-      meta => get_outer_meta(gc, _RC)
-      call advertise_boundary_graph(meta, import_state, ESMF_STATEINTENT_IMPORT, COMP_NAME, _RC)
-      call advertise_boundary_graph(meta, export_state, ESMF_STATEINTENT_EXPORT, COMP_NAME, _RC)
+      call advertise_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, _RC)
+      call advertise_boundary_fields(gc, export_state, ESMF_STATEINTENT_EXPORT, _RC)
 
       rc = 0
    end subroutine advertise_both_graph
@@ -182,14 +182,11 @@ contains
 
       integer :: status
       type(ESMF_GridComp) :: gc
-      type(OuterMetaComponent), pointer :: meta
 
       call MAPL_DriverInitializePhases(driver, phases=BEFORE_WIRING, _RC)
 
       gc = driver%get_gridcomp()
-      meta => get_outer_meta(gc, _RC)
-      call wire_boundary_imports(meta, _RC)
-      call complete_boundary_exports(meta, _RC)
+      call MAPL_ExternalConnect(gc, _RC)
 
       call MAPL_DriverInitializePhases(driver, phases=AFTER_WIRING, _RC)
 
@@ -527,6 +524,7 @@ contains
 
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: gc
       type(ESMF_State) :: import_state, export_state
 
       call start_component('./scenarios/declared/top.yaml', driver, status, graph=.true.)
@@ -554,6 +552,7 @@ contains
 
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: gc
       type(ESMF_State) :: import_state, export_state
 
       call start_component('./scenarios/reexport/top.yaml', driver, status, graph=.true.)
@@ -581,7 +580,6 @@ contains
       type(MAPL_GriddedComponentDriver) :: driver
       type(ESMF_State) :: import_state, export_state
       type(ESMF_GridComp) :: gc
-      type(OuterMetaComponent), pointer :: meta
       character(:), allocatable :: expected
 
       call start_component('./scenarios/undeclared/top.yaml', driver, status, graph=.true.)
@@ -590,17 +588,18 @@ contains
       @assert_that(status, is(0))
 
       gc = driver%get_gridcomp()
-      meta => get_outer_meta(gc, rc=status)
-      @assert_that(status, is(0))
-      call advertise_boundary_graph(meta, import_state, ESMF_STATEINTENT_IMPORT, COMP_NAME, rc=status)
+      call advertise_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, rc=status)
       expected = 'Unsatisfied import <I_A1> is needed by a child of <' // COMP_NAME // &
            '> but is not provided within the hierarchy and is not declared by it. ' // &
            'Declare it as an import of the top-level MAPL component.'
       @assertExceptionRaised(expected)
+      ! One frame each in MAPL's boundary listing and in this bridge.
+      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('status=1')
       @assert_that(status /= 0, is(true()))
       @assert_that(num_items(import_state), is(0))
 
-      call advertise_boundary_graph(meta, export_state, ESMF_STATEINTENT_EXPORT, COMP_NAME, rc=status)
+      call advertise_boundary_fields(gc, export_state, ESMF_STATEINTENT_EXPORT, rc=status)
       @assert_that(status, is(0))
       @assert_that(num_items(export_state), is(0))
 
@@ -615,6 +614,7 @@ contains
 
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: gc
       type(ESMF_State) :: import_state, export_state
       type(MultiState) :: mapl_states
       type(ESMF_Field) :: top_field, mapl_field, child_field
@@ -622,6 +622,7 @@ contains
 
       call start_component('./scenarios/shared/top.yaml', driver, status, graph=.true.)
       @assert_that(status, is(0))
+      gc = driver%get_gridcomp()
       call make_nuopc_states(import_state, export_state, status)
       @assert_that(status, is(0))
       call advertise_both_graph(driver, import_state, export_state, status)
@@ -632,7 +633,7 @@ contains
       call finish_initialize_graph(driver, status)
       @assert_that(status, is(0))
       mapl_states = driver%get_states()
-      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      call realize_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, rc=status)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(import_state, itemName='I_SH', field=top_field, rc=status)
@@ -667,23 +668,21 @@ contains
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver
       type(ESMF_State) :: import_state, export_state
-      type(MultiState) :: mapl_states
       type(ESMF_Field) :: top_field, child_field
       real(ESMF_KIND_R4), pointer :: top_ptr(:,:)
       real(ESMF_KIND_R8), pointer :: child_ptr(:,:)
       type(ESMF_GridComp) :: gc
-      type(OuterMetaComponent), pointer :: meta
 
       call start_component('./scenarios/mismatched/top.yaml', driver, status, graph=.true.)
       @assert_that(status, is(0))
+      gc = driver%get_gridcomp()
       call make_nuopc_states(import_state, export_state, status)
       @assert_that(status, is(0))
       call advertise_both_graph(driver, import_state, export_state, status)
       @assert_that(status, is(0))
       call finish_initialize_graph(driver, status)
       @assert_that(status, is(0))
-      mapl_states = driver%get_states()
-      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      call realize_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, rc=status)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(import_state, itemName='I_SH', field=top_field, rc=status)
@@ -695,19 +694,16 @@ contains
       call ESMF_FieldGet(child_field, localDe=0, farrayPtr=child_ptr, rc=status)
       @assert_that(status, is(0))
 
-      gc = driver%get_gridcomp()
-      meta => get_outer_meta(gc, rc=status)
-      @assert_that(status, is(0))
 
       top_ptr = 3.0
-      call mark_boundary_imports_updated(meta, rc=status)
+      call MAPL_ExternalMarkImportsUpdated(gc, rc=status)
       @assert_that(status, is(0))
       call driver%run(phase_idx=MAPL_GENERIC_RUN_USER, rc=status)
       @assert_that(status, is(0))
       @assert_that(all(child_ptr == 3.0d0), is(true()))
 
       top_ptr = 4.0
-      call mark_boundary_imports_updated(meta, rc=status)
+      call MAPL_ExternalMarkImportsUpdated(gc, rc=status)
       @assert_that(status, is(0))
       call driver%run(phase_idx=MAPL_GENERIC_RUN_USER, rc=status)
       @assert_that(status, is(0))
@@ -724,6 +720,7 @@ contains
 
       integer :: status
       type(MAPL_GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: gc
       type(ESMF_State) :: import_state, export_state
       type(MultiState) :: mapl_states
       type(ESMF_Field) :: nuopc_field, mapl_field
@@ -732,6 +729,7 @@ contains
 
       call start_component('./scenarios/declared/top.yaml', driver, status, graph=.true.)
       @assert_that(status, is(0))
+      gc = driver%get_gridcomp()
       call make_nuopc_states(import_state, export_state, status)
       @assert_that(status, is(0))
       call advertise_both_graph(driver, import_state, export_state, status)
@@ -740,9 +738,9 @@ contains
       @assert_that(status, is(0))
 
       mapl_states = driver%get_states()
-      call realize_boundary(import_state, mapl_states%importState, rc=status)
+      call realize_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, rc=status)
       @assert_that(status, is(0))
-      call realize_boundary(export_state, mapl_states%exportState, rc=status)
+      call realize_boundary_fields(gc, export_state, ESMF_STATEINTENT_EXPORT, rc=status)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(import_state, itemName='I_TOP', field=nuopc_field, rc=status)

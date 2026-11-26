@@ -3,7 +3,7 @@
 ! A NUOPC_Model that runs an ordinary MAPL component.
 !
 ! The model is a cap, like CapDriver: it creates a generic MAPL component
-! (outer "[name]" GridComp, its OuterMetaComponent and the user GridComp named
+! (outer "[name]" GridComp and the user GridComp named
 ! in the hconfig), keeps its GriddedComponentDriver in private state, and
 ! drives it with MAPL phase indices from the NUOPC specializations. The model
 ! itself is not a generic GridComp and holds no MAPL meta object.
@@ -33,7 +33,9 @@ module mapl_GenericNuopcModel_mod
    use NUOPC_Model, only: label_DataInitialize, label_CheckImport
    use NUOPC_Model, only: label_Advance, label_Finalize
    use mapl_generic_api, only: mapl_GridCompCreate, mapl_GenericSetServices
-   use mapl_generic_api, only: MAPL_GridCompGetRegistry, MAPL_GridCompGetOuterMeta
+   use mapl_generic_api, only: MAPL_ExternalConnect, MAPL_ExternalMarkImportsUpdated
+   use mapl_generic_api, only: MAPL_ExternalHasGeom
+   use mapl_esmf_api, only: MAPL_HConfigMerge
    use mapl_component_api, only: MAPL_GriddedComponentDriver, MAPL_DriverInitializePhases
    use mapl_enums_api, only: MAPL_GENERIC_INIT_SET_CLOCK, MAPL_GENERIC_INIT_ADVERTISE
    use mapl_enums_api, only: MAPL_GENERIC_INIT_MODIFY_ADVERTISED
@@ -42,15 +44,16 @@ module mapl_GenericNuopcModel_mod
    use mapl_enums_api, only: MAPL_GENERIC_INIT_REALIZE_ACCEPTED, MAPL_GENERIC_INIT_GRAPH_FREEZE
    use mapl_enums_api, only: MAPL_GENERIC_INIT_READ_RESTART, MAPL_GENERIC_INIT_USER
    use mapl_enums_api, only: MAPL_GENERIC_RUN_USER, MAPL_GENERIC_RUN_CLOCK_ADVANCE
-   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
+   use mapl_NuopcBoundary_mod, only: advertise_boundary_fields, realize_boundary_fields
+   ! The registry path, and the choice between the two paths. These are the
+   ! only generic-layer internals the cap uses; they go when MAPL runs on the
+   ! graph only.
+   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
+   use mapl_generic_api, only: MAPL_GridCompGetRegistry
    use mapl_StateRegistry_mod, only: StateRegistry
    use mapl_MultiState_mod, only: MultiState
-   use mapl_HConfigUtilities_mod, only: merge_hconfig
-   use mapl_NuopcBoundary_mod, only: advertise_boundary, realize_boundary
-   use mapl_NuopcBoundary_mod, only: share_imports
-   use mapl_NuopcBoundary_mod, only: advertise_boundary_graph, wire_boundary_imports
-   use mapl_NuopcBoundary_mod, only: mark_boundary_imports_updated, complete_boundary_exports
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
+   use mapl_NuopcRegistryBoundary_mod, only: advertise_boundary, realize_boundary
+   use mapl_NuopcRegistryBoundary_mod, only: share_imports
    use mapl_ErrorHandling_mod
    implicit none(type,external)
    private
@@ -126,7 +129,6 @@ contains
       type(NuopcCap), pointer :: cap
       type(ESMF_GridComp) :: mapl_gc
       type(StateRegistry), pointer :: registry
-      type(OuterMetaComponent), pointer :: outer_meta
       type(ESMF_State) :: import_state, export_state
       character(len=ESMF_MAXSTR) :: name
       logical :: has_clock
@@ -142,9 +144,8 @@ contains
       call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
       call NUOPC_CompGet(model, name=name, _RC)
       if (graph_mode() == GRAPH_MODE_GRAPH) then
-         call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
-         call advertise_boundary_graph(outer_meta, import_state, ESMF_STATEINTENT_IMPORT, trim(name), _RC)
-         call advertise_boundary_graph(outer_meta, export_state, ESMF_STATEINTENT_EXPORT, trim(name), _RC)
+         call advertise_boundary_fields(mapl_gc, import_state, ESMF_STATEINTENT_IMPORT, _RC)
+         call advertise_boundary_fields(mapl_gc, export_state, ESMF_STATEINTENT_EXPORT, _RC)
       else
          call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
          call advertise_boundary(registry, import_state, ESMF_STATEINTENT_IMPORT, trim(name), _RC)
@@ -177,7 +178,6 @@ contains
       type(MultiState) :: mapl_states
       type(ESMF_GridComp) :: mapl_gc
       type(StateRegistry), pointer :: registry
-      type(OuterMetaComponent), pointer :: outer_meta
 
       cap => get_cap(model, _RC)
 
@@ -190,9 +190,7 @@ contains
          ! completed, before the ACCEPT_TRANSFER that fills the descendants'
          ! states.
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:3), _RC)
-         call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
-         call wire_boundary_imports(outer_meta, _RC)
-         call complete_boundary_exports(outer_meta, _RC)
+         call MAPL_ExternalConnect(mapl_gc, _RC)
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(4:4), _RC)
       else
          call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:4), _RC)
@@ -205,9 +203,14 @@ contains
       call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(5:), _RC)
 
       call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
-      mapl_states = cap%driver%get_states()
-      call realize_boundary(import_state, mapl_states%importState, _RC)
-      call realize_boundary(export_state, mapl_states%exportState, _RC)
+      if (graph_mode() == GRAPH_MODE_GRAPH) then
+         call realize_boundary_fields(mapl_gc, import_state, ESMF_STATEINTENT_IMPORT, _RC)
+         call realize_boundary_fields(mapl_gc, export_state, ESMF_STATEINTENT_EXPORT, _RC)
+      else
+         mapl_states = cap%driver%get_states()
+         call realize_boundary(import_state, mapl_states%importState, _RC)
+         call realize_boundary(export_state, mapl_states%exportState, _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine realize_provided
@@ -309,15 +312,13 @@ contains
       integer :: status
       type(NuopcCap), pointer :: cap
       type(ESMF_GridComp) :: mapl_gc
-      type(OuterMetaComponent), pointer :: outer_meta
 
       cap => get_cap(model, _RC)
       ! A connector has delivered the imports by now: tell the graph, so the
       ! conversions to descendants' imports run before the user run.
       if (graph_mode() == GRAPH_MODE_GRAPH) then
          mapl_gc = cap%driver%get_gridcomp()
-         call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
-         call mark_boundary_imports_updated(outer_meta, _RC)
+         call MAPL_ExternalMarkImportsUpdated(mapl_gc, _RC)
       end if
       ! Only the first user run phase is run; NUOPC run phases are not yet
       ! mapped to MAPL user phases.
@@ -349,15 +350,15 @@ contains
 
       integer :: status
       type(ESMF_GridComp) :: mapl_gc
-      type(OuterMetaComponent), pointer :: outer_meta
       character(len=:), allocatable :: msg
+      logical :: has_geom
 
       mapl_gc = cap%driver%get_gridcomp()
-      call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
+      has_geom = MAPL_ExternalHasGeom(mapl_gc, _RC)
       msg = 'MAPL component <' // cap%driver%get_name() // '> has no geometry. Under ' // &
            'NUOPC it must declare one (mapl: geometry:); accepting a geometry from ' // &
            'NUOPC is not supported.'
-      _ASSERT(outer_meta%has_geom(), msg)
+      _ASSERT(has_geom, msg)
 
       _RETURN(_SUCCESS)
    end subroutine check_has_geom
@@ -396,7 +397,7 @@ contains
       inherited = ESMF_HConfigCreate(driver_hconfig, _RC)
       call ESMF_HConfigRemove(inherited, keyString=CONFIG_FILE_KEY, _RC)
       ! Not destroyed: the merged hconfig may share nodes with both inputs.
-      hconfig = merge_hconfig(inherited, component_hconfig, _RC)
+      hconfig = MAPL_HConfigMerge(inherited, component_hconfig, _RC)
 
       _RETURN(_SUCCESS)
    end function make_component_hconfig

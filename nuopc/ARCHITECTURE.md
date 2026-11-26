@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers running MAPL components in a NUOPC application.
 **Describes:** the MAPL3 line, branch `feature/#5255-generic-nuopc`.
-**Verified against:** `MAPL` @ `87f17a24`, registry and graph paths (2026-11-25).
+**Verified against:** `MAPL` @ `f7d2012e` plus the split of the boundary, registry and graph paths (2026-11-25).
 
 Up: [repository architecture](../docs/ARCHITECTURE.md), [AGENTS.md](../AGENTS.md).
 Compare: the MAPL executable driver, [gridcomps/cap](../gridcomps/cap/ARCHITECTURE.md).
@@ -38,22 +38,35 @@ type:
 
 ### 2.0 What the bridge uses from MAPL
 
-`GenericNuopcModel.F90` drives the component through `mapl_generic_api`
-(`mapl_GridCompCreate`, `mapl_GenericSetServices`, `MAPL_GridCompGetRegistry`,
-`MAPL_GridCompGetOuterMeta`), `mapl_component_api` (`MAPL_GriddedComponentDriver`,
-`MAPL_DriverInitializePhases`) and `mapl_enums_api`. It also uses
-`mapl_OuterMetaComponent_mod`, `mapl_StateRegistry_mod`, `mapl_MultiState_mod` and
-`mapl_HConfigUtilities_mod`, which are not part of those APIs.
+The bridge has two layers:
 
-`NuopcBoundary.F90` reads the legacy registry and spec classes directly. None of
-these modules is exported through `mapl_generic_api`:
-`mapl_StateRegistry_mod`, `mapl_VirtualConnectionPt_mod`,
-`mapl_VirtualConnectionPtVector_mod`, `mapl_ExtensionFamily_mod`,
-`mapl_StateItemSpec_mod`, `mapl_StateItemAspect_mod`, `mapl_FieldClassAspect_mod`,
-`mapl_StandardNameAspect_mod`, `mapl_UnitsAspect_mod` and `mapl_AspectId_mod`.
-The boundary is therefore coupled to the generic layer's internals: a change to
-the registry or the aspects can break it. The boundary tests (section 6) cover
-that code, and the dependency is confined to this one file.
+- **Generic (in MAPL, `superstructure/generic/GraphBuilderExternal.F90`):** the
+  boundary of a component whose imports an ESMF application writes and whose
+  exports it reads. It knows nothing about NUOPC and is exported through
+  `mapl_generic_api` as `MAPL_ExternalGetFieldNames`, `MAPL_ExternalGetFieldMetadata`,
+  `MAPL_ExternalGetField`, `MAPL_ExternalHasGeom`, `MAPL_ExternalConnect` and
+  `MAPL_ExternalMarkImportsUpdated`, on the component's outer `ESMF_GridComp`, with
+  only ESMF types and names in the interface. It belongs to the `GraphBuilder`
+  layer and uses only public interfaces of `GraphBuilder`, the graph core and
+  `OuterMetaComponent`; it changes none of them.
+- **NUOPC-specific (this directory):** the cap, its phase schedule, and
+  advertising and realizing the boundary Fields in NUOPC states.
+
+On the graph path, `nuopc/` uses only public MAPL interfaces: `mapl_generic_api`
+(`mapl_GridCompCreate`, `mapl_GenericSetServices`, `MAPL_External*`),
+`mapl_component_api` (`MAPL_GriddedComponentDriver`, `MAPL_DriverInitializePhases`),
+`mapl_enums_api` and `mapl_esmf_api` (`MAPL_HConfigMerge`).
+
+Until MAPL runs on the graph only, the cap also has the registry path,
+`NuopcRegistryBoundary.F90`, and chooses between the two with `graph_mode()`.
+That path and the choice are the only places that use generic-layer internals:
+`mapl_GraphMode_mod`, `mapl_StateRegistry_mod`, `mapl_MultiState_mod`, and in
+`NuopcRegistryBoundary.F90` the registry and spec classes
+(`mapl_VirtualConnectionPt_mod`, `mapl_VirtualConnectionPtVector_mod`,
+`mapl_ExtensionFamily_mod`, `mapl_StateItemSpec_mod`, `mapl_StateItemAspect_mod`,
+`mapl_FieldClassAspect_mod`, `mapl_StandardNameAspect_mod`, `mapl_UnitsAspect_mod`,
+`mapl_AspectId_mod`, `mapl_ActualConnectionPt_mod`). Going graph-only deletes
+that file and those uses.
 
 ### 2.1 Configuration
 
@@ -111,7 +124,7 @@ Deviations from `GENERIC_INIT_PHASE_SEQUENCE`, forced by NUOPC:
   offered `will provide`, so NUOPC expects them realized there; MAPL's
   accept-transfer passes are internal and unrelated to NUOPC's AcceptTransfer.
 
-## 4. NUOPC boundary (`NuopcBoundary.F90`)
+## 4. NUOPC boundary, registry path (`NuopcRegistryBoundary.F90`)
 
 The MAPL hierarchy below the top-level component is opaque to NUOPC. The
 boundary is the registry items at the top-level component's own level
@@ -147,33 +160,34 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
     that names the aspects; declare the same item in both. The bridge has no
     coupler to convert the data.
 
-### 4.1 The graph path
+### 4.1 The graph path (`NuopcBoundary.F90`)
 
-The path above reads the legacy `StateRegistry`. When the graph mode is
-`GRAPH` (`mapl_GraphMode_mod`), the cap reads the component's dependency
-graph instead and uses the external-import procedures of the `GraphBuilder` layer (`GraphBuilderExternal.F90`)
-(`docs/graph/graph-builder.md`), which know nothing about NUOPC. The boundary
-is the same: the top component's declared Field imports and exports, and its
+When the graph mode is `GRAPH` (`mapl_GraphMode_mod`), the cap uses the generic
+boundary interface (section 2.0) instead of the registry. The boundary is the
+same: the top component's declared Field imports and exports, and its
 re-exports; an export port with a qualified name (`<child>/<name>`) is a
 descendant's export passed up and stays hidden; a descendant's import that
 nothing provides and the component did not declare is the same error.
 
-- `advertise_boundary_graph`: standard name and units come from the item's
-  descriptor.
-- `wire_boundary_imports` (`wire_to_same_name_imports` for each declared
-  import): connects the declared import to each same-name import of a
-  descendant, directly or through the extension chain a connection would
-  build, and completes the declared import's Field. The descendant's state
-  takes its Field from the declared import, so it reads the memory NUOPC
-  writes. Unlike `share_imports`, a descendant that needs a conversion
-  (units, typekind, ...) is converted, not an error.
-- `complete_boundary_exports` (`complete_external_export` for each declared or
-  re-exported export): NUOPC reads the export and nothing in the graph
-  consumes it, so nothing else would give it a complete Field.
-- `mark_boundary_imports_updated` (`mark_external_import_updated` for each
-  declared import), in `label_Advance` before the user run: the graph then
-  runs the conversions to descendants' imports again at the pull before the
-  component's run. Without it a conversion would not know that NUOPC wrote.
+- `advertise_boundary_fields`: `NUOPC_Advertise` for each name from
+  `MAPL_ExternalGetFieldNames`, with standard name and units from
+  `MAPL_ExternalGetFieldMetadata` (the item's descriptor).
+- `MAPL_ExternalConnect`, between the first `INIT_REALIZE_PROVIDED` and
+  `INIT_ACCEPT_TRANSFER`:
+  - each declared import is connected to every same-name import of a
+    descendant, directly or through the extension chain a connection would
+    build, and its Field is completed. The descendant's state takes its Field
+    from the declared import, so it reads the memory NUOPC writes. Unlike
+    `share_imports`, a descendant that needs a conversion (units, typekind,
+    ...) is converted, not an error.
+  - each boundary export (declared or re-exported) gets a complete Field:
+    NUOPC reads it and nothing in the graph consumes it.
+- `realize_boundary_fields`: `NUOPC_Realize` with `MAPL_ExternalGetField`, the
+  item's own Field under its boundary name.
+- `MAPL_ExternalMarkImportsUpdated`, in `label_Advance` before the user run: the
+  graph then runs the conversions to descendants' imports again at the pull
+  before the component's run. Without it a conversion would not know that
+  NUOPC wrote.
 
 The graph mode, graph-owned states and extension materialization are
 process-wide switches that only test code sets today; `NUOPC_MAPL_GRAPH=1`
@@ -217,7 +231,7 @@ NUOPC_MAPL prototype links `MAPL.nuopc` and needs it built.
 
 **Boundary tests.** `nuopc/tests/Test_NuopcBoundary.pf` (ctest `MAPL.nuopc.tests`,
 label `ESSENTIAL`, built with the other pFUnit tests when `PFUNIT_FOUND`) tests
-`NuopcBoundary.F90` without a NUOPC driver. Each test creates a MAPL component
+`NuopcBoundary.F90` and `NuopcRegistryBoundary.F90` without a NUOPC driver. Each test creates a MAPL component
 from a YAML file under `nuopc/tests/scenarios/`, drives it with MAPL phase
 indices as `GenericNuopcModel` does (`SET_CLOCK`, `ADVERTISE`, boundary, then the
 realize phases), and advertises and realizes into plain ESMF states:
