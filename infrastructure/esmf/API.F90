@@ -84,6 +84,7 @@ module mapl_esmf_api
         mapl_HConfigAsStringVector => HConfigAsStringVector
    use mapl_HConfigAs_mod
    use mapl_HConfigUtilities_mod
+   use mapl_HConfigUtilities_mod, only: MAPL_HConfigMerge => merge_hconfig
    use mapl_get_hconfig_mod
    use mapl_hconfig_get_mod
    use mapl_hconfig_params_mod
@@ -154,6 +155,7 @@ module mapl_esmf_api
    public :: mapl_HConfigAsTimeInterval
    public :: mapl_HConfigAsTimeRange
    public :: mapl_HConfigAsStringVector
+   public :: MAPL_HConfigMerge
 
    ! Info / metadata utilities
    public :: MAPL_InfoSet
