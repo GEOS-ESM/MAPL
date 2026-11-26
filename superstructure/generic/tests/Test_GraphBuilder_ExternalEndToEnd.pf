@@ -25,6 +25,9 @@ module Test_GraphBuilder_ExternalEndToEnd
    use mapl_GraphBuilderExternal_mod
    use mapl_NodeId_mod, only: NodeId
    use mapl_Generic_api, only: mapl_GenericSetServices
+   use mapl_Generic_api, only: MAPL_ExternalGetFieldNames, MAPL_ExternalGetFieldMetadata
+   use mapl_Generic_api, only: MAPL_ExternalGetField, MAPL_ExternalHasGeom
+   use gFTL2_StringVector, only: StringVector
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use esmf
    use nuopc
@@ -258,5 +261,57 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_export_read_by_outside_code_is_complete
+
+   ! The per-component interface, as outside code sees it: names, metadata
+   ! and Fields of the boundary, by GridComp, with no MAPL types.
+   @test(npes=[0])
+   subroutine test_public_boundary_interface(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: cap_gc
+      type(OuterMetaComponent), pointer :: cap_meta, child_meta
+      type(StringVector) :: names
+      character(:), allocatable :: standard_name, units
+      type(ESMF_Field) :: boundary_field, root_field, child_field
+      character(len=ESMF_MAXSTR) :: field_name
+      integer :: status
+
+      call initialize_hierarchy('./graph-scenarios/external_import_exact/cap.yaml', &
+           cap_gc, cap_meta, child_meta, status)
+      @assertEqual(0, status)
+
+      @assert_that(MAPL_ExternalHasGeom(cap_gc, rc=status), is(true()))
+      @assertEqual(0, status)
+
+      call MAPL_ExternalGetFieldNames(cap_gc, ESMF_STATEINTENT_IMPORT, names, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, int(names%size()))
+      @assertEqual('T', names%of(1))
+      call MAPL_ExternalGetFieldNames(cap_gc, ESMF_STATEINTENT_EXPORT, names, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, int(names%size()))
+      @assertEqual('E', names%of(1))
+
+      call MAPL_ExternalGetFieldMetadata(cap_gc, ESMF_STATEINTENT_IMPORT, 'T', standard_name, units, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('A1 standard name', standard_name)
+      @assertEqual('m', units)
+
+      call MAPL_ExternalGetField(cap_gc, ESMF_STATEINTENT_IMPORT, 'T', boundary_field, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldGet(boundary_field, name=field_name, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('T', trim(field_name))
+      call get_import_field(cap_meta, root_field, status)
+      @assertEqual(0, status)
+      call get_import_field(child_meta, child_field, status)
+      @assertEqual(0, status)
+      call fill(boundary_field, 11., status)
+      @assertEqual(0, status)
+      @assertEqual(11., first_value(root_field, status), TOLERANCE)
+      @assertEqual(11., first_value(child_field, status), TOLERANCE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_public_boundary_interface
 
 end module Test_GraphBuilder_ExternalEndToEnd

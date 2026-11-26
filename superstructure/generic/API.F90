@@ -52,6 +52,15 @@ module mapl_generic_api
     use mapl_CheckpointControls_mod, only: mapl_CheckpointControls => CheckpointControls
     use mapl_ChildSpec_mod
     use mapl_RestartHandler_mod, only: mapl_RestartHandler => RestartHandler
+    ! The boundary of a component whose imports outside code writes and
+    ! whose exports it reads (an ESMF coupler such as NUOPC).
+    use mapl_GraphBuilderExternal_mod, only: &
+       MAPL_ExternalGetFieldNames => ExternalGetFieldNames, &
+       MAPL_ExternalGetFieldMetadata => ExternalGetFieldMetadata, &
+       MAPL_ExternalGetField => ExternalGetField, &
+       MAPL_ExternalHasGeom => ExternalHasGeom, &
+       MAPL_ExternalConnect => ExternalConnect, &
+       MAPL_ExternalMarkImportsUpdated => ExternalMarkImportsUpdated
 
    implicit none
    private
@@ -121,4 +130,12 @@ module mapl_generic_api
 
    public :: mapl_CheckpointControls
    public :: mapl_RestartHandler
+
+   ! External boundary
+   public :: MAPL_ExternalGetFieldNames
+   public :: MAPL_ExternalGetFieldMetadata
+   public :: MAPL_ExternalGetField
+   public :: MAPL_ExternalHasGeom
+   public :: MAPL_ExternalConnect
+   public :: MAPL_ExternalMarkImportsUpdated
 end module mapl_generic_api
