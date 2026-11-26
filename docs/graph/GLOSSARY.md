@@ -47,7 +47,7 @@ deprecated yet.
 |---|---|
 | Advertise | `advertise_one` creates a `StateItemNode` from a `VariableSpec`. |
 | Activate / connect | Connection resolution (`run_activate_hook`) and post-freeze convergence (`run_connect_hook`, `run_graph_freeze_hook`). |
-| External import | An import a component declares whose producer is not in the graph: outside code (a coupler, for example) writes its Field. `GraphBuilder` wires it to the same-name imports of descendants and advances its revision when told it was written; an export that outside code reads is completed the same way (`GraphBuilder_External_smod.F90`). Not a node kind: the node is the ordinary declared import. |
+| External import | An import a component declares whose producer is not in the graph: outside code (a coupler, for example) writes its Field. The `GraphBuilder` layer wires it to the same-name imports of descendants and advances its revision when told it was written; an export that outside code reads is completed the same way (`GraphBuilderExternal.F90`). Not a node kind: the node is the ordinary declared import. |
 | Mirrored import | An import bubbled up from a child into the parent's import-port table (not the resource index). |
 | Propagated export | A child's export in the parent's export-port table, named `child/short_name`. |
 | Re-export port | A graph export port created by `run_reexport_hook`, named by the re-export destination and bound to the source's existing node (own internal or descendant export). Legacy: `ReexportConnection`. |

@@ -2,9 +2,9 @@
 #include "unused_dummy.H"
 
 ! External imports: a component declares an import that outside code writes,
-! and GraphBuilder wires it to the same-name imports of its descendants
-! (wire_to_same_name_imports) and records that outside code wrote it
-! (mark_external_import_updated). Nothing here involves NUOPC: the "outside
+! and the GraphBuilder layer (mapl_GraphBuilderExternal_mod) wires it to the
+! same-name imports of its descendants (wire_to_same_name_imports) and records
+! that outside code wrote it (mark_external_import_updated). Nothing here involves NUOPC: the "outside
 ! code" is the test.
 !
 ! Test-only OuterMetaComponent instances are built the way
@@ -12,6 +12,7 @@
 module Test_GraphBuilder_External
    use mapl_OuterMetaComponent_mod
    use mapl_GraphBuilder_mod
+   use mapl_GraphBuilderExternal_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
@@ -89,14 +90,13 @@ contains
       type(DependencyNetwork), pointer :: net
       type(NodeId), pointer :: parent_id, child_id
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_exact', 'm', 'm', parent_meta, child_meta, status)
       @assertEqual(0, status)
 
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertEqual(0, status)
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertEqual(0, status)
 
       parent_graph => parent_meta%get_component_graph()
@@ -124,12 +124,11 @@ contains
       type(DependencyNetwork), pointer :: net
       type(NodeId), pointer :: parent_id, child_id
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_units', 'm', 'km', parent_meta, child_meta, status)
       @assertEqual(0, status)
 
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertEqual(0, status)
 
       parent_graph => parent_meta%get_component_graph()
@@ -151,14 +150,13 @@ contains
 
       type(OuterMetaComponent), pointer :: parent_meta, child_meta
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_undeclared', 'm', 'm', parent_meta, child_meta, status, &
            declare_in_parent=.false.)
       @assertEqual(0, status)
 
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
-      @assertExceptionRaised('GraphBuilder: this component declares no import named T')
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('This component declares no import named T')
       @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
@@ -172,14 +170,13 @@ contains
 
       type(OuterMetaComponent), pointer :: parent_meta, child_meta
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_nonfield', 'm', 'm', parent_meta, child_meta, status, &
            child_itemtype=MAPL_STATEITEM_STATE)
       @assertEqual(0, status)
 
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
-      @assertExceptionRaised('GraphBuilder: wire_to_same_name_imports - import T of a descendant is not a Field')
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('Import T of a descendant is not a Field')
       @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
@@ -223,8 +220,8 @@ contains
       other_id => other_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'T'))
       call parent_graph%add_dependency(parent_graph%get_forward_network_id(), other_id, child_id, _RC)
 
-      call gb%wire_to_same_name_imports(parent_meta, 'T', rc=status)
-      @assertExceptionRaised('GraphBuilder: wire_to_same_name_imports - import T of a descendant already has a producer')
+      call wire_to_same_name_imports(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('Import T of a descendant already has a producer')
       @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
@@ -243,7 +240,6 @@ contains
       class(GraphNode), pointer :: node
       type(NodeRevision) :: before, after_one, after_two
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_mark', 'm', 'm', parent_meta, child_meta, status)
       @assertEqual(0, status)
@@ -256,7 +252,7 @@ contains
          before = node%get_revision()
       end select
 
-      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
+      call mark_external_import_updated(parent_meta, 'T', rc=status)
       @assertEqual(0, status)
       select type (node)
       class is (StateItemNode)
@@ -264,7 +260,7 @@ contains
       end select
       @assert_that(after_one == before, is(false()))
 
-      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
+      call mark_external_import_updated(parent_meta, 'T', rc=status)
       @assertEqual(0, status)
       select type (node)
       class is (StateItemNode)
@@ -281,14 +277,13 @@ contains
 
       type(OuterMetaComponent), pointer :: parent_meta, child_meta
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_mark_undeclared', 'm', 'm', parent_meta, child_meta, status, &
            declare_in_parent=.false.)
       @assertEqual(0, status)
 
-      call gb%mark_external_import_updated(parent_meta, 'T', rc=status)
-      @assertExceptionRaised('GraphBuilder: this component declares no import named T')
+      call mark_external_import_updated(parent_meta, 'T', rc=status)
+      @assertExceptionRaised('This component declares no import named T')
       @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
@@ -301,13 +296,12 @@ contains
 
       type(OuterMetaComponent), pointer :: parent_meta, child_meta
       integer :: status
-      type(GraphBuilder) :: gb
 
       call make_hierarchy('ext_export_undeclared', 'm', 'm', parent_meta, child_meta, status)
       @assertEqual(0, status)
 
-      call gb%complete_external_export(parent_meta, 'E', rc=status)
-      @assertExceptionRaised('GraphBuilder: this component has no export named E')
+      call complete_external_export(parent_meta, 'E', rc=status)
+      @assertExceptionRaised('This component has no export named E')
       @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
@@ -331,7 +325,7 @@ contains
       call gb%advertise(parent_meta, status)
       @assertEqual(0, status)
 
-      call gb%complete_external_export(parent_meta, 'E', rc=status)
+      call complete_external_export(parent_meta, 'E', rc=status)
       @assertEqual(0, status)
 
       _UNUSED_DUMMY(this)

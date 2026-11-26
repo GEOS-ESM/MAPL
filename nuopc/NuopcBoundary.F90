@@ -18,7 +18,7 @@
 ! StateRegistry. The graph path (advertise_boundary_graph,
 ! wire_boundary_imports, complete_boundary_exports,
 ! mark_boundary_imports_updated) reads the component's
-! dependency graph and uses GraphBuilder's external-import entry points; it
+! dependency graph and uses the GraphBuilder layer's external-import procedures; it
 ! needs the graph mode.
 module mapl_NuopcBoundary_mod
    use esmf
@@ -37,7 +37,9 @@ module mapl_NuopcBoundary_mod
    use mapl_state_api, only: MAPL_StateGet
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
    use mapl_ComponentGraph_mod, only: ComponentGraph
-   use mapl_GraphBuilder_mod, only: GraphBuilder, item_key
+   use mapl_GraphBuilder_mod, only: item_key
+   use mapl_GraphBuilderExternal_mod, only: wire_to_same_name_imports, mark_external_import_updated
+   use mapl_GraphBuilderExternal_mod, only: complete_external_export
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
@@ -205,12 +207,11 @@ contains
 
       integer :: status
       integer :: i
-      type(GraphBuilder) :: gb
       type(StringVector) :: names
 
       names = boundary_field_names(meta, ESMF_STATEINTENT_IMPORT, _RC)
       do i = 1, names%size()
-         call gb%wire_to_same_name_imports(meta, names%of(i), _RC)
+         call wire_to_same_name_imports(meta, names%of(i), _RC)
       end do
 
       _RETURN(_SUCCESS)
@@ -225,12 +226,11 @@ contains
 
       integer :: status
       integer :: i
-      type(GraphBuilder) :: gb
       type(StringVector) :: names
 
       names = boundary_field_names(meta, ESMF_STATEINTENT_EXPORT, _RC)
       do i = 1, names%size()
-         call gb%complete_external_export(meta, names%of(i), _RC)
+         call complete_external_export(meta, names%of(i), _RC)
       end do
 
       _RETURN(_SUCCESS)
@@ -244,12 +244,11 @@ contains
 
       integer :: status
       integer :: i
-      type(GraphBuilder) :: gb
       type(StringVector) :: names
 
       names = boundary_field_names(meta, ESMF_STATEINTENT_IMPORT, _RC)
       do i = 1, names%size()
-         call gb%mark_external_import_updated(meta, names%of(i), _RC)
+         call mark_external_import_updated(meta, names%of(i), _RC)
       end do
 
       _RETURN(_SUCCESS)

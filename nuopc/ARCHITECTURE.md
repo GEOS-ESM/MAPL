@@ -151,7 +151,7 @@ explicitly re-exports (a `connections:` entry with `dst_comp: <self>`,
 
 The path above reads the legacy `StateRegistry`. When the graph mode is
 `GRAPH` (`mapl_GraphMode_mod`), the cap reads the component's dependency
-graph instead and uses `GraphBuilder`'s external-import entry points
+graph instead and uses the external-import procedures of the `GraphBuilder` layer (`GraphBuilderExternal.F90`)
 (`docs/graph/graph-builder.md`), which know nothing about NUOPC. The boundary
 is the same: the top component's declared Field imports and exports, and its
 re-exports; an export port with a qualified name (`<child>/<name>`) is a

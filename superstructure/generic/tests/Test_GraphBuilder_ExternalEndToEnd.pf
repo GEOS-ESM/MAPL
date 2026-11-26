@@ -21,7 +21,8 @@ module Test_GraphBuilder_ExternalEndToEnd
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ComponentGraph_mod, only: ComponentGraph
-   use mapl_GraphBuilder_mod, only: GraphBuilder, item_key
+   use mapl_GraphBuilder_mod, only: item_key
+   use mapl_GraphBuilderExternal_mod
    use mapl_NodeId_mod, only: NodeId
    use mapl_Generic_api, only: mapl_GenericSetServices
    use mapl_FieldCreate_mod, only: FieldsAreAliased
@@ -51,7 +52,6 @@ contains
       type(ESMF_State) :: importState, exportState
       type(GriddedComponentDriver) :: child_driver
       type(ESMF_GridComp) :: child_gc
-      type(GraphBuilder) :: gb
       logical :: wired
 
       call NUOPC_FieldDictionarySetup(filename='./scenarios/FieldDictionary.yml', _RC)
@@ -78,8 +78,8 @@ contains
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             if (phase == GENERIC_INIT_ACCEPT_TRANSFER .and. .not. wired) then
-               call gb%wire_to_same_name_imports(cap_meta, 'T', _RC)
-               call gb%complete_external_export(cap_meta, 'E', _RC)
+               call wire_to_same_name_imports(cap_meta, 'T', _RC)
+               call complete_external_export(cap_meta, 'E', _RC)
                wired = .true.
             end if
             call ESMF_GridCompInitialize(cap_gc, &
@@ -182,7 +182,6 @@ contains
       type(ComponentGraph), pointer :: cap_graph, child_graph
       type(NodeId), pointer :: child_id
       type(ESMF_Field) :: root_field, child_field
-      type(GraphBuilder) :: gb
       integer :: status
 
       call initialize_hierarchy('./graph-scenarios/external_import_units/cap.yaml', &
@@ -202,7 +201,7 @@ contains
 
       call fill(root_field, 5000., status)
       @assertEqual(0, status)
-      call gb%mark_external_import_updated(cap_meta, 'T', rc=status)
+      call mark_external_import_updated(cap_meta, 'T', rc=status)
       @assertEqual(0, status)
       call cap_graph%update(child_id, rc=status)
       @assertEqual(0, status)
@@ -217,7 +216,7 @@ contains
       @assertEqual(5., first_value(child_field, status), TOLERANCE)
       @assertEqual(0, status)
 
-      call gb%mark_external_import_updated(cap_meta, 'T', rc=status)
+      call mark_external_import_updated(cap_meta, 'T', rc=status)
       @assertEqual(0, status)
       call cap_graph%update(child_id, rc=status)
       @assertEqual(0, status)
