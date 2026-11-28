@@ -279,6 +279,463 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_realize_callback_states_alias_member_shares_internal_field
 
+   ! A member declared with callback_member_alias set to a wildcard
+   ! pattern and callback_member_template set expands into one callback
+   ! State per matching INTERNAL item, each named <declared>_<matched
+   ! item>, instead of the single aliased-member State the literal-alias
+   ! test above builds. The un-expanded declared name ('cb') never
+   ! appears in the export State. 'OTHER' does not match 'TR.*', proving
+   ! the match is filtered through VirtualConnectionPt%matches, not
+   ! "every INTERNAL item".
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_realize_callback_states_template_member_expands_per_match(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: tr1_var, tr2_var, other_var, cb_export, &
+           tracer_member
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_State) :: export_state, cb_state_1, cb_state_2
+      type(ESMF_Field) :: tracer_field_1, tracer_field_2, internal_field_1, &
+           internal_field_2
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: internal_id_1, internal_id_2
+      class(GraphNode), pointer :: internal_node
+      type(GraphStateItem), pointer :: internal_payload
+      integer :: export_item_count
+      character(ESMF_MAXSTR), allocatable :: item_name_list(:)
+      integer :: status
+
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 450, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+
+      call make_outer_meta('comp_cb_template', gc, meta, _RC)
+      spec => meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001', units='kg kg-1')
+      tr1_var%itemType = MAPL_STATEITEM_FIELD
+      tr1_var%geom = geom
+      call spec%add_var_spec(tr1_var)
+
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002', units='kg kg-1')
+      tr2_var%itemType = MAPL_STATEITEM_FIELD
+      tr2_var%geom = geom
+      call spec%add_var_spec(tr2_var)
+
+      other_var = make_var(ESMF_STATEINTENT_INTERNAL, 'OTHER', units='kg kg-1')
+      other_var%itemType = MAPL_STATEITEM_FIELD
+      other_var%geom = geom
+      call spec%add_var_spec(other_var)
+
+      cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
+      cb_export%itemType = MAPL_STATEITEM_STATE
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call cb_export%declare_member('tracer', tracer_member, rc=status)
+      @assertEqual(0, status)
+
+      call spec%add_var_spec(cb_export)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%allocate_internals(meta, status)
+      @assertEqual(0, status)
+
+      export_state = ESMF_StateCreate(name='export', rc=status)
+      @assertEqual(0, status)
+      call gb%realize_callback_states(meta, export_state, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      ! Exactly the two expansions, never the un-expanded declared name.
+      call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2, export_item_count)
+      allocate(item_name_list(export_item_count))
+      call ESMF_StateGet(export_state, itemNameList=item_name_list, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(trim(item_name_list(1)) == 'cb_TR001' .or. &
+           trim(item_name_list(2)) == 'cb_TR001')
+      @assertTrue(trim(item_name_list(1)) == 'cb_TR002' .or. &
+           trim(item_name_list(2)) == 'cb_TR002')
+
+      call ESMF_StateGet(export_state, 'cb_TR001', cb_state_1, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state_1, 'tracer', tracer_field_1, rc=status)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(export_state, 'cb_TR002', cb_state_2, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state_2, 'tracer', tracer_field_2, rc=status)
+      @assertEqual(0, status)
+
+      ! Each expansion's one member shares its own matched INTERNAL
+      ! item's real Field, the same zero-copy aliasing the literal-alias
+      ! test above checks.
+      graph => meta%get_component_graph()
+      internal_id_1 => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_INTERNAL, 'TR001'))
+      @assertTrue(associated(internal_id_1))
+      internal_node => graph%get_node(internal_id_1)
+      select type (internal_node)
+      class is (StateItemNode)
+         internal_payload => internal_node%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'TR001 is not a StateItemNode')
+      end select
+      internal_field_1 = internal_payload%get_field(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(FieldsAreAliased(tracer_field_1, internal_field_1))
+
+      internal_id_2 => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_INTERNAL, 'TR002'))
+      @assertTrue(associated(internal_id_2))
+      internal_node => graph%get_node(internal_id_2)
+      select type (internal_node)
+      class is (StateItemNode)
+         internal_payload => internal_node%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'TR002 is not a StateItemNode')
+      end select
+      internal_field_2 = internal_payload%get_field(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(FieldsAreAliased(tracer_field_2, internal_field_2))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_realize_callback_states_template_member_expands_per_match
+
+   ! A template member whose alias pattern matches zero INTERNAL items
+   ! builds no State at all under any name - zero matches is allowed, no
+   ! error - and the un-expanded declared name is never built either.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_realize_callback_states_template_member_zero_matches(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: other_var, cb_export, tracer_member
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_State) :: export_state
+      integer :: export_item_count
+      integer :: status
+
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 451, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+
+      call make_outer_meta('comp_cb_template_zero', gc, meta, _RC)
+      spec => meta%get_component_spec()
+
+      other_var = make_var(ESMF_STATEINTENT_INTERNAL, 'OTHER', units='kg kg-1')
+      other_var%itemType = MAPL_STATEITEM_FIELD
+      other_var%geom = geom
+      call spec%add_var_spec(other_var)
+
+      cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
+      cb_export%itemType = MAPL_STATEITEM_STATE
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call cb_export%declare_member('tracer', tracer_member, rc=status)
+      @assertEqual(0, status)
+
+      call spec%add_var_spec(cb_export)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%allocate_internals(meta, status)
+      @assertEqual(0, status)
+
+      export_state = ESMF_StateCreate(name='export', rc=status)
+      @assertEqual(0, status)
+      call gb%realize_callback_states(meta, export_state, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, export_item_count)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_realize_callback_states_template_member_zero_matches
+
+   ! A literal (non-regex) alias with template: true is allowed - exactly
+   ! one match is a template of one, not an error. Distinguishes "build
+   ! as a template, which happens to match once" (the generated name
+   ! 'cb_TR1' is built, 'cb' is not) from literal-alias-without-template
+   ! (test_realize_callback_states_alias_member_shares_internal_field
+   ! above, which builds 'cb' itself).
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_realize_callback_states_template_member_literal_one_match(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: internal_var, cb_export, tracer_member
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_State) :: export_state, cb_state
+      type(ESMF_Field) :: tracer_field
+      integer :: export_item_count
+      integer :: status
+
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 452, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+
+      call make_outer_meta('comp_cb_template_literal', gc, meta, _RC)
+      spec => meta%get_component_spec()
+
+      internal_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR1', units='kg kg-1')
+      internal_var%itemType = MAPL_STATEITEM_FIELD
+      internal_var%geom = geom
+      call spec%add_var_spec(internal_var)
+
+      cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
+      cb_export%itemType = MAPL_STATEITEM_STATE
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR1'
+      tracer_member%callback_member_template = .true.
+      call cb_export%declare_member('tracer', tracer_member, rc=status)
+      @assertEqual(0, status)
+
+      call spec%add_var_spec(cb_export)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%allocate_internals(meta, status)
+      @assertEqual(0, status)
+
+      export_state = ESMF_StateCreate(name='export', rc=status)
+      @assertEqual(0, status)
+      call gb%realize_callback_states(meta, export_state, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      ! Exactly one expansion ('cb_TR1'), named with a generated, unique
+      ! short name - itemCount==1 already rules out a second, un-expanded
+      ! 'cb' item existing alongside it.
+      call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, export_item_count)
+
+      call ESMF_StateGet(export_state, 'cb_TR1', cb_state, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state, 'tracer', tracer_field, rc=status)
+      @assertEqual(0, status)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_realize_callback_states_template_member_literal_one_match
+
+   ! Three matches, not two: graphbuilder_realize_callback_states' template
+   ! branch reads template_member_name/template_pattern (set once from
+   ! get_template_member) again on every loop pass to build each match's
+   ! clone, with a call into the recursive realize_callback_state in
+   ! between. A third pass gives that read-after-recursive-call pattern
+   ! one more chance to see a stale or corrupted value than the two-match
+   ! test above does, were such a value not safe across the call.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_realize_callback_states_template_member_three_matches(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: tr1_var, tr2_var, tr3_var, cb_export, &
+           tracer_member
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_State) :: export_state
+      type(ESMF_State) :: cb_state_1, cb_state_2, cb_state_3
+      type(ESMF_Field) :: tracer_field_1, tracer_field_2, tracer_field_3
+      type(ESMF_Field) :: internal_field_1, internal_field_2, internal_field_3
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: internal_id
+      class(GraphNode), pointer :: internal_node
+      type(GraphStateItem), pointer :: internal_payload
+      integer :: export_item_count
+      character(ESMF_MAXSTR), allocatable :: item_name_list(:)
+      integer :: status
+
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 453, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+
+      call make_outer_meta('comp_cb_template_three', gc, meta, _RC)
+      spec => meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001', units='kg kg-1')
+      tr1_var%itemType = MAPL_STATEITEM_FIELD
+      tr1_var%geom = geom
+      call spec%add_var_spec(tr1_var)
+
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002', units='kg kg-1')
+      tr2_var%itemType = MAPL_STATEITEM_FIELD
+      tr2_var%geom = geom
+      call spec%add_var_spec(tr2_var)
+
+      tr3_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR003', units='kg kg-1')
+      tr3_var%itemType = MAPL_STATEITEM_FIELD
+      tr3_var%geom = geom
+      call spec%add_var_spec(tr3_var)
+
+      cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
+      cb_export%itemType = MAPL_STATEITEM_STATE
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call cb_export%declare_member('tracer', tracer_member, rc=status)
+      @assertEqual(0, status)
+
+      call spec%add_var_spec(cb_export)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%allocate_internals(meta, status)
+      @assertEqual(0, status)
+
+      export_state = ESMF_StateCreate(name='export', rc=status)
+      @assertEqual(0, status)
+      call gb%realize_callback_states(meta, export_state, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      ! All three expansions, correctly named - a corrupted
+      ! template_member_name/template_pattern on the second or third pass
+      ! would show up here as a wrong, missing, or duplicated member name.
+      call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(3, export_item_count)
+      allocate(item_name_list(export_item_count))
+      call ESMF_StateGet(export_state, itemNameList=item_name_list, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(trim(item_name_list(1)) == 'cb_TR001' .or. &
+           trim(item_name_list(2)) == 'cb_TR001' .or. &
+           trim(item_name_list(3)) == 'cb_TR001')
+      @assertTrue(trim(item_name_list(1)) == 'cb_TR002' .or. &
+           trim(item_name_list(2)) == 'cb_TR002' .or. &
+           trim(item_name_list(3)) == 'cb_TR002')
+      @assertTrue(trim(item_name_list(1)) == 'cb_TR003' .or. &
+           trim(item_name_list(2)) == 'cb_TR003' .or. &
+           trim(item_name_list(3)) == 'cb_TR003')
+
+      call ESMF_StateGet(export_state, 'cb_TR001', cb_state_1, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state_1, 'tracer', tracer_field_1, rc=status)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(export_state, 'cb_TR002', cb_state_2, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state_2, 'tracer', tracer_field_2, rc=status)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(export_state, 'cb_TR003', cb_state_3, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_state_3, 'tracer', tracer_field_3, rc=status)
+      @assertEqual(0, status)
+
+      ! Each expansion's one member shares its own matched INTERNAL
+      ! item's real Field - a corrupted var_spec/clone read across the
+      ! recursive realize_callback_state call would wire the wrong Field.
+      graph => meta%get_component_graph()
+
+      internal_id => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_INTERNAL, 'TR001'))
+      @assertTrue(associated(internal_id))
+      internal_node => graph%get_node(internal_id)
+      select type (internal_node)
+      class is (StateItemNode)
+         internal_payload => internal_node%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'TR001 is not a StateItemNode')
+      end select
+      internal_field_1 = internal_payload%get_field(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(FieldsAreAliased(tracer_field_1, internal_field_1))
+
+      internal_id => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_INTERNAL, 'TR002'))
+      @assertTrue(associated(internal_id))
+      internal_node => graph%get_node(internal_id)
+      select type (internal_node)
+      class is (StateItemNode)
+         internal_payload => internal_node%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'TR002 is not a StateItemNode')
+      end select
+      internal_field_2 = internal_payload%get_field(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(FieldsAreAliased(tracer_field_2, internal_field_2))
+
+      internal_id => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_INTERNAL, 'TR003'))
+      @assertTrue(associated(internal_id))
+      internal_node => graph%get_node(internal_id)
+      select type (internal_node)
+      class is (StateItemNode)
+         internal_payload => internal_node%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'TR003 is not a StateItemNode')
+      end select
+      internal_field_3 = internal_payload%get_field(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(FieldsAreAliased(tracer_field_3, internal_field_3))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_realize_callback_states_template_member_three_matches
+
    ! A Handler composite that declares a valid callback_interface_id gets
    ! its interface name recorded on the realized ESMF_State's own Info
    ! (MAPL_InfoSetCallbackInterface, through record_callback_interface_name),

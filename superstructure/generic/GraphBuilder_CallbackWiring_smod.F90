@@ -59,13 +59,19 @@ contains
       integer :: status
       integer :: i, num_children
       type(ComponentSpec), pointer :: comp_spec
+      type(ComponentGraph), pointer :: graph
       type(VariableSpecVectorIterator) :: iter
       type(VariableSpec), pointer :: var_spec
       character(:), allocatable :: child_name, child_path
       type(OuterMetaComponent), pointer :: child_meta
       type(QualifiedExportEntry) :: entry
+      character(:), allocatable :: template_member_name, template_pattern
+      type(StringVector) :: matched_items
+      type(VariableSpec) :: clone
+      integer :: j
 
       comp_spec => owner%get_component_spec()
+      graph => owner%get_component_graph()
 
       associate (e => comp_spec%var_specs%ftn_end())
          iter = comp_spec%var_specs%ftn_begin()
@@ -73,6 +79,31 @@ contains
             call iter%next()
             var_spec => iter%of()
             if (.not. (var_spec%state_intent == ESMF_STATEINTENT_EXPORT)) cycle
+
+            if (var_spec%get_template_member(template_member_name, &
+                 template_pattern)) then
+               ! A template declaration never gets a node/port of its
+               ! own (GraphBuilder_Advertising_smod.F90's advertise_one):
+               ! enumerate the same matches again here so the namespace
+               ! entries point at expansions that actually exist.
+               matched_items = matching_internal_item_names(graph, &
+                    template_pattern)
+               do j = 1, matched_items%size()
+                  clone = var_spec%expand_template_member( &
+                       template_member_name, matched_items%of(j), _RC)
+                  entry%comp_path = path_prefix
+                  if (len(path_prefix) == 0) then
+                     entry%qualified_name = clone%short_name
+                  else
+                     entry%qualified_name = path_prefix // '/' // &
+                          clone%short_name
+                  end if
+                  entry%var_spec = clone
+                  call append_qualified_export(entries, entry)
+               end do
+               cycle
+            end if
+
             entry%comp_path = path_prefix
             if (len(path_prefix) == 0) then
                entry%qualified_name = var_spec%short_name

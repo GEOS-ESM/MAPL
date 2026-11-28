@@ -1030,6 +1030,14 @@ contains
          src_node_ids(1) = internal_id
       else
          src_node_ids = find_export_port_node_ids(src_graph, src_name)
+         if (size(src_node_ids) == 0) then
+            ! src_name may be a declared name shared by several merged
+            ! or template-expanded callback exports: each such export's
+            ! own generated short name is never a literal port name, so
+            ! find_export_port_node_ids above cannot find it.
+            src_node_ids = find_export_ids_by_declared_name(src_meta, &
+                 src_name, _RC)
+         end if
          msg = 'Re-export source does not exist: ' // src_name
          _ASSERT(size(src_node_ids) > 0, msg)
       end if
@@ -1047,6 +1055,47 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine reexport_one
+
+   ! Declared-name fallback for reexport_one's literal src_name: every
+   ! direct export of src_meta itself (comp_path=='', including every
+   ! match a template declaration expands into) whose own
+   ! get_callback_declared_name equals name, resolved to its real
+   ! NodeId. Only tried when find_export_port_node_ids finds no literal
+   ! port by that name, so an ordinary (non-callback) export is
+   ! unaffected: its own declared name is its short_name, already
+   ! covered by that literal scan.
+   function find_export_ids_by_declared_name(meta, name, rc) result(node_ids)
+      class(OuterMetaComponent), target, intent(inout) :: meta
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+      type(NodeId), allocatable :: node_ids(:)
+
+      integer :: status, i, n
+      type(QualifiedExportEntry), allocatable :: namespace(:)
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: found_id
+      type(NodeId), allocatable :: grown(:)
+
+      allocate(node_ids(0))
+      call build_qualified_export_namespace(meta, namespace, _RC)
+      graph => meta%get_component_graph()
+
+      do i = 1, size(namespace)
+         if (len(namespace(i)%comp_path) > 0) cycle
+         if (namespace(i)%var_spec%get_callback_declared_name() /= name) cycle
+         found_id => graph%get_resource_index( &
+              item_key(ESMF_STATEINTENT_EXPORT, &
+              namespace(i)%var_spec%short_name))
+         if (.not. associated(found_id)) cycle
+         n = size(node_ids)
+         allocate(grown(n + 1))
+         if (n > 0) grown(1:n) = node_ids
+         grown(n + 1) = found_id
+         call move_alloc(grown, node_ids)
+      end do
+
+      _RETURN(_SUCCESS)
+   end function find_export_ids_by_declared_name
 
    ! Adds node_id as an export port named `name` on graph. A name already
    ! taken by a different node fails ('Re-export destination already

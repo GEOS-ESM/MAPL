@@ -44,7 +44,50 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_advertise
 
+   ! A member declared with both an alias pattern and the template flag
+   ! set (declare_member's template: true) is not itself advertised: it
+   ! expands into one callback State per matching INTERNAL item, each
+   ! advertised separately under its own generated name through
+   ! advertise_single below. Zero matches is fine: no State is built and
+   ! no error is raised. Not declared `recursive`: advertise_single never
+   ! calls back into advertise_one, so each expansion's own advertise
+   ! work runs in this same stack frame, one call at a time.
    module subroutine advertise_one(graph, var_spec, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(VariableSpec), intent(in) :: var_spec
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      character(:), allocatable :: template_member_name, template_pattern
+      type(StringVector) :: matched_items
+      character(:), allocatable :: matched_names(:)
+      type(VariableSpec) :: clone
+      integer :: i, n
+
+      if (var_spec%get_template_member(template_member_name, &
+           template_pattern)) then
+         matched_items = matching_internal_item_names(graph, template_pattern)
+         n = matched_items%size()
+         allocate(character(MAX_CALLBACK_ARGUMENT_NAME_LEN) :: &
+              matched_names(n))
+         do i = 1, n
+            matched_names(i) = matched_items%of(i)
+         end do
+         do i = 1, n
+            clone = var_spec%expand_template_member(template_member_name, &
+                 trim(matched_names(i)), _RC)
+            call advertise_single(graph, clone, _RC)
+         end do
+         _RETURN(_SUCCESS)
+      end if
+
+      call advertise_single(graph, var_spec, _RC)
+      _RETURN(_SUCCESS)
+   end subroutine advertise_one
+
+   ! One StateItemNode for one already-concrete item (a plain declaration,
+   ! or one template expansion built by advertise_one above).
+   subroutine advertise_single(graph, var_spec, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       integer, optional, intent(out) :: rc
@@ -96,7 +139,7 @@ contains
       ! them, so a composite import/export would otherwise be invisible
       ! to for_each_matching_import. Harmless repeat for the flat branch.
       registered_node => graph%get_node(id)
-      _ASSERT(associated(registered_node), 'GraphBuilder: advertise_one - newly-registered node not found')
+      _ASSERT(associated(registered_node), 'GraphBuilder: advertise_single - newly-registered node not found')
       select type (registered_node)
       class is (StateItemNode)
          call registered_node%set_short_name(var_spec%short_name)
@@ -133,7 +176,7 @@ contains
             end if
          end if
       class default
-         _FAIL('GraphBuilder: advertise_one - newly-registered node is not a StateItemNode')
+         _FAIL('GraphBuilder: advertise_single - newly-registered node is not a StateItemNode')
       end select
 
       if (var_spec%state_intent == ESMF_STATEINTENT_IMPORT) then
@@ -146,6 +189,6 @@ contains
       ! INTERNAL items get no port: not visible outside the component.
 
       _RETURN(_SUCCESS)
-   end subroutine advertise_one
+   end subroutine advertise_single
 
 end submodule GraphBuilder_Advertising_smod

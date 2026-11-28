@@ -287,6 +287,17 @@ module mapl_VariableSpec_mod
       character(:), allocatable :: callback_member_alias
 
       !=====================
+      ! Callback member template
+      !=====================
+      ! A declare_member member only, paired with callback_member_alias:
+      ! expands the one member declaration into one callback State per
+      ! matching INTERNAL item (expand_template_member), instead of a
+      ! single aliased view of one literal item. Default .false. Set via
+      ! plain field assignment only, no make_VariableSpec keyword, same
+      ! as callback_member_alias itself.
+      logical :: callback_member_template = .false.
+
+      !=====================
       ! Callback unit placeholder binding
       !=====================
       ! A declare_member member only: binds a CallbackInterface unit
@@ -332,6 +343,8 @@ module mapl_VariableSpec_mod
       procedure :: get_member_names
 
       procedure :: get_callback_declared_name
+      procedure :: get_template_member
+      procedure :: expand_template_member
    end type VariableSpec
 
    interface
@@ -1145,6 +1158,75 @@ contains
          name = this%short_name
       end if
    end function get_callback_declared_name
+
+   ! True when `this` is a template declaration: exactly one declared
+   ! member, with both an alias pattern and the template flag set.
+   ! member_name/pattern are allocated only when the result is .true.
+   function get_template_member(this, member_name, pattern) result(is_template)
+      class(VariableSpec), target, intent(in) :: this
+      character(:), allocatable, intent(out) :: member_name
+      character(:), allocatable, intent(out) :: pattern
+      logical :: is_template
+
+      type(StringVector) :: names
+      type(VariableSpec) :: member
+      integer :: status
+
+      is_template = .false.
+      names = this%get_member_names()
+      if (names%size() /= 1) return
+
+      member = this%get_member(names%of(1), rc=status)
+      if (status /= 0) return
+      if (.not. allocated(member%callback_member_alias)) return
+      if (.not. member%callback_member_template) return
+
+      member_name = names%of(1)
+      pattern = member%callback_member_alias
+      is_template = .true.
+   end function get_template_member
+
+   ! One expansion of a template member (get_template_member):
+   ! short_name becomes <this%short_name>_<matched_name> (one
+   ! ESMF_State cannot hold two same-named items), callback_declared_name
+   ! becomes this's own short_name so a connection or re-export naming
+   ! the template's declared name finds every expansion (several merged
+   ! callback exports can share one declared name), and member_name's own
+   ! member is re-pointed at matched_name as a literal (no longer
+   ! template) alias. Every other declared member is copied unchanged.
+   function expand_template_member(this, member_name, matched_name, rc) &
+        result(clone)
+      class(VariableSpec), intent(in) :: this
+      character(*), intent(in) :: member_name
+      character(*), intent(in) :: matched_name
+      integer, optional, intent(out) :: rc
+      type(VariableSpec) :: clone
+
+      integer :: status
+      type(StringVector) :: names
+      type(VariableSpecMemberMap) :: empty_members
+      type(VariableSpec) :: member
+      character(:), allocatable :: name_i
+      integer :: i
+
+      clone = this
+      clone%short_name = this%short_name // '_' // matched_name
+      clone%callback_declared_name = this%short_name
+      clone%members = empty_members
+
+      names = this%get_member_names()
+      do i = 1, names%size()
+         name_i = names%of(i)
+         member = this%get_member(name_i, _RC)
+         if (name_i == member_name) then
+            member%callback_member_alias = matched_name
+            member%callback_member_template = .false.
+         end if
+         call clone%declare_member(name_i, member, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end function expand_template_member
 
    function get_member_names(this) result(names)
       class(VariableSpec), target, intent(in) :: this

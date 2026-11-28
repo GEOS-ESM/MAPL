@@ -44,6 +44,11 @@ contains
       class(GraphNode), pointer :: generic_node
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
+      character(:), allocatable :: template_member_name, template_pattern
+      type(StringVector) :: matched_items
+      character(:), allocatable :: matched_names(:)
+      type(VariableSpec) :: clone
+      integer :: j, n_matched
 
       _RETURN_UNLESS(graph_populates_user_states())
 
@@ -56,6 +61,44 @@ contains
             var_spec => iter%of()
             if (.not. (var_spec%state_intent == ESMF_STATEINTENT_EXPORT)) cycle
             if (.not. (var_spec%itemType == MAPL_STATEITEM_STATE)) cycle
+
+            if (var_spec%get_template_member(template_member_name, &
+                 template_pattern)) then
+               ! The un-expanded declared var_spec never gets a node of
+               ! its own (advertise_one): visit each expansion's own real
+               ! node under its generated short name instead. Every
+               ! matched name is copied out of matched_items before the
+               ! realize_callback_state recursion below runs, same as
+               ! advertise_one's own template branch: a gFTL container
+               ! from this frame must not stay live across a recursive
+               ! call it did not itself make. var_spec needs no such copy:
+               ! it is a pointer to a scalar VariableSpec, with no array
+               ! descriptor of the kind that was corrupted in
+               ! matched_items. template_member_name/template_pattern
+               ! also need no such copy: they are read-only for the rest
+               ! of this subroutine (set once above, not reassigned
+               ! inside this loop).
+               matched_items = matching_internal_item_names(graph, &
+                    template_pattern)
+               n_matched = matched_items%size()
+               if (allocated(matched_names)) deallocate(matched_names)
+               allocate(character(MAX_CALLBACK_ARGUMENT_NAME_LEN) :: &
+                    matched_names(n_matched))
+               do j = 1, n_matched
+                  matched_names(j) = matched_items%of(j)
+               end do
+               do j = 1, n_matched
+                  clone = var_spec%expand_template_member( &
+                       template_member_name, trim(matched_names(j)), _RC)
+                  id_ptr => graph%get_resource_index( &
+                       item_key(clone%state_intent, clone%short_name))
+                  if (.not. associated(id_ptr)) cycle
+                  call realize_callback_state(graph, id_ptr, clone%short_name, &
+                       export_state, _RC)
+               end do
+               cycle
+            end if
+
             id_ptr => graph%get_resource_index( &
                  item_key(var_spec%state_intent, var_spec%short_name))
             if (.not. associated(id_ptr)) cycle

@@ -2255,6 +2255,205 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_resolve_callback_import_declared_name_other_iface_skip
 
+   ! A single-FIELD-argument CallbackInterface for template-expansion
+   ! tests: PassiveTracer-like but FIELD, not FieldBundle, matching the
+   ! single-member shape a template expansion's own clone builds (a
+   ! 'tracer' FIELD argument, not a 'tracers' FieldBundle).
+   function make_single_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracer', MAPL_VARIANT_FIELD, dims='xy', &
+           rc=status)
+      @assertEqual(0, status)
+      call iface%declare_method('get', rc=status)
+      @assertEqual(0, status)
+      call iface%set_method_argument_access('get', 'tracer', &
+           MAPL_ACCESS_OUT, rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_single_tracer_interface
+
+   ! CHEM declares two INTERNAL items (TR001, TR002) and one template
+   ! export 'MIXING_CB' (alias 'TR.*', template: true): advertise_one
+   ! expands it into two sibling callback States, 'MIXING_CB_TR001' and
+   ! 'MIXING_CB_TR002' - neither is itself named 'MIXING_CB'. A
+   ! plain-name callback import of 'MIXING_CB' rooted at CHEM still finds
+   ! both, through the same is_own_declared_name_match path
+   ! resolve_callback_import already uses for same-named Handlers merged
+   ! through re-export: a connection or re-export naming the shared
+   ! declared name picks up every one of its expansions.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_matches_template_expansions(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(ComponentSpec), pointer :: chem_spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(VariableSpec) :: tr1_var, tr2_var, mixing_export, tracer_member
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      logical :: found_tr001, found_tr002
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('tmpl-decl-name', root_gc, root_meta, &
+           chem_meta, bad_meta, _RC)
+
+      iface = make_single_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-tmpl-decl-name', iface, &
+           interface_id, status)
+      @assert_that(status, is(0))
+
+      chem_spec => chem_meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001')
+      call chem_spec%add_var_spec(tr1_var)
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002')
+      call chem_spec%add_var_spec(tr2_var)
+
+      mixing_export = make_var(ESMF_STATEINTENT_EXPORT, 'MIXING_CB')
+      mixing_export%itemType = MAPL_STATEITEM_STATE
+      mixing_export%callback_interface_id = interface_id
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call mixing_export%declare_member('tracer', tracer_member, rc=status)
+      @assert_that(status, is(0))
+
+      call chem_spec%add_var_spec(mixing_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt( &
+           state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(2, size(matches))
+
+      found_tr001 = .false.
+      found_tr002 = .false.
+      do i = 1, size(matches)
+         if (matches(i)%qualified_name == 'MIXING_CB_TR001') &
+              found_tr001 = .true.
+         if (matches(i)%qualified_name == 'MIXING_CB_TR002') &
+              found_tr002 = .true.
+      end do
+      @assert_that(found_tr001, is(true()))
+      @assert_that(found_tr002, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_matches_template_expansions
+
+   ! Same CHEM shape as test_resolve_callback_import_matches_template_
+   ! expansions, but reexport_one re-exports 'MIXING_CB' from CHEM up to
+   ! root instead of resolving it directly: reexport_one's own
+   ! find_export_port_node_ids (a literal port-name scan) finds nothing
+   ! under 'MIXING_CB' since only the generated names are real ports, so
+   ! it falls back to find_export_ids_by_declared_name. Both expansions
+   ! land as real export ports at root, each reachable by its own
+   ! generated name.
+   @test(npes=[0])
+   subroutine test_reexport_one_carries_both_template_expansions(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(ComponentSpec), pointer :: chem_spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(VariableSpec) :: tr1_var, tr2_var, mixing_export, tracer_member
+      type(ComponentGraph), pointer :: root_graph, chem_graph
+      type(NodeId), pointer :: tr001_export_id, tr002_export_id
+      type(NodeId), allocatable :: port_node_ids(:)
+      logical :: found_tr001, found_tr002
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('tmpl-reexport', root_gc, root_meta, &
+           chem_meta, bad_meta, _RC)
+
+      iface = make_single_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-tmpl-reexport', iface, &
+           interface_id, status)
+      @assert_that(status, is(0))
+
+      chem_spec => chem_meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001')
+      call chem_spec%add_var_spec(tr1_var)
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002')
+      call chem_spec%add_var_spec(tr2_var)
+
+      mixing_export = make_var(ESMF_STATEINTENT_EXPORT, 'MIXING_CB')
+      mixing_export%itemType = MAPL_STATEITEM_STATE
+      mixing_export%callback_interface_id = interface_id
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call mixing_export%declare_member('tracer', tracer_member, rc=status)
+      @assert_that(status, is(0))
+
+      call chem_spec%add_var_spec(mixing_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+
+      call add_reexport(root_meta, 'CHEM', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(root_meta, status)
+      @assert_that(status, is(0))
+
+      ! find_export_port_node_ids finds no literal 'MIXING_CB' port on
+      ! CHEM (only the two generated names are real ports/resource_index
+      ! entries), so reexport_one's find_export_ids_by_declared_name
+      ! fallback must have supplied both expansions' real NodeIds to the
+      ! 'MIXING_CB' port it creates on root.
+      chem_graph => chem_meta%get_component_graph()
+      tr001_export_id => chem_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'MIXING_CB_TR001'))
+      @assertTrue(associated(tr001_export_id))
+      tr002_export_id => chem_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'MIXING_CB_TR002'))
+      @assertTrue(associated(tr002_export_id))
+
+      root_graph => root_meta%get_component_graph()
+      port_node_ids = find_export_port_node_ids(root_graph, 'MIXING_CB')
+      @assertEqual(2, size(port_node_ids))
+
+      found_tr001 = .false.
+      found_tr002 = .false.
+      do i = 1, size(port_node_ids)
+         if (port_node_ids(i) == tr001_export_id) found_tr001 = .true.
+         if (port_node_ids(i) == tr002_export_id) found_tr002 = .true.
+      end do
+      @assert_that(found_tr001, is(true()))
+      @assert_that(found_tr002, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_one_carries_both_template_expansions
+
    ! A plain src_name whose only candidate at src_comp declares a
    ! DIFFERENT callback interface than the destination expects stays
    ! unresolved through check_unsatisfied_imports (check_one): a rejected

@@ -102,6 +102,10 @@ module mapl_GraphBuilder_mod
 
    public :: GraphBuilder
    public :: item_key
+   ! Called from GraphBuilder_Advertising_smod.F90 and
+   ! GraphBuilder_CallbackWiring_smod.F90; public for the same gfortran
+   ! cross-submodule-linkage reason as is_self below.
+   public :: matching_internal_item_names
    ! Public because gfortran gives an ordinary (non-`module`) procedure in
    ! a private-by-default module internal linkage, so a separately
    ! compiled submodule cannot link to it (NAG does not have this
@@ -888,6 +892,34 @@ module mapl_GraphBuilder_mod
    ! CONTAINS-ed here and seen by every submodule via host association.
 
 contains
+
+   ! Every already-advertised INTERNAL item in graph whose own short name
+   ! matches pattern, via VirtualConnectionPt%matches' existing wildcard-
+   ! matching regex (the same mechanism already used for import names) -
+   ! reused here rather than a second regex path. Used by both
+   ! advertise_one's template expansion (builds the real nodes) and
+   ! collect_qualified_exports' (builds matching namespace entries for
+   ! connection/re-export lookup).
+   function matching_internal_item_names(graph, pattern) result(matched)
+      type(ComponentGraph), target, intent(in) :: graph
+      character(*), intent(in) :: pattern
+      type(StringVector) :: matched
+
+      type(StringVector) :: internal_names
+      type(VirtualConnectionPt) :: pattern_pt, candidate_pt
+      integer :: i
+
+      internal_names = graph%get_internal_item_names()
+      pattern_pt = VirtualConnectionPt(state_intent='internal', &
+           short_name=pattern)
+      do i = 1, internal_names%size()
+         candidate_pt = VirtualConnectionPt(state_intent='internal', &
+              short_name=internal_names%of(i))
+         if (pattern_pt%matches(candidate_pt)) then
+            call matched%push_back(internal_names%of(i))
+         end if
+      end do
+   end function matching_internal_item_names
 
    ! Advertised-item identity key: state intent + short name, unique
    ! within one component. Also the per-item lookup key when a component's
