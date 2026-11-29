@@ -45,11 +45,9 @@ including subrepositories MAPL expects.
 
 ## Using MAPL
 
-You can find simple examples on how to use MAPL components in ESMF applications at:
+The [MAPL3 GridComp template](docs/mapl3/gridcomp-template.md) shows how to write a MAPL gridded component.
 
-[MAPL Tutorial](https://github.com/GEOS-ESM/MAPL/blob/main/docs/tutorial/README.md)
-
-A [MAPL User's Guide](https://github.com/GEOS-ESM/MAPL/blob/main/docs/user_guide/README.md) is also available to have an in depth description of MAPL components.
+The [MAPL User's Guide](docs/user_guide/README.md) describes MAPL components in more detail.
 
 ## Contributing
 
