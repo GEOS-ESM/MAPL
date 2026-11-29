@@ -371,10 +371,22 @@ design questions are settled with the owner.
   `%get_state()`. Documented a get+put side effect of the 5.2b gap: a
   member that is IN on get and OUT on put has its put write land in the
   Invoker's own `provides:` Field via get-side forward-network aliasing
-  (same accepted gap, not a new decision). 5.1b, 5.1e, 5.2c, 5.4 not
+  (same accepted gap, not a new decision). 5.1b landed (`dda7ae4d7`,
+  template expansion for `declare_member` alias). 5.1e, 5.2c, 5.4 not
   started. Design: decisions 11, 12, 19, 20, 21. 5.2b leaves a known gap
   (put-direction `receives:` data never moves, accepted by the owner as
   a documented limitation); closes at task 6.5.
+
+**GFTL-VarSpecCopy** (owner, 2026-11-28; landed with PR #5561,
+`7f9ea0983`, `c4c730757`). gfortran skips a gFTL container's `deep_copy`
+when it array-assigns a derived type that holds one (`a = f()` of an
+array, `d(1:1) = c`); the copy's raw `parent` pointers then dangle and
+iteration corrupts memory later. `parse_var_specs` and
+`parse_component_spec` are now subroutines that fill the vector in place,
+and `QualifiedExportEntry` arrays are copied element by element. The
+upstream fix is a separate track (`~/.opencode/plan/gftl-upstream.md`,
+GFE). Other develop-side call sites with the same pattern are a
+`develop` port (`GFTL-VarSpecCopy` develop PR, not yet made).
 
 **CB5-LazyCheck.** Hook the realized-State check into execution and
 add the explicit collection check.

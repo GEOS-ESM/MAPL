@@ -97,7 +97,7 @@
   5.1b. Depends on 5.0. Design: design.md decision 21 (unit placeholder
   binding, alias YAML, minimal `members:` YAML, FIELD-only `members:`),
   decision notes topics A-units (D1-D3) and B.
-- [ ] 5.1b `alias: <pattern>` with `template: true` on `declare_member`:
+- [x] 5.1b `alias: <pattern>` with `template: true` on `declare_member`:
   expand it, via the existing wildcard-matching regex code already used
   for import names, into one callback State per matching internal item,
   each containing one member (e.g. `alias: 'TR.*'` with `template: true`
@@ -119,6 +119,15 @@
   name, so re-exporting a template's declared name will not yet pick up
   its expansions (each expansion's own generated short name is a
   separate port) until this task wires that lookup.
+  Landed (`dda7ae4d7`): expansion in `advertise_one`,
+  `graphbuilder_realize_callback_states` and `collect_qualified_exports`
+  through the shared `matching_internal_item_names`;
+  `find_export_ids_by_declared_name` in `reexport_one` is the
+  declared-name fallback, tried only when the literal-name lookup finds
+  nothing. gfortran-only trap found and avoided: a gFTL `StringVector`
+  read across a call into a `recursive` procedure inside the per-match
+  loop corrupted its array descriptor; matched names are copied into a
+  plain character array first.
 - [x] 5.1d Re-export merge and plain-name callback match. (1)
   `reexport_one`: when the destination name is already taken by a
   different node and both are callback exports declaring the same
