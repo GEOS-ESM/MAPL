@@ -47,9 +47,9 @@ including subrepositories MAPL expects.
 
 You can find simple examples on how to use MAPL components in ESMF applications at:
 
-[MAPL Tutorial](https://github.com/GEOS-ESM/MAPL/blob/main/docs/tutorial/README.md)
+[MAPL Tutorial](docs/tutorial/README.md)
 
-A [MAPL User's Guide](https://github.com/GEOS-ESM/MAPL/blob/main/docs/user_guide/README.md) is also available to have an in depth description of MAPL components.
+A [MAPL User's Guide](docs/user_guide/README.md) is also available to have an in depth description of MAPL components.
 
 ## Contributing
 
