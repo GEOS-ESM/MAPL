@@ -2586,9 +2586,14 @@ path uses yet. Owner decisions:
   landed `component-graph`/`component-hierarchy` specs and docs. Kept
   `graphbuilder_freeze`, `check_unsupported_pairs`, `resolve_descendant`.
   ESSENTIAL 71/71 on NAG and gfortran; `openspec validate --specs` 31 passed.
-- `F3-FinalizeLifecycle` (owner leans to b): call `ComponentGraph%finalize`
-  at the end of initialize so the 16 FINALIZED asserts catch late
-  mutation; a separate task after the merge (a small behavior change).
+- `F3-FinalizeLifecycle` (re-scoped, owner 2026-11-29): finalize at
+  teardown (component finalize or `release_hierarchy`), as part of
+  `F4b-ComponentIdOwnerMap` when lifecycle becomes hierarchy-wide. Not at
+  the end of initialize: after `graph_finalize`, `get_resource_index`,
+  `get_node`, `get_port_binding` and the port getters return null or
+  empty, so `graphbuilder_run_pull_hook` would skip every import and
+  graph-mode pull and export advance would silently stop. Late structural
+  change after initialize is already rejected by the frozen state.
 - Left alone (owner confirmed): SetSharedCharacteristic, MethodInvocation
   and ReferenceCharacteristic node-id paths until the History sampler
   design is fixed; the `build_transform` stubs keep the deferred binding
@@ -2640,6 +2645,46 @@ wildcard), and a parity row if anything differs.
   (`MAPL.generic.components`): explicit source/destination name, match-all,
   wildcard and literal patterns that differ only in case do not connect, with
   two exact-case controls. ESSENTIAL 72/72 on NAG and gfortran (combined tree).
+
+**F4-ComponentNamespace** (owner, 2026-11-29; analysis in
+`~/.opencode/plan/reports/ComponentGraph-consolidation.md`, section 4.B).
+`ComponentGraph` becomes a small per-component type (port tables, resource
+index, port id generator), renamed `ComponentNamespace`; everything
+hierarchy-wide moves to `HierarchyGraph`. Owner decisions: end state B
+(not B-minus, A or C); a new opaque component id type is introduced; the
+`HierarchyRegistry` pointer rule is "a pointer from
+`get_hierarchy_resources` is valid within one routine", after first
+checking that gFTL map entries are address-stable (if they are not, make
+registry entries address-stable). Steps, each passing ESSENTIAL:
+- `F4a-ComponentGraphForwarders` (steps 1-3): delete the no-op `owns_node`
+  branch in `add_import_port`/`add_export_port`; move `add_dependency`,
+  `forward_producer_conflict`, `bind_port` validation,
+  `validate_network`/`classify_nodes`, `freeze_forward_network` and
+  `update` into `HierarchyGraph` (ComponentGraph keeps forwarders, no
+  caller changes); settle pointer stability and add
+  `OuterMetaComponent%get_hierarchy_graph()`.
+- `F4b-ComponentIdOwnerMap` (steps 4-5, includes F3): `ComponentId` and the
+  node owner map; delete `own_node_ids`; move write-back networks and
+  lifecycle to the hierarchy (one hierarchy freeze; finalize at teardown).
+  After the callback branch merges.
+- `F4c-MigrateCallers` (step 6): move callers from forwarders to the
+  hierarchy graph (the five graph-neutral helpers first, then one or two
+  GraphBuilder submodules per commit); delete forwarders as their last
+  caller goes. After F4b.
+- `F4d-ComponentNamespaceRename` (step 7): rename, openspec change, docs,
+  GLOSSARY; with or right after C4-b.
+Ordering: F4a can start now (touches only ComponentGraph/HierarchyGraph
+internals); do F4b-F4c after the callback branch merges; do F4a-F4c before
+C4-b's implementation so C4-b is designed against the namespace/hierarchy
+API. The ownership assert in `add_resource_index` stays. Doc drift to fix
+with this work: `docs/graph/hierarchy-and-component-graph.md` (PortBindingTable
+per component; line-number citations), the `component-graph` spec scenario
+"Transform port binding requires graph-owned identities", the
+`component-hierarchy` spec scenario "Parent cannot see child's internal
+graph" (C4-b carve-out), the duplicated comment in `OuterMetaComponent.F90`
+(`connections_resolved`), the `GraphExport.F90` comment before
+`graph%get_node_ids()`, and the `HierarchyRegistry.F90` header.
+- **Status:** not started
 
 ### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
 
@@ -2896,6 +2941,10 @@ it may author D1/A4/B5 with sonnet review.
 | E2-TeamWalkthrough | opus | sonnet | after the develop merge; slide deck for the owner's team; scope questions first |
 | E3-ESMFDestroy | sonnet | sonnet | after the develop merge on GitHub; new ESMF release; destroy breaks only scenario shards |
 | rebase-case-sensitive | sonnet | sonnet | right after the next develop rebase/merge (PR #5501) |
+| F4a-ComponentGraphForwarders | sonnet | sonnet | can start now; touches only ComponentGraph/HierarchyGraph internals |
+| F4b-ComponentIdOwnerMap | opus | sonnet | after the callback branch merges; design-bearing (owner map, lifecycle, finalize at teardown) |
+| F4c-MigrateCallers | sonnet | sonnet | after F4b; one or two GraphBuilder submodules per commit |
+| F4d-ComponentNamespaceRename | sonnet | sonnet | with or after C4-b |
 | G1-Connection | sonnet | sonnet | main-line; coordinate with active B/C/D graph-layer task |
 | G2-ProfilerMeter | sonnet | sonnet | self-contained library, no public-interface impact |
 | G3-GeomFactory | sonnet | opus | public geometry API shape change; owner review (owner, 2026-11-26: spec-vs-factory concern, see task text) |
