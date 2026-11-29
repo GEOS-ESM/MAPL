@@ -2,7 +2,7 @@
 
 [![GEOS-ESM](https://circleci.com/gh/GEOS-ESM/MAPL.svg?style=svg)](https://app.circleci.com/pipelines/github/GEOS-ESM/MAPL)
 
-[![DOI](https://zenodo.org/badge/195083467.svg)](https://zenodo.org/badge/latestdoi/195083467)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24091694.svg)](https://doi.org/10.5281/zenodo.24091694)
 
 <!-- For some reason, these links have issues resolving with mlc -->
 <!-- mlc-disable -->
