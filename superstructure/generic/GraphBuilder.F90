@@ -481,7 +481,7 @@ module mapl_GraphBuilder_mod
 
    end subroutine check_match_connection_unsatisfied
     module subroutine graphbuilder_resolve_connections(this, unusable, unresolved_imports, &
-         unsupported_characteristics, connection_conflicts, connection_warnings, rc)
+         unsupported_characteristics, connection_conflicts, connection_warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(KE), optional, intent(in) :: unusable
       type(GraphResolutionEntryVector), optional, intent(out) :: unresolved_imports
@@ -494,16 +494,22 @@ module mapl_GraphBuilder_mod
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_conflicts
       ! Wired pairs with a tolerated mismatch (StateItemCharacteristic%match_warning).
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_warnings
+      ! When present, a callback destination whose wiring fails is recorded
+      ! here (reason = report text) and the pass continues, so the caller
+      ! can fail the phase with every report. When absent, the failure is
+      ! returned in rc.
+      type(GraphResolutionEntryVector), optional, intent(out) :: callback_failures
       integer, optional, intent(out) :: rc
 
     end subroutine graphbuilder_resolve_connections
-   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, rc)
+   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
       type(GraphResolutionEntryVector), intent(inout) :: unresolved
       type(GraphResolutionEntryVector), intent(inout) :: unsupported
       type(GraphResolutionEntryVector), intent(inout) :: conflicts
       type(GraphResolutionEntryVector), intent(inout) :: warnings
+      type(GraphResolutionEntryVector), optional, intent(inout) :: callback_failures
       integer, optional, intent(out) :: rc
 
    end subroutine resolve_match_connection
@@ -625,13 +631,14 @@ module mapl_GraphBuilder_mod
       ! Destination-kind resolvers implemented in
       ! GraphBuilder_ConnectionDestinations_smod.F90, called from
       ! GraphBuilder_ConnectionMatching_smod.F90's resolve_match_connection.
-   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, rc)
+   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
       type(ConnectionPt), intent(in) :: dst_pt
       character(*), intent(in) :: dst_short_name
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(StringVector), optional, intent(out) :: rejected
+      character(:), allocatable, optional, intent(out) :: failure_report
       integer, optional, intent(out) :: rc
 
    end subroutine resolve_callback_destination
@@ -1014,10 +1021,12 @@ module mapl_GraphBuilder_mod
       class(OuterMetaComponent), target, intent(inout) :: this
 
    end subroutine graphbuilder_run_activate_hook
-   module subroutine graphbuilder_run_connect_hook(this, fallback_warnings)
+   module subroutine graphbuilder_run_connect_hook(this, fallback_warnings, callback_failures)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(GraphResolutionEntryVector), optional, intent(out) :: &
            fallback_warnings
+      type(GraphResolutionEntryVector), optional, intent(out) :: &
+           callback_failures
 
    end subroutine graphbuilder_run_connect_hook
    module subroutine graphbuilder_fallback_unsupplied_deferred(this, &
@@ -1325,12 +1334,15 @@ contains
    ! silently skipped. Read-only (never mutates a ComponentGraph), so
    ! safe from both the activate-time check and connect-time resolution.
    subroutine resolve_callback_import(this, src_pt, expected_interface_id, &
-        matches, rejected, rc)
+        matches, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(QualifiedExportEntry), allocatable, intent(out) :: matches(:)
       type(StringVector), optional, intent(out) :: rejected
+      ! Set to the full contract-violation report when a declared Handler
+      ! does not conform (the same text the failure raises).
+      character(:), allocatable, optional, intent(out) :: failure_report
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -1413,6 +1425,7 @@ contains
             if (declared_id%is_valid()) then
                report_message = callback_declaration_report(expected_interface_id, expected_iface, &
                     root_meta, namespace(i), violations, _RC)
+               if (present(failure_report)) failure_report = report_message
                _FAIL(report_message)
             end if
             reason = join_violation_codes(violations)
@@ -1464,6 +1477,7 @@ contains
       class(OuterMetaComponent), pointer :: owner_meta
       character(:), allocatable :: handler_name
 
+      message = ''
       interface_name = get_callback_interface_name(interface_id, _RC)
 
       if (len(entry%comp_path) == 0) then

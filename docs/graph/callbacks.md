@@ -169,7 +169,7 @@ interface does not declare; it does not check that the named item
 exists — that is resolved later, against the Invoker's own
 `ComponentGraph`.
 
-`resolve_callback_destination` (`GraphBuilder_ConnectionResolution_smod.F90`,
+`resolve_callback_destination` (`GraphBuilder_ConnectionDestinations_smod.F90`,
 CONNECT phase, same pass as ordinary connection resolution) is the
 production call site for `build_callback_state_binding`/
 `build_callback_method_binding`, run once per match against the
@@ -184,6 +184,23 @@ a particular `provides:`/`receives:` map happens to cover — a method
 whose required argument has no provider fails
 `build_callback_method_binding` with a named error, rather than binding
 a partial method).
+
+A callback wiring failure is fatal in every graph mode. `resolve_callback_destination`
+registers the collection's `CALLBACK_COLLECTION:` reuse entry and its
+forward edge only after every binding succeeded, so a failed binding
+leaves no resolved-looking import. `graphbuilder_resolve_connections`,
+given `callback_failures`, records each failed callback import (component,
+item, and the contract-violation report) and continues; `run_connect_hook`
+returns them and `initialize_accept_transfer` fails the phase with one
+message per import, as it does for expression problems. Each step of
+`resolve_callback_destination` (match, materialize, provider maps, per-member
+binding) sets its own report naming the step and the matched member; a deeper
+step's own message is only in the error log. Only declared Handlers and
+binding failures are fatal: an undeclared non-conforming candidate is still
+skipped and reported as an unsupported-characteristic warning. Detection at
+activate time (`check_unsatisfied_imports`) is advisory and only warns;
+CONNECT is where the failure is fatal. The other connect-hook steps still
+only log warnings.
 
 The resulting bindings are stored in a new `CallbackMethodBindingMap`
 (`graph/containers/CallbackMethodBindingMap.F90`) field,

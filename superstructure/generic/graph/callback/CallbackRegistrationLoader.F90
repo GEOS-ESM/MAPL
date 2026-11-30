@@ -1111,6 +1111,7 @@ contains
       logical :: as_logical
       integer :: status
 
+      text = ''
       tag = ESMF_HConfigGetTag(value_cfg, _RC)
 
       select case (tag)

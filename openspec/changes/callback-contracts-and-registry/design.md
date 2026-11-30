@@ -652,6 +652,31 @@ from production (matches the plan note's weakest reading but leaves no
 path from a real registered member to the solver's fourth, already-built
 and already-unit-tested condition).
 
+**23. Callback wiring failures are fatal in every graph mode (owner
+decision 2026-11-30).** A callback import whose resolution fails (a
+declared Handler that does not conform, a missing `provides:` provider,
+a binding that cannot be built) must not be reduced to a logged warning:
+the run would proceed with an import that has no bindings and fail later
+with an unrelated "unknown method" error. `resolve_callback_destination`
+failures are collected by the connect pass (`callback_failures`) and
+`initialize_accept_transfer` fails the phase with one message per import
+naming the import and carrying the contract-violation text, the same
+treatment expression problems get. The collection's reuse entry and
+forward edge are registered only after the binding loop, so a failed
+resolution leaves nothing that looks resolved. Other connect-hook steps
+keep their current warn-and-continue policy. Scope: declared Handlers
+that do not conform and failures while materializing or binding a
+collection. An undeclared candidate that does not conform stays a
+skipped candidate reported as an unsupported-characteristic warning (the
+existing wildcard behavior). Each failure carries a report naming the
+step (and the member, for binding); the underlying message of a deeper step is
+only in the error log, because the logger text cannot be captured into
+the report. Detection at activate time (`check_unsatisfied_imports`,
+`source_satisfies_import`) stays advisory: it still only warns, and
+CONNECT is the point where the failure is fatal. *Rejected:* failing only
+when graph-owned user states are on (a legacy fallback never covered
+callbacks, so the distinction protects nothing).
+
 ## Risks / Trade-offs
 
 - [Execution is unbuilt and large] → It is split out as the owner track.

@@ -193,13 +193,14 @@ contains
    ! first (as find_or_build_extension_chain's chain_key is), so a repeat
    ! resolve_connections() call, from any declaring component, does not
    ! duplicate collection members or bindings.
-   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, rc)
+   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
       type(ConnectionPt), intent(in) :: dst_pt
       character(*), intent(in) :: dst_short_name
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(StringVector), optional, intent(out) :: rejected
+      character(:), allocatable, optional, intent(out) :: failure_report
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -213,6 +214,7 @@ contains
       type(CallbackInterface) :: iface
       type(StateItemMemberMap) :: provider_get_ids, provider_put_ids
       class(GraphNode), pointer :: generic_node
+      character(:), allocatable :: report
       integer :: i
 
       graph => this%get_component_graph()
@@ -227,17 +229,39 @@ contains
       end if
 
       call resolve_callback_import(this, src_pt, expected_interface_id, &
-           matches, rejected, _RC)
+           matches, rejected, failure_report, rc=status)
+      if (status /= 0) then
+         ! A declared Handler that does not conform has already set the full
+         ! report; any other failure here gets a generic one.
+         if (present(failure_report)) then
+            if (.not. allocated(failure_report)) failure_report = 'could not match Handlers for source ' // &
+                 src_pt%component_name // ':' // src_pt%v_pt%get_full_name()
+         end if
+         _VERIFY(status)
+      end if
 
-      collection_id = materialize_callback_collection(this, src_pt, matches, _RC)
-      call graph%add_reuse_entry(collection_key, collection_id, _RC)
+      collection_id = materialize_callback_collection(this, src_pt, matches, rc=status)
+      if (status /= 0) then
+         report = 'could not materialize the callback collection for source ' // &
+              src_pt%component_name // ':' // src_pt%v_pt%get_full_name()
+         if (present(failure_report)) failure_report = report
+         _FAIL(report)
+      end if
 
-      net_id = graph%get_forward_network_id(_RC)
-      call graph%add_dependency(net_id, collection_id, import_id, _RC)
+      iface = get_callback_interface(expected_interface_id, rc=status)
+      if (status /= 0) then
+         report = 'the expected callback interface is not registered'
+         if (present(failure_report)) failure_report = report
+         _FAIL(report)
+      end if
 
-      iface = get_callback_interface(expected_interface_id, _RC)
       call build_callback_provider_maps(this, dst_pt%component_name, dst_short_name, &
-           provider_get_ids, provider_put_ids, _RC)
+           provider_get_ids, provider_put_ids, rc=status)
+      if (status /= 0) then
+         report = 'could not resolve the provides:/receives: items of the Invoker'
+         if (present(failure_report)) failure_report = report
+         _FAIL(report)
+      end if
 
       generic_node => graph%get_node(collection_id)
       _ASSERT(associated(generic_node), 'GraphBuilder: resolve_callback_destination - collection node not found')
@@ -249,11 +273,24 @@ contains
          ! a later resolution pass.
          do i = 1, size(matches)
             call build_callback_bindings_for_match(this, src_pt%component_name, matches(i), &
-                 expected_interface_id, iface, dst_short_name, provider_get_ids, provider_put_ids, generic_node, _RC)
+                 expected_interface_id, iface, dst_short_name, provider_get_ids, provider_put_ids, generic_node, &
+                 rc=status)
+            if (status /= 0) then
+               report = "could not bind callback member '" // matches(i)%qualified_name // &
+                    "' (the error logged just before this names the cause)"
+               if (present(failure_report)) failure_report = report
+               _FAIL(report)
+            end if
          end do
       class default
          _FAIL('GraphBuilder: resolve_callback_destination - collection node is not a StateItemNode')
       end select
+
+      ! Registered only once every binding succeeded, so a failed binding
+      ! never leaves an import that looks resolved.
+      net_id = graph%get_forward_network_id(_RC)
+      call graph%add_dependency(net_id, collection_id, import_id, _RC)
+      call graph%add_reuse_entry(collection_key, collection_id, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine resolve_callback_destination

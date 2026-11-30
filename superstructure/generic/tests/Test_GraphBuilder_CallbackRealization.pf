@@ -3524,11 +3524,12 @@ contains
 
       @assertExceptionRaised('GraphBuilder: build_callback_method_binding - ' // &
            'IMPORT "cb" method "put" has no "provides:" entry for argument: quantity')
-      ! build_callback_bindings_for_match, resolve_callback_destination,
-      ! resolve_one_pair, resolve_one, the for_each_matching_import
-      ! callback check, resolve_match_connection, and the resolve_connections
-      ! driving loop, for_each_connection_pair and its resolve_pair callback
-      ! each pass the failure up (nine more status=1 levels).
+      ! build_callback_bindings_for_match, resolve_one_pair, resolve_one,
+      ! the for_each_matching_import callback check, resolve_match_connection,
+      ! and the resolve_connections driving loop, for_each_connection_pair
+      ! and its resolve_pair callback each pass the failure up (eight
+      ! status=1 levels). resolve_callback_destination raises its own step
+      ! report instead of passing a status=1 level.
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
@@ -3537,7 +3538,8 @@ contains
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
+      @assertExceptionRaised("could not bind callback member 'cb' " // &
+           '(the error logged just before this names the cause)')
 
       _UNUSED_DUMMY(this)
    end subroutine test_resolve_callback_destination_missing_provider_fails
@@ -3572,11 +3574,12 @@ contains
 
       @assertExceptionRaised('GraphBuilder: callback provider map - IMPORT "cb" argument "quantity" ' // &
            'names item "nonexistent_item": no such item on this component (any state)')
-      ! build_callback_provider_maps, resolve_callback_destination,
+      ! build_callback_provider_maps' caller resolve_callback_destination
+      ! raises its own step report instead of passing a status=1 level;
       ! resolve_one_pair, resolve_one, the for_each_matching_import
       ! callback check, resolve_match_connection, and the resolve_connections
       ! driving loop, for_each_connection_pair and its resolve_pair callback
-      ! each pass the failure up (nine more status=1 levels) -- same depth as
+      ! each pass the failure up (eight status=1 levels) -- same depth as
       ! test_resolve_callback_destination_missing_provider_fails, since
       ! build_callback_provider_maps sits at the same nesting depth as
       ! the build_callback_bindings_for_match match loop.
@@ -3588,7 +3591,7 @@ contains
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('could not resolve the provides:/receives: items of the Invoker')
 
       _UNUSED_DUMMY(this)
    end subroutine test_resolve_callback_destination_rejects_missing_item
@@ -3624,6 +3627,7 @@ contains
 
       @assertExceptionRaised('GraphBuilder: callback provider map - IMPORT "cb" argument "quantity" ' // &
            'names item "provide_item": ambiguous - item exists under more than one state')
+      ! Same levels as test_resolve_callback_destination_rejects_missing_item.
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
@@ -3632,7 +3636,7 @@ contains
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('could not resolve the provides:/receives: items of the Invoker')
 
       _UNUSED_DUMMY(this)
    end subroutine test_resolve_callback_destination_rejects_ambiguous_item

@@ -37,7 +37,7 @@ module Test_GraphBuilder_CallbackWiring
    use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_FIELD
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterface_mod, only: CallbackInterface
-   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface
+   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, get_callback_interface
    use mapl_CallbackStateBinding_mod, only: CallbackStateBinding
    use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
    use mapl_CallbackContractReport_mod, only: format_callback_contract_report
@@ -3035,5 +3035,260 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_resolve_callback_import_literal_path_other_iface_skip
+
+   ! Builds parent -> {SRC, INVOKER}: SRC exports a composite declaring the
+   ! surface-tracer interface (without or with its required 'weight'
+   ! member), INVOKER imports the same interface, and a MatchConnection
+   ! joins them. Everything is advertised; nothing is resolved yet.
+   subroutine build_declared_handler_fixture(label, include_weight, parent_meta, interface_id, rc, &
+        with_optional_area)
+      character(*), intent(in) :: label
+      logical, intent(in) :: include_weight
+      type(OuterMetaComponent), pointer, intent(out) :: parent_meta
+      type(CallbackInterfaceId), intent(out) :: interface_id
+      integer, optional, intent(out) :: rc
+      ! Adds the optional 'area' argument, which the Handler never provides.
+      logical, optional, intent(in) :: with_optional_area
+
+      integer :: status
+      type(ESMF_GridComp) :: parent_gc, src_gc, invoker_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(OuterMetaComponent), pointer :: src_meta, invoker_meta
+      type(ComponentSpec), pointer :: src_spec, invoker_spec, parent_spec
+      type(VariableSpec) :: src_export, cb_import
+      type(CallbackInterface) :: iface
+      type(MatchConnection) :: conn
+      type(GraphBuilder) :: gb
+
+      ! No optional argument: binding a State that omits one is not yet
+      ! supported, and these tests are about the connect hook.
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      if (present(with_optional_area)) then
+         if (with_optional_area) then
+            call iface%declare_argument('area', MAPL_VARIANT_FIELD, dims='xy', optional=.true., rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
+      call register_callback_interface('svc-hook-' // label, iface, interface_id, status)
+      @assertEqual(0, status)
+
+      call make_outer_meta('parent_hook_' // label, parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      src_export = make_surface_tracer_export('MIXING_CB', include_tracers=.true., &
+           include_weight=include_weight)
+      src_export%callback_interface_id = interface_id
+      src_spec => src_meta%get_component_spec()
+      call src_spec%add_var_spec(src_export)
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = interface_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(invoker_meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(parent_meta, status)
+      @assertEqual(0, status)
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_declared_handler_fixture
+
+   ! A declared Handler missing a required member, taken through the same
+   ! run_connect_hook call the accept-transfer phase makes, is reported in
+   ! callback_failures with the full contract-violation text, and the hook
+   ! itself does not fail the pass. The import is left with no reuse entry,
+   ! so nothing downstream sees it as resolved.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_reports_declared_handler_failure(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(CallbackInterface) :: iface
+      type(CallbackContractViolation) :: expected_violations(1)
+      type(GraphResolutionEntryVector) :: failures
+      type(GraphResolutionEntry), pointer :: entry
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('fails', .false., parent_meta, interface_id, _RC)
+
+      iface = get_callback_interface(interface_id, status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-hook-fails', iface%get_version(), &
+           '[SRC]', 'MIXING_CB', expected_violations)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      ! Drain the failure raised inside the wiring before any plain assert:
+      ! those return early while an exception is queued.
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+
+      @assertEqual(1, failures%size())
+      entry => failures%of(1)
+      @assertEqual('INVOKER', entry%component_name)
+      @assertEqual('MIXING_CB', entry%short_name)
+      @assertEqual(expected_message, entry%reason)
+
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertFalse(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_reports_declared_handler_failure
+
+   ! Control for the test above: a conforming Handler through the same hook
+   ! reports nothing and does register the import's collection, so the
+   ! reuse-entry lookup used there is the one the production code writes.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_conforming_handler_registers_collection(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(GraphResolutionEntryVector) :: failures
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('conforms', .true., parent_meta, interface_id, _RC)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertTrue(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_conforming_handler_registers_collection
+
+   ! A failure in the binding loop (here, a conforming Handler that omits
+   ! an optional argument the binder cannot yet skip) is reported with the
+   ! step and the matched member, not only a generic message. The failure
+   ! source (the unsupported optional argument) must be replaced by another
+   ! binding failure, e.g. a missing provides: entry, once optional
+   ! arguments become bindable.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_reports_binding_failure_with_member(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(GraphResolutionEntryVector) :: failures
+      type(GraphResolutionEntry), pointer :: entry
+      character(:), allocatable :: expected_report
+      logical :: matched_report, matched_cause
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('binding-fails', .true., parent_meta, interface_id, &
+           with_optional_area=.true., _RC)
+
+      expected_report = "could not bind callback member 'MIXING_CB' " // &
+           '(the error logged just before this names the cause)'
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched_report = catch(expected_report)
+      matched_cause = catch('GraphBuilder: callback state binding - member not found for argument: area')
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched_report)
+      @assertTrue(matched_cause)
+
+      @assertEqual(1, failures%size())
+      entry => failures%of(1)
+      @assertEqual('INVOKER', entry%component_name)
+      @assertEqual('MIXING_CB', entry%short_name)
+      @assertEqual(expected_report, entry%reason)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_reports_binding_failure_with_member
+
+   ! A failed callback resolution without a callback_failures collector
+   ! is returned in rc.
+   @test(npes=[0])
+   subroutine test_resolve_connections_without_collector_returns_failure(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(CallbackInterface) :: iface
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: expected_message
+      integer :: status
+      logical :: matched
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('no-collector', .false., parent_meta, interface_id, _RC)
+
+      iface = get_callback_interface(interface_id, status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-hook-no-collector', iface%get_version(), &
+           '[SRC]', 'MIXING_CB', expected_violations)
+
+      call gb%resolve_connections(parent_meta, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_connections_without_collector_returns_failure
+
+   function invoker_import_id_string(parent_meta) result(text)
+      type(OuterMetaComponent), pointer, intent(in) :: parent_meta
+      character(:), allocatable :: text
+
+      type(GriddedComponentDriver) :: invoker_driver
+      type(ESMF_GridComp) :: invoker_gc
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(ComponentGraph), pointer :: invoker_graph
+      type(NodeId), pointer :: import_id
+      integer :: status
+
+      invoker_driver = parent_meta%get_child('INVOKER', rc=status)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, rc=status)
+      invoker_graph => invoker_meta%get_component_graph()
+      import_id => invoker_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'MIXING_CB'))
+      text = import_id%to_string()
+   end function invoker_import_id_string
 
 end module Test_GraphBuilder_CallbackWiring

@@ -234,6 +234,24 @@
     `GraphBuilder.F90`, implemented in `GraphBuilder_CallbackExecution_smod.F90`;
     `%execute()` still cannot move `put`/`receives:` data (known gap,
     unchanged by this task).
+- [x] 5.2d Callback wiring failures are fatal in every graph mode
+  (design.md decision 23).
+  - **Status:** done (commit trailer `Plan-Task: CB-T1-FatalCallbackReports`).
+    `resolve_callback_destination` failures are collected through
+    `resolve_connections`/`run_connect_hook` (`callback_failures`) and fail
+    `initialize_accept_transfer`; the reuse entry and forward edge are
+    registered after the binding loop. Each step of
+    `resolve_callback_destination` sets its own report (step and matched
+    member); the underlying message of a deeper step is not captured
+    (logger text is not available), only logged. Activate-time detection
+    stays advisory. A collection node registered before a failed binding
+    stays in the graph unreferenced: `ComponentGraph` has no node removal.
+    The binding-failure test's failure source (the unsupported optional
+    argument) must be replaced by another binding failure, e.g. a missing
+    `provides:` entry, once optional arguments become bindable. Covered by
+    hook-level tests in `Test_GraphBuilder_CallbackWiring.pf`
+    (declared Handler failure, binding-loop failure, conforming control,
+    no collector); the phase-level failure message has no test of its own.
 - [ ] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
   explicit collection check request.
 

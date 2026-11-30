@@ -111,13 +111,14 @@ contains
    !
    ! Accepts any Connection subtype: a SimpleConnection is the exact-match
    ! case of MatchConnection's pattern expansion, with no separate code path.
-   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, rc)
+   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
       type(GraphResolutionEntryVector), intent(inout) :: unresolved
       type(GraphResolutionEntryVector), intent(inout) :: unsupported
       type(GraphResolutionEntryVector), intent(inout) :: conflicts
       type(GraphResolutionEntryVector), intent(inout) :: warnings
+      type(GraphResolutionEntryVector), optional, intent(inout) :: callback_failures
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -190,6 +191,7 @@ contains
          type(StringVector) :: match_warnings
          logical :: is_evaluation, evaluated, expression_strict
          character(:), allocatable :: expression_problem
+         character(:), allocatable :: failure_report
 
          ! A callback interface and inout borrower intent are mutually exclusive
          ! resolution paths; reject the combination before either branch so
@@ -205,8 +207,22 @@ contains
          ! against the flattened namespace and wired via an ordinary add_dependency
          ! edge; the exact-name/extension-chain logic below never runs for it.
           if (callback_interface_id%is_valid()) then
-             call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
-                  callback_interface_id, callback_rejected, _RC)
+             if (present(callback_failures)) then
+                ! Collected, not returned: the caller fails the phase with
+                ! every report instead of the pass stopping at the first.
+                call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
+                     callback_interface_id, callback_rejected, failure_report, rc=status)
+                if (status /= 0) then
+                   if (.not. allocated(failure_report)) then
+                      failure_report = 'callback wiring failed (see the preceding error log)'
+                   end if
+                   call push_entry(callback_failures, dst_pt, dst_node, failure_report)
+                   _RETURN(_SUCCESS)
+                end if
+             else
+                call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
+                     callback_interface_id, callback_rejected, _RC)
+             end if
              do j = 1, callback_rejected%size()
                 rejected_item => callback_rejected%of(j)
                 call push_entry(unsupported, dst_pt, dst_node, rejected_item)
@@ -600,7 +616,7 @@ contains
    ! GRAPH_FREEZE phase, so it is still mutable across both ACCEPT_TRANSFER
    ! passes.
     module subroutine graphbuilder_resolve_connections(this, unusable, unresolved_imports, &
-         unsupported_characteristics, connection_conflicts, connection_warnings, rc)
+         unsupported_characteristics, connection_conflicts, connection_warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(KE), optional, intent(in) :: unusable
       type(GraphResolutionEntryVector), optional, intent(out) :: unresolved_imports
@@ -610,6 +626,7 @@ contains
       type(GraphResolutionEntryVector), optional, intent(out) :: unsupported_characteristics
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_conflicts
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_warnings
+      type(GraphResolutionEntryVector), optional, intent(out) :: callback_failures
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -657,7 +674,8 @@ contains
          integer :: status
 
          done = .false.
-         call resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, _RC)
+         call resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, &
+              callback_failures=callback_failures, _RC)
 
          _RETURN(_SUCCESS)
       end subroutine resolve_pair

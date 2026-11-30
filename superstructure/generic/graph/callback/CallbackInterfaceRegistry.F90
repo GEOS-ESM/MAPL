@@ -370,6 +370,7 @@ contains
       type(CallbackInterfaceId) :: candidate_id
       character(:), allocatable :: message
 
+      name = ''
       registry => get_registry()
 
       iter = registry%service_ids%ftn_begin()
