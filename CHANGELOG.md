@@ -101,6 +101,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Geometry and vertical-grid construction moved from the factories to the
+  specs: `GeomSpec` now provides `make_geom`, `make_file_metadata`,
+  `make_gridded_dims` and `make_variable_attributes`, and
+  `VerticalGridSpec` provides `make_grid`. `GeomFactory` and
+  `VerticalGridFactory` only build specs from HConfig or file metadata.
+  Building a geom or vertical grid no longer requires its factory to be
+  registered.
+
 - Update CI to use Baselibs 8.34.0 by default
 
 - pFUnit tests now need pFUnit 4.22.0 or newer (GEOS-ESM/MAPL#5535). A failure passed up the call stack by `_VERIFY`/`_RC` or a failing `_RETURN` is reported as one exception with a traceback (pFUnit `propagate`), so a test asserts only the original error and no longer needs one `@assertExceptionRaised('status=1')` per call level. Non-test behaviour is unchanged.
@@ -535,6 +543,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
 
 ### Removed
+
+- Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
+  `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
+  `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`
+  (superseded by the spec methods above).
 
 - Removed obsolete `BUILD_SHARED_MAPL` CMake option and unused
   `MAPL_LIBRARY_TYPE` variable from root `CMakeLists.txt` and `INSTALL.md`, as
