@@ -1145,4 +1145,16 @@ Same file as `mapl_ErrorHandling_mod`; exports the identical set of entities (se
 
 ---
 
+### `mapl_PythonCall_mod` — `python/PythonCall/PythonCall.F90`
+
+Only when MAPL is configured with `MAPL_ENABLE_PYTHON=ON`; otherwise the module does not exist and `MAPL` does not `use` it.
+
+| Entity | Kind |
+|---|---|
+| `MAPL_PythonArgs` | type (`add` generic, `clear`) |
+| `MAPL_PythonCall` | subroutine |
+| `MAPL_PythonCheck` | subroutine |
+
+---
+
 *Document generated from source analysis of MAPL3 (`mapl/MAPL.F90` and all transitively used modules).*
