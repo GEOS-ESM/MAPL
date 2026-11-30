@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, and optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`. See `docs/mapl3/python_call-design.md`.
 - Added agent-oriented architecture documentation for MAPL3 (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/decisions.md`, `docs/generic/`, one `ARCHITECTURE.md` per layer and for cap, History, ExtData and geometry)
 - Add hack so that edge level geos-chem inputs can be read and correctly identified as edge instead of centers
 - Enforced the `standard_name` convention between a connected Import and
