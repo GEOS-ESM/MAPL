@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Initialize `ExtDataTimeSample%exact` to `.false.` by default and in `ExtDataTimeSample%set_defaults()`, fixing uninitialized memory when an `ExtData2G` export omits `sample:`
+
 ### Added
 
 ### Changed
