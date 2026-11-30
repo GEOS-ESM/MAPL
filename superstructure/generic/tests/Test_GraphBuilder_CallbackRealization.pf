@@ -3527,8 +3527,10 @@ contains
       ! build_callback_bindings_for_match, resolve_callback_destination,
       ! resolve_one_pair, resolve_one, the for_each_matching_import
       ! callback check, resolve_match_connection, and the resolve_connections
-      ! driving loop each pass the failure up (seven more status=1
-      ! levels).
+      ! driving loop, for_each_connection_pair and its resolve_pair callback
+      ! each pass the failure up (nine more status=1 levels).
+      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
@@ -3573,11 +3575,13 @@ contains
       ! build_callback_provider_maps, resolve_callback_destination,
       ! resolve_one_pair, resolve_one, the for_each_matching_import
       ! callback check, resolve_match_connection, and the resolve_connections
-      ! driving loop each pass the failure up (seven more status=1
-      ! levels) -- same depth as
+      ! driving loop, for_each_connection_pair and its resolve_pair callback
+      ! each pass the failure up (nine more status=1 levels) -- same depth as
       ! test_resolve_callback_destination_missing_provider_fails, since
       ! build_callback_provider_maps sits at the same nesting depth as
       ! the build_callback_bindings_for_match match loop.
+      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
@@ -3620,6 +3624,8 @@ contains
 
       @assertExceptionRaised('GraphBuilder: callback provider map - IMPORT "cb" argument "quantity" ' // &
            'names item "provide_item": ambiguous - item exists under more than one state')
+      @assertExceptionRaised('status=1')
+      @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
       @assertExceptionRaised('status=1')
