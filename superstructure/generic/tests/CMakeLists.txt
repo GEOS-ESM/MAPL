@@ -42,7 +42,6 @@ add_library(MAPL.generic.test_common SHARED
   MockUserGridComp.F90
   MockAspect.F90
   GraphBuilderTestSupport.F90
-  ImplicitColumnDiffusion.F90
 )
 target_link_libraries(MAPL.generic.test_common PUBLIC MAPL.generic MAPL.utils MAPL.pfunit)
 set_target_properties(MAPL.generic.test_common PROPERTIES Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY})
@@ -114,7 +113,6 @@ set(vertical_test_srcs
   Test_ModelVerticalGrid.pf
   Test_VerticalLinearMap.pf
   Test_VerticalConservativeMap.pf
-  Test_ImplicitColumnDiffusion.pf
 )
 
 add_pfunit_ctest(
@@ -134,6 +132,7 @@ add_dependencies(MAPL.generic.vertical proto_extdata_gc proto_stat_gc)
 set(aspects_test_srcs
   Test_BaseAspect.pf
   Test_AspectMap.pf
+  Test_ServiceClassAspect.pf
   Test_Aspects.pf
   Test_TypekindAspect.pf
   Test_UngriddedDimsAspect.pf
