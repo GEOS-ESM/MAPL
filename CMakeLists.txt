@@ -75,7 +75,7 @@ list (PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 set (CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
 
 
-# MAPL3 only supports gfortran 14.4+, 15.2+, and 16.1+ due do
+# MAPL3 only supports gfortran 14.4+, 15.2+, and 16.1+ due to
 # compiler issues with older versions
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set(_version "${CMAKE_Fortran_COMPILER_VERSION}")
