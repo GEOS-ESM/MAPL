@@ -11,13 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added the `callback-contracts-and-registry` OpenSpec change proposal
-  (planning artifacts only, no code): a registration file of named
-  callback interfaces (argument/attribute/rule/call-scalar schema), a
-  frozen interface registry, realized-State conformance checks, and
-  Invoker-side method execution with regrid-aware argument wiring. See
-  `docs/graph/plans/callback-contracts-and-registry.md` and
-  `openspec/changes/callback-contracts-and-registry/`.
 - Added agent-oriented architecture documentation for MAPL3 (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/decisions.md`, `docs/generic/`, one `ARCHITECTURE.md` per layer and for cap, History, ExtData and geometry)
 - Add hack so that edge level geos-chem inputs can be read and correctly identified as edge instead of centers
 - Enforced the `standard_name` convention between a connected Import and
@@ -120,6 +113,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AdvancedMeter` to call these getters, removing a silently-swallowed
   `class default` error path in two of them. No behavior change for any
   in-tree caller.
+- Geometry and vertical-grid construction moved from the factories to the
+  specs: `GeomSpec` now provides `make_geom`, `make_file_metadata`,
+  `make_gridded_dims` and `make_variable_attributes`, and
+  `VerticalGridSpec` provides `make_grid`. `GeomFactory` and
+  `VerticalGridFactory` only build specs from HConfig or file metadata.
+  Building a geom or vertical grid no longer requires its factory to be
+  registered.
+
+- Update CI to use Baselibs 8.34.0 by default
+
+- pFUnit tests now need pFUnit 4.22.0 or newer (GEOS-ESM/MAPL#5535). A failure passed up the call stack by `_VERIFY`/`_RC` or a failing `_RETURN` is reported as one exception with a traceback (pFUnit `propagate`), so a test asserts only the original error and no longer needs one `@assertExceptionRaised('status=1')` per call level. Non-test behaviour is unchanged.
+
 - The members of a field bundle in a checkpointed state (`MAPL_StateGet` into a
   bundle, used by the netCDF and in-memory checkpoints) are named
   `<bundle>_<member name>` instead of `<bundle>_<index>`, so a checkpoint no
@@ -248,10 +253,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wrap it in a `MAPL_FieldPredicate` extension). The alternative, an internal
   procedure predicate that uses its host's variables, crashes under ifx.
 - Updated `components.yaml`
-  - ESMA_cmake v4.51.0
+  - ESMA_env v5.28.0
+    - Update to GEOSpyD 26.7.2 Python 3.14
+    - Update to Baselibs 8.34.0
+      - GFE v1.31.0
+          - fArgParse v1.12.0
+          - pFUnit v4.22.0
+          - yaFyaml v1.7.3
+          - pFlogger v1.19.1
+  - ESMA_cmake v4.54.0
     - Make ESMA_cmake reentrant
     - Fix issue with quad precision detection test
     - Fixes for Flang and NVIDIA compilers
+    - Add `USE_EXTERNAL_MAPL` option to allow use of MAPL installation in GEOSgcm, etc.
+    - Fixes for NVHPC ng compiler
+    - Add OS detection
 
 ### Fixed
 
@@ -539,6 +555,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
 
 ### Removed
+
+- Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
+  `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
+  `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`
+  (superseded by the spec methods above).
 
 - Removed obsolete `BUILD_SHARED_MAPL` CMake option and unused
   `MAPL_LIBRARY_TYPE` variable from root `CMakeLists.txt` and `INSTALL.md`, as
