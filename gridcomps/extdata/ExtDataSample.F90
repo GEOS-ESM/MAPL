@@ -6,8 +6,8 @@ module mapl_ExtDataSample_mod
    private
 
    type, public :: ExtDataSample
-      logical :: time_interpolation
-      logical :: exact
+      logical :: time_interpolation = .true.
+      logical :: exact = .false.
       type(ESMF_Time), allocatable :: source_time(:)
       character(:), allocatable :: extrap_outside
       character(:), allocatable :: refresh_time
@@ -83,6 +83,7 @@ contains
       integer :: status
       _UNUSED_DUMMY(unusable)
       this%time_interpolation=.true.
+      this%exact=.false.
       this%extrap_outside='none'
       this%refresh_time="00"
       this%refresh_frequency="PT0S"
