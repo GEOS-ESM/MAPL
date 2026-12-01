@@ -114,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `config_file:`). The top component's declared imports and exports and its
   re-exports are the NUOPC fields; an import a child needs that is not
   declared is an error. Built when `BUILD_WITH_NUOPC` allows (`AUTO`, `ON`,
-  `OFF`; default `AUTO`). Reads the boundary from the `StateRegistry`.
+  `OFF`; default `AUTO`). Uses the external boundary in graph mode and the
+  `StateRegistry` otherwise.
 
 ### Changed
 

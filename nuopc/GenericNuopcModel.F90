@@ -33,7 +33,8 @@ module mapl_GenericNuopcModel_mod
    use NUOPC_Model, only: label_DataInitialize, label_CheckImport
    use NUOPC_Model, only: label_Advance, label_Finalize
    use mapl_generic_api, only: mapl_GridCompCreate, mapl_GenericSetServices
-   use mapl_generic_api, only: MAPL_GridCompGetRegistry, MAPL_GridCompGetOuterMeta
+   use mapl_generic_api, only: MAPL_ExternalConnect, MAPL_ExternalMarkImportsUpdated
+   use mapl_generic_api, only: MAPL_ExternalHasGeom
    use mapl_esmf_api, only: MAPL_HConfigMerge
    use mapl_component_api, only: MAPL_GriddedComponentDriver, MAPL_DriverInitializePhases
    use mapl_enums_api, only: MAPL_GENERIC_INIT_SET_CLOCK, MAPL_GENERIC_INIT_ADVERTISE
@@ -43,8 +44,12 @@ module mapl_GenericNuopcModel_mod
    use mapl_enums_api, only: MAPL_GENERIC_INIT_REALIZE_ACCEPTED, MAPL_GENERIC_INIT_GRAPH_FREEZE
    use mapl_enums_api, only: MAPL_GENERIC_INIT_READ_RESTART, MAPL_GENERIC_INIT_USER
    use mapl_enums_api, only: MAPL_GENERIC_RUN_USER, MAPL_GENERIC_RUN_CLOCK_ADVANCE
-   ! The boundary is read from the StateRegistry, a generic-layer internal.
-   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
+   use mapl_NuopcBoundary_mod, only: advertise_boundary_fields, realize_boundary_fields
+   ! The registry path, and the choice between the two paths. These are the
+   ! only generic-layer internals the cap uses; they go when MAPL runs on the
+   ! graph only.
+   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
+   use mapl_generic_api, only: MAPL_GridCompGetRegistry
    use mapl_StateRegistry_mod, only: StateRegistry
    use mapl_MultiState_mod, only: MultiState
    use mapl_NuopcRegistryBoundary_mod, only: advertise_boundary, realize_boundary
@@ -138,9 +143,14 @@ contains
       mapl_gc = cap%driver%get_gridcomp()
       call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
       call NUOPC_CompGet(model, name=name, _RC)
-      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
-      call advertise_boundary(registry, import_state, ESMF_STATEINTENT_IMPORT, trim(name), _RC)
-      call advertise_boundary(registry, export_state, ESMF_STATEINTENT_EXPORT, trim(name), _RC)
+      if (graph_mode() == GRAPH_MODE_GRAPH) then
+         call advertise_boundary_fields(mapl_gc, import_state, ESMF_STATEINTENT_IMPORT, _RC)
+         call advertise_boundary_fields(mapl_gc, export_state, ESMF_STATEINTENT_EXPORT, _RC)
+      else
+         call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
+         call advertise_boundary(registry, import_state, ESMF_STATEINTENT_IMPORT, trim(name), _RC)
+         call advertise_boundary(registry, export_state, ESMF_STATEINTENT_EXPORT, trim(name), _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine advertise
@@ -174,20 +184,33 @@ contains
       call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(1:2), _RC)
       call check_has_geom(cap, _RC)
 
-      call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:4), _RC)
-
-      ! The fields of same-name descendant imports are replaced here, before
-      ! REALIZE_ACCEPTED puts them into the components' states.
       mapl_gc = cap%driver%get_gridcomp()
-      call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
-      call share_imports(registry, _RC)
+      if (graph_mode() == GRAPH_MODE_GRAPH) then
+         ! The declared imports are wired to the descendants', and the exports
+         ! completed, before the ACCEPT_TRANSFER that fills the descendants'
+         ! states.
+         call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:3), _RC)
+         call MAPL_ExternalConnect(mapl_gc, _RC)
+         call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(4:4), _RC)
+      else
+         call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(3:4), _RC)
+         ! The fields of same-name descendant imports are replaced here, before
+         ! REALIZE_ACCEPTED puts them into the components' states.
+         call MAPL_GridCompGetRegistry(mapl_gc, registry=registry, _RC)
+         call share_imports(registry, _RC)
+      end if
 
       call MAPL_DriverInitializePhases(cap%driver, phases=REALIZE_PHASES(5:), _RC)
 
       call NUOPC_ModelGet(model, importState=import_state, exportState=export_state, _RC)
-      mapl_states = cap%driver%get_states()
-      call realize_boundary(import_state, mapl_states%importState, _RC)
-      call realize_boundary(export_state, mapl_states%exportState, _RC)
+      if (graph_mode() == GRAPH_MODE_GRAPH) then
+         call realize_boundary_fields(mapl_gc, import_state, ESMF_STATEINTENT_IMPORT, _RC)
+         call realize_boundary_fields(mapl_gc, export_state, ESMF_STATEINTENT_EXPORT, _RC)
+      else
+         mapl_states = cap%driver%get_states()
+         call realize_boundary(import_state, mapl_states%importState, _RC)
+         call realize_boundary(export_state, mapl_states%exportState, _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine realize_provided
@@ -288,8 +311,15 @@ contains
 
       integer :: status
       type(NuopcCap), pointer :: cap
+      type(ESMF_GridComp) :: mapl_gc
 
       cap => get_cap(model, _RC)
+      ! A connector has delivered the imports by now: tell the graph, so the
+      ! conversions to descendants' imports run before the user run.
+      if (graph_mode() == GRAPH_MODE_GRAPH) then
+         mapl_gc = cap%driver%get_gridcomp()
+         call MAPL_ExternalMarkImportsUpdated(mapl_gc, _RC)
+      end if
       ! Only the first user run phase is run; NUOPC run phases are not yet
       ! mapped to MAPL user phases.
       call cap%driver%run(phase_idx=MAPL_GENERIC_RUN_USER, _RC)
@@ -320,15 +350,15 @@ contains
 
       integer :: status
       type(ESMF_GridComp) :: mapl_gc
-      type(OuterMetaComponent), pointer :: outer_meta
       character(len=:), allocatable :: msg
+      logical :: has_geom
 
       mapl_gc = cap%driver%get_gridcomp()
-      call MAPL_GridCompGetOuterMeta(mapl_gc, outer_meta, _RC)
+      has_geom = MAPL_ExternalHasGeom(mapl_gc, _RC)
       msg = 'MAPL component <' // cap%driver%get_name() // '> has no geometry. Under ' // &
            'NUOPC it must declare one (mapl: geometry:); accepting a geometry from ' // &
            'NUOPC is not supported.'
-      _ASSERT(outer_meta%has_geom(), msg)
+      _ASSERT(has_geom, msg)
 
       _RETURN(_SUCCESS)
    end subroutine check_has_geom

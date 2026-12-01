@@ -1,6 +1,8 @@
 #include "MAPL.h"
 
-! The NUOPC boundary, read from the legacy StateRegistry.
+! The NUOPC boundary read from the legacy StateRegistry: the path used when
+! the graph mode is not GRAPH. Removed once MAPL runs on the graph only;
+! NuopcBoundary.F90 is the graph path.
 !
 ! The MAPL hierarchy below the top-level MAPL component is opaque to NUOPC:
 ! the boundary is declared, not inferred. It consists of the registry items
@@ -14,8 +16,8 @@
 ! nothing in the hierarchy provides and that the component never declared;
 ! that is an error, since NUOPC would otherwise import it silently.
 !
-! It reads generic-layer internals (the registry, its connection points,
-! extension families and aspects).
+! Unlike the graph path, this one reads generic-layer internals (the
+! registry, its connection points, extension families and aspects).
 module mapl_NuopcRegistryBoundary_mod
    use esmf
    use NUOPC, only: NUOPC_Advertise, NUOPC_Realize, NUOPC_GetStateMemberLists

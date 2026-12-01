@@ -1,6 +1,7 @@
 esma_set_this (OVERRIDE MAPL.nuopc)
 
 set(srcs
+    NuopcBoundary.F90
     NuopcRegistryBoundary.F90
     GenericNuopcModel.F90
 )
