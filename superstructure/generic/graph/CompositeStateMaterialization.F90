@@ -315,9 +315,9 @@ contains
          ! A leaf member's own VariableSpec never reaches advertise_one (only
          ! the composite's top-level var_spec does), so this is the only
          ! place its characteristics (geometry, units, ...) get attached to
-         ! its node; wire_callback_argument and any other per-member
-         ! comparison depend on this. Mutate the stored descriptor in place
-         ! through a pointer, not a copy, as advertise_one does.
+         ! its node; any per-member comparison depends on this. Mutate the
+         ! stored descriptor in place through a pointer, not a copy, as
+         ! advertise_one does.
          registered_node => graph%get_node(node_id)
          _ASSERT(associated(registered_node), 'CompositeStateMaterialization: materialize_member - newly-registered node not found')
          select type (registered_node)

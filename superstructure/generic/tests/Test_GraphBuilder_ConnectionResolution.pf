@@ -22,7 +22,7 @@
 ! callback-collection test (make_passive_tracer_interface,
 ! make_tracer_callback_export, build_tracer_hierarchy - NOT
 ! make_exchanger_interface, which is needed only by
-! test_callback_method_binding_builds_get_put_networks in
+! test_callback_method_binding_adds_no_member_edges in
 ! Test_GraphBuilder_CallbackWiring.pf).
 !
 ! Also carries the reset_materialize_extensions_gate/
@@ -4256,12 +4256,7 @@ contains
    end function make_tracer_callback_export
 
    ! Adds DYN's own callback IMPORT ('tracers', the PassiveTracer
-   ! interface) plus an INTERNAL item ('tracers_store') DYN declares as
-   ! both the `get` method's receives: target and the `put` method's
-   ! provides: source - make_passive_tracer_interface's
-   ! only argument, 'tracers', is OUT on `get` and IN on `put`, so
-   ! production binding (GraphBuilder_CallbackWiring_smod.F90) needs a
-   ! put-side and a get-side provider for it or binding fails loudly.
+   ! interface).
    subroutine add_dyn_tracers_import(dyn_meta, interface_id, rc)
       type(OuterMetaComponent), pointer, intent(inout) :: dyn_meta
       type(CallbackInterfaceId), intent(in) :: interface_id
@@ -4269,18 +4264,11 @@ contains
 
       type(ComponentSpec), pointer :: dyn_spec
       type(VariableSpec) :: dyn_import
-      type(VariableSpec) :: tracers_store
 
       dyn_spec => dyn_meta%get_component_spec()
 
-      tracers_store = make_var(ESMF_STATEINTENT_INTERNAL, 'tracers_store')
-      tracers_store%itemType = MAPL_STATEITEM_FIELDBUNDLE
-      call dyn_spec%add_var_spec(tracers_store)
-
       dyn_import = make_var(ESMF_STATEINTENT_IMPORT, 'tracers')
       dyn_import%callback_interface_id = interface_id
-      call dyn_import%callback_receives%insert('tracers', 'tracers_store')
-      call dyn_import%callback_provides%insert('tracers', 'tracers_store')
       call dyn_spec%add_var_spec(dyn_import)
 
       _RETURN(_SUCCESS)

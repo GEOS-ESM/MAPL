@@ -5,9 +5,8 @@
 ! walk over the matched Handler members of one callback collection
 ! (begin_callback_collection/CallbackCollectionIterator/CallbackMemberHandle),
 ! built on top of the CallbackMethodBindingMap bound at CONNECT
-! (resolve_callback_destination, exercised here through the same
-! parent/HANDLER/INVOKER MatchConnection pattern as the
-! build_method_binding_fixture of Test_GraphBuilder_CallbackRealization.pf).
+! (resolve_callback_destination, exercised here through a
+! parent/HANDLER/INVOKER MatchConnection).
 !
 ! type=ESMF_TestMethod, npes=[1] throughout: every test creates a real
 ! ESMF_Geom and real Fields, which needs a real per-test ESMF VM.
@@ -18,10 +17,6 @@ module Test_GraphBuilder_CallbackExecution
    use mapl_VariableSpec_mod, only: VariableSpec
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_NodeId_mod, only: NodeId
-   use mapl_NodeRevision_mod, only: NodeRevision, operator(/=)
-   use mapl_GraphNode_mod, only: GraphNode
-   use mapl_StateItemNode_mod, only: StateItemNode
-   use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterface_mod, only: CallbackInterface
@@ -50,12 +45,9 @@ module Test_GraphBuilder_CallbackExecution
 
    ! Exercised through the I_CallBackMethod interface of
    ! mapl_StateAddMethod_mod (infrastructure/esmf/ESMF_Interfaces.F90).
-   ! Method "get" has MAPL_ACCESS_IN argument access (the `provides:`
-   ! direction): the data movement happens before invoke(), in
-   ! pull_callback_get_arguments, so this body only records that it ran.
-   ! Method "put" has MAPL_ACCESS_OUT (the `receives:` direction): it
-   ! writes a known literal into the "quantity" member of the composite
-   ! state it receives, standing in for a Handler computing an output.
+   ! Method "get" only records that it ran. Method "put" writes a known
+   ! literal into the "quantity" member of the composite state it
+   ! receives, standing in for a Handler computing an output.
    logical :: g_cb_get_called = .false.
    logical :: g_cb_put_called = .false.
 
@@ -94,16 +86,14 @@ contains
    end subroutine cb_put_method
 
    ! Parent with HANDLER (exports "cb", one "quantity" FIELD member) and
-   ! INVOKER (imports "cb", declaring the interface, plus always-present
-   ! INTERNAL items provide_item/receive_item). Every geom/units match
-   ! ("m" throughout), so a resolved match is a direct Field alias, not
-   ! an extension chain - the same-grid get/put case (see test 4 below
-   ! for what that aliasing does and does not prove). `connect` false
+   ! INVOKER (imports "cb", declaring the interface). `connect` false
    ! skips the MatchConnection, leaving the import unresolved (no reuse
    ! entry, so the iterator of begin_callback_collection has zero
-   ! members) - the empty-collection case.
+   ! members) - the empty-collection case. `with_optional_argument` adds
+   ! an optional "offset" argument to the interface that HANDLER does not
+   ! provide.
    subroutine build_execution_fixture(service_name, geom, connect, &
-        parent_meta, handler_meta, invoker_meta, interface_id, rc)
+        parent_meta, handler_meta, invoker_meta, interface_id, rc, with_optional_argument)
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       logical, intent(in) :: connect
@@ -112,6 +102,7 @@ contains
       type(OuterMetaComponent), pointer, intent(out) :: invoker_meta
       type(CallbackInterfaceId), intent(out) :: interface_id
       integer, optional, intent(out) :: rc
+      logical, optional, intent(in) :: with_optional_argument
 
       integer :: status
       type(ESMF_GridComp) :: parent_gc
@@ -120,18 +111,12 @@ contains
       type(ESMF_GridComp) :: handler_gc, invoker_gc
       type(ComponentSpec), pointer :: handler_spec, invoker_spec, parent_spec
       type(CallbackInterface) :: iface
-      type(VariableSpec) :: cb_export, quantity_member, cb_import, provide_item, receive_item
+      type(VariableSpec) :: cb_export, quantity_member, cb_import
       type(MatchConnection) :: conn
       type(GraphResolutionEntryVector) :: unresolved
 
       type(GraphBuilder) :: gb
 
-      ! Method "get" pulls the provides: item of the Invoker into the
-      ! Handler member (MAPL_ACCESS_IN); method "put" writes the Handler
-      ! member and advances the receives: item of the Invoker
-      ! (MAPL_ACCESS_OUT) - the access direction of the argument, not
-      ! the name of the method, decides provides:/receives:
-      ! (docs/graph/callbacks.md).
       call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', rc=status)
       @assertEqual(0, status)
       call iface%declare_method('get', rc=status)
@@ -142,6 +127,14 @@ contains
       @assertEqual(0, status)
       call iface%set_method_argument_access('put', 'quantity', MAPL_ACCESS_OUT, rc=status)
       @assertEqual(0, status)
+      if (present(with_optional_argument)) then
+         if (with_optional_argument) then
+            call iface%declare_argument('offset', MAPL_VARIANT_FIELD, dims='xy', optional=.true., rc=status)
+            @assertEqual(0, status)
+            call iface%set_method_argument_access('get', 'offset', MAPL_ACCESS_IN, rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
       call register_callback_interface(service_name, iface, interface_id, status)
       @assertEqual(0, status)
 
@@ -173,19 +166,7 @@ contains
       invoker_spec => invoker_meta%get_component_spec()
       cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
       cb_import%callback_interface_id = interface_id
-      call cb_import%callback_provides%insert('quantity', 'provide_item')
-      call cb_import%callback_receives%insert('quantity', 'receive_item')
       call invoker_spec%add_var_spec(cb_import)
-
-      provide_item = make_var(ESMF_STATEINTENT_INTERNAL, 'provide_item', units='m')
-      provide_item%itemType = MAPL_STATEITEM_FIELD
-      provide_item%geom = geom
-      call invoker_spec%add_var_spec(provide_item)
-
-      receive_item = make_var(ESMF_STATEINTENT_INTERNAL, 'receive_item', units='m')
-      receive_item%itemType = MAPL_STATEITEM_FIELD
-      receive_item%geom = geom
-      call invoker_spec%add_var_spec(receive_item)
 
       call gb%advertise(handler_meta, status)
       @assertEqual(0, status)
@@ -211,12 +192,11 @@ contains
 
    ! Carries the fixture through allocate_internals/realize_callback_states/
    ! StateAddMethod attachment (the own scope of build_execution_fixture
-   ! stops right after resolve_connections, mirroring
-   ! build_method_binding_fixture), sets provide_item to a known value,
-   ! and returns a freshly built (not yet advanced) iterator over the
-   ! "cb" import of the Invoker.
+   ! stops right after resolve_connections), and returns a freshly built
+   ! (not yet advanced) iterator over the "cb" import of the Invoker.
+   ! `attach_methods` false leaves get/put unattached.
    subroutine prepare_execution_iterator(service_name, geom_id, connect, &
-        parent_meta, invoker_meta, cb_state, iter, rc)
+        parent_meta, invoker_meta, cb_state, iter, rc, with_optional_argument, attach_methods)
       character(*), intent(in) :: service_name
       integer, intent(in) :: geom_id
       logical, intent(in) :: connect
@@ -225,6 +205,8 @@ contains
       type(ESMF_State), intent(out) :: cb_state
       type(CallbackCollectionIterator), intent(out) :: iter
       integer, optional, intent(out) :: rc
+      logical, optional, intent(in) :: with_optional_argument
+      logical, optional, intent(in) :: attach_methods
 
       integer :: status
       type(OuterMetaComponent), pointer :: handler_meta
@@ -233,6 +215,7 @@ contains
       type(ESMF_Geom) :: geom
       type(ESMF_State) :: handler_export_state
       type(GraphBuilder) :: gb
+      logical :: attach
 
       grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
       @assertEqual(0, status)
@@ -245,7 +228,8 @@ contains
       call set_graph_owns_user_states(.true.)
 
       call build_execution_fixture(service_name, geom, connect, &
-           parent_meta, handler_meta, invoker_meta, interface_id, status)
+           parent_meta, handler_meta, invoker_meta, interface_id, status, &
+           with_optional_argument=with_optional_argument)
       @assertEqual(0, status)
 
       call gb%allocate_internals(handler_meta, status)
@@ -260,13 +244,14 @@ contains
 
       call ESMF_StateGet(handler_export_state, 'cb', cb_state, rc=status)
       @assertEqual(0, status)
-      call StateAddMethod(cb_state, 'get', cb_get_method, rc=status)
-      @assertEqual(0, status)
-      call StateAddMethod(cb_state, 'put', cb_put_method, rc=status)
-      @assertEqual(0, status)
-
-      call set_invoker_internal_value(invoker_meta, 'provide_item', 9.0_ESMF_KIND_R4, status)
-      @assertEqual(0, status)
+      attach = .true.
+      if (present(attach_methods)) attach = attach_methods
+      if (attach) then
+         call StateAddMethod(cb_state, 'get', cb_get_method, rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'put', cb_put_method, rc=status)
+         @assertEqual(0, status)
+      end if
 
       iter = begin_callback_collection(invoker_meta, 'cb', status)
       @assertEqual(0, status)
@@ -301,7 +286,7 @@ contains
       type(ESMF_GridComp) :: handler_gc, handler2_gc, invoker_gc
       type(ComponentSpec), pointer :: handler_spec, handler2_spec, invoker_spec, parent_spec
       type(CallbackInterface) :: iface
-      type(VariableSpec) :: cb_export, quantity_member, cb_import, provide_item, receive_item
+      type(VariableSpec) :: cb_export, quantity_member, cb_import
       type(MatchConnection) :: conn
       type(GraphResolutionEntryVector) :: unresolved
 
@@ -365,19 +350,7 @@ contains
       invoker_spec => invoker_meta%get_component_spec()
       cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
       cb_import%callback_interface_id = interface_id
-      call cb_import%callback_provides%insert('quantity', 'provide_item')
-      call cb_import%callback_receives%insert('quantity', 'receive_item')
       call invoker_spec%add_var_spec(cb_import)
-
-      provide_item = make_var(ESMF_STATEINTENT_INTERNAL, 'provide_item', units='m')
-      provide_item%itemType = MAPL_STATEITEM_FIELD
-      provide_item%geom = geom
-      call invoker_spec%add_var_spec(provide_item)
-
-      receive_item = make_var(ESMF_STATEINTENT_INTERNAL, 'receive_item', units='m')
-      receive_item%itemType = MAPL_STATEITEM_FIELD
-      receive_item%geom = geom
-      call invoker_spec%add_var_spec(receive_item)
 
       call gb%advertise(handler_meta, status)
       @assertEqual(0, status)
@@ -468,93 +441,11 @@ contains
       call StateAddMethod(cb_state2, 'put', cb_put_method, rc=status)
       @assertEqual(0, status)
 
-      call set_invoker_internal_value(invoker_meta, 'provide_item', 9.0_ESMF_KIND_R4, status)
-      @assertEqual(0, status)
-
       iter = begin_callback_collection(invoker_meta, 'cb', status)
       @assertEqual(0, status)
 
       _RETURN(_SUCCESS)
    end subroutine prepare_two_handler_iterator
-
-   ! Fetches the own real Field of an Invoker INTERNAL item, by the same
-   ! lookup chain the set_invoker_internal_value of
-   ! Test_GraphBuilder_CallbackRealization.pf uses. Shared by
-   ! set_invoker_internal_value (write) and any test that needs to
-   ! compare the Field itself (e.g. for FieldsAreAliased), not just a
-   ! value copied out of it.
-   function get_invoker_field(invoker_meta, short_name, rc) result(field)
-      type(OuterMetaComponent), pointer, intent(in) :: invoker_meta
-      character(*), intent(in) :: short_name
-      integer, optional, intent(out) :: rc
-      type(ESMF_Field) :: field
-
-      integer :: status
-      type(ComponentGraph), pointer :: invoker_graph
-      type(NodeId), pointer :: internal_id
-      class(GraphNode), pointer :: generic_node
-      type(GraphStateItem), pointer :: payload
-
-      invoker_graph => invoker_meta%get_component_graph()
-      internal_id => invoker_graph%get_resource_index(item_key(ESMF_STATEINTENT_INTERNAL, short_name))
-      @assertTrue(associated(internal_id))
-      generic_node => invoker_graph%get_node(internal_id)
-      @assertTrue(associated(generic_node))
-      select type (generic_node)
-      class is (StateItemNode)
-         payload => generic_node%get_payload_ptr()
-      class default
-         @assertTrue(.false., short_name // ' is not a StateItemNode')
-      end select
-      field = payload%get_field(rc=status)
-      @assertEqual(0, status)
-
-      _RETURN(_SUCCESS)
-   end function get_invoker_field
-
-   ! Writes the own real Field value of an Invoker INTERNAL item.
-   subroutine set_invoker_internal_value(invoker_meta, short_name, value, rc)
-      type(OuterMetaComponent), pointer, intent(in) :: invoker_meta
-      character(*), intent(in) :: short_name
-      real(ESMF_KIND_R4), intent(in) :: value
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      type(ESMF_Field) :: field
-      real(ESMF_KIND_R4), pointer :: fptr(:)
-
-      field = get_invoker_field(invoker_meta, short_name, status)
-      @assertEqual(0, status)
-      call assign_fptr(field, fptr, rc=status)
-      @assertEqual(0, status)
-      fptr = value
-
-      _RETURN(_SUCCESS)
-   end subroutine set_invoker_internal_value
-
-   function get_receive_revision(invoker_meta, rc) result(revision)
-      type(OuterMetaComponent), pointer, intent(in) :: invoker_meta
-      integer, optional, intent(out) :: rc
-      type(NodeRevision) :: revision
-
-      type(ComponentGraph), pointer :: invoker_graph
-      type(NodeId), pointer :: receive_id
-      class(GraphNode), pointer :: generic_node
-
-      invoker_graph => invoker_meta%get_component_graph()
-      receive_id => invoker_graph%get_resource_index(item_key(ESMF_STATEINTENT_INTERNAL, 'receive_item'))
-      @assertTrue(associated(receive_id))
-      generic_node => invoker_graph%get_node(receive_id)
-      @assertTrue(associated(generic_node))
-      select type (generic_node)
-      class is (StateItemNode)
-         revision = generic_node%get_revision()
-      class default
-         @assertTrue(.false., 'receive_item is not a StateItemNode')
-      end select
-
-      _RETURN(_SUCCESS)
-   end function get_receive_revision
 
    ! -- tests ---------------------------------------------------------
 
@@ -647,33 +538,16 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_empty_collection_done_after_first_advance
 
-   ! 4. execute("get", rc): the IN argument of "get" is wired as a direct
-   ! Field alias in this same-grid case (build_execution_fixture,
-   ! realize_callback_member), not copied by
-   ! pull_callback_get_arguments/ComponentGraph%update() themselves -
-   ! update() on a plain item-to-item forward edge with no
-   ! TransformGraphNode between them is a no-op (see the class-default
-   ! branch of finish_update_frame in
-   ! ComponentGraph_DemandDrivenUpdate.F90). FieldsAreAliased below
-   ! proves the "quantity"
-   ! member of the Handler already is the provide_item Field of the
-   ! Invoker before execute() ever runs; the attached method body never
-   ! touches the Field, so the matching value after execute() only shows
-   ! that execute() completed (g_cb_get_called) and the alias held, not
-   ! that a pull copied anything - a real data-moving pull only happens
-   ! when an extension chain runs a transform (a units mismatch, not
-   ! exercised here).
+   ! 4. execute("get", rc) runs the server's attached get procedure on the
+   ! server's own State; nothing of the Invoker's is involved.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_execute_get_pulls_provides_value(this)
+   subroutine test_execute_get_runs_attached_method(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
       type(ESMF_State) :: cb_state
-      type(ESMF_Field) :: quantity_field, provide_field
-      real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
       type(CallbackCollectionIterator) :: iter
       type(CallbackMemberHandle) :: handle
-      logical :: aliased
       integer :: status
 
       call prepare_execution_iterator('svc-exec-get', 604, .true., &
@@ -685,55 +559,33 @@ contains
       handle = iter%current(status)
       @assertEqual(0, status)
 
-      call ESMF_StateGet(cb_state, 'quantity', quantity_field, rc=status)
-      @assertEqual(0, status)
-      provide_field = get_invoker_field(invoker_meta, 'provide_item', status)
-      @assertEqual(0, status)
-      aliased = FieldsAreAliased(quantity_field, provide_field, rc=status)
-      @assertEqual(0, status)
-      @assertTrue(aliased)
-
       call handle%execute('get', status)
       @assertEqual(0, status)
       @assertTrue(g_cb_get_called)
-
-      call assign_fptr(quantity_field, quantity_fptr, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(9.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
+      @assertFalse(g_cb_put_called)
 
       call set_graph_mode(GRAPH_MODE_REGISTRY)
       call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
-   end subroutine test_execute_get_pulls_provides_value
+   end subroutine test_execute_get_runs_attached_method
 
-   ! 5. execute("put", rc): the attached method body writes a known
-   ! value into the own "quantity" member of the Handler (standing in
-   ! for the Handler producing data - advance_callback_put_arguments
-   ! only advances the own NodeRevision of receive_item, it does not
-   ! copy data; see the known gap of docs/graph/callbacks.md). Asserts
-   ! the method ran and that the revision of receive_item advances after
-   ! a successful invoke; advance-only-on-success is a contract of
-   ! advance_callback_put_arguments itself (reached only after
-   ! method_node%invoke() returns successfully in invoke_callback_method)
-   ! and is not separately exercised here with a failing invoke.
+   ! 5. execute("put", rc): the attached method body writes a known value
+   ! into the own "quantity" member of the Handler, which is the member
+   ! the Invoker's handle hands out.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_execute_put_advances_receive_revision(this)
+   subroutine test_execute_put_writes_member_in_place(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
-      type(ESMF_State) :: cb_state
+      type(ESMF_State) :: cb_state, member_state
       type(ESMF_Field) :: quantity_field
       real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
       type(CallbackCollectionIterator) :: iter
       type(CallbackMemberHandle) :: handle
-      type(NodeRevision) :: revision_before, revision_after
       integer :: status
 
       call prepare_execution_iterator('svc-exec-put', 605, .true., &
            parent_meta, invoker_meta, cb_state, iter, status)
-      @assertEqual(0, status)
-
-      revision_before = get_receive_revision(invoker_meta, status)
       @assertEqual(0, status)
 
       call iter%advance()
@@ -745,31 +597,22 @@ contains
       @assertEqual(0, status)
       @assertTrue(g_cb_put_called)
 
-      call ESMF_StateGet(cb_state, 'quantity', quantity_field, rc=status)
+      member_state = handle%get_state(status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(member_state, 'quantity', quantity_field, rc=status)
       @assertEqual(0, status)
       call assign_fptr(quantity_field, quantity_fptr, rc=status)
       @assertEqual(0, status)
       @assertEqual(42.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
 
-      revision_after = get_receive_revision(invoker_meta, status)
-      @assertEqual(0, status)
-      @assertTrue(revision_after /= revision_before)
-
       call set_graph_mode(GRAPH_MODE_REGISTRY)
       call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
-   end subroutine test_execute_put_advances_receive_revision
+   end subroutine test_execute_put_writes_member_in_place
 
    ! 6. execute("nonexistent_method", rc) fails loudly (unknown-method
-   ! map lookup assertion) before any pull/invoke/advance: neither gate
-   ! flips and the revision of receive_item does not move - the two
-   ! checks that actually carry the "nothing ran" weight here. The
-   ! quantity Field read afterward only confirms the method body itself
-   ! never ran (it never got the chance to overwrite the sentinel): in
-   ! this same-grid fixture quantity already *is* provide_item (see test
-   ! 4), so a same-grid pull is a Field-identity no-op regardless of
-   ! whether it ran - this check cannot, by itself, tell a real partial
-   ! pull apart from no pull at all.
+   ! map lookup assertion) before anything runs: neither gate flips and
+   ! the member value is untouched.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_execute_unknown_method_fails(this)
       class(ESMF_TestMethod), intent(inout) :: this
@@ -780,7 +623,6 @@ contains
       real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
       type(CallbackCollectionIterator) :: iter
       type(CallbackMemberHandle) :: handle
-      type(NodeRevision) :: revision_before, revision_after
       integer :: status
 
       call prepare_execution_iterator('svc-exec-unknown', 606, .true., &
@@ -792,9 +634,6 @@ contains
       call assign_fptr(quantity_field, quantity_fptr, rc=status)
       @assertEqual(0, status)
       quantity_fptr = 7.0_ESMF_KIND_R4
-
-      revision_before = get_receive_revision(invoker_meta, status)
-      @assertEqual(0, status)
 
       call iter%advance()
       @assertFalse(iter%done())
@@ -812,10 +651,6 @@ contains
       @assertFalse(g_cb_get_called)
       @assertFalse(g_cb_put_called)
 
-      revision_after = get_receive_revision(invoker_meta, status)
-      @assertEqual(0, status)
-      @assertFalse(revision_after /= revision_before)
-
       call assign_fptr(quantity_field, quantity_fptr, rc=status)
       @assertEqual(0, status)
       @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
@@ -824,6 +659,81 @@ contains
       call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_execute_unknown_method_fails
+
+   ! A server State that omits an optional interface argument still binds,
+   ! and its get method runs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_server_without_optional_argument_binds_and_executes_get(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_execution_iterator('svc-exec-optional', 609, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, with_optional_argument=.true.)
+      @assertEqual(0, status)
+
+      call iter%advance()
+      @assertFalse(iter%done())
+      handle = iter%current(status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_get_called)
+
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_server_without_optional_argument_binds_and_executes_get
+
+   ! A get or put nothing attached to the server's State is a no-op, not an
+   ! error, and leaves the member untouched.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_unattached_get_and_put_are_noops(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(ESMF_Field) :: quantity_field
+      real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_execution_iterator('svc-exec-unattached', 610, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, attach_methods=.false.)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(cb_state, 'quantity', quantity_field, rc=status)
+      @assertEqual(0, status)
+      call assign_fptr(quantity_field, quantity_fptr, rc=status)
+      @assertEqual(0, status)
+      quantity_fptr = 7.0_ESMF_KIND_R4
+
+      call iter%advance()
+      @assertFalse(iter%done())
+      handle = iter%current(status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      call handle%execute('put', status)
+      @assertEqual(0, status)
+      @assertFalse(g_cb_get_called)
+      @assertFalse(g_cb_put_called)
+
+      call assign_fptr(quantity_field, quantity_fptr, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
+
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_execute_unattached_get_and_put_are_noops
 
    ! 7. current() before any advance(), or after done() is true, is a
    ! caller-ordering bug: fails loudly (one assertion each), returns a
@@ -876,17 +786,7 @@ contains
    ! each reach a different matched member before a third advance()
    ! reaches done() - the single-member tests above cannot tell "walks
    ! every matched member" apart from "always returns the same member
-   ! twice". Distinctness is checked by member_qualified_name, not Field
-   ! identity: the fixture quantity argument is IN on get and OUT on put
-   ! (the same argument serves both methods), so its forward-network
-   ! wiring (the get/IN side; provider_get_ids is shared across every
-   ! match) is what makes both Handlers own quantity alias the one
-   ! Invoker provide_item Field - the same mechanism the single-member
-   ! get test exercises, just not independent per Handler here. An
-   ! OUT-only argument would not alias this way (its wiring is a
-   ! separate put network find_materialized_predecessor never walks), so
-   ! member_qualified_name, not Field comparison, is what this test uses
-   ! to tell the two iterations apart.
+   ! twice". Distinctness is checked by member_qualified_name.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_two_member_iteration_sees_both_handlers(this)
       class(ESMF_TestMethod), intent(inout) :: this

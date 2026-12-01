@@ -17,10 +17,8 @@
 ! cross-layering abstraction is needed to reach it from a StateMethodInvoker
 ! that lives in the same graph-neutral tree.
 !
-! existflag is not passed to ESMF_MethodExecute: an unattached method name
-! is a caller-ordering bug (the interface declared the method; nothing
-! bound it to this State), surfaced as ESMF's own default non-existflag
-! failure rather than silently doing nothing.
+! A method nothing attached to this State is a no-op, not an error: a
+! server with nothing to do in get or put attaches nothing.
 !------------------------------------------------------------------------------
 module mapl_EsmfStateMethodInvoker_mod
    use ESMF, only: ESMF_State, ESMF_MethodExecute
@@ -73,6 +71,7 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status, userRc
+      logical :: exists
       class(GraphNode), pointer :: generic_node
       type(GraphStateItem), pointer :: payload
       type(ESMF_State) :: state
@@ -92,9 +91,13 @@ contains
 
       state = payload%get_state(_RC)
 
-      call ESMF_MethodExecute(state, label=method_name, userRc=userRc, rc=status)
+      userRc = 0
+      call ESMF_MethodExecute(state, label=method_name, existflag=exists, userRc=userRc, rc=status)
       _VERIFY(status)
-      _VERIFY(userRc)
+      ! Nothing attached: ESMF ran nothing and left userRc alone.
+      if (exists) then
+         _VERIFY(userRc)
+      end if
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(arguments)

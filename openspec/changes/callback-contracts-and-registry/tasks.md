@@ -246,12 +246,29 @@
     (logger text is not available), only logged. Activate-time detection
     stays advisory. A collection node registered before a failed binding
     stays in the graph unreferenced: `ComponentGraph` has no node removal.
-    The binding-failure test's failure source (the unsupported optional
-    argument) must be replaced by another binding failure, e.g. a missing
-    `provides:` entry, once optional arguments become bindable. Covered by
-    hook-level tests in `Test_GraphBuilder_CallbackWiring.pf`
-    (declared Handler failure, binding-loop failure, conforming control,
-    no collector); the phase-level failure message has no test of its own.
+    Covered by hook-level tests in `Test_GraphBuilder_CallbackWiring.pf`
+    (declared Handler failure, materialize failure, optional argument
+    absent, conforming control, no collector); the phase-level failure
+    message has no test of its own, and the per-member binding report has
+    no hook-level test since no binding step fails on a conforming Handler.
+- [x] 5.2e Minimal binding: nothing of the Invoker's is wired into a member.
+  - **Status:** done (commit trailer `Plan-Task: CB-M1-MinimalBinding`).
+    Optional arguments the server State omits are skipped in
+    `build_callback_state_binding`/`build_callback_method_binding`. Removed:
+    `build_callback_provider_maps`, `resolve_invoker_item_id`, the
+    provider arguments of `build_callback_bindings_for_match`/
+    `build_callback_method_binding`, `wire_callback_argument` (and its
+    descriptor helper), the per-method put network,
+    `pull_callback_get_arguments`/`advance_callback_put_arguments`, and the
+    get/put endpoint maps of `CallbackMethodBinding` (it now holds only the
+    method node id). `provides:`/`receives:` still parse into
+    `VariableSpec` but binding ignores them. A method nothing attached to the
+    server State is a no-op in `EsmfStateMethodInvoker`, so a server that
+    mistypes a method label is silent (nothing checks that a declared
+    method is attached); a "must attach" flag is a later option. Added
+    `Test_CallbackStoragePinning.pf` (distinct member Fields and attributes
+    for two owners, in-place alias member); its tests run with the Invoker
+    first only, the Handler-first order is tested in a later task.
 - [ ] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
   explicit collection check request.
 

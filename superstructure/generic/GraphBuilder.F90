@@ -133,7 +133,6 @@ module mapl_GraphBuilder_mod
    public :: materialize_callback_collection
    public :: build_callback_state_binding
    public :: build_callback_method_binding
-   public :: build_callback_provider_maps
    public :: build_callback_bindings_for_match
    public :: callback_method_binding_key
    public :: invoke_callback_method
@@ -900,69 +899,32 @@ module mapl_GraphBuilder_mod
       type(CallbackStateBinding) :: binding
 
    end function build_callback_state_binding
-   module function build_callback_method_binding(this, import_short_name, iface, method_name, state_binding, &
-        provider_get_ids, provider_put_ids, rc) result(binding)
+   module function build_callback_method_binding(this, iface, method_name, state_binding, rc) result(binding)
       class(OuterMetaComponent), target, intent(inout) :: this
-      character(*), intent(in) :: import_short_name
       type(CallbackInterface), intent(in) :: iface
       character(*), intent(in) :: method_name
       type(CallbackStateBinding), target, intent(in) :: state_binding
-      type(StateItemMemberMap), intent(in) :: provider_get_ids
-      type(StateItemMemberMap), intent(in) :: provider_put_ids
       integer, optional, intent(out) :: rc
       type(CallbackMethodBinding) :: binding
 
    end function build_callback_method_binding
-   module subroutine build_callback_provider_maps(this, comp_name, import_short_name, &
-        provider_get_ids, provider_put_ids, rc)
-      class(OuterMetaComponent), target, intent(inout) :: this
-      character(*), intent(in) :: comp_name
-      character(*), intent(in) :: import_short_name
-      type(StateItemMemberMap), intent(out) :: provider_get_ids
-      type(StateItemMemberMap), intent(out) :: provider_put_ids
-      integer, optional, intent(out) :: rc
-
-   end subroutine build_callback_provider_maps
    module subroutine build_callback_bindings_for_match(this, src_component_name, entry, &
-        expected_interface_id, iface, import_short_name, provider_get_ids, provider_put_ids, collection_node, rc)
+        expected_interface_id, iface, collection_node, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: src_component_name
       type(QualifiedExportEntry), intent(in) :: entry
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(CallbackInterface), intent(in) :: iface
-      character(*), intent(in) :: import_short_name
-      type(StateItemMemberMap), intent(in) :: provider_get_ids
-      type(StateItemMemberMap), intent(in) :: provider_put_ids
       class(StateItemNode), intent(inout) :: collection_node
       integer, optional, intent(out) :: rc
 
    end subroutine build_callback_bindings_for_match
-   module subroutine wire_callback_argument(graph, network_id, source_id, target_id, rc)
-      type(ComponentGraph), target, intent(inout) :: graph
-      type(DependencyNetworkId), intent(in) :: network_id
-      type(NodeId), intent(in) :: source_id
-      type(NodeId), intent(in) :: target_id
-      integer, optional, intent(out) :: rc
-
-   end subroutine wire_callback_argument
    module subroutine invoke_callback_method(graph, binding, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(CallbackMethodBinding), target, intent(in) :: binding
       integer, optional, intent(out) :: rc
 
    end subroutine invoke_callback_method
-   module subroutine pull_callback_get_arguments(graph, get_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: get_bindings
-      integer, optional, intent(out) :: rc
-
-   end subroutine pull_callback_get_arguments
-   module subroutine advance_callback_put_arguments(graph, put_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: put_bindings
-      integer, optional, intent(out) :: rc
-
-   end subroutine advance_callback_put_arguments
 
       ! Callback execution procedures (GraphBuilder_CallbackExecution_smod.F90)
    module function begin_callback_collection(this, import_short_name, rc) result(iter)

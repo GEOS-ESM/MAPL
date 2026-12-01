@@ -117,7 +117,7 @@ contains
    end subroutine test_invoke_method_propagates_a_failing_user_rc
 
    @test
-   subroutine test_invoke_method_fails_for_a_method_name_never_attached()
+   subroutine test_invoke_method_is_a_noop_for_a_method_name_never_attached()
       type(ComponentGraph), pointer :: graph
       type(NodeId) :: state_id
       type(EsmfStateMethodInvoker) :: invoker
@@ -132,9 +132,9 @@ contains
 
       invoker = EsmfStateMethodInvoker(graph)
       call invoker%invoke_method(state_id, 'never_attached', arguments, bindings, rc=status)
-      @assertTrue(status /= 0)
+      @assertEqual(0, status)
       @assertEqual(0, g_call_count)
-   end subroutine test_invoke_method_fails_for_a_method_name_never_attached
+   end subroutine test_invoke_method_is_a_noop_for_a_method_name_never_attached
 
    @test
    subroutine test_invoke_method_fails_for_an_unknown_node_id()

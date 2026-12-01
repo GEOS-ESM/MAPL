@@ -181,7 +181,8 @@ contains
    ! materialization (materialize_callback_collection), wiring to the
    ! advertised destination import via an ordinary add_dependency edge, and
    ! per-match CallbackStateBinding/CallbackMethodBinding construction
-   ! (build_callback_provider_maps, build_callback_bindings_for_match).
+   ! (build_callback_bindings_for_match). Nothing of the Invoker's is wired
+   ! into a member: the Invoker works on the State it is handed.
    ! This runs at CONNECT, not REALIZE_ACCEPTED: everything the binding
    ! builders need (each match's already-materialized state members, read
    ! from GraphStateItem%state_members(), never re-derived from a
@@ -212,7 +213,6 @@ contains
       type(NodeId) :: collection_id
       type(DependencyNetworkId) :: net_id
       type(CallbackInterface) :: iface
-      type(StateItemMemberMap) :: provider_get_ids, provider_put_ids
       class(GraphNode), pointer :: generic_node
       character(:), allocatable :: report
       integer :: i
@@ -255,26 +255,16 @@ contains
          _FAIL(report)
       end if
 
-      call build_callback_provider_maps(this, dst_pt%component_name, dst_short_name, &
-           provider_get_ids, provider_put_ids, rc=status)
-      if (status /= 0) then
-         report = 'could not resolve the provides:/receives: items of the Invoker'
-         if (present(failure_report)) failure_report = report
-         _FAIL(report)
-      end if
-
       generic_node => graph%get_node(collection_id)
       _ASSERT(associated(generic_node), 'GraphBuilder: resolve_callback_destination - collection node not found')
       select type (generic_node)
       class is (StateItemNode)
          ! Binds immediately on this CONNECT-phase visit: a matched member
-         ! or provider item with a DEFERRED characteristic, or a
-         ! MIRRORED/adopted descriptor, fails here rather than waiting for
-         ! a later resolution pass.
+         ! that cannot be bound fails here rather than waiting for a later
+         ! resolution pass.
          do i = 1, size(matches)
             call build_callback_bindings_for_match(this, src_pt%component_name, matches(i), &
-                 expected_interface_id, iface, dst_short_name, provider_get_ids, provider_put_ids, generic_node, &
-                 rc=status)
+                 expected_interface_id, iface, generic_node, rc=status)
             if (status /= 0) then
                report = "could not bind callback member '" // matches(i)%qualified_name // &
                     "' (the error logged just before this names the cause)"

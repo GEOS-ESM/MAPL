@@ -135,10 +135,8 @@ contains
       _RETURN(_SUCCESS)
    end function callback_collection_iterator_current
 
-   ! Unknown method name fails before any pull/invoke/advance happens -
-   ! the map lookup itself is the "check" phase; invoke_callback_method's
-   ! three existing phases (pull_callback_get_arguments, method_node%invoke,
-   ! advance_callback_put_arguments) are the rest, unchanged.
+   ! Unknown method name fails before anything runs; the map lookup is the
+   ! check, and invoke_callback_method runs the method node.
    module subroutine callback_member_handle_execute(this, method, rc)
       class(CallbackMemberHandle), intent(in) :: this
       character(*), intent(in) :: method
