@@ -456,6 +456,31 @@
     returns, `graph%get_node(id)`, `get_payload_ptr()%state_members_ptr()`
     and loop `iter = members%ftn_begin(); do while (iter /=
     members%ftn_end()); call iter%next(); end do`.
+    Fixed by CB-GapD-RegisterNodeCopy: `HierarchyGraph%register_node` stores
+    a `StateItemNode` or `MethodGraphNode` as an empty node filled in place by
+    the type's `copy_from`, which rebuilds each nested map entry by entry
+    (`GraphStateItem`, `StateItemDescriptor` and `MethodGraphNode` got
+    `copy_from` too). `Test_RegisterNodeCopy.pf` covers both node types. The
+    `MethodGraphNode` map-copy test failed on the unfixed route (gfortran
+    crash, valgrind invalid reads in `get_arguments`) and passes now. Other
+    node types and the concrete adapters hold no gFTL map and are inserted
+    as before.
+    Still open, same gfortran defect class (function-result or assignment
+    copies of a populated map, not the register route): `StateItemNode`
+    `get_payload`/`set_payload`/`new_StateItemNode`; payload copies into
+    `ComponentGraph_DemandDrivenUpdate.F90` (~227, ~256);
+    `GraphStateItem%state_members()`/`field_bundle_members()` function
+    results; `StateItemDescriptor%get_characteristics()` function-result
+    copies at `SetSharedCharacteristic.F90:192`,
+    `VariableSpec/make_characteristics.F90:216`,
+    `GraphBuilder_CallbackWiring_smod.F90:665-666`,
+    `GraphBuilder_ConnectionMatching_smod.F90:332` and
+    `GraphBuilder_ExpressionResolution_smod.F90:256-341`;
+    `MethodGraphNode%get_arguments()`/`get_argument_bindings()` function
+    results. The `get_payload_ptr` comment in `StateItemNode.F90` (a populated
+    map copy segfaults nondeterministically) dates from the graph import
+    (9bd622071, 2026-11-12), before this diagnosis; it is probably this
+    defect, not re-verified.
   Minor: a YAML `members:` entry cannot set `typekind` and a plain member is
   always R4 while `run_turbulent_mixing_step` reads R8, so every member in
   the fixtures is an alias of an INTERNAL item; there is no

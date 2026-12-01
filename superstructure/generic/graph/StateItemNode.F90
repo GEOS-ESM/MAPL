@@ -73,6 +73,7 @@ module mapl_StateItemNode_mod
       procedure :: set_callback_interface_id => stateitemnode_set_callback_interface_id
       procedure :: add_callback_method_binding => stateitemnode_add_callback_method_binding
       procedure :: get_callback_method_binding => stateitemnode_get_callback_method_binding
+      procedure :: copy_from => stateitemnode_copy_from
    end type StateItemNode
 
    interface StateItemNode
@@ -202,6 +203,35 @@ contains
 
       binding => this%callback_method_bindings%at(key)
    end function stateitemnode_get_callback_method_binding
+
+   ! Independent copy of every component. A node copied through a polymorphic
+   ! container (HierarchyGraph%register_node) keeps the original's nested map
+   ! storage under gfortran, which the original's finalization then frees; this
+   ! rebuilds each container entry by entry instead.
+   subroutine stateitemnode_copy_from(this, source)
+      use mapl_CallbackMethodBindingMap_mod, only: CallbackMethodBindingMapIterator, operator(/=)
+      class(StateItemNode), intent(out) :: this
+      type(StateItemNode), target, intent(in) :: source
+
+      type(CallbackMethodBindingMapIterator) :: iter
+
+      this%BaseGraphNode = source%BaseGraphNode
+      call this%payload%copy_from(source%payload)
+      call this%descriptor%copy_from(source%descriptor)
+      this%revision = source%revision
+      if (allocated(source%short_name)) allocate(this%short_name, source=source%short_name)
+      this%state_intent = source%state_intent
+      this%is_inout_borrower_ = source%is_inout_borrower_
+      this%callback_interface_id = source%callback_interface_id
+
+      associate (e => source%callback_method_bindings%ftn_end())
+         iter = source%callback_method_bindings%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            call this%callback_method_bindings%insert(iter%first(), iter%second())
+         end do
+      end associate
+   end subroutine stateitemnode_copy_from
 
    function stateitemnode_get_payload(this) result(payload)
       class(StateItemNode), intent(in) :: this
