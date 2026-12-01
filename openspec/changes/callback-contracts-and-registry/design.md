@@ -10,8 +10,9 @@ qualified-export namespace, `resolve_callback_import`,
 interface carries no service name of its own; the registry is a
 module-level singleton behind wrapper procedures; callback-ness is
 declared on the item (`VariableSpec%callback_interface_id`), not on a
-new `Connection` subtype; get edges join the hierarchy's forward network
-and each method attachment owns a put (write-back) network.
+new `Connection` subtype. (That change's get edges in the forward network
+and per-attachment put network are superseded by decision 24: an Invoker
+works in place on the server's State and nothing is wired into a member.)
 
 The source design note is
 `geos-mapl3-design/mapl3-callback-contracts-and-registry.md` (2026-11-07),
@@ -57,8 +58,9 @@ The current tree (verified for this change) has these gaps:
   validated at load, frozen by the Cap.
 - Conformance checks on the realized callback State, collected and
   worded for people.
-- Invoker-side execution with transforms on callback arguments,
-  weighted delta-back and conservative column filling.
+- Invoker-side execution; the transforms (regrid, weighted delta-back,
+  conservative column filling) are built stand-alone, and wiring them into
+  callbacks is deferred (decision 24, task 6.5).
 - Test tools and the two slices (`toy_scaling`, `turbulent_mixing`).
 
 **Non-Goals:**
@@ -247,7 +249,8 @@ an Invoker API (`MAPL_CallbackCollectionGet(collection, count, ...)`,
 `MAPL_CallbackExecute(state, method, rc)`). Every task that runs a
 method depends on it. The note's pre-call / post-call networks are the
 existing forward network (pull) and the per-method put network; this
-change does not rename them.
+change does not rename them. *Superseded by decision 24: neither network
+carries a callback argument in this version.*
 
 Originally scoped as owner-implemented code (no volunteer/subagent
 author). Amended: the owner stays directly involved in *design*
@@ -263,6 +266,9 @@ shape for 5.3) are resolved; see Decision 21. 5.1-5.3 can now be handed
 to the usual author/reviewer pipeline.
 
 **13. Callback arguments get characteristics from their members.**
+*(For this version superseded by decision 24: the Invoker-side copy, the
+inserted transforms and the first-order default are deferred; a
+characteristic difference is a fatal error.)*
 `wire_callback_argument` today compares two empty characteristic maps.
 It changes to compare the Handler member's descriptor with the
 Invoker-side copy's descriptor (geometry from the Invoker's component),
@@ -271,6 +277,8 @@ horizontal regrid param for callback arguments defaults to first-order
 conservative (Decision 66), set when the Invoker-side copy is created.
 
 **14. Weighted delta-back as a multi-input graph Transform.**
+*(Built and tested stand-alone; not wired into callbacks in this version,
+see decision 24 and task 6.5.)*
 `WeightedDeltaBackTransform` (in `graph/transforms/`) has input ports
 `value` (c on T), `snapshot` (c0 on T), `weight_invoker` (mT on T),
 `weight_owner` (mO on O) and `owner` (X on O), and output `owner`. It
@@ -338,6 +346,9 @@ the same grid, 6°×7.5° (non-nested) and 2°×2.5° (nested), all
 edge-aligned (`dateline: DE`, `pole: PE`). Tolerance: R8 fields,
 relative 10⁻¹² of the column scale `Σk mk |ck|`, fallback 10⁻¹⁰ if
 ESMF's conservative weights prove less accurate.
+*Superseded by decision 24 for this version: all callback slices run on one
+grid. The cross-grid pairings and grids above stay as the targets of the
+later cross-grid design.*
 
 **19. Execution mechanics reuse the existing demand-driven update, not
 new machinery (decision 12's reserved work, mechanics settled in
@@ -353,6 +364,9 @@ propagation into the Handler's real internal item (through
 `SnapshotTransform`/`WeightedDeltaBackTransform`/etc., task 6.x) happens
 the next time something calls `update()` on that downstream item, not as
 a separate forced step inside `MAPL_CallbackExecute`.
+*Superseded by decision 24: `pull_callback_get_arguments` and
+`advance_callback_put_arguments` are removed; `invoke_callback_method` only
+runs the method node.*
 *Amended 2026-11-23:* finding a method's binding from a bare
 `ESMF_State` by an Info key recorded at REALIZE_ACCEPTED, as a free
 function `MAPL_CallbackExecute(state, method, rc)` (mirroring legacy
@@ -362,7 +376,8 @@ NodeId-keyed registry" still holds -- it turns out to be unneeded
 outright, not merely avoided, once the iterator hands back a handle
 that already carries what the Info key would have had to recover.
 
-**20. `wire_callback_argument` requires both sides already resolved; a
+**20. *(Removed with `wire_callback_argument` by decision 24.)*
+`wire_callback_argument` requires both sides already resolved; a
 DEFERRED characteristic is a caller-ordering bug, not something it
 retries.** Ordinary connection resolution tolerates a DEFERRED
 characteristic (e.g. an `EXPORT` with no `quantity_type:` yet) by
@@ -522,6 +537,8 @@ Decision 12).**
 
 - **How an Invoker names its own argument providers (owner decision
   2026-11-23, task 5.2b): YAML keys on the callback IMPORT entry.**
+  *Superseded by decision 24: `provides:`/`receives:` are a parse-time
+  error.*
   `build_callback_method_binding` needs, per callback argument, which of
   the Invoker's own items supplies its value before a Handler runs
   ("get", `provider_get_ids`) and which receives it afterwards ("put",
@@ -538,7 +555,9 @@ Decision 12).**
   (tracked as a later task). The priority now is minimal working code.
 
 - **Put-direction (`receives:`) data movement is a known gap, accepted
-  for now (owner decision 2026-11-24, task 5.2b).** Production binding
+  for now (owner decision 2026-11-24, task 5.2b). Superseded by decision
+  24: with no `receives:` there is no gap, the Invoker writes the member
+  in place.** Production binding
   (above) wires `get`/`provides:` argument data movement end to end: get
   edges join the hierarchy's one forward network, so
   `ComponentGraph%update()` already pulls them before a bound method
@@ -654,7 +673,7 @@ and already-unit-tested condition).
 
 **23. Callback wiring failures are fatal in every graph mode (owner
 decision 2026-11-30).** A callback import whose resolution fails (a
-declared Handler that does not conform, a missing `provides:` provider,
+declared Handler that does not conform, a member that differs from the Invoker,
 a binding that cannot be built) must not be reduced to a logged warning:
 the run would proceed with an import that has no bindings and fail later
 with an unrelated "unknown method" error. `resolve_callback_destination`
@@ -676,6 +695,79 @@ the report. Detection at activate time (`check_unsatisfied_imports`,
 CONNECT is the point where the failure is fatal. *Rejected:* failing only
 when graph-owned user states are on (a legacy fallback never covered
 callbacks, so the distinction protects nothing).
+
+**24. An Invoker works in place on the server's own State; a grid or
+units difference is fatal at connect (owner decisions 2026-11-30 and
+2026-12-01, tasks 5.2e-5.2h).** Supersedes, for this version: the
+`provides:`/`receives:` bullet of decision 21 (5.2b) and the put-direction
+gap bullet after it (there is nothing left to move); decision 13's
+Invoker-side copy, its comparison of the copy's descriptor with the
+member's, and its first-order conservative default; the sentence in
+Context and decision 12 that callback IN arguments' get edges join the
+forward network and each method attachment owns a put network; decision
+19's pull of get arguments and advance of put arguments; and decision 20
+(`wire_callback_argument` is removed). The rest of those decisions stands.
+The model, for the known GEOS use (every tracer on the physics grid, in
+the Invoker's units):
+- **Same grid, same units, in place.** The Invoker
+  gets, from `%current()%get_state()`, the server's own composite
+  `ESMF_State` (an `ESMF_NamedAlias` of it) and reads and writes its
+  members directly. A member owns its storage: an `alias:` member is the
+  owner's INTERNAL Field, a plain member is a Field the framework creates
+  for it alone, with its own Info. Nothing of the Invoker's is wired into
+  a member, so the forward network has no edge into a member and no
+  per-method put network exists. The only callback edge left is
+  `collection -> import`, which lets the import count as satisfied.
+  `%execute(method)` runs only the server's attached procedure.
+- **`provides:`/`receives:` are a parse-time error** ("an Invoker works on
+  the members of the callback State it is handed"); the fields on
+  `VariableSpec` and `parse_callback_provider_map` are deleted.
+- **A difference is fatal at connect.** For each bound member,
+  `check_callback_members_compatible` compares the member's geometry with
+  the Invoker component's geometry, and its units with the interface
+  argument's concrete unit when the interface declares one (a `$`
+  placeholder or no unit compares nothing). A difference fails CONNECT
+  with a message naming the argument, the Handler, the Invoker and the
+  differing characteristic kinds, ending "cross-grid/units callbacks are
+  not supported yet". A still-DEFERRED member characteristic is a fatal
+  error naming the kind. Units compare as strings, so equivalent spellings
+  (`1` and `kg kg-1`) mismatch. If the Invoker has no geometry yet, no
+  geometry is compared (logged at debug level). The Invoker side is a probe
+  spec carrying only units and geometry, so no other kind is compared and
+  the check names no kind itself (CONVENTIONS section 4).
+- **Optional arguments the server omits are skipped** when binding the
+  State and each method.
+- **A declared method nothing attached is a no-op** in
+  `EsmfStateMethodInvoker`, with one warning per State and method (a
+  typo in a method label is otherwise silent). A "must attach" flag is a
+  later option.
+- **Collection members nest by component path.** The Invoker's collection
+  holds a substate `DU` containing the server State `MIXING_CB_DU001`;
+  `ESMF_StateGet(collection, 'DU/MIXING_CB_DU001', ...)` finds it. Members
+  with no path stay flat. The graph-side names (iterator, handle, method
+  binding keys) stay the qualified name. An empty path segment, or a
+  member name that is the leading path of another, fails with a message.
+- **Many Invokers per server work sequentially.** Each invoke updates the
+  tracer in place and a later invoke sees it. Components running
+  concurrently would need a fence; not now.
+- **Failures are fatal in every graph mode** (decision 23): CONNECT is the
+  fatal point; the activate-time hook stays advisory.
+- **Planned, not landed (5.4):** the iterator and handle carry the
+  Invoker import's interface id (`CallbackMemberHandle%get_interface_id`)
+  so the lazy conformance check can find the interface; the check itself
+  is not hooked up yet.
+- **Later design, not built:** a grid or units difference becomes legal by
+  giving the Invoker its own copy (on its grid, in its units), filled and
+  drained by per-method networks whose last transform writes into the
+  owner's Field. The data model above leaves room for it (members own
+  their storage, no edge into a member), and the same
+  `resolve_characteristics` call would decide whether a copy is needed.
+  The transforms of 6.2-6.4 are kept for it and are unwired (6.5).
+*Rejected:* wiring Invoker-side scratch items to members with
+`provides:`/`receives:` (it made two owners share one member's storage,
+made sibling realization order matter, and allowed only one Invoker per
+server); converting units or regridding by default (the known use needs
+neither, and a silent conversion hides a configuration error).
 
 ## Risks / Trade-offs
 

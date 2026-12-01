@@ -47,12 +47,14 @@ whole remaining scope comes in as one change, not as later increments.
 - **Invoker-side execution** (critical path, owner track): an Invoker
   runs a named method on a callback State from its collection. The
   framework runs the pre-call network, then the method, then the
-  post-call network.
+  post-call network (deferred, decision 24: the Invoker works in place
+  on the server's State).
 - **Callback-argument transforms.** Callback arguments carry
   characteristics, so a Handler on another grid gets regrid transforms.
   First-order conservative regrid is the default in both directions.
   The return path uses one horizontal map for a delta's mass part and
-  for per-area outputs.
+  for per-area outputs. (Deferred, decision 24: a grid or units
+  difference is a fatal error at connect in this version.)
 - **Weighted delta-back** for the value put flavour: the change of an
   intensive argument returns as `R†(m_T Δ_T) / m_O`, where `m` is the
   argument marked `weight_for`. It is followed by conservative column
@@ -98,7 +100,8 @@ whole remaining scope comes in as one change, not as later increments.
 - `graph/callback-wiring`: adds Invoker-side execution by method name,
   characteristic-driven transforms on callback arguments (first-order
   conservative by default), weighted delta-back with conservative
-  filling for the value put flavour, and a hard error for a matched
+  filling for the value put flavour (the transforms deferred, decision
+  24), and a hard error for a matched
   export that declares the expected interface but does not conform.
 
 ## Impact

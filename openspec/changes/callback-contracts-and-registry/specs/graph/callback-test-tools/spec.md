@@ -47,10 +47,13 @@ namespace.
 
 #### Scenario: One Invoker step (P1)
 - **WHEN** a real Invoker executes `get` then `put` once on a mock
-  configured to record `quantity`
+  configured to record `quantity`, both on the same grid
 - **THEN** `mapl_mock/call_count` is 2, `mapl_mock/calls` is
   `[get, put]`, and field `mapl_mock_put_quantity` equals the Invoker's
-  result regridded to the mock's grid
+  result
+- *(Deferred: not implemented in this version, decision 24: with the mock
+  on another grid, the field equals the Invoker's result regridded to the
+  mock's grid.)*
 
 ### Requirement: The configurable Handler may declare a non-negative owner field
 The configurable Handler SHALL accept `non_negative: {fill: column}` for
@@ -73,7 +76,9 @@ method calls on every member in turn. For each argument listed under
 
 #### Scenario: Real Handler driven by the configurable Invoker (P2)
 - **WHEN** the configurable Invoker runs `[{call: get}, {call: put}]`
-  on a real `toy_scaling` Handler and records `quantity`
-- **THEN** its recorded `quantity` equals the Handler's export
-  regridded to the Invoker's grid, and the Handler's export after `put`
-  holds the value the Invoker delivered
+  on a real `toy_scaling` Handler on the same grid and records `quantity`
+- **THEN** its recorded `quantity` equals the Handler's export, and the
+  Handler's export after `put` holds the value the Invoker delivered
+- *(Deferred: not implemented in this version, decision 24: with the
+  Handler on another grid, the recorded `quantity` equals the Handler's
+  export regridded to the Invoker's grid.)*

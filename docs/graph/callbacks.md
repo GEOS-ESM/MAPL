@@ -22,7 +22,7 @@ A callback State is an ordinary `StateItemNode` holding a `STATE`-kind
 | `AccessSpec` | `AccessSpec.F90` | general MAPL access-mode classification (not callback-specific) — introduced for `MethodGraphNode`'s own argument declarations, reused here unchanged |
 | `CallbackInterfaceRegistry` | `CallbackInterfaceRegistry.F90` | the one shared, cross-`ComponentGraph` lookup for `CallbackInterface` values, keyed by service name / `CallbackInterfaceId` |
 | `CallbackStateBinding` | `CallbackStateBinding.F90` | one callback State's realized contract: which interface, its `StateItemNode`'s `NodeId`, argument→member `NodeId` map, method→attachment map |
-| `CallbackMethodBinding` | `CallbackMethodBinding.F90` | the method-level binding: invoked `MethodGraphNode`'s `NodeId`, the **put** `DependencyNetworkId` only (get edges live in the hierarchy's forward network, so no get network id is stored), and separate get and put argument→`NodeId` endpoint maps (`CallbackMethodBinding.F90:11-19,43-46`) |
+| `CallbackMethodBinding` | `CallbackMethodBinding.F90` | the method-level binding: only the invoked `MethodGraphNode`'s `NodeId`. Nothing of the Invoker's is wired into a member, so it stores no get/put endpoints and no put network |
 
 ## CallbackInterfaceRegistry: singleton, hidden behind wrappers
 
@@ -38,35 +38,39 @@ owner is awkward, so a keyed/wrapped singleton is used instead (same
 `register_callback_interface` rejects a duplicate service name,
 leaving the original registration unchanged.
 
-## Get and put: forward network plus a put network per attachment
+## In place: the Invoker works on the server's own State
 
-A callback attachment commonly needs data flowing both ways relative
-to the invocation: a `get` fills arguments from elsewhere before
-calling, a `put` writes results somewhere after. The two directions
-use different networks:
+This version supports one case, the known GEOS use: the callback's
+members are on the Invoker's grid and in the Invoker's units, and the
+Invoker works on them **in place**.
 
-- **get** edges carry data toward the method before it runs, so they
-  join the hierarchy's one forward network
-  (`graph%get_forward_network_id()`, `GraphBuilder_CallbackWiring_smod.F90:382-384`).
-  `invoke_callback_method` pulls the get arguments through that network.
-- **put** edges are the method's write-back: each attachment creates its
-  own put network (`graph%create_network()`, `:385`), and
-  `CallbackMethodBinding` stores only that put `DependencyNetworkId`.
-  Put targets are advanced directly by `NodeId` after the method runs
-  (`:476-508`).
+- The Invoker gets the server's own composite `ESMF_State` (an
+  `ESMF_NamedAlias` of it) from `%current()%get_state()` and reads and
+  writes its members directly. A member owns its storage: an `alias:`
+  member is the owner's INTERNAL Field itself, and a plain member is a
+  Field the framework creates for that member alone, with its own Info.
+  Two servers therefore never share a member's Field or attributes.
+- Nothing of the Invoker's is wired into a member. The forward network has
+  no edge whose target is a member, and no per-method put network exists.
+  The one callback edge is `collection -> import`
+  (`resolve_callback_destination`), which lets the import count as
+  satisfied.
+- `%execute(method)` runs only the procedure the server attached to its
+  State. Data moves because the Invoker and the server touch the same
+  storage, not because anything is pulled or copied.
+- A grid or units difference between a member and the Invoker is a fatal,
+  named error at connect (see the compatibility check below).
+  Cross-grid and cross-units callbacks are not supported yet.
 
-`CallbackMethodBinding` keeps two independent `StateItemMemberMap`s
-(get, put) — not one map keyed by a compound `(name, direction)` key. If
-an argument is only ever read (a "get"-only argument) or only ever
-written (a "put"-only argument), the unused map is simply empty — no
-special-casing needed.
-
-A write-back network is owned by the `ComponentGraph` that created it
-(`own_network_ids`, `ComponentGraph.F90:96-100`); the forward network
-belongs to the hierarchy (`HierarchyGraph.F90:14-20`). Port bindings
-for a Transform are keyed by `(DependencyNetworkId, NodeId)`, so the
-same node can still be bound in the forward network and in a put
-network (`transforms-and-update.md`).
+*Removed:* `provides:`/`receives:` on the Invoker's import, the
+Invoker-side copy, provider maps, per-method put networks, the pull of get
+arguments and the advance of put arguments, and `wire_callback_argument`.
+`provides:`/`receives:` are now a parse-time error. The transforms
+(`SnapshotTransform`, `WeightedDeltaBackTransform`,
+`ConservativeColumnFillTransform`) remain, stand-alone and unwired, for the
+later cross-grid design: an Invoker-side copy on its own grid, filled and
+drained by per-method networks whose last transform writes into the
+owner's Field.
 
 ## Handler / Invoker
 
@@ -90,8 +94,9 @@ is resolved entirely inside `GraphBuilder`
 at wiring time (once sibling/descendant advertisement is complete),
 validate each match against the named `CallbackInterface`, build the
 destination collection State + `NamedAlias` members, register as a
-normal `StateItemNode`, then wire ordinary per-member dependencies as
-if each match had been named explicitly. The **collection** (not each
+normal `StateItemNode`, and bind each match as a member of the collection.
+The only graph edge is `collection -> import`; no edge goes into a member.
+The **collection** (not each
 individual match) is what gets exposed as a public port, if visibility
 further up the hierarchy is needed.
 
@@ -147,43 +152,50 @@ by both
 `check_one`/`connection_pt_pair_resolves`
 (`GraphBuilder_ConnectionResolution_smod.F90`).
 
-## Invoker provider declarations and production binding
-
-An Invoker's own callback IMPORT (the one declaring
-`callback_interface:`) may carry two optional YAML maps, parsed into
-`VariableSpec%callback_provides`/`callback_receives`
-(`VariableSpec.F90`, `StringStringMap` of interface argument name →
-the Invoker's own item short name):
-
-- `provides: {<argument>: <own item>}` — the Invoker's own item that
-  feeds an IN/INOUT argument (`MAPL_ACCESS_IN`/`MAPL_ACCESS_INOUT`) on a
-  bound method.
-- `receives: {<argument>: <own item>}` — the Invoker's own item that an
-  OUT/INOUT argument (`MAPL_ACCESS_OUT`/`MAPL_ACCESS_INOUT`) writes
-  into.
-
-`parse_callback_provider_map` (`ComponentSpecParser/parse_var_specs.F90`)
-rejects either key anywhere except an IMPORT declaring
-`callback_interface:`, and rejects an argument name the named
-interface does not declare; it does not check that the named item
-exists — that is resolved later, against the Invoker's own
-`ComponentGraph`.
+## Production binding and the compatibility check
 
 `resolve_callback_destination` (`GraphBuilder_ConnectionDestinations_smod.F90`,
 CONNECT phase, same pass as ordinary connection resolution) is the
-production call site for `build_callback_state_binding`/
-`build_callback_method_binding`, run once per match against the
-Invoker's wildcard collection. `build_callback_provider_maps` resolves
-each `provides:`/`receives:` entry's item name to a `NodeId` among the
-Invoker's own items (`resolve_invoker_item_id`, trying IMPORT, EXPORT,
-then INTERNAL by short name) once per Invoker IMPORT, and
-`build_callback_bindings_for_match` builds one `CallbackStateBinding`
-plus one `CallbackMethodBinding` per interface method for every matched
-member, binding every method the interface declares (not just the ones
-a particular `provides:`/`receives:` map happens to cover — a method
-whose required argument has no provider fails
-`build_callback_method_binding` with a named error, rather than binding
-a partial method).
+production call site. Once per match against the Invoker's wildcard
+collection, `build_callback_bindings_for_match`
+(`GraphBuilder_CallbackWiring_smod.F90`) runs three steps:
+
+1. `build_callback_state_binding` binds each interface argument to the
+   matched State's member `NodeId` and attaches an `EsmfStateMethodInvoker`
+   to every method. An optional argument the server State omits is
+   skipped; a required one missing is an error.
+2. `check_callback_members_compatible` compares every bound member with the
+   Invoker (below).
+3. `build_callback_method_binding` registers one `MethodGraphNode` per
+   interface method, declaring and binding each present argument so the
+   method node can run on its own, and returns a `CallbackMethodBinding`
+   holding the method node's id. No edge is added to the graph.
+
+**Compatibility check.** For each bound member,
+`check_callback_members_compatible` builds a probe `VariableSpec` that
+carries only the Invoker component's geometry and, when the interface
+argument declares a concrete unit (not a `$` placeholder),
+that unit (`VariableSpec%make_compatibility_characteristics`), and runs
+`resolve_characteristics` against the member's descriptor. A kind present
+on one side only is not compared, so an interface that declares no unit
+compares only geometry, and the code names no characteristic kind. A
+difference fails CONNECT with a message naming the argument, the Handler,
+the Invoker and the differing kinds, ending "cross-grid/units callbacks
+are not supported yet". A DEFERRED kind that the Invoker side also carries
+(geometry; units when the interface declares one) is fatal, naming the
+kind, and so is a conflict. Units compare as strings, so equivalent
+spellings (`1` and `kg kg-1`) mismatch. If the Invoker component has no
+geometry yet, no geometry is compared (logged at debug level).
+
+**Unattached methods.** A method the interface declares but the server did
+not attach is a no-op in `EsmfStateMethodInvoker`. It logs one warning per
+State and method, because a typo in a method label is otherwise silent. A
+"must attach" flag is a later option.
+
+**Many Invokers per server.** Each Invoker has its own collection node,
+method bindings and method nodes, all executing on the same server State,
+so Invokers run one after another: each invoke updates the tracer and a
+later invoke sees it. Concurrent components would need a fence; not now.
 
 A callback wiring failure is fatal in every graph mode. `resolve_callback_destination`
 registers the collection's `CALLBACK_COLLECTION:` reuse entry and its
@@ -193,8 +205,8 @@ given `callback_failures`, records each failed callback import (component,
 item, and the contract-violation report) and continues; `run_connect_hook`
 returns them and `initialize_accept_transfer` fails the phase with one
 message per import, as it does for expression problems. Each step of
-`resolve_callback_destination` (match, materialize, provider maps, per-member
-binding) sets its own report naming the step and the matched member; a deeper
+`resolve_callback_destination` (match, materialize, per-member binding)
+sets its own report naming the step and the matched member; a deeper
 step's own message is only in the error log. Only declared Handlers and
 binding failures are fatal: an undeclared non-conforming candidate is still
 skipped and reported as an unsupported-characteristic warning. Detection at
@@ -202,43 +214,35 @@ activate time (`check_unsatisfied_imports`) is advisory and only warns;
 CONNECT is where the failure is fatal. The other connect-hook steps still
 only log warnings.
 
-The resulting bindings are stored in a new `CallbackMethodBindingMap`
+The resulting bindings are stored in a `CallbackMethodBindingMap`
 (`graph/containers/CallbackMethodBindingMap.F90`) field,
 `callback_method_bindings`, on the collection's own `StateItemNode`
-(not on each member, and not on the `CallbackStateBinding`'s own
-`NodeId`), keyed by
+(not on each member), keyed by
 `callback_method_binding_key(member_qualified_name, method_name)` —
 compound string key, same keying style as `GraphBuilder.F90`'s
-`item_key()`. This is where an Invoker's own method-invocation code is
-expected to look up a matched member's bound methods.
+`item_key()`. `CallbackMemberHandle%execute` looks a matched member's
+bound methods up there.
 
-A Handler member wired as a `get`-direction destination this way needs
-its own realized Field, at REALIZE_ACCEPTED, to actually *be* the
-extension chain's output rather than an independent Field of its own:
-`realize_callback_member` (`GraphBuilder_CallbackRealization_smod.F90`)
-checks the hierarchy's forward network for a predecessor of the
-member's `NodeId` (`find_materialized_predecessor`, the same walk
-`graphbuilder_populate_state`'s `populate_one` already uses for an
-ordinary mismatched IMPORT), otherwise creating a brand-new
-Field/FieldBundle for the member.
+**Realization.** A member always owns its storage. `realize_callback_member`
+(`GraphBuilder_CallbackRealization_smod.F90`) makes a plain member's Field
+with `materialize_field_extension`. An alias member is the owner's INTERNAL
+item, which must already be materialized: realization fails with a message
+naming the member if it is not (INTERNAL items are allocated before the
+composite that aliases them). It looks for no predecessor in the forward
+network, so
+realization order between a server and its Invoker does not matter.
+`fill_callback_collection` inserts `MAPL_NamedAlias(member_state)` of the
+server's composite State, which shares storage with it, so what the server
+inserts later is seen.
 
-**Known gap (reported, not fixed by this binding work):** nothing
-actually moves data in the put/`receives:` direction yet.
-`advance_callback_put_arguments` only advances each put argument's
-`NodeRevision` (bookkeeping), and `ComponentGraph%update()` only walks
-the hierarchy's one forward network
-(`ComponentGraph_DemandDrivenUpdate.F90`) — a put network is never
-pulled. The `provides:`/get direction *does* move real data, the same
-way an ordinary mismatched connection does
-(`find_or_build_extension_chain`/`materialize_extension_chain`), because
-get edges join the forward network and `invoke_callback_method` pulls
-it before calling. Until a put-network execution path exists (or some
-other design choice replaces it), an OUT/INOUT argument's `receives:`
-item will not reflect what the method wrote — note this is the
-argument's access direction, not the method's name: a method named
-`put` can have an IN argument (whose value *does* reach it, via
-`provides:`), while a method named `get` can have the OUT argument
-that writes to a `receives:` item.
+**Nested collection members.** `fill_callback_collection` nests each member
+by component path (`add_member_at_path`): the collection holds substate
+`DU`, which holds the server State `MIXING_CB_DU001`, and
+`ESMF_StateGet(collection, 'DU/MIXING_CB_DU001', ...)` finds it. A member
+with no path stays flat. An empty path segment fails with a message
+(`add_member_at_path`), and so does a member name that is the leading path
+of another ('DU' next to 'DU/cb'; `check_callback_member_paths`). The graph-side names (iterator, handle,
+method binding keys) stay the full qualified name.
 
 ## Invoker-side execution: iterating a collection and invoking a method
 
@@ -272,65 +276,23 @@ single top-level Handler state, or `HANDLER/cb`/`HANDLER2/cb` when a
 regex source pattern matches more than one Handler), not an argument
 name like `quantity`.
 
-`%current(rc)` returns a `CallbackMemberHandle`: the member's real
-composite `ESMF_State` (`%get_state(rc)`) plus enough of the collection
-node's own `CallbackMethodBindingMap` to invoke one bound method by
-name. `%execute(method, rc)` builds the same
+`%current(rc)` returns a `CallbackMemberHandle`: the server's own composite
+`ESMF_State` (`%get_state(rc)`, the State the Invoker reads and writes in
+place), the member's qualified name (`%get_member_qualified_name()`), the
+Invoker import's callback interface id (`%get_interface_id()`), and enough
+of the collection node's own `CallbackMethodBindingMap` to invoke one
+bound method by name. `%execute(method, rc)` builds the same
 `callback_method_binding_key(member_qualified_name, method)` already
 bound at CONNECT (`resolve_callback_destination`), looks it up on the
-collection node, fails loudly on an unknown method (before any
-pull/invoke/advance happens), and otherwise calls
-`invoke_callback_method` unchanged — so `%execute()`'s put direction has
-the same known gap described above: the method body runs and the
-Handler member's own Field is written, but the Invoker's `receives:`
-item is only `NodeRevision`-advanced, never fed real data.
+collection node, fails loudly on an unknown method (before anything
+runs), and otherwise calls `invoke_callback_method`, which runs the method
+node once. The method body works on the server's State, so there is no
+get or put direction to move: an Invoker that writes a member in place
+has written the owner's storage, and the next Invoker sees it.
 
-For the get direction, "moves real data" above means a genuine copy
-only when the match needs an extension chain (a units or grid
-mismatch); in the common same-unit, same-grid case the member's
-Field *is* the Invoker's `provides:` Field — the same storage, aliased
-by `wire_callback_argument`/the forward network, not copied by
-`ComponentGraph%update()` (a plain item-to-item edge with no
-`TransformGraphNode` is a no-op for `%update()`). Either way
-`%current()%get_state()` shows the Handler's own current value by the
-time `%execute()` returns, but only the mismatched case proves an
-actual pull ran rather than storage already being shared.
-
-When more than one Handler matches the same IMPORT, this sharing
-extends across matches for IN/INOUT (get-side) arguments only, not
-OUT-only ones. `provider_get_ids` is built once per Invoker IMPORT and
-reused for every match (`build_callback_provider_maps`), and every
-IN/INOUT argument's forward-network wiring
-(`wire_callback_argument(graph, forward_net_id, provider_id, member_id, ...)`
-in `build_callback_method_binding`) always names the same `provider_id`,
-so every matched Handler's own IN/INOUT argument Field aliases the
-*same* `provides:` Field — one scratch buffer broadcast to whichever
-member is current, not independent per-Handler storage. An OUT-only
-argument is wired differently: its edge lives on a put network created
-fresh per (match, method) pair (`graph%create_network`), never the
-hierarchy-wide forward network, so `find_materialized_predecessor`
-(`realize_callback_member`'s own predecessor search, which only walks
-the forward network) never finds it — each matched Handler's own
-OUT-only member therefore gets its own newly-materialized Field,
-independent of `receives:` and of every other match. A collection's
-members are distinguished by `member_qualified_name` (what
-`%current()` returns a different `CallbackMemberHandle` for), not by
-comparing argument Field identity across matches.
-
-A side effect follows when one argument name serves both a get (IN)
-method and a put (OUT) method on the same interface: the member's
-Field still has a forward-network predecessor from the get-side wiring,
-so it still aliases the Invoker's `provides:` Field, even though its
-put (OUT) wiring is the separate, never-executed put network described
-above. Writing to that Field inside a `put` method body therefore lands
-directly in the Invoker's own `provides:` storage immediately — not
-because put-direction propagation works, but because the Field the
-method wrote to already *is* that storage. This is a known, accepted
-consequence of today's put-direction gap, not a new decision: a
-dual-purpose (get-and-put-on-the-same-argument) member's put can appear
-to "work" through this get-side aliasing, while a true OUT-only
-argument still shows the real, unfixed gap — nothing moves into
-`receives:`.
+The interface id is carried so the lazy conformance check (task 5.4) can
+find the interface from a handle. That check is planned and is not hooked
+into `%execute()` yet.
 
 ## Open items
 

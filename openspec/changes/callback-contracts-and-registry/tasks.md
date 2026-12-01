@@ -190,7 +190,11 @@
   `EsmfStateMethodInvoker`; `ESMF_StateAddReplace` stale-item-kind fix
   (remove-then-add). Depends on 5.1.
 - [x] 5.2b Production `build_callback_state_binding`/
-  `build_callback_method_binding` calls for every collection member. Owner
+  `build_callback_method_binding` calls for every collection member.
+  **Superseded in part: the `provides:`/`receives:` wiring described here
+  was removed in 5.2e and the keys are a parse-time error since 5.2f (see
+  5.2e-5.2g and design.md decision 24); the production calls and the
+  `CallbackMethodBindingMap` remain.** Owner
   decision 2026-11-23: the Invoker declares its argument providers with
   YAML keys on its callback IMPORT entry, `provides: {<argument>: <own
   item>}` for `get` and `receives: {<argument>: <own item>}` for `put`;
@@ -312,12 +316,32 @@
     the Invoker the members' geometry so connect compares grids), path
     lookup, a path two levels deep, empty segments, name collision, handle
     interface id, two Invokers of one server.
+- [x] 5.2h Docs for the in-place model (design.md decision 24).
+  - **Status:** done (commit trailer `Plan-Task: CB-M4-Docs`; docs only).
+    design.md decision 24 supersedes, for this version, the 5.2b
+    `provides:`/`receives:` bullet and the put-direction gap bullet,
+    decision 13's Invoker-side copy and regrid default, the get-edges-in-
+    the-forward-network and put-network sentences (Context, decision 12),
+    and decisions 19 and 20; it records same grid and units in place,
+    mismatch fatal at connect, cross-grid later. `docs/graph/callbacks.md`
+    rewritten to the in-place model (the compatibility check, nested
+    collection members, unattached methods, many Invokers; a "removed"
+    note); `docs/graph/spec/15-callbacks.md` 15.10 and REQ-CB-016 annotated.
+    Spec delta `callback-wiring`: new requirement "A callback member shares
+    the Invoker's grid and units" with the scenario "Mismatch is an error",
+    the transform, regrid-default, weighted-delta and column-fill
+    requirements marked deferred, execution requirement reworded (no
+    pre-call/post-call networks), scenarios added for unattached methods,
+    omitted optional arguments, two Invokers and nested lookup.
 - [ ] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
   explicit collection check request.
 
 ## 6. Callback-argument transforms
 
-- [x] 6.1 `wire_callback_argument` compares real member descriptors;
+- [x] 6.1 **Superseded (design.md decision 24): its wiring was removed in
+  5.2e; a grid or units difference is now a fatal error at connect (5.2f).
+  The transforms 6.2-6.4 stay; 6.5 would reintroduce Invoker-side copies.**
+  `wire_callback_argument` compares real member descriptors;
   Invoker-side copies take the Invoker's geometry; default regrid param
   first-order conservative. Test: Handler on another grid gets a regrid
   on `get` and on `put`. Depends on 5.1.
@@ -329,7 +353,8 @@
 - [x] 6.4 `ConservativeColumnFillTransform` with fill diagnostic;
   `non_negative` as a never-compared characteristic. Stand-alone test
   with the M4 numbers.
-- [ ] 6.5 Wire 6.2-6.4 into the `put` network for `put_flavour: value`
+- [ ] 6.5 Wire 6.2-6.4 into per-method networks (later cross-grid design,
+  decision 24) for `put_flavour: value`
   arguments; same-grid case writes directly (no snapshot). Depends on
   5.x, 6.1-6.4.
 
