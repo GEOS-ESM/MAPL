@@ -34,6 +34,12 @@ No `private` statement; re-exports all public entities from `mapl_vm_mod`.
 | `mapl_AmIPet` | interface/function |
 | `mapl_Barrier` | interface/subroutine |
 
+HConfig utilities:
+
+| Entity | Kind | Renamed from | Source module |
+|---|---|---|---|
+| `MAPL_HConfigMerge` | function | `merge_hconfig` | `mapl_HConfigUtilities_mod` |
+
 ---
 
 ### `mapl_MaplFramework_mod` — `mapl/MaplFramework.F90`
@@ -314,6 +320,17 @@ Has `private`; minimal exports.
 | `ProcSetServices` | interface/function | `mapl_UserSetServices_mod` |
 | `DsoSetServices` | interface/function | `mapl_UserSetServices_mod` |
 | `UserSetServices` | abstract type | `mapl_UserSetServices_mod` |
+
+External boundary: a component whose imports outside code (an ESMF coupler such as NUOPC) writes and whose exports it reads.
+
+| Entity | Kind | Renamed from | Source module |
+|---|---|---|---|
+| `MAPL_ExternalGetFieldNames` | subroutine | `ExternalGetFieldNames` | `mapl_GraphBuilderExternal_mod` |
+| `MAPL_ExternalGetFieldMetadata` | subroutine | `ExternalGetFieldMetadata` | `mapl_GraphBuilderExternal_mod` |
+| `MAPL_ExternalGetField` | subroutine | `ExternalGetField` | `mapl_GraphBuilderExternal_mod` |
+| `MAPL_ExternalHasGeom` | function | `ExternalHasGeom` | `mapl_GraphBuilderExternal_mod` |
+| `MAPL_ExternalConnect` | subroutine | `ExternalConnect` | `mapl_GraphBuilderExternal_mod` |
+| `MAPL_ExternalMarkImportsUpdated` | subroutine | `ExternalMarkImportsUpdated` | `mapl_GraphBuilderExternal_mod` |
 
 ---
 
