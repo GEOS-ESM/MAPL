@@ -526,7 +526,6 @@ No `private`; open re-export of the entire pFIO parallel file I/O library. All p
 | `pFIO_AbstractServerMod` | `AbstractServer` abstract type |
 | `pFIO_BaseServerMod` | `BaseServer` type |
 | `pFIO_MpiServerMod` | `MpiServer` type |
-| `pFIO_MultiLayerServerMod` | `MultiLayerServer` type |
 | `pFIO_MultiCommServerMod` | `MultiCommServer` type |
 | `pFIO_MultiGroupServerMod` | `MultiGroupServer` type |
 | `pFIO_UtilitiesMod` | Utility subroutines |

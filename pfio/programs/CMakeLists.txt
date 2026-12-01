@@ -21,12 +21,6 @@ set_target_properties (pfio_collective_demo.x PROPERTIES Fortran_MODULE_DIRECTOR
 target_link_libraries(pfio_collective_demo.x OpenMP::OpenMP_Fortran)
 
 ecbuild_add_executable (
-  TARGET pfio_writer.x
-  SOURCES pfio_writer.F90
-  LIBS ${this} NetCDF::NetCDF_Fortran NetCDF::NetCDF_C MPI::MPI_Fortran)
-set_target_properties (pfio_writer.x PROPERTIES Fortran_MODULE_DIRECTORY ${include_${this}})
-
-ecbuild_add_executable (
   TARGET nc4_parallel_cs_writer.x
   SOURCES nc4_parallel_cs_writer.F90
   LIBS NetCDF::NetCDF_Fortran NetCDF::NetCDF_C MPI::MPI_Fortran)

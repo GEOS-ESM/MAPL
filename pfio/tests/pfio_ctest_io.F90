@@ -29,7 +29,6 @@ module ctest_io_CLI
 
       logical :: debug
       character(len=:),allocatable :: server_type ! 'mpi' or 'openmp'
-      character(len=:),allocatable :: writer ! 'mpi' or 'openmp'
    end type CommandLineOptions0
 
    type DirectoryServicePointer
@@ -54,7 +53,6 @@ contains
       n_args = command_argument_count()
 
       options%N_writer = 0
-      options%writer   = ''
       i_arg = 0
       do
          if (i_arg > n_args) exit
@@ -86,9 +84,6 @@ contains
             buffer = get_next_argument()
             _ASSERT(buffer /= '-', "no extrea - ")
             read(buffer,*) options%N_writer
-         case ('-w', '--pfio_writer')
-            options%writer = get_next_argument()
-            _ASSERT(options%server_type /= '-', "no extrea - ")
          case ('-v', '--var')
             buffer = get_next_argument()
             _ASSERT(buffer(1:1) /= '-', "no extrea - ")
@@ -511,7 +506,6 @@ program main
       app_start_rank = 0
       app_end_rank = npes-1
    else if (options%server_type == 'mpi' .or. &
-            options%server_type == 'multilayer' .or. &
             options%server_type == 'multicomm'  .or. &
             options%server_type == 'multigroup' ) then 
       size_iclient = N_iclient_group*options%npes_iserver
@@ -626,9 +620,6 @@ program main
           trim(options%server_type) == 'simple' .or. &
           trim(options%server_type) == 'hybrid' ) then 
         allocate(oserver, source = MpiServer(my_ocomm, 'oserver'))
-      else if (trim(options%server_type) == 'multilayer') then
-         allocate(oserver, source = MultiLayerServer(my_ocomm, 'oserver', &
-               options%n_writer, options%writer))
       else if (trim(options%server_type) == 'multicomm') then
          allocate(oserver, source = MultiCommServer(my_ocomm, 'oserver', &
                options%n_writer))

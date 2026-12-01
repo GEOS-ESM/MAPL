@@ -11,7 +11,6 @@ module pFIO
    use pFIO_AbstractServerMod
    use pFIO_BaseServerMod
    use pFIO_MpiServerMod
-   use pFIO_MultiLayerServerMod
    use pFIO_MultiCommServerMod
    use pFIO_MultiGroupServerMod
    use pFIO_UtilitiesMod

@@ -26,9 +26,6 @@ module pFIO_ConstantsMod
    public :: pFIO_READ
    public :: pFIO_CLOBBER
    public :: pFIO_NOCLOBBER
-   public :: pFIO_s_tag
-   public :: pFIO_m_w_tag
-   public :: pFIO_w_m_tag
 
    public :: pFIO_DIMENSION_SEPARATOR
 
@@ -64,10 +61,5 @@ module pFIO_ConstantsMod
       enumerator :: pFIO_CLOBBER
       enumerator :: pFIO_NOCLOBBER
    end enum
-
-   integer, parameter :: pFIO_s_tag   = 9999
-   integer, parameter :: pFIO_m_w_tag = 8888
-   integer, parameter :: pFIO_w_m_tag = 7777
-   
 
 end module pFIO_ConstantsMod
