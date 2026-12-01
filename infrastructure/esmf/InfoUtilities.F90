@@ -71,6 +71,10 @@ module mapl_InfoUtilities_mod
    public :: MAPL_InfoHasCallbackInterface
    public :: MAPL_InfoGetCallbackInterface
    public :: MAPL_InfoSetCallbackInterface
+   public :: MAPL_InfoGetCallbackHandler
+   public :: MAPL_InfoSetCallbackHandler
+   public :: MAPL_InfoIsCallbackChecked
+   public :: MAPL_InfoSetCallbackChecked
 
    public :: InfoValueKind
    public :: operator(==)
@@ -151,6 +155,22 @@ module mapl_InfoUtilities_mod
    interface MAPL_InfoSetCallbackInterface
       procedure :: info_state_set_callback_interface
    end interface MAPL_InfoSetCallbackInterface
+
+   interface MAPL_InfoGetCallbackHandler
+      procedure :: info_state_get_callback_handler
+   end interface MAPL_InfoGetCallbackHandler
+
+   interface MAPL_InfoSetCallbackHandler
+      procedure :: info_state_set_callback_handler
+   end interface MAPL_InfoSetCallbackHandler
+
+   interface MAPL_InfoIsCallbackChecked
+      procedure :: info_state_is_callback_checked
+   end interface MAPL_InfoIsCallbackChecked
+
+   interface MAPL_InfoSetCallbackChecked
+      procedure :: info_state_set_callback_checked
+   end interface MAPL_InfoSetCallbackChecked
 
    ! Direct access through ESMF_Info object
    interface MAPL_InfoGet
@@ -617,6 +637,80 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine info_state_set_callback_interface
+
+   ! Empty when no Handler name was recorded.
+   function info_state_get_callback_handler(state, rc) result(handler_name)
+      type(ESMF_State), intent(in) :: state
+      integer, optional, intent(out) :: rc
+      character(:), allocatable :: handler_name
+
+      integer :: status
+      type(ESMF_Info) :: state_info
+      logical :: is_present
+
+      handler_name = ''
+      call ESMF_InfoGetFromHost(state, state_info, _RC)
+      is_present = ESMF_InfoIsPresent(state_info, &
+           key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_HANDLER, _RC)
+      if (is_present) then
+         call MAPL_InfoGet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_HANDLER, &
+              value=handler_name, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end function info_state_get_callback_handler
+
+   subroutine info_state_set_callback_handler(state, handler_name, rc)
+      type(ESMF_State), intent(in) :: state
+      character(*), intent(in) :: handler_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Info) :: state_info
+
+      call ESMF_InfoGetFromHost(state, state_info, _RC)
+      call MAPL_InfoSet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_HANDLER, &
+           value=handler_name, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine info_state_set_callback_handler
+
+   ! False until MAPL_InfoSetCallbackChecked has been called on the State.
+   function info_state_is_callback_checked(state, rc) result(is_checked)
+      type(ESMF_State), intent(in) :: state
+      integer, optional, intent(out) :: rc
+      logical :: is_checked
+
+      integer :: status
+      type(ESMF_Info) :: state_info
+      logical :: is_present
+
+      is_checked = .false.
+      call ESMF_InfoGetFromHost(state, state_info, _RC)
+      is_present = ESMF_InfoIsPresent(state_info, &
+           key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, _RC)
+      if (is_present) then
+         call MAPL_InfoGet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, &
+              value=is_checked, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end function info_state_is_callback_checked
+
+   subroutine info_state_set_callback_checked(state, is_checked, rc)
+      type(ESMF_State), intent(in) :: state
+      logical, intent(in) :: is_checked
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Info) :: state_info
+
+      call ESMF_InfoGetFromHost(state, state_info, _RC)
+      call MAPL_InfoSet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, &
+           value=is_checked, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine info_state_set_callback_checked
 
    pure logical function infovaluekind_equal(left, right) result(equal)
       type(InfoValueKind), intent(in) :: left, right

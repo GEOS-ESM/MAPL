@@ -15,6 +15,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_STATEITEM_STATE, ESMF_STATEITEM_NOTFOUND
    use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name
+   use mapl_InfoUtilities_mod, only: MAPL_InfoSetCallbackHandler
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
@@ -47,10 +48,12 @@ contains
       type(StringVector) :: matched_items
       character(:), allocatable :: matched_names(:)
       type(VariableSpec) :: clone
+      character(:), allocatable :: handler_name
       integer :: j, n_matched
 
       _RETURN_UNLESS(graph_populates_user_states())
 
+      handler_name = this%get_name(_RC)
       graph => this%get_component_graph()
       spec => this%get_component_spec()
       associate (e => spec%var_specs%ftn_end())
@@ -93,7 +96,7 @@ contains
                        item_key(clone%state_intent, clone%short_name))
                   if (.not. associated(id_ptr)) cycle
                   call realize_callback_state(graph, id_ptr, clone%short_name, &
-                       export_state, _RC)
+                       export_state, handler_name, _RC)
                end do
                cycle
             end if
@@ -114,7 +117,7 @@ contains
             ! through CompositeStateMaterialization; skip it here.
             kind_flag = payload%itemType(_RC)
             if (.not. (kind_flag == ESMF_STATEITEM_STATE)) cycle
-            call realize_callback_state(graph, id_ptr, var_spec%short_name, export_state, _RC)
+            call realize_callback_state(graph, id_ptr, var_spec%short_name, export_state, handler_name, _RC)
          end do
       end associate
 
@@ -123,16 +126,17 @@ contains
 
    ! Fills state_node_id's own real ESMF_State with every declared
    ! member (realize_callback_member), records its interface name when
-   ! it carries one, then inserts a MAPL_NamedAlias of itself under
+   ! it carries one and the owning Handler's name always, then inserts a MAPL_NamedAlias of itself under
    ! short_name into target_state (the component's real export State for
    ! a top-level call, or an enclosing composite's own ESMF_State for a
    ! nested one). Add-or-replace by name: idempotent across a second
    ! REALIZE_ACCEPTED pass.
-   recursive subroutine realize_callback_state(graph, state_node_id, short_name, target_state, rc)
+   recursive subroutine realize_callback_state(graph, state_node_id, short_name, target_state, handler_name, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(in) :: state_node_id
       character(*), intent(in) :: short_name
       type(ESMF_State), intent(inout) :: target_state
+      character(*), intent(in) :: handler_name
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -175,13 +179,17 @@ contains
          member_id => members%at(member_names%of(i))
          msg = 'GraphBuilder: realize_callback_state - member not found: ' // member_names%of(i)
          _ASSERT(associated(member_id), msg)
-         call realize_callback_member(graph, member_id, member_names%of(i), composite_state, _RC)
+         call realize_callback_member(graph, member_id, member_names%of(i), composite_state, handler_name, _RC)
       end do
 
       if (iface_id%is_valid()) then
          interface_name = get_callback_interface_name(iface_id, _RC)
          call record_callback_interface_name(composite_state, interface_name, _RC)
       end if
+      ! Also for a Handler that declares no interface: an Invoker may
+      ! still match it by shape and check it, and the report names the
+      ! Handler from the State alone.
+      call MAPL_InfoSetCallbackHandler(composite_state, handler_name, _RC)
 
       named_state = MAPL_NamedAlias(composite_state, name=short_name, _RC)
       call ESMF_StateAddReplace(target_state, [named_state], _RC)
@@ -196,11 +204,12 @@ contains
    ! aliases. Nothing of another component is ever wired into a member. A
    ! nested composite member (payload kind STATE) recurses rather than
    ! being treated as a leaf.
-   recursive subroutine realize_callback_member(graph, member_id, member_name, composite_state, rc)
+   recursive subroutine realize_callback_member(graph, member_id, member_name, composite_state, handler_name, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(in) :: member_id
       character(*), intent(in) :: member_name
       type(ESMF_State), intent(inout) :: composite_state
+      character(*), intent(in) :: handler_name
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -229,7 +238,7 @@ contains
       kind_flag = payload%itemType(_RC)
 
       if (kind_flag == ESMF_STATEITEM_STATE) then
-         call realize_callback_state(graph, member_id, member_name, composite_state, _RC)
+         call realize_callback_state(graph, member_id, member_name, composite_state, handler_name, _RC)
          _RETURN(_SUCCESS)
       end if
 

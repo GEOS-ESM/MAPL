@@ -333,8 +333,9 @@
     requirements marked deferred, execution requirement reworded (no
     pre-call/post-call networks), scenarios added for unattached methods,
     omitted optional arguments, two Invokers and nested lookup.
-- [ ] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
+- [x] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
   explicit collection check request.
+  - **Status:** done (commit trailer `Plan-Task: CB5-5.4-LazyConformance`).
 
 ## 6. Callback-argument transforms
 

@@ -10,6 +10,8 @@ module mapl_esmf_info_keys_mod
    public :: INFO_INTERNAL_NAMESPACE
    public :: INFO_CALLBACK_NAMESPACE
    public :: KEY_CALLBACK_INTERFACE
+   public :: KEY_CALLBACK_HANDLER
+   public :: KEY_CALLBACK_CHECKED
    public :: KEY_UNGRIDDED_DIMS
    public :: KEY_VERT_DIM
    public :: KEY_VERT_GRID
@@ -69,6 +71,10 @@ module mapl_esmf_info_keys_mod
    ! INFO_SHARED_NAMESPACE: a callback State's own recorded interface
    ! name is framework bookkeeping, not a shared user-visible attribute).
    character(len=*), parameter :: KEY_CALLBACK_INTERFACE = '/interface'
+   ! The owning Handler component's name, for conformance reports, and
+   ! whether the State has already passed its conformance check.
+   character(len=*), parameter :: KEY_CALLBACK_HANDLER = '/handler'
+   character(len=*), parameter :: KEY_CALLBACK_CHECKED = '/checked'
 
    character(len=*), parameter :: KEY_UNGRIDDED_DIMS = '/ungridded_dims'
    character(len=*), parameter :: KEY_VERT_DIM = '/vertical_dim'

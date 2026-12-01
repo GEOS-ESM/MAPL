@@ -290,9 +290,23 @@ node once. The method body works on the server's State, so there is no
 get or put direction to move: an Invoker that writes a member in place
 has written the owner's storage, and the next Invoker sees it.
 
-The interface id is carried so the lazy conformance check (task 5.4) can
-find the interface from a handle. That check is planned and is not hooked
-into `%execute()` yet.
+Before the first method runs, `%execute()` checks the member's State
+against the Invoker import's interface (looked up by `%get_interface_id()`;
+no check when the import declares none) with
+`check_callback_state_conformance`. A State that does not conform fails
+with the report (interface, version, Handler, State and one line per
+violation) before the method runs, and the failure is not remembered, so
+the next `%execute()` or request fails again. A conforming State is marked
+checked and is not checked again. `%check_conformance(rc)` on the handle
+requests the check explicitly, and `%check_all(rc)` on the iterator does it
+for every member of the collection (each at most once, whatever the
+iterator's position, without advancing it); it fails once with the reports
+of all non-conforming members, a blank line apart. The check is lazy so a
+Handler can set its attribute values in its own user initialization, after
+the State is realized. The Handler's name and the checked flag live in the
+callback State's Info (`/MAPL/callback/handler`, `/MAPL/callback/checked`).
+A State is checked at most once, against the interface of the first
+Invoker that executes on it or checks it.
 
 ## Open items
 

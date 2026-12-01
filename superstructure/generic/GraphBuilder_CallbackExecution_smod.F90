@@ -4,10 +4,14 @@
 ! Handler members the CallbackMethodBindingMap already bound at CONNECT
 ! (resolve_callback_destination), and CallbackMemberHandle%execute()
 ! runs invoke_callback_method's existing three phases for one (member,
-! method) pair unchanged.
+! method) pair unchanged after checking the member's State against the
+! Invoker's interface (once per State).
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackExecution_smod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
+   use mapl_InfoUtilities_mod, only: MAPL_InfoGetCallbackHandler, MAPL_InfoIsCallbackChecked, &
+        MAPL_InfoSetCallbackChecked
+   use mapl_CallbackStateConformance_mod, only: check_callback_state_conformance
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -108,6 +112,23 @@ contains
       type(CallbackMemberHandle) :: handle
 
       integer :: status
+      character(:), allocatable :: msg
+
+      msg = 'CallbackCollectionIterator: current() called before advance() or after done()'
+      _ASSERT(this%position >= 1 .and. this%position <= this%member_names%size(), msg)
+
+      handle = member_handle_at(this, this%position, _RC)
+
+      _RETURN(_SUCCESS)
+   end function callback_collection_iterator_current
+
+   function member_handle_at(this, index, rc) result(handle)
+      class(CallbackCollectionIterator), intent(in) :: this
+      integer, intent(in) :: index
+      integer, optional, intent(out) :: rc
+      type(CallbackMemberHandle) :: handle
+
+      integer :: status
       character(:), allocatable :: name, msg
       type(StateItemMemberMap), pointer :: members
       type(NodeId), pointer :: member_id
@@ -115,10 +136,7 @@ contains
       type(GraphStateItem), pointer :: member_payload
       type(GraphStateItem), pointer :: collection_payload
 
-      msg = 'CallbackCollectionIterator: current() called before advance() or after done()'
-      _ASSERT(this%position >= 1 .and. this%position <= this%member_names%size(), msg)
-
-      name = this%member_names%of(this%position)
+      name = this%member_names%of(index)
 
       collection_payload => this%collection_node%get_payload_ptr()
       members => collection_payload%state_members_ptr()
@@ -143,10 +161,102 @@ contains
       handle%interface_id = this%interface_id
 
       _RETURN(_SUCCESS)
-   end function callback_collection_iterator_current
+   end function member_handle_at
+
+   ! Checks every member of the collection that has not been checked yet,
+   ! whatever the iterator's position, and fails once with the reports of
+   ! all members that do not conform. Every member is checked even after a
+   ! failure, so one call reports the whole collection.
+   module subroutine callback_collection_iterator_check_all(this, rc)
+      class(CallbackCollectionIterator), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      type(CallbackMemberHandle) :: handle
+      character(:), allocatable :: report, all_reports
+
+      all_reports = ''
+      do i = 1, this%member_names%size()
+         handle = member_handle_at(this, i, _RC)
+         call member_conformance_report(handle, report, _RC)
+         if (len(report) == 0) cycle
+         if (len(all_reports) > 0) all_reports = all_reports // NEW_LINE('a') // NEW_LINE('a')
+         all_reports = all_reports // report
+      end do
+
+      _ASSERT(len(all_reports) == 0, all_reports)
+
+      _RETURN(_SUCCESS)
+   end subroutine callback_collection_iterator_check_all
+
+   ! Checks the member's State against the Invoker's interface unless it
+   ! was checked already, and fails with the report of a non-conforming one.
+   module subroutine callback_member_handle_check_conformance(this, rc)
+      class(CallbackMemberHandle), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      character(:), allocatable :: report
+
+      _ASSERT(associated(this%collection_node), 'CallbackMemberHandle: check_conformance() called on an invalid handle')
+
+      call member_conformance_report(this, report, _RC)
+      _ASSERT(len(report) == 0, report)
+
+      _RETURN(_SUCCESS)
+   end subroutine callback_member_handle_check_conformance
+
+   ! report is empty when the member conforms, was already checked, or the
+   ! Invoker's import declares no interface. A conforming State is marked
+   ! checked; a failing one is not, so every later request fails again.
+   subroutine member_conformance_report(handle, report, rc)
+      class(CallbackMemberHandle), intent(in) :: handle
+      character(:), allocatable, intent(out) :: report
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: is_checked
+      type(CallbackInterface) :: iface
+      type(CallbackContractViolation), allocatable :: violations(:)
+      character(:), allocatable :: interface_name, handler_name, state_name
+      integer :: slash
+
+      report = ''
+      if (.not. handle%interface_id%is_valid()) then
+         _RETURN(_SUCCESS)
+      end if
+
+      is_checked = MAPL_InfoIsCallbackChecked(handle%member_state, _RC)
+      if (is_checked) then
+         _RETURN(_SUCCESS)
+      end if
+
+      iface = get_callback_interface(handle%interface_id, _RC)
+      interface_name = get_callback_interface_name(handle%interface_id, _RC)
+      handler_name = MAPL_InfoGetCallbackHandler(handle%member_state, _RC)
+      slash = index(handle%member_qualified_name, '/', back=.true.)
+      state_name = handle%member_qualified_name(slash + 1:)
+
+      call check_callback_state_conformance(handle%member_state, iface, interface_name, handler_name, &
+           violations, rc=status)
+      _VERIFY(status)
+
+      if (size(violations) > 0) then
+         report = format_callback_contract_report(interface_name, iface%get_version(), handler_name, &
+              state_name, violations)
+         _RETURN(_SUCCESS)
+      end if
+
+      call MAPL_InfoSetCallbackChecked(handle%member_state, .true., _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine member_conformance_report
 
    ! Unknown method name fails before anything runs; the map lookup is the
-   ! check, and invoke_callback_method runs the method node.
+   ! check, and invoke_callback_method runs the method node. The first
+   ! execute on a State not yet checked runs the conformance check first,
+   ! so a non-conforming State never reaches its method.
    module subroutine callback_member_handle_execute(this, method, rc)
       class(CallbackMemberHandle), intent(in) :: this
       character(*), intent(in) :: method
@@ -163,6 +273,8 @@ contains
       msg = 'CallbackMemberHandle: execute() - unknown method "' // method // &
            '" for member: ' // this%member_qualified_name
       _ASSERT(associated(binding), msg)
+
+      call this%check_conformance(_RC)
 
       call invoke_callback_method(this%graph, binding, _RC)
 

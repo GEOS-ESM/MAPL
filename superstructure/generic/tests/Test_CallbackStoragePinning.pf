@@ -270,7 +270,7 @@ contains
 
    ! Everything up to a callable collection: fixture, the two realize
    ! passes in sibling order, and the get/put methods attached to each
-   ! Handler's own "cb" State.
+   ! Handler's own "cb" State, with a conforming mix_like on each.
    subroutine prepare_pin_scenario(service_name, geom_id, handler_first, n_handlers, alias_member, &
         invoker_meta, handlers, cb_states, invoker_import, invoker2_meta, invoker_geom)
       character(*), intent(in) :: service_name
@@ -348,6 +348,9 @@ contains
          call StateAddMethod(cb_states(ih), 'get', cb_get_writes_42, rc=status)
          @assertEqual(0, status)
          call StateAddMethod(cb_states(ih), 'put', cb_put_records, rc=status)
+         @assertEqual(0, status)
+         ! What an owner sets in its user init; the first execute checks it.
+         call MAPL_InfoSetShared(cb_states(ih), 'quantity', service_name // '/mix_like', 'heat', rc=status)
          @assertEqual(0, status)
       end do
    end subroutine prepare_pin_scenario

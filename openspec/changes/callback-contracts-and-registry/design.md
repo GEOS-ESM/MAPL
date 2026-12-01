@@ -718,7 +718,8 @@ the Invoker's units):
   a member, so the forward network has no edge into a member and no
   per-method put network exists. The only callback edge left is
   `collection -> import`, which lets the import count as satisfied.
-  `%execute(method)` runs only the server's attached procedure.
+  `%execute(method)` runs the server's attached procedure, after the
+  one-time conformance check of the State (below).
 - **`provides:`/`receives:` are a parse-time error** ("an Invoker works on
   the members of the callback State it is handed"); the fields on
   `VariableSpec` and `parse_callback_provider_map` are deleted.
@@ -752,10 +753,18 @@ the Invoker's units):
   concurrently would need a fence; not now.
 - **Failures are fatal in every graph mode** (decision 23): CONNECT is the
   fatal point; the activate-time hook stays advisory.
-- **Planned, not landed (5.4):** the iterator and handle carry the
-  Invoker import's interface id (`CallbackMemberHandle%get_interface_id`)
-  so the lazy conformance check can find the interface; the check itself
-  is not hooked up yet.
+- **Lazy conformance check (5.4).** The iterator and handle carry the
+  Invoker import's interface id (`CallbackMemberHandle%get_interface_id`).
+  `%execute` runs `check_callback_state_conformance` on the member State
+  before the first method (skipped when the import declares no interface);
+  a violation fails with the report before the method runs and is not
+  remembered. `CallbackMemberHandle%check_conformance` and
+  `CallbackCollectionIterator%check_all` request it explicitly; `check_all`
+  checks every member once, does not advance, and fails once with all
+  reports. The Handler's name and a checked flag are stored in the callback
+  State's Info (`/MAPL/callback/handler`, `/MAPL/callback/checked`), so a
+  State is checked at most once, against the interface of the first
+  Invoker to execute or check it.
 - **Later design, not built:** a grid or units difference becomes legal by
   giving the Invoker its own copy (on its grid, in its units), filled and
   drained by per-method networks whose last transform writes into the

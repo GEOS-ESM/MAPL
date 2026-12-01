@@ -372,7 +372,9 @@ design questions are settled with the owner.
   member that is IN on get and OUT on put has its put write land in the
   Invoker's own `provides:` Field via get-side forward-network aliasing
   (same accepted gap, not a new decision). 5.1b landed (`dda7ae4d7`,
-  template expansion for `declare_member` alias). 5.1e, 5.2c, 5.4 not
+  template expansion for `declare_member` alias). 5.4 landed
+  (`Plan-Task: CB5-5.4-LazyConformance`: lazy check in `%execute`,
+  `check_all`, `check_conformance`). 5.1e, 5.2c not
   started. Design: decisions 11, 12, 19, 20, 21. 5.2b leaves a known gap
   (put-direction `receives:` data never moves, accepted by the owner as
   a documented limitation); closes at task 6.5.

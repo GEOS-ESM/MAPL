@@ -316,7 +316,9 @@ module mapl_GraphBuilder_mod
    ! ESMF_State plus enough of the collection node's bound-method lookup
    ! to invoke one by name. Only valid immediately after the %current()
    ! call that produced it - see CallbackCollectionIterator's own doc
-   ! comment on the advance-first loop idiom.
+   ! comment on the advance-first loop idiom. %execute() runs the
+   ! conformance check first when the State has not been checked yet;
+   ! %check_conformance() requests it explicitly.
    type :: CallbackMemberHandle
       type(ComponentGraph), pointer :: graph => null()
       class(StateItemNode), pointer :: collection_node => null()
@@ -327,6 +329,7 @@ module mapl_GraphBuilder_mod
       type(CallbackInterfaceId) :: interface_id
    contains
       procedure :: execute => callback_member_handle_execute
+      procedure :: check_conformance => callback_member_handle_check_conformance
       procedure :: get_state => callback_member_handle_get_state
       procedure :: get_interface_id => callback_member_handle_get_interface_id
       procedure :: get_member_qualified_name => callback_member_handle_get_member_qualified_name
@@ -344,7 +347,8 @@ module mapl_GraphBuilder_mod
    ! ComponentGraph; callback execution only happens once the graph is
    ! frozen (ComponentGraph%register_node asserts not finalized/frozen),
    ! so no new node can appear while an iterator is alive and the
-   ! pointer stays valid for its whole lifetime.
+   ! pointer stays valid for its whole lifetime. %check_all() checks every
+   ! member (once each) without moving the iterator.
    type :: CallbackCollectionIterator
       type(ComponentGraph), pointer :: graph => null()
       class(StateItemNode), pointer :: collection_node => null()
@@ -359,6 +363,7 @@ module mapl_GraphBuilder_mod
       procedure :: advance => callback_collection_iterator_advance
       procedure :: done => callback_collection_iterator_done
       procedure :: current => callback_collection_iterator_current
+      procedure :: check_all => callback_collection_iterator_check_all
    end type CallbackCollectionIterator
 
    ! Matches mapl_MethodInvocation_mod's MAX_ARGUMENT_NAME_LEN.
@@ -967,6 +972,16 @@ module mapl_GraphBuilder_mod
       type(CallbackMemberHandle) :: handle
 
    end function callback_collection_iterator_current
+   module subroutine callback_collection_iterator_check_all(this, rc)
+      class(CallbackCollectionIterator), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+   end subroutine callback_collection_iterator_check_all
+   module subroutine callback_member_handle_check_conformance(this, rc)
+      class(CallbackMemberHandle), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+   end subroutine callback_member_handle_check_conformance
    module subroutine callback_member_handle_execute(this, method, rc)
       class(CallbackMemberHandle), intent(in) :: this
       character(*), intent(in) :: method
