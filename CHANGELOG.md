@@ -9,9 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Initialize `ExtDataTimeSample%exact` to `.false.` by default and in `ExtDataTimeSample%set_defaults()`, fixing uninitialized memory when an `ExtData2G` export omits `sample:`
-
 ### Added
+
+### Changed
+
+### Removed
+
+### Deprecated
+
+## [2.74.1] - 2026-12-01
+
+### Fixed
+
+- Initialize `ExtDataTimeSample%exact` to `.false.` by default and in `ExtDataTimeSample%set_defaults()`, fixing uninitialized memory when an `ExtData2G` export omits `sample:`
 
 ### Changed
 
@@ -29,10 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Fixes for NVHPC ng compiler
     - Add OS detection
 - Update CI to Baselibs 8.34.0
-
-### Removed
-
-### Deprecated
 
 ## [2.74.0] - 2026-11-09
 
