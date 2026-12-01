@@ -109,6 +109,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   component's declared imports and read its exports; same-name imports of
   descendants are connected to the declared import, with a conversion when
   units or typekind differ. Graph mode only.
+- Added `nuopc/` (library `MAPL.nuopc`, GEOS-ESM/MAPL#5255): a `NUOPC_Model`
+  cap that runs an ordinary MAPL component from its YAML (inline or by
+  `config_file:`). The top component's declared imports and exports and its
+  re-exports are the NUOPC fields; an import a child needs that is not
+  declared is an error. Built when `BUILD_WITH_NUOPC` allows (`AUTO`, `ON`,
+  `OFF`; default `AUTO`). Reads the boundary from the `StateRegistry`.
 
 ### Changed
 
