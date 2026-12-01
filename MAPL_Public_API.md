@@ -34,6 +34,12 @@ No `private` statement; re-exports all public entities from `mapl_vm_mod`.
 | `mapl_AmIPet` | interface/function |
 | `mapl_Barrier` | interface/subroutine |
 
+HConfig utilities:
+
+| Entity | Kind | Renamed from | Source module |
+|---|---|---|---|
+| `MAPL_HConfigMerge` | function | `merge_hconfig` | `mapl_HConfigUtilities_mod` |
+
 ---
 
 ### `mapl_MaplFramework_mod` — `mapl/MaplFramework.F90`
