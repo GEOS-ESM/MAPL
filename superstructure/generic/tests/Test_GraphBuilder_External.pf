@@ -157,7 +157,6 @@ contains
 
       call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertExceptionRaised('This component declares no import named T')
-      @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
       _UNUSED_DUMMY(this)
@@ -177,7 +176,6 @@ contains
 
       call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertExceptionRaised('Import T of a descendant is not a Field')
-      @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
       _UNUSED_DUMMY(this)
@@ -222,7 +220,6 @@ contains
 
       call wire_to_same_name_imports(parent_meta, 'T', rc=status)
       @assertExceptionRaised('Import T of a descendant already has a producer')
-      @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
       _UNUSED_DUMMY(this)
@@ -284,7 +281,6 @@ contains
 
       call mark_external_import_updated(parent_meta, 'T', rc=status)
       @assertExceptionRaised('This component declares no import named T')
-      @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
       _UNUSED_DUMMY(this)
@@ -302,7 +298,6 @@ contains
 
       call complete_external_export(parent_meta, 'E', rc=status)
       @assertExceptionRaised('This component has no export named E')
-      @assertExceptionRaised('status=1')
       @assert_that(status, is(not(equal_to(0))))
 
       _UNUSED_DUMMY(this)

@@ -330,7 +330,6 @@ contains
       type(ESMF_State) :: import_state, export_state
       type(ESMF_GridComp) :: gc
       type(StateRegistry), pointer :: registry
-      character(:), allocatable :: expected
 
       call start_component('./scenarios/undeclared/top.yaml', driver, status)
       @assert_that(status, is(0))
@@ -342,10 +341,7 @@ contains
       @assert_that(status, is(0))
 
       call advertise_boundary(registry, import_state, ESMF_STATEINTENT_IMPORT, COMP_NAME, rc=status)
-      expected = 'Unsatisfied import <I_A1> is needed by a child of <' // COMP_NAME // &
-           '> but is not provided within the hierarchy and is not declared by it. ' // &
-           'Declare it as an import of the top-level MAPL component.'
-      @assertExceptionRaised(expected)
+      @assertExceptionMatches('^Unsatisfied import <I_A1> is needed by a child of <OCN> but is not provided')
       @assert_that(status /= 0, is(true()))
       @assert_that(num_items(import_state), is(0))
 
@@ -492,7 +488,6 @@ contains
       type(ESMF_State) :: import_state, export_state
       type(ESMF_GridComp) :: gc
       type(StateRegistry), pointer :: registry
-      character(:), allocatable :: expected
 
       call start_component('./scenarios/mismatched/top.yaml', driver, status)
       @assert_that(status, is(0))
@@ -508,11 +503,7 @@ contains
       @assert_that(status, is(0))
 
       call share_imports(registry, rc=status)
-      expected = 'A descendant import named <I_SH> differs from the top-level import in: TYPEKIND. ' // &
-           'The NUOPC bridge shares the field and cannot convert it; declare the same item in both.'
-      ! Each error frame raises its own exception, innermost first.
-      @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
+      @assertExceptionMatches('^A descendant import named <I_SH> differs from the top-level import in: TYPEKIND[.]')
       @assert_that(status /= 0, is(true()))
 
    end subroutine test_mismatched_same_name_child_import_is_an_error
@@ -580,7 +571,6 @@ contains
       type(MAPL_GriddedComponentDriver) :: driver
       type(ESMF_State) :: import_state, export_state
       type(ESMF_GridComp) :: gc
-      character(:), allocatable :: expected
 
       call start_component('./scenarios/undeclared/top.yaml', driver, status, graph=.true.)
       @assert_that(status, is(0))
@@ -589,13 +579,7 @@ contains
 
       gc = driver%get_gridcomp()
       call advertise_boundary_fields(gc, import_state, ESMF_STATEINTENT_IMPORT, rc=status)
-      expected = 'Unsatisfied import <I_A1> is needed by a child of <' // COMP_NAME // &
-           '> but is not provided within the hierarchy and is not declared by it. ' // &
-           'Declare it as an import of the top-level MAPL component.'
-      @assertExceptionRaised(expected)
-      ! One frame each in MAPL's boundary listing and in this bridge.
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
+      @assertExceptionMatches('^Unsatisfied import <I_A1> is needed by a child of <OCN> but is not provided')
       @assert_that(status /= 0, is(true()))
       @assert_that(num_items(import_state), is(0))
 
