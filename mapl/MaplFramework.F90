@@ -25,7 +25,7 @@ module mapl_MaplFramework_mod
      use pfio_DirectoryServiceMod, only: DirectoryService
      use pfio_ClientManagerMod, only: get_client, add_client
     use pfio_MpiServerMod, only: MpiServer
-    use pfio_MultiLayerServerMod, only: MultiLayerServer
+    use pfio_MultiLayerServerMod, only: MultiLayerServer, DEFAULT_MAX_FORWARD_SIZE_MB
     use pfio_BaseServerMod, only: BaseServer
     use pfio_StringServerMapMod, only: StringServerMap
     use pfio_ClientThreadMod, only: ClientThread
@@ -618,6 +618,7 @@ contains
          has_nwriter = ESMF_HConfigIsDefined(server_hconfigs(i_all), keystring='nwriter_per_node', _RC)
          if (has_nwriter) srv_resources%nwriter_per_node = &
               ESMF_HConfigAsI4(server_hconfigs(i_all), keystring='nwriter_per_node', _RC)
+         srv_resources%max_forward_size_mb = get_max_forward_size_mb(server_hconfigs(i_all), _RC)
 
          servers(i_server) = make_server_gridcomp(trim(server_names(i_all)), server_hconfigs(i_all), &
               server_pets, srv_resources, _RC)
@@ -693,12 +694,15 @@ contains
       class(ClientThread), pointer :: p_client
       logical :: has_subclass, use_fast
       character(:), allocatable :: subclass_name
+      integer :: max_forward_size_mb
 
       ! Determine server subclass.
       subclass_name = 'MpiServer'  ! default
+      max_forward_size_mb = DEFAULT_MAX_FORWARD_SIZE_MB
       if (present(hconfig)) then
          has_subclass = ESMF_HConfigIsDefined(hconfig, keystring='subclass', _RC)
          if (has_subclass) subclass_name = ESMF_HConfigAsString(hconfig, keystring='subclass', _RC)
+         max_forward_size_mb = get_max_forward_size_mb(hconfig, _RC)
       end if
 
       ! Allocate appropriate server subclass.
@@ -708,8 +712,8 @@ contains
          _VERIFY(status)
          _VERIFY(alloc_stat)
       case ('MultiLayerServer')
-         allocate(tmp, source=MultiLayerServer(this%model_comm, server_name, nwriter_per_node=1, rc=status), &
-              stat=alloc_stat)
+         allocate(tmp, source=MultiLayerServer(this%model_comm, server_name, nwriter_per_node=1, &
+              max_forward_size_mb=max_forward_size_mb, rc=status), stat=alloc_stat)
          _VERIFY(status)
          _VERIFY(alloc_stat)
       case default
@@ -961,6 +965,21 @@ contains
 
        _RETURN(_SUCCESS)
     end function is_local_server
+
+    ! Optional max_forward_size_mb of a server entry (used by MultiLayerServer).
+    integer function get_max_forward_size_mb(server_hconfig, rc) result(max_mb)
+       type(ESMF_HConfig), intent(in) :: server_hconfig
+       integer, optional, intent(out) :: rc
+
+       integer :: status
+       logical :: has_key
+
+       max_mb = DEFAULT_MAX_FORWARD_SIZE_MB
+       has_key = ESMF_HConfigIsDefined(server_hconfig, keystring='max_forward_size_mb', _RC)
+       if (has_key) max_mb = ESMF_HConfigAsI4(server_hconfig, keystring='max_forward_size_mb', _RC)
+
+       _RETURN(_SUCCESS)
+    end function get_max_forward_size_mb
 
     ! Helper function to count the number of remote (non-local) server entries.
     function count_remote_servers(server_hconfigs, rc) result(count)

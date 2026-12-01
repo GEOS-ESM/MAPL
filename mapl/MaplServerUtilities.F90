@@ -23,6 +23,7 @@ module mapl_MaplServerUtilities_mod
       integer :: model_comm
       integer :: server_comm
       integer :: nwriter_per_node
+      integer :: max_forward_size_mb
       character(:), allocatable :: subclass
    end type ServerResources
 

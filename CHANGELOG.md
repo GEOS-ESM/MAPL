@@ -108,6 +108,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- pFIO `MultiLayerServer` no longer forwards a collection whose data for one
+  write exceeds `max_forward_size_mb` (new optional key of a `servers:` entry,
+  default 4096, that is 4 GB) to a single back-end writer, where it could run
+  the node out of memory. All the front-end ranks write such a collection
+  together with collective parallel netCDF-4 I/O; that write is synchronous.
+  It needs netCDF with parallel I/O, and a compressed variable fails if netCDF
+  lacks parallel compression. `NetCDF4_FileFormatter%create_par` and `%open`
+  gained an optional `collective` argument. New tests:
+  `pFIO_tests_mpi_2layer_par` and `Test_NetCDF4_FileFormatter_par.pf`.
 - Renamed the pFIO `MultiGroupServer` to `MultiLayerServer` (module
   `pFIO_MultiLayerServerMod`, file `pfio/MultiLayerServer.F90`), reflecting the
   layered path from compute ranks to the server front end and on to the

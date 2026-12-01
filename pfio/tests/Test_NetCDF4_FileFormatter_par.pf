@@ -1,0 +1,131 @@
+module Test_NetCDF4_FileFormatter_par
+   use pfunit
+   use pFIO_NetCDF4_FileFormatterMod
+   use pFIO_FileMetadataMod
+   use pFIO_VariableMod
+   use pFIO_CoordinateVariableMod
+   use pFIO_ConstantsMod
+   use, intrinsic :: iso_fortran_env, only: REAL32
+   use mpi
+   implicit none
+
+   character(*), parameter :: FILE_NAME = 'test_par.nc4'
+   integer, parameter :: NX_PER_RANK = 2, NY = 4
+
+contains
+
+   @test(npes=[3])
+   subroutine test_collective_write_and_append(this)
+      class (MpiTestMethod), intent(inout) :: this
+      call check_collective_write_and_append(this, deflation=0)
+   end subroutine test_collective_write_and_append
+
+   @test(npes=[3])
+   subroutine test_collective_write_and_append_deflated(this)
+      class (MpiTestMethod), intent(inout) :: this
+      call check_collective_write_and_append(this, deflation=1)
+   end subroutine test_collective_write_and_append_deflated
+
+   ! Collective writes on 3 ranks: rank 0 writes its block in two calls, the other
+   ! ranks make one real call and one zero-count call. The file is then reopened
+   ! to append a second time record.
+   subroutine check_collective_write_and_append(this, deflation)
+      class (MpiTestMethod), intent(inout) :: this
+      integer, intent(in) :: deflation
+
+      type (FileMetadata) :: fmd, found_fmd
+      type (NetCDF4_FileFormatter) :: formatter, reader
+      real(kind=REAL32), allocatable :: x(:), expected(:,:,:), found(:,:,:)
+      integer :: comm, rank, npes, nx, i, j, k, status, ierror
+
+      if (.not. pfio_netcdf_has_parallel()) return
+
+      comm = this%getMpiCommunicator()
+      rank = this%getProcessRank()
+      npes = this%getNumProcesses()
+      nx = NX_PER_RANK * npes
+
+      x = [(real(i, REAL32), i = 1, nx)]
+      call fmd%add_dimension('x', nx)
+      call fmd%add_dimension('y', NY)
+      call fmd%add_dimension('time', pFIO_UNLIMITED)
+      call fmd%add_variable('x', CoordinateVariable(Variable(type=pFIO_REAL32, dimensions='x'), x))
+      call fmd%add_variable('v', Variable(type=pFIO_REAL32, dimensions='x,y,time', &
+           chunksizes=[nx, NY, 1], deflation=deflation))
+
+      call formatter%create_par(FILE_NAME, mode=pFIO_CLOBBER, comm=comm, collective=.true., rc=status)
+      @assertEqual(0, status)
+      call formatter%write(fmd, rc=status)
+      @assertEqual(0, status)
+      call write_record(formatter, 1)
+      call formatter%close(rc=status)
+      @assertEqual(0, status)
+
+      call formatter%open(FILE_NAME, pFIO_WRITE, comm=comm, collective=.true., rc=status)
+      @assertEqual(0, status)
+      call write_record(formatter, 2)
+      call formatter%close(rc=status)
+      @assertEqual(0, status)
+
+      call MPI_Barrier(comm, ierror)
+      if (rank == 0) then
+         allocate(expected(nx, NY, 2), found(nx, NY, 2))
+         do k = 1, 2
+            do j = 1, NY
+               do i = 1, nx
+                  expected(i,j,k) = value_at(i, j, k)
+               end do
+            end do
+         end do
+
+         call reader%open(FILE_NAME, pFIO_READ, rc=status)
+         @assertEqual(0, status)
+         found_fmd = reader%read(rc=status)
+         @assertEqual(2, found_fmd%get_dimension('time'))
+         call reader%get_var('v', found, rc=status)
+         @assertEqual(0, status)
+         @assertEqual(expected, found)
+         deallocate(x)
+         allocate(x(nx))
+         call reader%get_var('x', x, rc=status)
+         @assertEqual(0, status)
+         @assertEqual([(real(i, REAL32), i = 1, nx)], x)
+         call reader%close(rc=status)
+         open(newunit=i, file=FILE_NAME, status='old')
+         close(i, status='delete')
+      end if
+      call MPI_Barrier(comm, ierror)
+
+   contains
+
+      subroutine write_record(formatter, t)
+         type (NetCDF4_FileFormatter), intent(inout) :: formatter
+         integer, intent(in) :: t
+
+         real(kind=REAL32), allocatable :: block(:)
+         integer :: x0, i, j, status
+
+         x0 = rank*NX_PER_RANK
+         if (rank == 0) then
+            do i = 1, NX_PER_RANK
+               block = [(value_at(x0+i, j, t), j = 1, NY)]
+               call formatter%put_var('v', block, start=[x0+i, 1, t], count=[1, NY, 1], rc=status)
+               @assertEqual(0, status)
+            end do
+         else
+            block = [((value_at(x0+i, j, t), i = 1, NX_PER_RANK), j = 1, NY)]
+            call formatter%put_var('v', block, start=[x0+1, 1, t], count=[NX_PER_RANK, NY, 1], rc=status)
+            @assertEqual(0, status)
+            call formatter%put_var('v', block, start=[x0+1, 1, t], count=[0, 0, 0], rc=status)
+            @assertEqual(0, status)
+         end if
+      end subroutine write_record
+
+   end subroutine check_collective_write_and_append
+
+   pure real(kind=REAL32) function value_at(i, j, t)
+      integer, intent(in) :: i, j, t
+      value_at = real(i + 100*j + 10000*t, REAL32)
+   end function value_at
+
+end module Test_NetCDF4_FileFormatter_par

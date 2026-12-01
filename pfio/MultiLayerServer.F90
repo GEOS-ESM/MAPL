@@ -2,9 +2,9 @@
 #include "unused_dummy.H"
 
 module pFIO_MultiLayerServerMod
-   use, intrinsic :: iso_c_binding, only: c_ptr
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr
    use, intrinsic :: iso_c_binding, only: c_loc
-   use, intrinsic :: iso_fortran_env, only: REAL64, INT32, INT64
+   use, intrinsic :: iso_fortran_env, only: REAL32, REAL64, INT32, INT64
    use, intrinsic :: iso_c_binding, only: c_f_pointer
    use mapl_KeywordEnforcer_mod
    use mapl_Profiler_mod
@@ -52,6 +52,15 @@ module pFIO_MultiLayerServerMod
    private
 
    public :: MultiLayerServer
+   public :: DEFAULT_MAX_FORWARD_SIZE_MB
+
+   ! A collection whose data for one write exceeds this is written by the front ends
+   ! in parallel instead of being forwarded to one back-end writer.
+   integer, parameter :: DEFAULT_MAX_FORWARD_SIZE_MB = 4096
+
+   integer, parameter :: ROUTE_UNDECIDED = 0
+   integer, parameter :: ROUTE_FORWARD   = 1
+   integer, parameter :: ROUTE_PARALLEL  = 2
 
    type :: vector_array
       integer :: request
@@ -71,11 +80,16 @@ module pFIO_MultiLayerServerMod
       integer, allocatable :: front_ranks(:)
       class(vector_array), allocatable :: buffers(:)
       type(SimpleCommSplitter) :: splitter
+      integer(kind=INT64) :: max_forward_bytes
+      ! Indexed by collection id. Fixed at the first write so that one file is
+      ! never written by both a back-end writer and the front ends.
+      integer, allocatable :: route(:)
    contains
       procedure :: start
       procedure :: start_back
       procedure :: get_communicator
       procedure :: receive_output_data
+      procedure :: write_collection_parallel
       procedure :: create_remote_win
       procedure :: put_dataToFile
       procedure :: clean_up
@@ -90,12 +104,13 @@ module pFIO_MultiLayerServerMod
 
 contains
 
-   function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, rc) result(s)
+   function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, max_forward_size_mb, rc) result(s)
       type (MultiLayerServer) :: s
       integer, intent(in) :: server_comm
       character(*), intent(in) :: port_name
       integer, intent (in) :: nwriter_per_node
       logical, optional, intent(in) :: with_profiler
+      integer, optional, intent(in) :: max_forward_size_mb
       integer, optional, intent(out) :: rc
 
       integer :: s_rank, s_size
@@ -106,6 +121,13 @@ contains
       type (MpiSocket), target :: dummy_socket
       integer :: nwriter
       integer, allocatable :: node_sizes(:)
+      integer :: max_mb
+
+      max_mb = DEFAULT_MAX_FORWARD_SIZE_MB
+      if (present(max_forward_size_mb)) max_mb = max_forward_size_mb
+      _ASSERT(max_mb >= 0, 'max_forward_size_mb must not be negative')
+      s%max_forward_bytes = int(max_mb, INT64) * 1024_INT64 * 1024_INT64
+      allocate(s%route(0))
 
       s%server_comm = server_comm
       call MPI_Comm_size(s%server_comm, s_size , ierror)
@@ -328,16 +350,18 @@ contains
      integer, pointer :: i_ptr(:)
      class (AbstractRequestHandle), pointer :: handle
      character(len=FNAME_LEN) :: FileName
+     integer(kind=INT64), allocatable :: collection_bytes(:)
 
      if (associated(ioserver_profiler)) call ioserver_profiler%start("receive_data")
      client_num = this%threads%size()
      this%stage_offset = StringInteger64map()
 
-     !(1) loop to get the total number of collection
+     !(1) loop to get the total number of collection, and the size of one write of each
      collection_counter = 0
      collection_total   = 0
 
      thread_ptr=> this%threads%at(1)
+     allocate(collection_bytes(thread_ptr%request_backlog%size()), source=0_INT64)
      iter   = thread_ptr%request_backlog%begin()
      do while (iter /= thread_ptr%request_backlog%end())
         msg => iter%get()
@@ -349,9 +373,14 @@ contains
               call this%stage_offset%insert(i_to_string(q%collection_id),int(collection_total, kind=INT64))
               call collection_ids%push_back(q%collection_id)
            endif
+           collection_counter = this%stage_offset%at(i_to_string(q%collection_id))
+           collection_bytes(collection_counter) = collection_bytes(collection_counter) + &
+                4_INT64 * word_size(q%type_kind) * product(int(q%global_count, INT64))
         end select
         call iter%next()
      end do
+
+     call decide_routes(_RC)
 
      ! pack the data and message for each collection id
      allocate(f_d_ms(collection_total))
@@ -362,6 +391,10 @@ contains
            msg => iter%get()
            select type (q=>msg)
            class is (AbstractCollectiveDataMessage)
+              if (this%route(q%collection_id) == ROUTE_PARALLEL) then
+                 call iter%next()
+                 cycle
+              end if
               if (associated(ioserver_profiler)) call ioserver_profiler%start("collection_"//i_to_string(q%collection_id))
               handle => thread_ptr%get_RequestHandle(q%request_id)
               call handle%wait()
@@ -384,6 +417,7 @@ contains
      if (associated(ioserver_profiler)) call ioserver_profiler%start("forward_data")
      ! serializes and send data_and_message to writer
      do collection_counter = 1, collection_total
+        if (this%route(collection_ids%at(collection_counter)) == ROUTE_PARALLEL) cycle
         ! root asks for idle writer and sends axtra file metadata
         if (this%I_am_front_root) then
            collection_id = collection_ids%at(collection_counter)
@@ -441,8 +475,226 @@ contains
      enddo
      if (associated(ioserver_profiler)) call ioserver_profiler%stop("forward_data")
      deallocate(f_d_ms)
+
+     ! Done after forwarding so that the back-end writers work at the same time.
+     do collection_counter = 1, collection_total
+        collection_id = collection_ids%at(collection_counter)
+        if (this%route(collection_id) /= ROUTE_PARALLEL) cycle
+        call this%write_collection_parallel(collection_id, _RC)
+     enddo
+
      _RETURN(_SUCCESS)
+   contains
+
+     ! Every front rank sees the same collections and sizes, so all reach the same decision.
+     subroutine decide_routes(rc)
+        integer, optional, intent(out) :: rc
+        integer :: n, id, k
+        integer :: size_mb, max_mb
+        class(Logger), pointer :: lgr
+        character(len=:), allocatable :: msg_text
+
+        do n = 1, collection_total
+           id = collection_ids%at(n)
+           if (id > size(this%route)) this%route = [this%route, (ROUTE_UNDECIDED, k = size(this%route)+1, id)]
+           if (this%route(id) /= ROUTE_UNDECIDED) cycle
+
+           if (collection_bytes(n) <= this%max_forward_bytes) then
+              this%route(id) = ROUTE_FORWARD
+              cycle
+           end if
+
+           size_mb = int(collection_bytes(n) / (1024_INT64 * 1024_INT64))
+           max_mb  = int(this%max_forward_bytes / (1024_INT64 * 1024_INT64))
+           msg_text = 'collection '//i_to_string(id)//' ('//i_to_string(size_mb)// &
+                ' MB) exceeds max_forward_size_mb, but netCDF has no parallel I/O'
+           _ASSERT(pfio_netcdf_has_parallel(), msg_text)
+           this%route(id) = ROUTE_PARALLEL
+           if (this%I_am_front_root) then
+              lgr => logging%get_logger('MAPL.pfio')
+              call lgr%info(" Collection %i0 writes %i0 MB at a time, more than max_forward_size_mb = %i0;" // &
+                   " the front ends write it in parallel", id, size_mb, max_mb)
+           end if
+        enddo
+        _RETURN(_SUCCESS)
+     end subroutine decide_routes
+
    end subroutine receive_output_data
+
+   ! All front-end ranks write one collection together. For each variable every rank
+   ! makes the same number of collective put calls (the largest number of clients on
+   ! any front rank); ranks with fewer clients pad with zero-count calls.
+   subroutine write_collection_parallel(this, collection_id, rc)
+      class (MultiLayerServer), target, intent(inout) :: this
+      integer, intent(in) :: collection_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status, ierror, nthreads, max_threads, t
+      class (ServerThread), pointer :: first_thread, thread_ptr
+      type (MessageVectorIterator) :: iter
+      class (AbstractMessage), pointer :: msg, client_msg
+      class (AbstractRequestHandle), pointer :: handle
+      type (HistoryCollection), pointer :: hist_collection
+      type (NetCDF4_FileFormatter) :: formatter
+      character(len=:), allocatable :: file_name
+      logical :: f_exist
+      real(kind=REAL64) :: t0, time, file_size, speed
+      class(Logger), pointer :: lgr
+
+      if (associated(ioserver_profiler)) call ioserver_profiler%start("parallel_write")
+      t0 = MPI_Wtime()
+
+      nthreads = this%threads%size()
+      _ASSERT(nthreads > 0, 'a parallel write needs at least one client on every front-end rank')
+      call MPI_Allreduce(nthreads, max_threads, 1, MPI_INTEGER, MPI_MAX, this%front_comm, ierror)
+      _VERIFY(ierror)
+
+      first_thread => this%threads%at(1)
+      hist_collection => first_thread%get_hist_collection(collection_id)
+
+      iter = first_thread%request_backlog%begin()
+      do while (iter /= first_thread%request_backlog%end())
+         msg => iter%get()
+         select type (q => msg)
+         type is (CollectiveStageDataMessage)
+            if (q%collection_id == collection_id) then
+               file_name = trim(q%file_name)
+               exit
+            end if
+         end select
+         call iter%next()
+      end do
+      _ASSERT(allocated(file_name), 'no data for collection '//i_to_string(collection_id))
+
+      ! One rank checks, so all ranks agree even if the file system is slow to show a new file.
+      f_exist = .false.
+      if (this%I_am_front_root) inquire(file=file_name, exist=f_exist)
+      call MPI_Bcast(f_exist, 1, MPI_LOGICAL, 0, this%front_comm, ierror)
+      _VERIFY(ierror)
+      if (f_exist) then
+         call formatter%open(file_name, pFIO_WRITE, comm=this%front_comm, collective=.true., _RC)
+      else
+         call formatter%create_par(file_name, mode=pFIO_NOCLOBBER, comm=this%front_comm, collective=.true., _RC)
+         call formatter%write(hist_collection%fmd, _RC)
+      end if
+
+      file_size = 0.
+      iter = first_thread%request_backlog%begin()
+      do while (iter /= first_thread%request_backlog%end())
+         msg => iter%get()
+         select type (q => msg)
+         type is (CollectiveStageDataMessage)
+            if (q%collection_id == collection_id) then
+               do t = 1, max_threads
+                  if (t > nthreads) then
+                     call put_slab(formatter, q, c_null_ptr, pad=.true., _RC)
+                     cycle
+                  end if
+                  thread_ptr => this%threads%at(t)
+                  client_msg => find_message(thread_ptr, q%request_id)
+                  _ASSERT(associated(client_msg), 'variable '//q%var_name//' missing from a client')
+                  handle => thread_ptr%get_RequestHandle(q%request_id)
+                  call handle%wait()
+                  select type (p => client_msg)
+                  type is (CollectiveStageDataMessage)
+                     call put_slab(formatter, p, handle%data_reference%base_address, _RC)
+                     file_size = file_size + real(word_size(p%type_kind), REAL64) * product(real(p%count, REAL64))
+                  end select
+               enddo
+            end if
+         end select
+         call iter%next()
+      end do
+
+      call formatter%close(_RC)
+
+      call MPI_Allreduce(MPI_IN_PLACE, file_size, 1, MPI_DOUBLE_PRECISION, MPI_SUM, this%front_comm, ierror)
+      _VERIFY(ierror)
+      if (this%I_am_front_root) then
+         time = MPI_Wtime() - t0
+         file_size = file_size*4./1024./1024. ! 4-byte words to MB
+         speed = file_size/max(time, tiny(time))
+         lgr => logging%get_logger('MAPL.pfio')
+         call lgr%info(" Parallel writing time: %f9.3 s, speed: %f9.3 MB/s, size: %f9.3 MB," // &
+              " by %i0 front-end ranks, file: %a", time, speed, file_size, this%nfront, file_name)
+      end if
+
+      if (associated(ioserver_profiler)) call ioserver_profiler%stop("parallel_write")
+      _RETURN(_SUCCESS)
+   end subroutine write_collection_parallel
+
+   function find_message(thread, request_id) result(found)
+      class (ServerThread), pointer, intent(in) :: thread
+      integer, intent(in) :: request_id
+      class (AbstractMessage), pointer :: found
+
+      type (MessageVectorIterator) :: iter
+
+      iter = thread%request_backlog%begin()
+      do while (iter /= thread%request_backlog%end())
+         found => iter%get()
+         select type (q => found)
+         type is (CollectiveStageDataMessage)
+            if (q%request_id == request_id) return
+         end select
+         call iter%next()
+      end do
+      found => null()
+   end function find_message
+
+   ! Writes one client's block at its place in the file; with pad, a zero-count call.
+   subroutine put_slab(formatter, message, address, unusable, pad, rc)
+      type (NetCDF4_FileFormatter), intent(inout) :: formatter
+      type (CollectiveStageDataMessage), intent(in) :: message
+      type (c_ptr), intent(in) :: address
+      class (KeywordEnforcer), optional, intent(in) :: unusable
+      logical, optional, intent(in) :: pad
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer, allocatable :: start(:), count(:)
+      integer(kind=INT64) :: n
+      integer(kind=INT32), pointer :: i32(:)
+      integer(kind=INT64), pointer :: i64(:)
+      real(kind=REAL32),   pointer :: r32(:)
+      real(kind=REAL64),   pointer :: r64(:)
+      integer(kind=INT32), target, save :: no_i32(1)
+      integer(kind=INT64), target, save :: no_i64(1)
+      real(kind=REAL32),   target, save :: no_r32(1)
+      real(kind=REAL64),   target, save :: no_r64(1)
+
+      _ASSERT(size(message%count) > 0, 'scalar variable '//message%var_name//' cannot be written in parallel')
+      start = message%global_start + message%start - 1
+      count = message%count
+      if (present(pad)) then
+         if (pad) count = 0
+      end if
+      n = product(int(count, INT64))
+
+      select case (message%type_kind)
+      case (pFIO_INT32)
+         i32 => no_i32
+         if (n > 0) call c_f_pointer(address, i32, [n])
+         call formatter%put_var(message%var_name, i32, start=start, count=count, _RC)
+      case (pFIO_INT64)
+         i64 => no_i64
+         if (n > 0) call c_f_pointer(address, i64, [n])
+         call formatter%put_var(message%var_name, i64, start=start, count=count, _RC)
+      case (pFIO_REAL32)
+         r32 => no_r32
+         if (n > 0) call c_f_pointer(address, r32, [n])
+         call formatter%put_var(message%var_name, r32, start=start, count=count, _RC)
+      case (pFIO_REAL64)
+         r64 => no_r64
+         if (n > 0) call c_f_pointer(address, r64, [n])
+         call formatter%put_var(message%var_name, r64, start=start, count=count, _RC)
+      case default
+         _FAIL('type of variable '//message%var_name//' is not supported in a parallel write')
+      end select
+
+      _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(unusable)
+   end subroutine put_slab
 
    ! Back-end root is a captain that dispatches collections to idle writer ranks.
    subroutine start_back(this, rc)

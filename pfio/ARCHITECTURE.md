@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `pfio/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `34fe6142c` plus the `MultiGroupServer` to `MultiLayerServer` rename (2026-12-01).
+**Verified against:** `MAPL` @ `8ce294e60` plus the parallel front-end write of large collections (2026-12-01).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -38,6 +38,12 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 ### Servers
 - `MpiServer`: server ranks receive and write.
 - `MultiCommServer`, `MultiLayerServer`: front end receives, back end writes (compiled; not named in the framework code below).
+- `MultiLayerServer` forwards each collection to one back-end writer, which builds the whole collection in memory. A collection
+  whose data for one write exceeds `max_forward_size_mb` (constructor argument and `servers:` key, default
+  `DEFAULT_MAX_FORWARD_SIZE_MB` = 4096) is instead written by all front-end ranks together (`write_collection_parallel`), using
+  `NetCDF4_FileFormatter` in collective mode (`create_par`/`open` with `collective=.true.`). The route is fixed per collection id
+  at its first write. Each variable gets as many collective `put_var` calls as the largest number of clients on any front rank;
+  ranks with fewer clients pass zero counts.
 - The framework (`mapl/MaplFramework.F90`, `add_local_server`; `mapl/PfioServerGridComp.F90`, `run`) creates only `MpiServer` and
   `MultiLayerServer`, chosen by the `subclass` key of a `servers:` entry; any other value fails with "Unknown server subclass".
   See [../mapl/ARCHITECTURE.md](../mapl/ARCHITECTURE.md).
@@ -70,8 +76,10 @@ Client operations are type-bound procedures of `ClientThread`: `collective_stage
 - `programs/CMakeLists.txt` builds `pfio_open_close.x`, `pfio_server_demo.x`, `pfio_collective_demo.x`.
 - `tests/CMakeLists.txt` (only when `PFUNIT_FOUND`, `EXCLUDE_FROM_ALL`): pFUnit target `MAPL.pfio.tests` (`Test_*.pf`, with mocks `MockClient*.F90`,
   `MockServer*.F90`, `MockSocket.F90`; `MAX_PES 8`; label `ESSENTIAL`). Executable `pfio_ctest_io.x` runs through the ctest tests
-  `pFIO_tests_mpi`, `pFIO_tests_simple`, `pFIO_tests_hybrid`, `pFIO_tests_mpi_2comm`, `pFIO_tests_mpi_2layer`, all labelled `PERFORMANCE`
-  (12 to 24 processes each).
+  `pFIO_tests_mpi`, `pFIO_tests_simple`, `pFIO_tests_hybrid`, `pFIO_tests_mpi_2comm`, `pFIO_tests_mpi_2layer`, and, when netCDF has
+  parallel I/O, `pFIO_tests_mpi_2layer_par` (`-ps 0`, so every collection is written in parallel); all labelled `PERFORMANCE`
+  (12 to 24 processes each). `pfio_ctest_io.x` compares values when the output is not byte-identical to its input.
+- `CMakeLists.txt` also checks `NC_HAS_PARALLEL4` and `NC_HAS_PAR_FILTERS` (defines `NF_HAS_PARALLEL4`, `NF_HAS_PAR_FILTERS`).
 
 ## Known traps
 - Servers are looked up by name through `DirectoryService`; the default names are in `ServerNames.F90`.

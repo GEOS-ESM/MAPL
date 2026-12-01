@@ -169,6 +169,44 @@ else ()
   message(STATUS "netCDF does not have zstandard capability")
 endif ()
 
+##########################################################################
+# Check for parallel netCDF-4 (HDF5) I/O, and for compression in parallel. #
+##########################################################################
+
+check_c_source_compiles("
+  #include <netcdf_meta.h>
+  #if !NC_HAS_PARALLEL4
+  choke me
+  #endif
+  int main(void) {
+    return 0;
+  }
+  "
+  NETCDF_HAS_PARALLEL4)
+if (NETCDF_HAS_PARALLEL4)
+  message(STATUS "netCDF has parallel netCDF-4 capability")
+  target_compile_definitions(${this} PRIVATE NF_HAS_PARALLEL4)
+else ()
+  message(STATUS "netCDF does not have parallel netCDF-4 capability")
+endif ()
+
+check_c_source_compiles("
+  #include <netcdf_meta.h>
+  #if !NC_HAS_PAR_FILTERS
+  choke me
+  #endif
+  int main(void) {
+    return 0;
+  }
+  "
+  NETCDF_HAS_PAR_FILTERS)
+if (NETCDF_HAS_PAR_FILTERS)
+  message(STATUS "netCDF has parallel compression capability")
+  target_compile_definitions(${this} PRIVATE NF_HAS_PAR_FILTERS)
+else ()
+  message(STATUS "netCDF does not have parallel compression capability")
+endif ()
+
 add_subdirectory (programs)
 
 #--------------------

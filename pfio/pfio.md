@@ -109,7 +109,17 @@ The extra MPI tasks are dedicated to running the the PFIO Server. When the user 
 The `frontend` of the server functions as a memory buffer.
 When HISTORY decides it is time to write, the data is processed if necessary (regridding for example) to the final form. Then the data is forwarded from the application MPI ranks to the "front end" of the server which is on a different set of MPI ranks. As soon as the data is forwarded the model continues.
 
-Once all the data has been received by the `frontend` of the server, the data is forwarded to the `backend` on yet a different set of MPI ranks. In the currently implementation each collection to be written is forwarded to a single processor on the backend based on what are available. Note that some may still be writing from the previous write request. That's fine as long as there are still some resources on the backend available. Also note that this implies **a collection must fit in a single node memory**.
+Once all the data has been received by the `frontend` of the server, the data is forwarded to the `backend` on yet a different set of MPI ranks. In the currently implementation each collection to be written is forwarded to a single processor on the backend based on what are available. Note that some may still be writing from the previous write request. That's fine as long as there are still some resources on the backend available. Also note that this implies **a forwarded collection must fit in a single node memory**.
+
+A collection whose data for one write is larger than `max_forward_size_mb` (default 4096, that is 4 GB) is not forwarded. Instead all the `frontend` processes write it together, each writing the blocks of its own clients, with collective parallel netCDF-4 I/O. The `frontend` returns to the clients only after that write ends, so these collections are not written asynchronously. This needs a netCDF built with parallel I/O; if the netCDF cannot also compress in parallel, a compressed variable in such a collection is an error. The choice is made the first time a collection is written and does not change afterwards. Set the threshold in the server entry of the application YAML:
+
+```yaml
+servers:
+  o_server:
+    subclass: MultiLayerServer
+    nwriter_per_node: 4
+    max_forward_size_mb: 4096
+```
 
 PFIO follows these steps in the execution of the `MultiLayerServer` option:
 

@@ -26,6 +26,7 @@ module ctest_io_CLI
       integer :: N_ig ! number of isever group
       integer :: N_og ! nuber of  osever group
       integer :: N_writer ! number of writer
+      integer :: max_forward_size_mb
 
       logical :: debug
       character(len=:),allocatable :: server_type ! 'mpi' or 'openmp'
@@ -53,6 +54,7 @@ contains
       n_args = command_argument_count()
 
       options%N_writer = 0
+      options%max_forward_size_mb = DEFAULT_MAX_FORWARD_SIZE_MB
       i_arg = 0
       do
          if (i_arg > n_args) exit
@@ -84,6 +86,10 @@ contains
             buffer = get_next_argument()
             _ASSERT(buffer /= '-', "no extrea - ")
             read(buffer,*) options%N_writer
+         case ('-ps', '--max_forward_size_mb')
+            buffer = get_next_argument()
+            _ASSERT(buffer /= '-', "no extrea - ")
+            read(buffer,*) options%max_forward_size_mb
          case ('-v', '--var')
             buffer = get_next_argument()
             _ASSERT(buffer(1:1) /= '-', "no extrea - ")
@@ -625,7 +631,7 @@ program main
                options%n_writer))
       else if (trim(options%server_type) == 'multilayer') then
          allocate(oserver, source = MultiLayerServer(my_ocomm, 'oserver', &
-               options%n_writer))
+               options%n_writer, max_forward_size_mb=options%max_forward_size_mb))
       endif
 
       call directory_service%publish(PortInfo('oserver',oserver), oserver, rc=status)
@@ -662,6 +668,10 @@ program main
          if (status == 0) then
             print*, 'test_in.nc4 and '//trim(out_file)//' are the same and thus removed'
             call execute_command_line('/bin/rm -f '//trim(out_file))
+         else if (same_values('test_in.nc4', trim(out_file))) then
+            ! A file written in parallel has a different HDF5 layout, so compare values.
+            print*, 'test_in.nc4 and '//trim(out_file)//' have the same values and thus removed'
+            call execute_command_line('/bin/rm -f '//trim(out_file))
          else
             print*, 'test_in.nc4 and '//trim(out_file)//' differ'
             exit_code = 1
@@ -672,4 +682,30 @@ program main
    call MPI_finalize(ierror)
    if ( exit_code == 0) stop 0
    if ( exit_code == 1) stop 1
+
+contains
+
+   logical function same_values(file_a, file_b) result(same)
+      character(*), intent(in) :: file_a, file_b
+
+      type (NetCDF4_FileFormatter) :: fa, fb
+      real(kind=REAL32), allocatable :: a(:,:,:,:,:), b(:,:,:,:,:)
+      integer :: k, rc_a, rc_b
+
+      allocate(a(histData%Xdim, histData%Ydim, histData%nf, histData%lev, 1))
+      allocate(b, mold=a)
+      call fa%open(file_a, pFIO_READ, rc=rc_a)
+      call fb%open(file_b, pFIO_READ, rc=rc_b)
+      same = (rc_a == 0 .and. rc_b == 0)
+      do k = 1, options%requested_variables%size()
+         if (.not. same) exit
+         call fa%get_var(options%requested_variables%at(k), a, rc=rc_a)
+         call fb%get_var(options%requested_variables%at(k), b, rc=rc_b)
+         same = (rc_a == 0 .and. rc_b == 0)
+         if (same) same = all(a == b)
+      end do
+      call fa%close()
+      call fb%close()
+   end function same_values
+
 end program main

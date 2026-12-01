@@ -49,7 +49,8 @@ contains
          allocate(server, source=MpiServer(resources%server_comm, trim(server_name)))
       case ('MultiLayerServer')
          allocate(server, source=MultiLayerServer(resources%server_comm, trim(server_name), &
-              nwriter_per_node=resources%nwriter_per_node))
+              nwriter_per_node=resources%nwriter_per_node, &
+              max_forward_size_mb=resources%max_forward_size_mb))
       case default
          _FAIL('Unknown server subclass: ' // trim(resources%subclass))
       end select

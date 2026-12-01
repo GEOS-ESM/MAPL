@@ -25,12 +25,16 @@ module pFIO_NetCDF4_FileFormatterMod
    private
 
    public :: NetCDF4_FileFormatter
+   public :: pfio_netcdf_has_parallel
 
    type :: NetCDF4_FileFormatter
 !$$      private
       character(len=:), allocatable :: origin_file
       integer :: ncid = -1
       logical :: parallel = .false.
+      ! All ranks of comm call every put_var; ranks other than 0 pass zero counts
+      ! for coordinate and constant variables.
+      logical :: collective = .false.
       integer :: comm = -1
       integer :: info = -1
    contains
@@ -172,6 +176,8 @@ module pFIO_NetCDF4_FileFormatterMod
       procedure, private :: inq_var_attributes
       procedure, private :: write_const_variables
       procedure, private :: write_coordinate_variables
+      procedure, private :: writes_shared_data
+      procedure, private :: set_all_vars_collective
 
       procedure :: inq_dim
       procedure :: is_coordinate_dimension
@@ -209,19 +215,21 @@ contains
       _VERIFY(status)
 
       this%origin_file = file
+      this%collective = .false.
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
    end subroutine create
 
 
-   subroutine create_par(this, file, unusable, mode, comm, info, rc)
+   subroutine create_par(this, file, unusable, mode, comm, info, collective, rc)
       class (NetCDF4_FileFormatter), intent(inout) :: this
       character(len=*), intent(in) :: file
       class (KeywordEnforcer), optional, intent(in) :: unusable
       integer, optional, intent(in) :: mode
       integer, optional, intent(in) :: comm
       integer, optional, intent(in) :: info
+      logical, optional, intent(in) :: collective
       integer, optional, intent(out) :: rc
 
       integer :: comm_
@@ -258,6 +266,8 @@ contains
       this%parallel = .true.
       this%comm = comm_
       this%info = info_
+      this%collective = .false.
+      if (present(collective)) this%collective = collective
 
       mode_ = IOR(mode_, NF90_NETCDF4)
       mode_ = IOR(mode_, NF90_SHARE)
@@ -275,13 +285,14 @@ contains
    end subroutine create_par
 
 
-   subroutine open(this, file, mode, unusable, comm, info, rc)
+   subroutine open(this, file, mode, unusable, comm, info, collective, rc)
       class (NetCDF4_FileFormatter), intent(inout) :: this
       character(len=*), intent(in) :: file
       integer, intent(in) :: mode
       class (KeywordEnforcer), optional, intent(in) :: unusable
       integer, optional, intent(in) :: comm
       integer, optional, intent(in) :: info
+      logical, optional, intent(in) :: collective
       integer, optional, intent(out) :: rc
 
       integer :: omode
@@ -322,9 +333,61 @@ contains
 
       this%origin_file = file
 
+      this%collective = .false.
+      if (present(collective)) this%collective = collective
+      if (this%collective) then
+         _ASSERT(this%parallel, 'collective access needs a communicator')
+         call this%set_all_vars_collective(_RC)
+      end if
+
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
    end subroutine open
+
+   subroutine set_all_vars_collective(this, rc)
+      class (NetCDF4_FileFormatter), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status, nvars, varid
+
+      !$omp critical
+      status = nf90_inquire(this%ncid, nVariables=nvars)
+      !$omp end critical
+      _VERIFY(status)
+      do varid = 1, nvars
+         !$omp critical
+         status = nf90_var_par_access(this%ncid, varid, NF90_COLLECTIVE)
+         !$omp end critical
+         _VERIFY(status)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine set_all_vars_collective
+
+   ! In collective mode only rank 0 of comm supplies coordinate and constant data.
+   logical function writes_shared_data(this, rc)
+      class (NetCDF4_FileFormatter), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status, rank
+
+      writes_shared_data = .true.
+      if (this%collective) then
+         call MPI_Comm_rank(this%comm, rank, status)
+         _VERIFY(status)
+         writes_shared_data = (rank == 0)
+      end if
+
+      _RETURN(_SUCCESS)
+   end function writes_shared_data
+
+   logical function pfio_netcdf_has_parallel()
+#ifdef NF_HAS_PARALLEL4
+      pfio_netcdf_has_parallel = .true.
+#else
+      pfio_netcdf_has_parallel = .false.
+#endif
+   end function pfio_netcdf_has_parallel
 
    subroutine close(this, unusable, rc)
       class (NetCDF4_FileFormatter), intent(inout) :: this
@@ -517,10 +580,13 @@ contains
       type (UnlimitedEntity), pointer :: const_value_ptr
       character(len=:), pointer :: var_name
       type (Variable), pointer :: var
-      integer, allocatable :: shp(:)
+      integer, allocatable :: shp(:), start(:)
       class (*), pointer :: var_values(:)
+      logical :: has_data
+      integer :: i
 
 
+      has_data = this%writes_shared_data(_RC)
       vars => cf%get_variables()
 
       var_iter = vars%ftn_begin()
@@ -532,22 +598,25 @@ contains
          const_value_ptr => var%get_const_value()
          if ( .not. const_value_ptr%is_empty()) then
             shp = const_value_ptr%get_shape()
+            start = [(1, i = 1, size(shp))]
+            ! A scalar cannot be given a zero count, so every rank writes it.
+            if (.not. has_data .and. size(shp) > 0) shp = 0
             var_values => const_value_ptr%get_values()
             select type(q => var_values)
             type is (integer(INT16))
-               call this%put_var(trim(var_name), q, count=shp, rc=status)
+               call this%put_var(trim(var_name), q, start=start, count=shp, rc=status)
                _VERIFY(status)
             type is (integer(INT32))
-               call this%put_var(trim(var_name), q, count=shp, rc=status)
+               call this%put_var(trim(var_name), q, start=start, count=shp, rc=status)
                _VERIFY(status)
             type is (integer(INT64))
-               call this%put_var(trim(var_name), q, count=shp, rc=status)
+               call this%put_var(trim(var_name), q, start=start, count=shp, rc=status)
                _VERIFY(status)
             type is (real(REAL32))
-               call this%put_var(trim(var_name), q, count=shp, rc=status)
+               call this%put_var(trim(var_name), q, start=start, count=shp, rc=status)
                _VERIFY(status)
             type is (real(REAL64))
-               call this%put_var(trim(var_name), q, count=shp, rc=status)
+               call this%put_var(trim(var_name), q, start=start, count=shp, rc=status)
                _VERIFY(status)
             class default
                status = _FAILURE
@@ -576,8 +645,11 @@ contains
       character(len=:), pointer :: var_name
       type (CoordinateVariable), pointer :: var
       class (*), pointer :: dim_var_values(:)
+      integer :: cnt(1)
+      logical :: has_data
 
 
+      has_data = this%writes_shared_data(_RC)
       vars => cf%get_variables()
 
       var_iter = vars%ftn_begin()
@@ -589,21 +661,23 @@ contains
          _VERIFY(status)
          if (associated(var))  then ! is a coordinate variable
             dim_var_values => var%get_coordinate_data()
+            cnt = 0
+            if (has_data) cnt = size(dim_var_values)
             select type(q => dim_var_values)
             type is (integer(INT16))
-               call this%put_var(trim(var_name),q,rc=status)
+               call this%put_var(trim(var_name),q,start=[1],count=cnt,rc=status)
                _VERIFY(status)
             type is (integer(INT32))
-               call this%put_var(trim(var_name),q,rc=status)
+               call this%put_var(trim(var_name),q,start=[1],count=cnt,rc=status)
                _VERIFY(status)
             type is (integer(INT64))
-               call this%put_var(trim(var_name),q,rc=status)
+               call this%put_var(trim(var_name),q,start=[1],count=cnt,rc=status)
                _VERIFY(status)
             type is (real(REAL32))
-               call this%put_var(trim(var_name),q,rc=status)
+               call this%put_var(trim(var_name),q,start=[1],count=cnt,rc=status)
                _VERIFY(status)
             type is (real(REAL64))
-               call this%put_var(trim(var_name),q,rc=status)
+               call this%put_var(trim(var_name),q,start=[1],count=cnt,rc=status)
                _VERIFY(status)
             class default
                status = _FAILURE
@@ -760,6 +834,7 @@ contains
       character(len=:), pointer :: dim_name
       class (Variable), pointer :: var
       integer :: varid
+      logical :: compressed
 
       vars => cf%get_variables()
 
@@ -794,6 +869,12 @@ contains
          status = nf90_def_var(this%ncid, var_name, xtype, dimids, varid)
          !$omp end critical
          _VERIFY(status)
+         if (this%collective) then
+            !$omp critical
+            status = nf90_var_par_access(this%ncid, varid, NF90_COLLECTIVE)
+            !$omp end critical
+            _VERIFY(status)
+         end if
          ! There is no nf90 interface for string. skip the fill
          if (xtype /=12) then
            !$omp critical
@@ -810,6 +891,12 @@ contains
          end if
 
          deflation = var%get_deflation()
+#ifndef NF_HAS_PAR_FILTERS
+         if (this%collective) then
+            compressed = deflation > 0 .or. var%get_zstandard_level() /= 0
+            _ASSERT(.not. compressed, 'netCDF lacks parallel compression; cannot compress '//var_name)
+         end if
+#endif
          if (deflation > 0) then
             !$omp critical
            status = nf90_def_var_deflate(this%ncid, varid, 1, 1, deflation)

@@ -52,7 +52,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 - `create_servers`: with no `servers:` key it returns an empty array. Otherwise it replaces `model_comm` with the model-only partition (first `app_petcount` PETs), creates
   `local: true` servers on model PETs (`initialize_configured_local_servers`), and builds one ESMF gridded component per remote server (`initialize_non_default_servers`,
   `make_server_gridcomp`). Server processes are given contiguous single-system-image (node) ranges after the model's.
-- Server `subclass` key: `MpiServer` (default) or `MultiLayerServer` (with `nwriter_per_node`, default 1); anything else asserts.
+- Server `subclass` key: `MpiServer` (default) or `MultiLayerServer` (with `nwriter_per_node`, default 1, and `max_forward_size_mb`, default 4096: larger collections are written in parallel by the front end); anything else asserts.
 - `validate_resources` asserts that model plus server node counts fit the available nodes and logs a warning for unused nodes.
 - `run_servers`: model PETs return; server PETs call `ESMF_GridCompRun` on each server gridded component.
 - `MAPL_ConnectToServer(server_name)` and `MAPL_PublishServer` go through `directory_service` (`connect_to_server`, `publish`, `connect_to_client`). `History` calls `MAPL_ConnectToServer` (gridcomps/history/HistoryGridComp.F90).

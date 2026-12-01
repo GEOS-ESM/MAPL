@@ -10,6 +10,7 @@ set (TEST_SRCS
     Test_PrefetchDataMessage.pf
     Test_FileMetadata.pf
     Test_NetCDF4_FileFormatter.pf
+    Test_NetCDF4_FileFormatter_par.pf
     Test_pFIO_Utilities.pf
     Test_SimpleSocket.pf
     Test_MpiSocket.pf
@@ -110,6 +111,16 @@ set (pfio_tests
   pFIO_tests_mpi_2comm
   pFIO_tests_mpi_2layer
   )
+
+# Every collection is written in parallel by the front ends (-ps 0). With 7 server
+# ranks, 4 are front ends serving 1 or 2 of the 6 clients, so zero-count padding is used.
+if (NETCDF_HAS_PARALLEL4)
+  add_test(NAME pFIO_tests_mpi_2layer_par
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 19 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 7 -s multilayer -nw 3 -ps 0
+    )
+  list (APPEND pfio_tests pFIO_tests_mpi_2layer_par)
+  set_tests_properties(pFIO_tests_mpi_2layer_par PROPERTIES PROCESSORS 19 RESOURCE_LOCK pfio_ctest_io)
+endif ()
 
 foreach (test ${pfio_tests})
   set_tests_properties (${test} PROPERTIES LABELS "PERFORMANCE")
