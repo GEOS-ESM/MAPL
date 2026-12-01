@@ -1,0 +1,519 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! turbulent_mixing through the real lifecycle: a GCM built from YAML runs
+! the whole initialize phase sequence and then run phases, with graph mode
+! on and the graph filling the user states (the only way callback States
+! exist). A MockTracerOwner offers its tracer; one or two
+! TurbulentMixingTestInvoker components mix it in place through the
+! collection iterator. The tracer is read back from the owner's own
+! INTERNAL state.
+!
+! The numbers are Test_TurbulentMixingStep.pf's: two layers, air mass 1,
+! heat (kappa 1), time step 1 s, starting profile [3, 0]. With
+! neumann_homogeneous the implicit operator is A = [[2,-1],[-1,2]] and
+! phi_new = A^-1 phi_old = 1/3 [[2,1],[1,2]] phi_old; with robin and a
+! dry_deposition_velocity of 5 (robin coefficient 1.2 * 5 = 6) it is
+! A = [[2,-1],[-1,8]] and A^-1 = 1/15 [[8,1],[1,2]]. The children run in
+! declaration order, so within one step each owner adds its own source
+! first and the Invoker mixes afterwards.
+!
+! Owner A (DU001, neumann_homogeneous, source 1 per step), per step:
+!   step 1: [3,0] + 1 = [4,1];     mixed 1/3 [2*4+1, 4+2*1]  = [3, 2]
+!   step 2: [3,2] + 1 = [4,3];     mixed 1/3 [2*4+3, 4+2*3]  = [11/3, 10/3]
+!   second Invoker, step 1: [3,2] mixed again 1/3 [2*3+2, 3+2*2] = [8/3, 7/3]
+! Owner C (DU002, like A but source 2, used only by the two-owner test):
+!   step 1: [3,0] + 2 = [5,2];     mixed 1/3 [2*5+2, 5+2*2]  = [4, 3]
+! Owner B (SS001, robin, no source), per step:
+!   step 1: [3,0] mixed 1/15 [8*3+0, 3+0]       = [1.6, 0.2]
+!   step 2: [1.6,0.2] mixed 1/15 [8*1.6+0.2, 1.6+2*0.2] = [13/15, 2/15]
+! The realized flux of the first column is 0 for owner A and
+! -robin_coefficient * (bottom layer after the step) for owner B:
+! -6 * 0.2 = -1.2 after step 1 and -6 * 2/15 = -0.8 after step 2.
+!
+! The two-owner test and the robin owner (three members) are disabled: the
+! legacy connection layer and the graph's copy of a three-member Handler
+! do not support them yet.
+module Test_TurbulentMixingLifecycle
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE, GENERIC_RUN_USER, GENERIC_RUN_CLOCK_ADVANCE
+   use mapl_Generic_api, only: mapl_GenericSetServices
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
+   use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
+   use mapl_TurbulentMixingTestInvoker_mod, only: MixingRecord, get_mixing_log, reset_mixing_log
+   use mapl_MockTracerOwner_mod, only: get_method_calls, put_method_calls, reset_method_counters
+   use ESMF_TestMethod_mod
+   use esmf
+   use funit
+   implicit none
+
+   real(ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
+   character(*), parameter :: GEOS_INTERFACES_FILE = 'callback_interfaces_geos.yaml'
+
+   ! One GCM taken through the initialize phases, ready to run.
+   type :: Gcm
+      type(ESMF_GridComp) :: outer_gc
+      type(ESMF_Clock) :: clock
+      type(ESMF_State) :: import_state
+      type(ESMF_State) :: export_state
+   end type Gcm
+
+contains
+
+   ! Registers the shipped GEOS interfaces, turns graph mode on, and runs a
+   ! GCM from cap_file through the whole initialize sequence. The time step
+   ! is one second so the numbers above hold; nothing else reads it. It has
+   ! no assertions: a test calls stop_gcm before asserting, so a failure
+   ! cannot leave the process-wide settings changed for later suites.
+   subroutine start_gcm(cap_file, g, status)
+      character(*), intent(in) :: cap_file
+      type(Gcm), intent(out) :: g
+      integer, intent(out) :: status
+
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Config) :: config
+      type(ESMF_Time) :: start_time, stop_time
+      type(ESMF_TimeInterval) :: time_step
+      logical :: found
+      integer :: i, user_status
+
+      call reset_callback_registry_for_testing()
+      call load_callback_registration_file(GEOS_INTERFACES_FILE, found, rc=status)
+      if (status /= 0) return
+      if (.not. found) then
+         status = -1
+         return
+      end if
+      call reset_mixing_log()
+      call reset_method_counters()
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_materialize_extensions(.true.)
+      call set_graph_owns_user_states(.true.)
+
+      hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
+      if (status /= 0) return
+      config = ESMF_ConfigCreate(hconfig=hconfig, rc=status)
+      if (status /= 0) return
+
+      call ESMF_TimeSet(start_time, timeString='2000-04-03T21:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeSet(stop_time, timeString='2000-04-03T22:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeIntervalSet(time_step, s=1, rc=status)
+      if (status /= 0) return
+      g%clock = ESMF_ClockCreate(timeStep=time_step, startTime=start_time, stopTime=stop_time, &
+           refTime=start_time, rc=status)
+      if (status /= 0) return
+
+      g%outer_gc = ESMF_GridCompCreate(name='GCM', config=config, contextFlag=ESMF_CONTEXT_PARENT_VM, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompSetServices(g%outer_gc, mapl_GenericSetServices, userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      g%import_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+      g%export_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+
+      do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
+         call ESMF_GridCompInitialize(g%outer_gc, importState=g%import_state, exportState=g%export_state, &
+              clock=g%clock, phase=GENERIC_INIT_PHASE_SEQUENCE(i), userRC=user_status, rc=status)
+         if (status /= 0) return
+         status = user_status
+         if (status /= 0) return
+      end do
+   end subroutine start_gcm
+
+   subroutine stop_gcm()
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.false.)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call reset_callback_registry_for_testing()
+   end subroutine stop_gcm
+
+   ! One time step: the user run phase of the whole GCM, then the clock.
+   subroutine run_one_step(g, status)
+      type(Gcm), intent(inout) :: g
+      integer, intent(out) :: status
+
+      integer :: user_status
+
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_USER, userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      call ESMF_ClockAdvance(g%clock, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_CLOCK_ADVANCE, userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+   end subroutine run_one_step
+
+   ! The two layers of one owner tracer, read from the owner's own
+   ! INTERNAL state. same_in_columns reports whether every column holds the
+   ! same profile, so one column stands for the whole field. No assertions,
+   ! for the reason given at start_gcm.
+   subroutine read_tracer(g, owner_name, tracer_name, column, same_in_columns, status)
+      type(Gcm), intent(in) :: g
+      character(*), intent(in) :: owner_name
+      character(*), intent(in) :: tracer_name
+      real(ESMF_KIND_R8), intent(out) :: column(2)
+      logical, intent(out) :: same_in_columns
+      integer, intent(out) :: status
+
+      type(OuterMetaComponent), pointer :: cap_meta, owner_meta
+      type(GriddedComponentDriver) :: owner_driver
+      type(ESMF_GridComp) :: cap_gc, owner_gc
+      type(ESMF_State) :: internal_state
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R8), pointer :: tracer(:,:,:)
+      integer :: k
+
+      column = 0
+      same_in_columns = .false.
+      cap_gc = g%outer_gc
+      cap_meta => get_outer_meta(cap_gc, rc=status)
+      if (status /= 0) return
+      owner_driver = cap_meta%get_child(owner_name, rc=status)
+      if (status /= 0) return
+      owner_gc = owner_driver%get_gridcomp()
+      owner_meta => get_outer_meta(owner_gc, rc=status)
+      if (status /= 0) return
+      internal_state = owner_meta%get_internal_state()
+      call ESMF_StateGet(internal_state, tracer_name, field, rc=status)
+      if (status /= 0) return
+      call ESMF_FieldGet(field, farrayPtr=tracer, rc=status)
+      if (status /= 0) return
+      if (size(tracer, 3) /= 2) then
+         status = -1
+         return
+      end if
+
+      same_in_columns = .true.
+      do k = 1, 2
+         if (.not. all(tracer(:,:,k) == tracer(1,1,k))) same_in_columns = .false.
+         column(k) = tracer(1,1,k)
+      end do
+   end subroutine read_tracer
+
+   ! A failure inside the GCM leaves one "status=N" entry per frame it
+   ! propagated through. The test asserts the entry that carries the
+   ! report; the propagation entries are dropped so any other exception
+   ! still fails the test.
+   subroutine drop_propagated_failures()
+      do while (catchMatch('status=[0-9]+'))
+      end do
+   end subroutine drop_propagated_failures
+
+   ! Index of the first log record from invoker_name for the handler whose
+   ! qualified name contains handler_part and from the given step; 0 if none.
+   function find_record(records, invoker_name, handler_part, step) result(index_found)
+      type(MixingRecord), intent(in) :: records(:)
+      character(*), intent(in) :: invoker_name
+      character(*), intent(in) :: handler_part
+      integer, intent(in) :: step
+      integer :: index_found
+
+      integer :: i
+
+      index_found = 0
+      do i = 1, size(records)
+         if (trim(records(i)%invoker_name) /= invoker_name) cycle
+         if (index(records(i)%handler_name, handler_part) == 0) cycle
+         if (records(i)%step /= step) cycle
+         index_found = i
+         return
+      end do
+   end function find_record
+
+   ! One owner, one Invoker, two steps: the owner adds its own source before
+   ! the mixing every step, the Invoker mixes the owner's tracer in place.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_invoker_mixes_owner_in_place(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2), a_step2(2)
+      logical :: same1, same2
+      integer :: status, step_status(2), read_status(2), i_record
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_one_owner.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status(1))
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status(1))
+         call run_one_step(g, step_status(2))
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step2, same2, read_status(2))
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual([0, 0], step_status, 'a run step failed')
+      @assertEqual([0, 0], read_status, 'reading the tracer failed')
+      @assertTrue(same1 .and. same2, 'the columns differ')
+
+      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual([11.0_ESMF_KIND_R8/3, 10.0_ESMF_KIND_R8/3], a_step2, tolerance=TOL)
+
+      ! One mix per step, by the one Invoker, with the clock's time step.
+      @assertEqual(2, size(records))
+      i_record = find_record(records, 'INVOKER', 'MIXING_CB', 0)
+      @assertTrue(i_record > 0, 'no step 1 mix')
+      @assertEqual(1.0_ESMF_KIND_R8, records(i_record)%dt, tolerance=TOL)
+      @assertEqual(0.0_ESMF_KIND_R8, records(i_record)%first_column_flux, tolerance=TOL)
+      i_record = find_record(records, 'INVOKER', 'MIXING_CB', 1)
+      @assertTrue(i_record > 0, 'no step 2 mix')
+
+      ! The owner attached get and put; the Invoker ran both every step.
+      @assertEqual(2, get_method_calls())
+      @assertEqual(2, put_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_invoker_mixes_owner_in_place
+
+   ! An owner that attached neither callback method is mixed all the same:
+   ! the missing methods are skipped. The framework's once-per-process
+   ! warning is not asserted here: the log has no per-test capture.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unattached_methods_do_not_break_the_run(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      real(ESMF_KIND_R8) :: a_step1(2), a_step2(2)
+      logical :: same1, same2
+      integer :: status, step_status(2), read_status(2)
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_one_owner_unattached.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status(1))
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status(1))
+         call run_one_step(g, step_status(2))
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step2, same2, read_status(2))
+      end if
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual([0, 0], step_status, 'a run step failed')
+      @assertEqual([0, 0], read_status, 'reading the tracer failed')
+      @assertTrue(same1 .and. same2, 'the columns differ')
+
+      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual([11.0_ESMF_KIND_R8/3, 10.0_ESMF_KIND_R8/3], a_step2, tolerance=TOL)
+      @assertEqual(0, get_method_calls())
+      @assertEqual(0, put_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unattached_methods_do_not_break_the_run
+
+   ! Two Invokers on the same owner run one after the other, so the second
+   ! one mixes what the first one left.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_mix_one_owner_one_after_the_other(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2)
+      logical :: same1
+      integer :: status, step_status, read_status, i_first, i_second
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_one_owner_two_invokers.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertTrue(same1, 'the columns differ')
+
+      @assertEqual([8.0_ESMF_KIND_R8/3, 7.0_ESMF_KIND_R8/3], a_step1, tolerance=TOL)
+
+      @assertEqual(2, size(records))
+      i_first = find_record(records, 'INVOKER_1', 'MIXING_CB', 0)
+      i_second = find_record(records, 'INVOKER_2', 'MIXING_CB', 0)
+      @assertTrue(i_first > 0 .and. i_second > 0, 'each Invoker must mix the owner')
+      @assertTrue(i_first < i_second, 'INVOKER_1 must mix before INVOKER_2')
+
+      ! Each Invoker ran the owner's get and put.
+      @assertEqual(2, get_method_calls())
+      @assertEqual(2, put_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_invokers_mix_one_owner_one_after_the_other
+
+   ! An owner whose mix_like is not one of the allowed values fails the
+   ! first run with the conformance report; the tracer was not mixed.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_owner_with_disallowed_value_fails_before_mixing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2)
+      logical :: reported, same1
+      integer :: status, step_status, read_status
+
+      step_status = 0
+      read_status = -1
+      reported = .false.
+      call start_gcm('lifecycle/cap_bad_owner_value.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         reported = catchMatch('plasma')
+         call drop_propagated_failures()
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(reported, 'the conformance report must name plasma')
+      @assertTrue(step_status /= 0, 'the run must fail')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+
+      ! The owner ran its own part (it added its source), nobody mixed.
+      @assertEqual([4.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual(0, size(records))
+      @assertEqual(0, get_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_owner_with_disallowed_value_fails_before_mixing
+
+   ! An owner that never sets the required mix_like fails the same way.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_owner_with_missing_attribute_fails_before_mixing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2)
+      logical :: reported, same1
+      integer :: status, step_status, read_status
+
+      step_status = 0
+      read_status = -1
+      reported = .false.
+      call start_gcm('lifecycle/cap_bad_owner_missing.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         reported = catchMatch('mix_like')
+         call drop_propagated_failures()
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(reported, 'the conformance report must name mix_like')
+      @assertTrue(step_status /= 0, 'the run must fail')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+
+      @assertEqual([4.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_owner_with_missing_attribute_fails_before_mixing
+
+   ! Two dust-like owners (two members each), one Invoker: each owner's
+   ! Handler is mixed. Disabled: the legacy registry replaces the Invoker's
+   ! import payload on the second connection, and the two Handlers share
+   ! the qualified name MIXING_CB inside the collection.
+   !   owner A: [3,0] + 1 = [4,1]   mixed 1/3 [9, 6]   = [3, 2]
+   !   owner C: [3,0] + 2 = [5,2]   mixed 1/3 [12, 9]  = [4, 3]
+   @Test(type=ESMF_TestMethod, npes=[1])
+   @disable
+   subroutine test_one_invoker_mixes_two_owners(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2), c_step1(2)
+      logical :: same_a, same_c
+      integer :: status, step_status, read_status(2)
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_two_owners.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same_a, read_status(1))
+         call read_tracer(g, 'OWNER_C', 'DU002', c_step1, same_c, read_status(2))
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual([0, 0], read_status, 'reading a tracer failed')
+      @assertTrue(same_a .and. same_c, 'the columns differ')
+
+      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual([4.0_ESMF_KIND_R8, 3.0_ESMF_KIND_R8], c_step1, tolerance=TOL)
+      @assertEqual(2, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_one_invoker_mixes_two_owners
+
+   ! The robin owner: three members (the dry_deposition_velocity is the
+   ! third), mixed with the robin boundary and its realized flux. Disabled:
+   ! the graph's stored copy of a three-member Handler shares map nodes
+   ! with a local that is then freed, and iterating it crashes.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   @disable
+   subroutine test_robin_owner_with_dry_deposition_velocity(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: b_step1(2), b_step2(2)
+      logical :: same1, same2
+      integer :: status, step_status(2), read_status(2)
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_robin_owner.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status(1))
+         call read_tracer(g, 'OWNER_B', 'SS001', b_step1, same1, read_status(1))
+         call run_one_step(g, step_status(2))
+         call read_tracer(g, 'OWNER_B', 'SS001', b_step2, same2, read_status(2))
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual([0, 0], step_status, 'a run step failed')
+      @assertEqual([0, 0], read_status, 'reading the tracer failed')
+      @assertTrue(same1 .and. same2, 'the columns differ')
+
+      @assertEqual([1.6_ESMF_KIND_R8, 0.2_ESMF_KIND_R8], b_step1, tolerance=TOL)
+      @assertEqual([13.0_ESMF_KIND_R8/15, 2.0_ESMF_KIND_R8/15], b_step2, tolerance=TOL)
+      @assertEqual(2, size(records))
+      @assertEqual(-1.2_ESMF_KIND_R8, records(1)%first_column_flux, tolerance=TOL)
+      @assertEqual(-0.8_ESMF_KIND_R8, records(2)%first_column_flux, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_robin_owner_with_dry_deposition_velocity
+
+end module Test_TurbulentMixingLifecycle

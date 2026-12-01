@@ -7,6 +7,7 @@ esma_set_this (OVERRIDE callback_test_gridcomp)
 # keep this always-built library independent of PFUNIT_FOUND.
 esma_add_library(${this}
   SRCS ConfigurableCallbackHandler.F90 TurbulentMixingStep.F90
+       TurbulentMixingTestInvoker.F90 MockTracerOwner.F90
        ${CMAKE_CURRENT_SOURCE_DIR}/../../superstructure/generic/tests/ImplicitColumnDiffusion.F90
   DEPENDENCIES MAPL.generic MAPL
   TYPE SHARED)

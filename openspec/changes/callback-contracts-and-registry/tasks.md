@@ -403,7 +403,67 @@
 - [ ] 9.2b `TurbulentMixingTestInvoker` production `ESMF_GridComp` wrapper:
   `SetServices`/`Run`, `provides:`/`receives:` wiring, and a real collection
   iterator loop calling 9.2a's `run_turbulent_mixing_step` per Handler.
-  Blocked on 5.2b/5.3/5.4.
+  Status: PARTIAL, not ticked. `TurbulentMixingTestInvoker.F90`,
+  `MockTracerOwner.F90` and `Test_TurbulentMixingLifecycle.pf` (a GCM built
+  from YAML, graph mode on, full phase sequence, in
+  `callback_test_gridcomp.tests`) run one two-member owner with one or two
+  Invokers, the two conformance failures (value not allowed, attribute
+  missing, each failing the first run before any mixing) and an owner with
+  no methods attached. The two-owner test (two dust-like owners) and the
+  robin test (owner with `dry_deposition_velocity`, three members) are
+  written and `@disable`d. The Invoker declares its import in SetServices
+  as a STATE item and each owner exports `MIXING_CB`, because of A and B.
+  Framework gaps found by the first real-lifecycle use (the legacy
+  StateRegistry connect/activate also runs for every connection, in every
+  graph mode, and knows nothing about callbacks):
+  - A. Many owners per Invoker: legacy `MatchConnection%activate` pairs an
+    import with a source export of the same name. Reproducer: owner exports
+    `MIXING_CB_DU001`, Invoker imports `MIXING_CB`, connection
+    `{all_unsatisfied: true, src_comp: OWNER, dst_comp: INVOKER}` fails at
+    ADVERTISE with "No matching source found for connection dest ...
+    MIXING_CB". YAML can only write an `all_unsatisfied` (`^.*$`)
+    MatchConnection, never a regex source.
+  - B. A YAML `callback_interface:` import is a FIELD item and does not
+    connect to a Handler's STATE export. Reproducer: Invoker YAML
+    `states: {import: {MIXING_CB: {callback_interface: turbulent_mixing}}}`
+    fails at ACCEPT_TRANSFER with "cannot connect aspect CLASS"
+    (`StateItemSpec%make_extension`). Declared with `itemtype=
+    MAPL_STATEITEM_STATE` in Fortran it connects.
+  - C. `StateClassAspect%connect_to_export` destroys and replaces the
+    import payload, so a second owner into the same import fails (status
+    51), and the collection key is the qualified name inside each
+    connection's source component, so two owners' `MIXING_CB` collide
+    silently (one Handler in the iterator). Reproducer: `cap_two_owners.yaml`
+    (`gridcomps/callback_test/tests/lifecycle/`), run the disabled test.
+    The literal-name merge through re-export (decision 21) also fails in the
+    legacy layer: two `{src_comp: OWNER_x, src_name: MIXING_CB, dst_comp:
+    <self>, dst_name: MIXING_CB, dst_intent: export}` entries stop at
+    ADVERTISE with `ReexportConnection`: "Specified virtual point already
+    exists in this registry".
+  - D. A Handler with three or more members crashes under gfortran
+    (SIGSEGV in `realize_callback_state` iterating `state_members_ptr()`;
+    valgrind shows invalid reads even with two members).
+    `materialize_composite` builds a `StateItemNode` from local
+    `GraphStateItem payload`, and `ComponentGraph%register_node` stores it
+    through the polymorphic gFTL map insert (`allocate(source=)`), which
+    copies the nested `StateItemMemberMap` shallowly; the locals' finalizers
+    then free the tree the stored node still points to.
+    Reproducer (valgrind clean up to this point, "Invalid read ...
+    map_s_get_child" afterwards): in a helper subroutine make a
+    `GraphStateItem payload`, `call payload%set(ESMF_StateCreate())`,
+    `add_state_member` 'a', 'b', 'c', `node = StateItemNode(id, payload,
+    revision)`, `call graph%register_node(node)`; after the helper
+    returns, `graph%get_node(id)`, `get_payload_ptr()%state_members_ptr()`
+    and loop `iter = members%ftn_begin(); do while (iter /=
+    members%ftn_end()); call iter%next(); end do`.
+  Minor: a YAML `members:` entry cannot set `typekind` and a plain member is
+  always R4 while `run_turbulent_mixing_step` reads R8, so every member in
+  the fixtures is an alias of an INTERNAL item; there is no
+  `MAPL_CallbackSetAttribute` (an owner builds the Info key
+  `<interface>/<attribute>` and calls `MAPL_InfoSetShared`); the
+  unattached-method warning (`EsmfStateMethodInvoker`) is logged once per
+  process, so a test cannot count it; no Cap/GEOS.x path turns
+  graph-owns-user-states on, so callback States exist only in test code.
 - [x] 9.3 Mock tracer owners on the three owner geometries.
 - [ ] 9.4 Test matrix M1, M3-M9 and MF1-MF9 (M2 is 6.3).
 

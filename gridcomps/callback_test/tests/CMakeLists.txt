@@ -3,6 +3,7 @@ set(MODULE_DIRECTORY "${esma_include}/callback_test_gridcomp.tests")
 set (test_srcs
   Test_ConfigurableCallbackHandler.pf
   Test_MockTracerOwners.pf
+  Test_TurbulentMixingLifecycle.pf
   Test_TurbulentMixingStep.pf
   )
 
@@ -14,6 +15,32 @@ configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../superstructure/generic/graph/callback/callback_interfaces_geos.yaml
   callback_interfaces_geos.yaml COPYONLY
 )
+
+# The lifecycle test builds whole Cap-less GCMs from these YAML files by
+# relative path (MockTracerOwner and TurbulentMixingTestInvoker in the
+# callback_test_gridcomp library, found through the library path below).
+set(lifecycle_files
+  cap_one_owner.yaml
+  cap_one_owner_two_invokers.yaml
+  cap_one_owner_unattached.yaml
+  cap_bad_owner_value.yaml
+  cap_bad_owner_missing.yaml
+  cap_two_owners.yaml
+  cap_robin_owner.yaml
+  owner_a.yaml
+  owner_a_unattached.yaml
+  owner_a_bad_value.yaml
+  owner_a_missing_attribute.yaml
+  owner_b.yaml
+  owner_c.yaml
+  invoker.yaml
+  )
+foreach (lifecycle_file ${lifecycle_files})
+  configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle/${lifecycle_file}
+    lifecycle/${lifecycle_file} COPYONLY
+  )
+endforeach ()
 
 add_pfunit_ctest(callback_test_gridcomp.tests
                 TEST_SOURCES ${test_srcs}
@@ -32,7 +59,9 @@ else()
   set(LD_PATH "LD_LIBRARY_PATH")
 endif ()
 
-set(TEST_ENV "${LD_PATH}=${CMAKE_CURRENT_BINARY_DIR}/gridcomps:$ENV{${LD_PATH}}")
+# The lifecycle test dlopens libconfigurable_gridcomp (the root of its
+# GCMs) and libcallback_test_gridcomp by name; units parsing needs udunits.
+set(TEST_ENV "${LD_PATH}=${CMAKE_CURRENT_BINARY_DIR}/gridcomps:$<TARGET_FILE_DIR:configurable_gridcomp>:$<TARGET_FILE_DIR:callback_test_gridcomp>:${CMAKE_BINARY_DIR}/lib:$ENV{${LD_PATH}};UDUNITS2_XML_PATH=${udunits_XML_PATH}")
 
 if(${GEOS_SITE} STREQUAL "NCCS" AND ${MPI_STACK} STREQUAL "intelmpi")
   list(APPEND TEST_ENV "I_MPI_OFI_PROVIDER=psm3")
@@ -40,4 +69,5 @@ endif()
 
 set_property(TEST callback_test_gridcomp.tests PROPERTY ENVIRONMENT "${TEST_ENV}")
 
+add_dependencies(callback_test_gridcomp.tests configurable_gridcomp)
 add_dependencies(build-tests callback_test_gridcomp.tests)
