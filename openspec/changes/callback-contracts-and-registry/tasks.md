@@ -263,12 +263,55 @@
     get/put endpoint maps of `CallbackMethodBinding` (it now holds only the
     method node id). `provides:`/`receives:` still parse into
     `VariableSpec` but binding ignores them. A method nothing attached to the
-    server State is a no-op in `EsmfStateMethodInvoker`, so a server that
-    mistypes a method label is silent (nothing checks that a declared
-    method is attached); a "must attach" flag is a later option. Added
-    `Test_CallbackStoragePinning.pf` (distinct member Fields and attributes
-    for two owners, in-place alias member); its tests run with the Invoker
-    first only, the Handler-first order is tested in a later task.
+    server State is a no-op in `EsmfStateMethodInvoker` (a warning is
+    logged once per State and method, see 5.2f; a "must attach" flag is a
+    later option). Added `Test_CallbackStoragePinning.pf` (distinct member
+    Fields and attributes for two owners, in-place alias member).
+    `provides:`/`receives:` are now rejected at parse time (5.2f), and the
+    Handler-first sibling order and both-order get/put tests are in 5.2g.
+- [x] 5.2f Compatibility check at connect; `provides:`/`receives:` rejected.
+  - **Status:** done (commit trailer `Plan-Task: CB-M2-CompatCheck`).
+    `build_callback_bindings_for_match` checks every bound member against
+    the Invoker's grid, and against the interface's concrete unit when the
+    interface declares one (a `$` placeholder or no unit compares nothing).
+    A mismatch is a fatal error naming the argument, the Handler, the
+    Invoker and the differing kinds ("in this version"). The Invoker side
+    is a probe spec that carries only units and geometry
+    (`VariableSpec%make_compatibility_characteristics`), so no other kind
+    is compared. An Invoker component with no geometry yet compares no
+    geometry; that fallback is logged at debug level. A member with a
+    still-DEFERRED characteristic is a fatal error naming the kind, tested
+    for geometry; the conflict branch (a MIRRORED member) cannot be built
+    because a MIRRORED export is refused at advertise.
+    `provides:`/`receives:` are a parse-time error anywhere, and
+    the dead `callback_provides`/`callback_receives` fields and
+    `parse_callback_provider_map` are deleted. A declared method nothing
+    attached to the server State is still a no-op in
+    `EsmfStateMethodInvoker`, now with a warning naming the method and the
+    State, logged once per State and method (the run loop would repeat it
+    every call). Tests: `Test_CallbackCompatibility.pf` (alias and plain
+    member on another grid, other units, same grid and units, undeclared
+    unit, deferred geometry).
+- [x] 5.2g Realization clean-up: a member always owns its storage; nested
+  collection members; the interface id on the iterator and handle.
+  - **Status:** done (commit trailer `Plan-Task: CB-M3-RealizationCleanup`).
+    `realize_callback_member` no longer looks for a forward-network
+    predecessor; a plain member gets its own Field and an alias member is
+    the owner's INTERNAL Field, whichever sibling is realized first.
+    `fill_callback_collection` nests each member by component path: the
+    collection holds substate `DU` holding the server State
+    `MIXING_CB_DU001` (a path lookup `DU/MIXING_CB_DU001` works); members
+    with no path stay flat. The graph-side member names (iterator,
+    handle, method binding keys) are unchanged, still the qualified name.
+    The iterator and every handle carry the Invoker import's callback
+    interface id (`CallbackMemberHandle%get_interface_id`), for the lazy
+    check in 5.4. An empty path segment, or a member name that is the
+    leading path of another ('DU' next to 'DU/cb'), fails with a message.
+    Tests in `Test_CallbackStoragePinning.pf`: get/put reach the other side
+    for plain and alias members in both sibling orders (one fixture gives
+    the Invoker the members' geometry so connect compares grids), path
+    lookup, a path two levels deep, empty segments, name collision, handle
+    interface id, two Invokers of one server.
 - [ ] 5.4 Hook the lazy conformance check (4.3) into 5.3 and add the
   explicit collection check request.
 

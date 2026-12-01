@@ -5,10 +5,10 @@
 ! (Invoker, like TURB) as siblings under one parent. The realize passes run
 ! in sibling order, children first, twice (init phases 8 and 11), the way
 ! initialize_realize_accepted does; nothing is ordered by hand to help the
-! wiring. A member is always the owner's own storage and the Invoker works
-! on it in place, so owners never share a member Field or a member attribute.
-! The tests currently run with the Invoker first only; the Handler-first
-! sibling order is tested in a later task.
+! wiring, in both sibling orders. A member is always the owner's own storage
+! and the Invoker works on it in place, so owners never share a member Field
+! or a member attribute, and what an owner's get writes is what the Invoker
+! reads (and the other way round after put).
 module Test_CallbackStoragePinning
    use mapl_OuterMetaComponent_mod
    use mapl_GraphBuilder_mod
@@ -20,10 +20,11 @@ module Test_CallbackStoragePinning
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD
+   use gFTL2_StringVector, only: StringVector
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterface_mod, only: CallbackInterface
    use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, &
-        reset_callback_registry_for_testing, get_callback_interface_by_name
+        reset_callback_registry_for_testing, get_callback_interface_by_name, get_callback_interface_name
    use mapl_CallbackAttributeSpec_mod, only: CALLBACK_SCOPE_MEMBER
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_STRING
    use mapl_CallbackAttributeAccess_mod, only: MAPL_CallbackGetAttribute
@@ -56,16 +57,53 @@ module Test_CallbackStoragePinning
    end type MetaRef
 
    character(*), parameter :: HANDLER_NAMES(2) = [character(len=9) :: 'HANDLER_A', 'HANDLER_B']
+   character(*), parameter :: INVOKER_NAMES(2) = [character(len=9) :: 'INVOKER', 'INVOKER2']
+
+   ! What the owner's put procedure last saw in its member.
+   real(ESMF_KIND_R4) :: g_put_seen = -1.0_ESMF_KIND_R4
+   integer :: g_put_calls = 0
 
 contains
 
-   subroutine cb_noop_method(state, rc)
+   subroutine member_field_of(state, field, rc)
+      type(ESMF_State) :: state
+      type(ESMF_Field), intent(out) :: field
+      integer, intent(out) :: rc
+
+      call ESMF_StateGet(state, 'quantity', field, rc=rc)
+   end subroutine member_field_of
+
+   ! The owner's get: fills its member the way a tracer owner would hand
+   ! over its data.
+   subroutine cb_get_writes_42(state, rc)
       type(ESMF_State) :: state
       integer, intent(out) :: rc
 
-      rc = 0
-      _UNUSED_DUMMY(state)
-   end subroutine cb_noop_method
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R4), pointer :: fptr(:)
+
+      call member_field_of(state, field, rc)
+      if (rc /= 0) return
+      call assign_fptr(field, fptr, rc=rc)
+      if (rc /= 0) return
+      fptr = 42.0_ESMF_KIND_R4
+   end subroutine cb_get_writes_42
+
+   ! The owner's put: records what the Invoker left in its member.
+   subroutine cb_put_records(state, rc)
+      type(ESMF_State) :: state
+      integer, intent(out) :: rc
+
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R4), pointer :: fptr(:)
+
+      call member_field_of(state, field, rc)
+      if (rc /= 0) return
+      call assign_fptr(field, fptr, rc=rc)
+      if (rc /= 0) return
+      g_put_seen = fptr(1)
+      g_put_calls = g_put_calls + 1
+   end subroutine cb_put_records
 
    ! mix_like is a member attribute the owner sets, as an owner would at
    ! user init.
@@ -100,7 +138,7 @@ contains
    ! alias_member the member is an alias of the Handler's own INTERNAL
    ! tracer TR1.
    subroutine build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
-        parent_meta, handlers, hpos, invoker_meta, ordered, rc)
+        parent_meta, handlers, hpos, invoker_meta, ordered, invoker2_meta, invoker_geom, rc)
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       logical, intent(in) :: handler_first
@@ -111,9 +149,14 @@ contains
       integer, intent(out) :: hpos(2)
       type(OuterMetaComponent), pointer, intent(out) :: invoker_meta
       type(MetaRef), allocatable, intent(out) :: ordered(:)
+      ! When present, a second Invoker of the same server is built too.
+      type(OuterMetaComponent), pointer, optional, intent(out) :: invoker2_meta
+      ! When true, the first Invoker has the geometry of the members, so
+      ! connect compares it with them (otherwise it has none yet).
+      logical, optional, intent(in) :: invoker_geom
       integer, optional, intent(out) :: rc
 
-      integer :: status, k, ih, nchild
+      integer :: status, k, ih, nchild, n_invokers, ii
       type(CallbackInterfaceId) :: interface_id
       type(ESMF_GridComp) :: parent_gc, child_gc
       type(ChildSpec) :: child_spec
@@ -122,19 +165,22 @@ contains
       type(VariableSpec) :: cb_export, quantity_member, tracer, cb_import
       type(MatchConnection) :: conn
       type(GraphResolutionEntryVector) :: unresolved
+      type(OuterMetaComponent), pointer :: invoker_k
       character(len=9), allocatable :: names(:)
       type(GraphBuilder) :: gb
 
       call register_pin_interface(service_name, interface_id)
 
-      nchild = n_handlers + 1
+      n_invokers = 1
+      if (present(invoker2_meta)) n_invokers = 2
+      nchild = n_handlers + n_invokers
       allocate(names(nchild), ordered(nchild))
       if (handler_first) then
          names(1:n_handlers) = HANDLER_NAMES(1:n_handlers)
-         names(nchild) = 'INVOKER'
+         names(n_handlers + 1:nchild) = INVOKER_NAMES(1:n_invokers)
       else
-         names(1) = 'INVOKER'
-         names(2:nchild) = HANDLER_NAMES(1:n_handlers)
+         names(1:n_invokers) = INVOKER_NAMES(1:n_invokers)
+         names(n_invokers + 1:nchild) = HANDLER_NAMES(1:n_handlers)
       end if
 
       call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
@@ -146,6 +192,8 @@ contains
          ordered(k)%meta => get_outer_meta(child_gc, _RC)
          if (names(k) == 'INVOKER') then
             invoker_meta => ordered(k)%meta
+         else if (names(k) == 'INVOKER2') then
+            invoker2_meta => ordered(k)%meta
          else
             do ih = 1, n_handlers
                if (names(k) == HANDLER_NAMES(ih)) then
@@ -155,6 +203,13 @@ contains
             end do
          end if
       end do
+
+      if (present(invoker_geom)) then
+         if (invoker_geom) then
+            call invoker_meta%set_geom(geom, rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
 
       do ih = 1, n_handlers
          handler_spec => handlers(ih)%meta%get_component_spec()
@@ -179,10 +234,17 @@ contains
          call handler_spec%add_var_spec(cb_export)
       end do
 
-      invoker_spec => invoker_meta%get_component_spec()
-      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
-      cb_import%callback_interface_id = interface_id
-      call invoker_spec%add_var_spec(cb_import)
+      do ii = 1, n_invokers
+         if (ii == 1) then
+            invoker_k => invoker_meta
+         else
+            invoker_k => invoker2_meta
+         end if
+         invoker_spec => invoker_k%get_component_spec()
+         cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
+         cb_import%callback_interface_id = interface_id
+         call invoker_spec%add_var_spec(cb_import)
+      end do
 
       do k = 1, nchild
          call gb%advertise(ordered(k)%meta, status)
@@ -191,11 +253,13 @@ contains
       call gb%advertise(parent_meta, status)
       @assertEqual(0, status)
 
-      conn = MatchConnection( &
-           ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name='.*/cb')), &
-           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='cb')))
       parent_spec => parent_meta%get_component_spec()
-      call parent_spec%add_connection(conn)
+      do ii = 1, n_invokers
+         conn = MatchConnection( &
+              ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name='.*/cb')), &
+              ConnectionPt(trim(INVOKER_NAMES(ii)), VirtualConnectionPt(state_intent='import', short_name='cb')))
+         call parent_spec%add_connection(conn)
+      end do
 
       call set_materialize_extensions(.true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, rc=status)
@@ -208,7 +272,7 @@ contains
    ! passes in sibling order, and the get/put methods attached to each
    ! Handler's own "cb" State.
    subroutine prepare_pin_scenario(service_name, geom_id, handler_first, n_handlers, alias_member, &
-        invoker_meta, handlers, cb_states)
+        invoker_meta, handlers, cb_states, invoker_import, invoker2_meta, invoker_geom)
       character(*), intent(in) :: service_name
       integer, intent(in) :: geom_id
       logical, intent(in) :: handler_first
@@ -217,12 +281,16 @@ contains
       type(OuterMetaComponent), pointer, intent(out) :: invoker_meta
       type(MetaRef), intent(out) :: handlers(2)
       type(ESMF_State), intent(out) :: cb_states(2)
+      ! The first Invoker's import State, holding its filled collection.
+      type(ESMF_State), optional, intent(out) :: invoker_import
+      type(OuterMetaComponent), pointer, optional, intent(out) :: invoker2_meta
+      logical, optional, intent(in) :: invoker_geom
 
       integer :: status, k, ih, pass
       type(OuterMetaComponent), pointer :: parent_meta
       type(MetaRef), allocatable :: ordered(:)
       integer :: hpos(2)
-      type(ESMF_State), allocatable :: exports(:)
+      type(ESMF_State), allocatable :: exports(:), imports(:)
       type(ESMF_Grid) :: grid
       type(ESMF_Geom) :: geom
       type(GraphBuilder) :: gb
@@ -237,13 +305,20 @@ contains
       call set_graph_mode(GRAPH_MODE_GRAPH)
       call set_graph_owns_user_states(.true.)
 
-      call build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
-           parent_meta, handlers, hpos, invoker_meta, ordered, status)
+      if (present(invoker2_meta)) then
+         call build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
+              parent_meta, handlers, hpos, invoker_meta, ordered, invoker2_meta, invoker_geom, status)
+      else
+         call build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
+              parent_meta, handlers, hpos, invoker_meta, ordered, invoker_geom=invoker_geom, rc=status)
+      end if
       @assertEqual(0, status)
 
-      allocate(exports(size(ordered)))
+      allocate(exports(size(ordered)), imports(size(ordered)))
       do k = 1, size(ordered)
          exports(k) = ESMF_StateCreate(name='export', rc=status)
+         @assertEqual(0, status)
+         imports(k) = ESMF_StateCreate(name='import', rc=status)
          @assertEqual(0, status)
       end do
 
@@ -253,15 +328,26 @@ contains
             @assertEqual(0, status)
             call gb%realize_callback_states(ordered(k)%meta, exports(k), status)
             @assertEqual(0, status)
+            call gb%fill_callback_collections(ordered(k)%meta, imports(k), status)
+            @assertEqual(0, status)
          end do
       end do
+
+      if (present(invoker_import)) then
+         do k = 1, size(ordered)
+            if (associated(ordered(k)%meta, invoker_meta)) invoker_import = imports(k)
+         end do
+      end if
+
+      g_put_seen = -1.0_ESMF_KIND_R4
+      g_put_calls = 0
 
       do ih = 1, n_handlers
          call ESMF_StateGet(exports(hpos(ih)), 'cb', cb_states(ih), rc=status)
          @assertEqual(0, status)
-         call StateAddMethod(cb_states(ih), 'get', cb_noop_method, rc=status)
+         call StateAddMethod(cb_states(ih), 'get', cb_get_writes_42, rc=status)
          @assertEqual(0, status)
-         call StateAddMethod(cb_states(ih), 'put', cb_noop_method, rc=status)
+         call StateAddMethod(cb_states(ih), 'put', cb_put_records, rc=status)
          @assertEqual(0, status)
       end do
    end subroutine prepare_pin_scenario
@@ -460,6 +546,435 @@ contains
            message='value written into the member is not in the owner INTERNAL tracer Field')
       _UNUSED_DUMMY(this)
    end subroutine test_alias_member_same_grid_member_write_is_in_place
+
+   ! The member Field of the handle's State.
+   function handle_member(handle) result(member)
+      type(CallbackMemberHandle), intent(in) :: handle
+      type(ESMF_Field) :: member
+
+      type(ESMF_State) :: view
+      integer :: status
+
+      view = handle%get_state(status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(view, 'quantity', member, rc=status)
+      @assertEqual(0, status)
+   end function handle_member
+
+   ! The owner's get writes 42 into its member; the Invoker reads 42 from the
+   ! State it was handed, whichever sibling is realized first. The member
+   ! starts at 0 so a get that did not run, or wrote elsewhere, fails.
+   subroutine check_get_reaches_invoker(service_name, geom_id, handler_first, alias_member, invoker_geom)
+      character(*), intent(in) :: service_name
+      integer, intent(in) :: geom_id
+      logical, intent(in) :: handler_first, alias_member
+      logical, optional, intent(in) :: invoker_geom
+
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(MetaRef) :: handlers(2)
+      type(ESMF_State) :: cb_states(2)
+      type(CallbackMemberHandle) :: handle
+      type(ESMF_Field) :: member, owner_member
+      integer :: status
+
+      call prepare_pin_scenario(service_name, geom_id, handler_first, 1, alias_member, &
+           invoker_meta, handlers, cb_states, invoker_geom=invoker_geom)
+
+      handle = first_handle(invoker_meta)
+      member = handle_member(handle)
+      call set_field_value(member, 0.0_ESMF_KIND_R4)
+      @assertEqual(0.0_ESMF_KIND_R4, get_field_value(handle_member(handle)), tolerance=1.0e-4_ESMF_KIND_R4)
+
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+
+      @assertEqual(42.0_ESMF_KIND_R4, get_field_value(handle_member(handle)), tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the Invoker does not see the value the owner get wrote into its member')
+      call ESMF_StateGet(cb_states(1), 'quantity', owner_member, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(42.0_ESMF_KIND_R4, get_field_value(owner_member), tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the handed State is not the owner State')
+      if (alias_member) then
+         @assertEqual(42.0_ESMF_KIND_R4, get_field_value(get_internal_field(handlers(1)%meta, 'TR1')), &
+              tolerance=1.0e-4_ESMF_KIND_R4, message='the owner INTERNAL tracer did not get the value')
+      end if
+   end subroutine check_get_reaches_invoker
+
+   ! The Invoker writes 5 into the member it was handed; after put the owner
+   ! has it (its put procedure saw 5 and, for an alias member, the owner's
+   ! INTERNAL Field holds 5).
+   subroutine check_put_reaches_owner(service_name, geom_id, handler_first, alias_member)
+      character(*), intent(in) :: service_name
+      integer, intent(in) :: geom_id
+      logical, intent(in) :: handler_first, alias_member
+
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(MetaRef) :: handlers(2)
+      type(ESMF_State) :: cb_states(2)
+      type(CallbackMemberHandle) :: handle
+      type(ESMF_Field) :: owner_member
+      integer :: status
+
+      call prepare_pin_scenario(service_name, geom_id, handler_first, 1, alias_member, &
+           invoker_meta, handlers, cb_states)
+      if (alias_member) call set_field_value(get_internal_field(handlers(1)%meta, 'TR1'), 0.0_ESMF_KIND_R4)
+
+      handle = first_handle(invoker_meta)
+      call set_field_value(handle_member(handle), 5.0_ESMF_KIND_R4)
+      @assertEqual(0, g_put_calls)
+
+      call handle%execute('put', status)
+      @assertEqual(0, status)
+
+      @assertEqual(1, g_put_calls, message='the owner put did not run')
+      @assertEqual(5.0_ESMF_KIND_R4, g_put_seen, tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the owner put did not see the value the Invoker wrote')
+      call ESMF_StateGet(cb_states(1), 'quantity', owner_member, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(5.0_ESMF_KIND_R4, get_field_value(owner_member), tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the owner member Field does not hold the Invoker value')
+      if (alias_member) then
+         @assertEqual(5.0_ESMF_KIND_R4, get_field_value(get_internal_field(handlers(1)%meta, 'TR1')), &
+              tolerance=1.0e-4_ESMF_KIND_R4, message='the owner INTERNAL tracer does not hold the Invoker value')
+      end if
+   end subroutine check_put_reaches_owner
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_reaches_invoker_plain_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_get_reaches_invoker('pin-get-plain-hf', 7201, .true., .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_get_reaches_invoker_plain_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_reaches_invoker_plain_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_get_reaches_invoker('pin-get-plain-if', 7202, .false., .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_get_reaches_invoker_plain_invoker_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_reaches_invoker_alias_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_get_reaches_invoker('pin-get-alias-hf', 7203, .true., .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_get_reaches_invoker_alias_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_reaches_invoker_alias_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_get_reaches_invoker('pin-get-alias-if', 7204, .false., .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_get_reaches_invoker_alias_invoker_first
+
+   ! With the Invoker in the members' grid, connect compares the grids and
+   ! the plain member still binds and carries the value.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_reaches_invoker_plain_with_invoker_geometry(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_get_reaches_invoker('pin-get-plain-geom', 7205, .false., .false., invoker_geom=.true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_get_reaches_invoker_plain_with_invoker_geometry
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_put_reaches_owner_plain_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_put_reaches_owner('pin-put-plain-hf', 7211, .true., .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_put_reaches_owner_plain_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_put_reaches_owner_plain_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_put_reaches_owner('pin-put-plain-if', 7212, .false., .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_put_reaches_owner_plain_invoker_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_put_reaches_owner_alias_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_put_reaches_owner('pin-put-alias-hf', 7213, .true., .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_put_reaches_owner_alias_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_put_reaches_owner_alias_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_put_reaches_owner('pin-put-alias-if', 7214, .false., .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_put_reaches_owner_alias_invoker_first
+
+   ! The collection an Invoker's import State holds nests each member by
+   ! component path: "HANDLER_A/cb" is substate HANDLER_A holding the
+   ! owner's State cb, found by a path lookup.
+   subroutine check_path_lookup(service_name, geom_id, handler_first)
+      character(*), intent(in) :: service_name
+      integer, intent(in) :: geom_id
+      logical, intent(in) :: handler_first
+
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(MetaRef) :: handlers(2)
+      type(ESMF_State) :: cb_states(2), invoker_import, collection, substate, by_path
+      type(ESMF_StateItem_Flag) :: item_kind
+      type(ESMF_Field) :: via_path, owner_member
+      logical :: aliased
+      integer :: status, n_items
+
+      call prepare_pin_scenario(service_name, geom_id, handler_first, 1, .false., &
+           invoker_meta, handlers, cb_states, invoker_import=invoker_import)
+
+      call ESMF_StateGet(invoker_import, 'cb', collection, rc=status)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(collection, 'HANDLER_A', itemType=item_kind, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(item_kind == ESMF_STATEITEM_STATE, message='HANDLER_A is not a substate of the collection')
+      call ESMF_StateGet(collection, 'HANDLER_A', substate, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(substate, 'cb', itemType=item_kind, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(item_kind == ESMF_STATEITEM_STATE, message='cb is not a State inside HANDLER_A')
+
+      call ESMF_StateGet(collection, 'HANDLER_A/cb', by_path, rc=status)
+      @assertEqual(0, status, message='path lookup HANDLER_A/cb failed')
+      call ESMF_StateGet(by_path, 'quantity', via_path, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(cb_states(1), 'quantity', owner_member, rc=status)
+      @assertEqual(0, status)
+      aliased = FieldsAreAliased(via_path, owner_member, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(aliased, message='the path-looked-up State is not the owner State')
+
+      call ESMF_StateGet(collection, itemCount=n_items, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, n_items, message='the collection holds more than the HANDLER_A substate')
+   end subroutine check_path_lookup
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_collection_path_lookup_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_path_lookup('pin-path-hf', 7221, .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_collection_path_lookup_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_collection_path_lookup_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_path_lookup('pin-path-if', 7222, .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_collection_path_lookup_invoker_first
+
+   ! Handles carry the interface id the Invoker's import declares.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_handle_carries_interface_id(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(MetaRef) :: handlers(2)
+      type(ESMF_State) :: cb_states(2)
+      type(CallbackMemberHandle) :: handle
+      type(CallbackInterfaceId) :: handle_id
+      character(:), allocatable :: handle_iface_name
+      integer :: status
+
+      call prepare_pin_scenario('pin-iface-id', 7231, .true., 1, .false., invoker_meta, handlers, cb_states)
+
+      handle = first_handle(invoker_meta)
+      handle_id = handle%get_interface_id()
+      @assertTrue(handle_id%is_valid(), message='the handle carries no interface id')
+      handle_iface_name = get_callback_interface_name(handle_id, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('pin-iface-id', handle_iface_name)
+      _UNUSED_DUMMY(this)
+   end subroutine test_handle_carries_interface_id
+
+   ! Two Invokers of one server: both bind and run; the second sees what the
+   ! first left in the member, and the owner sees the last write.
+   subroutine check_two_invokers(service_name, geom_id, handler_first)
+      character(*), intent(in) :: service_name
+      integer, intent(in) :: geom_id
+      logical, intent(in) :: handler_first
+
+      type(OuterMetaComponent), pointer :: invoker_meta, invoker2_meta
+      type(MetaRef) :: handlers(2)
+      type(ESMF_State) :: cb_states(2)
+      type(CallbackMemberHandle) :: handle1, handle2
+      type(CallbackCollectionIterator) :: iter2
+      integer :: status
+
+      call prepare_pin_scenario(service_name, geom_id, handler_first, 1, .false., &
+           invoker_meta, handlers, cb_states, invoker2_meta=invoker2_meta)
+
+      handle1 = first_handle(invoker_meta)
+      iter2 = begin_callback_collection(invoker2_meta, 'cb', status)
+      @assertEqual(0, status)
+      call iter2%advance()
+      @assertFalse(iter2%done(), message='the second Invoker has no collection member')
+      handle2 = iter2%current(status)
+      @assertEqual(0, status)
+
+      call set_field_value(handle_member(handle1), 0.0_ESMF_KIND_R4)
+      call handle1%execute('get', status)
+      @assertEqual(0, status)
+      @assertEqual(42.0_ESMF_KIND_R4, get_field_value(handle_member(handle1)), tolerance=1.0e-4_ESMF_KIND_R4)
+
+      ! First Invoker leaves 5; the second sees it before doing anything.
+      call set_field_value(handle_member(handle1), 5.0_ESMF_KIND_R4)
+      call handle1%execute('put', status)
+      @assertEqual(0, status)
+      @assertEqual(5.0_ESMF_KIND_R4, g_put_seen, tolerance=1.0e-4_ESMF_KIND_R4)
+      @assertEqual(5.0_ESMF_KIND_R4, get_field_value(handle_member(handle2)), tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the second Invoker does not see the first one write')
+
+      ! The second runs its own get and put on the same State.
+      call handle2%execute('get', status)
+      @assertEqual(0, status)
+      @assertEqual(42.0_ESMF_KIND_R4, get_field_value(handle_member(handle1)), tolerance=1.0e-4_ESMF_KIND_R4, &
+           message='the first Invoker does not see the second one run get')
+      call set_field_value(handle_member(handle2), 9.0_ESMF_KIND_R4)
+      call handle2%execute('put', status)
+      @assertEqual(0, status)
+      @assertEqual(9.0_ESMF_KIND_R4, g_put_seen, tolerance=1.0e-4_ESMF_KIND_R4)
+      @assertEqual(2, g_put_calls)
+   end subroutine check_two_invokers
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_one_server_handler_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_two_invokers('pin-two-inv-hf', 7241, .true.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_invokers_one_server_handler_first
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_one_server_invoker_first(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_two_invokers('pin-two-inv-if', 7242, .false.)
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_invokers_one_server_invoker_first
+
+   ! A member path two levels deep nests two substates; siblings under the
+   ! same path share them, and the member is found by path lookup.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_add_member_at_path_nests_two_levels(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_State) :: collection, first, second, level_a, level_b, found
+      type(ESMF_StateItem_Flag) :: item_kind
+      integer :: status, n_items
+
+      collection = ESMF_StateCreate(name='collection', rc=status)
+      @assertEqual(0, status)
+      first = ESMF_StateCreate(name='first_state', rc=status)
+      @assertEqual(0, status)
+      second = ESMF_StateCreate(name='second_state', rc=status)
+      @assertEqual(0, status)
+
+      call add_member_at_path(collection, 'A/B/cb', first, rc=status)
+      @assertEqual(0, status)
+      call add_member_at_path(collection, 'A/B/other', second, rc=status)
+      @assertEqual(0, status)
+      ! A second pass adds nothing.
+      call add_member_at_path(collection, 'A/B/cb', first, rc=status)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(collection, itemCount=n_items, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, n_items, message='the collection holds more than the substate A')
+      call ESMF_StateGet(collection, 'A', level_a, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(level_a, itemCount=n_items, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, n_items, message='A holds more than the substate B')
+      call ESMF_StateGet(level_a, 'B', level_b, rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateGet(level_b, itemCount=n_items, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2, n_items, message='B does not hold both members once')
+
+      call ESMF_StateGet(collection, 'A/B/cb', itemType=item_kind, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(item_kind == ESMF_STATEITEM_STATE, message='A/B/cb is not found by path')
+      call ESMF_StateGet(collection, 'A/B/other', found, rc=status)
+      @assertEqual(0, status, message='path lookup A/B/other failed')
+      _UNUSED_DUMMY(this)
+   end subroutine test_add_member_at_path_nests_two_levels
+
+   ! A path with an empty segment is an error with a clear message, not a
+   ! nameless substate.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_add_member_at_path_rejects_empty_segments(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_State) :: collection, member
+      character(*), parameter :: PATHS(3) = [character(len=6) :: '/cb', 'A/cb/', 'A//cb']
+      character(:), allocatable :: expected
+      logical :: matched(3)
+      integer :: status(3), i, n_items
+
+      collection = ESMF_StateCreate(name='collection', rc=status(1))
+      @assertEqual(0, status(1))
+      member = ESMF_StateCreate(name='member', rc=status(1))
+      @assertEqual(0, status(1))
+
+      do i = 1, 3
+         call add_member_at_path(collection, trim(PATHS(i)), member, rc=status(i))
+         expected = "GraphBuilder: add_member_at_path - callback member path '" // trim(PATHS(i)) // &
+              "' has an empty segment (leading, trailing or doubled '/')"
+         matched(i) = catch(expected)
+         do while (catch('status=1'))
+         end do
+      end do
+      @assertTrue(all(matched), message='an empty-segment path was not rejected with the message')
+      @assertTrue(all(status /= 0))
+      call ESMF_StateGet(collection, itemCount=n_items, rc=status(1))
+      @assertEqual(0, status(1))
+      @assertEqual(0, n_items, message='a rejected path left items in the collection')
+      _UNUSED_DUMMY(this)
+   end subroutine test_add_member_at_path_rejects_empty_segments
+
+   ! A member named like the leading path of another ('DU' and 'DU/cb')
+   ! would make the server State and the substate one item: refused.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_member_names_colliding_with_a_path_fail(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StringVector) :: names
+      logical :: matched
+      integer :: status
+
+      names = StringVector()
+      call names%push_back('DU/cb')
+      call names%push_back('DU')
+      call check_callback_member_paths(names, rc=status)
+      matched = catch("GraphBuilder: check_callback_member_paths - callback member 'DU' is also the leading " // &
+           "path of member 'DU/cb' (a Handler State name collides with a component path)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the collision was not reported')
+      @assertTrue(status /= 0)
+
+      ! Names that merely share a prefix, or share a substate, are fine.
+      names = StringVector()
+      call names%push_back('DU/cb')
+      call names%push_back('DUX')
+      call names%push_back('DU/other')
+      call check_callback_member_paths(names, rc=status)
+      @assertEqual(0, status)
+      _UNUSED_DUMMY(this)
+   end subroutine test_member_names_colliding_with_a_path_fail
 
    @before
    subroutine reset_pin_gates(this)

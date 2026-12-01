@@ -134,6 +134,12 @@ contains
       call invoker%invoke_method(state_id, 'never_attached', arguments, bindings, rc=status)
       @assertEqual(0, status)
       @assertEqual(0, g_call_count)
+
+      ! The warning is logged once per State and method; later calls stay
+      ! silent and still succeed.
+      call invoker%invoke_method(state_id, 'never_attached', arguments, bindings, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, g_call_count)
    end subroutine test_invoke_method_is_a_noop_for_a_method_name_never_attached
 
    @test

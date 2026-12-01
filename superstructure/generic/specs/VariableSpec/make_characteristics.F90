@@ -115,6 +115,25 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_characteristics
 
+   ! Only the characteristics a callback member and its Invoker must share
+   ! (units and geometry), for a spec that describes just the Invoker's
+   ! side of an argument. Every other kind stays absent, so resolving against
+   ! a member compares nothing else. Skips the intent rules: the spec is a
+   ! comparison probe, never a declared item.
+   module subroutine make_compatibility_characteristics(this, descriptor, rc)
+      class(VariableSpec), intent(in) :: this
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call make_units_characteristic(this, descriptor, _RC)
+      call make_geometry_characteristic(this, descriptor, _RC)
+      call descriptor%set_declared_item_type(this%itemType)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_compatibility_characteristics
+
    ! What the graph needs to create the members of a VECTOR or BRACKET
    ! export. Plain attributes, not characteristics: the component names are
    ! only used to name the members and are not compared at connect.

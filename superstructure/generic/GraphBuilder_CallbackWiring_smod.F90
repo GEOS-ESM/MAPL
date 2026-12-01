@@ -14,6 +14,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
+   use mapl_GeomId_mod, only: GeomId
+   use mapl_StateItemDescriptor_mod, only: resolve_characteristics
    use mapl_StateMethodInvocation_mod, only: StateMethodInvocation
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
    use mapl_CallbackContractViolation_mod, only: CallbackContractViolation, &
@@ -21,6 +23,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
         unreadable_argument_violation
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, &
         VERTICAL_STAGGER_CENTER, VERTICAL_STAGGER_EDGE, operator(==)
+   use pflogger, only: Logger
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -563,6 +566,136 @@ contains
       _RETURN(_SUCCESS)
    end function build_callback_method_binding
 
+   ! Every bound member must share the Invoker's grid and, where the
+   ! interface declares a concrete unit, its units: the Invoker works on the
+   ! member in place, so nothing converts between them. Runs once per
+   ! matched member, before any method binding. The Invoker side is a probe
+   ! spec carrying only its geometry and that one unit, so the comparison
+   ! names no characteristic and an undeclared unit compares nothing.
+   subroutine check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
+        state_binding, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(CallbackInterface), intent(in) :: iface
+      type(CallbackStateBinding), target, intent(in) :: state_binding
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ComponentGraph), pointer :: graph
+      type(OuterMetaComponent), pointer :: caller_meta
+      type(CallbackArgumentSpecMap), target :: arguments
+      type(CallbackArgumentSpecMapIterator) :: iter
+      character(:), allocatable :: argument_name
+      character(:), allocatable :: unit_text
+      type(CallbackArgumentSpec) :: arg_spec
+      type(NodeId), pointer :: member_id
+      class(GraphNode), pointer :: member_node
+      type(StateItemDescriptor), pointer :: member_descriptor
+      type(StateItemDescriptor) :: caller_descriptor
+      type(VariableSpec) :: probe
+      type(StateItemCharacteristicMap) :: member_map, caller_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:), adopted(:), unresolved(:)
+      character(:), allocatable :: conflict
+      character(:), allocatable :: prefix, kinds, handler_name
+      class(Logger), pointer :: lgr
+      logical :: waiting
+      logical :: caller_has_geom
+      type(ESMF_Geom) :: caller_geom
+      type(GeomId) :: caller_geom_id
+      integer :: i
+
+      if (is_self(this, src_component_name)) then
+         handler_name = entry%qualified_name
+      else
+         handler_name = src_component_name // '/' // entry%qualified_name
+      end if
+
+      graph => this%get_component_graph()
+      caller_meta => resolve_qualified_component(this, caller_component_name, _RC)
+      caller_has_geom = caller_meta%has_geom()
+      if (caller_has_geom) caller_geom = caller_meta%get_geom()
+      caller_geom_id = caller_meta%get_geom_id()
+      if (.not. caller_has_geom) then
+         ! Pre-concatenated: pflogger would treat '%' in the text as a format.
+         lgr => this%get_logger()
+         call lgr%debug("callback Handler '" // handler_name // "': Invoker '" // caller_component_name // &
+              "' has no geometry yet, so the grid of its members is not compared")
+      end if
+
+      arguments = iface%get_arguments()
+      iter = arguments%ftn_begin()
+      do while (iter /= arguments%ftn_end())
+         call iter%next()
+         if (allocated(argument_name)) deallocate(argument_name)
+         allocate(argument_name, source=iter%first())
+         arg_spec = iter%second()
+
+         member_id => state_binding%get_argument_binding(argument_name)
+         if (.not. associated(member_id)) cycle
+
+         member_node => graph%get_node(member_id)
+         _ASSERT(associated(member_node), 'GraphBuilder: callback compatibility - member node not found: ' // argument_name)
+         select type (member_node)
+         class is (StateItemNode)
+            member_descriptor => member_node%get_descriptor()
+         class default
+            _FAIL('GraphBuilder: callback compatibility - member is not a StateItemNode: ' // argument_name)
+         end select
+
+         probe%state_intent = ESMF_STATEINTENT_IMPORT
+         probe%short_name = argument_name
+         probe%itemType = member_descriptor%get_declared_item_type()
+         if (caller_has_geom) then
+            probe%geom = caller_geom
+            if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id
+         else
+            probe%mirror_geom = .true.
+         end if
+         if (allocated(probe%units)) deallocate(probe%units)
+         if (arg_spec%has_units()) then
+            unit_text = arg_spec%get_units()
+            if (len(unit_text) > 0) then
+               if (unit_text(1:1) /= '$') probe%units = unit_text
+            end if
+         end if
+
+         call probe%make_compatibility_characteristics(caller_descriptor, _RC)
+         member_map = member_descriptor%get_characteristics()
+         caller_map = caller_descriptor%get_characteristics()
+
+         waiting = .false.
+         call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
+              mismatched, adopted, conflict, rc=status, waiting=waiting)
+         _VERIFY(status)
+
+         prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
+              "' differs from Invoker '" // caller_component_name // "'"
+         if (size(mismatched) > 0) then
+            kinds = ''
+            do i = 1, size(mismatched)
+               if (i > 1) kinds = kinds // ', '
+               kinds = kinds // mismatched(i)%to_string()
+            end do
+            _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
+         end if
+         _ASSERT(conflict == '', prefix // ': ' // conflict)
+         if (waiting) then
+            kinds = ''
+            unresolved = member_descriptor%get_unresolved_kinds()
+            do i = 1, size(unresolved)
+               if (caller_map%count(unresolved(i)) == 0) cycle
+               if (len(kinds) > 0) kinds = kinds // ', '
+               kinds = kinds // unresolved(i)%to_string()
+            end do
+            _FAIL(prefix // ': still unresolved (DEFERRED) in ' // kinds // '; the member must be resolved before callbacks bind')
+         end if
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine check_callback_members_compatible
+
    ! Builds and stores every (matched member, declared method) binding for
    ! one callback collection: a CallbackStateBinding (shared by every
    ! method on the same member, since arguments/method attachments do not
@@ -570,10 +703,11 @@ contains
    ! interface declares, stored on collection_node under
    ! callback_method_binding_key(entry%qualified_name, method_name), for an
    ! Invoker to look up a matched member's bound methods later.
-   module subroutine build_callback_bindings_for_match(this, src_component_name, entry, &
+   module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
         expected_interface_id, iface, collection_node, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
       type(QualifiedExportEntry), intent(in) :: entry
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(CallbackInterface), intent(in) :: iface
@@ -589,6 +723,9 @@ contains
 
       state_binding = build_callback_state_binding(this, src_component_name, entry, &
            expected_interface_id, iface, _RC)
+
+      call check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
+           state_binding, _RC)
 
       methods = iface%get_methods()
       method_iter = methods%ftn_begin()

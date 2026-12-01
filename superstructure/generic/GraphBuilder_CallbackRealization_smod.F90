@@ -11,7 +11,7 @@
 ! A nested composite member recurses the same fill-then-insert shape.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
-   use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove
+   use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove, ESMF_StateGet, ESMF_StateCreate
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_STATEITEM_STATE, ESMF_STATEITEM_NOTFOUND
    use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name
@@ -19,7 +19,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
-   use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -191,15 +190,12 @@ contains
    end subroutine realize_callback_state
 
    ! Realizes one composite member and inserts it into composite_state
-   ! under member_name. A member with a forward-network predecessor (its
-   ! argument is get-side/IN-or-INOUT in some bound method) is aliased to
-   ! that predecessor's already-materialized Field/FieldBundle, so a
-   ! units-converting extension chain's output actually reaches the member
-   ! the user code sees; otherwise a new Field/FieldBundle is created here
-   ! (deferred from ADVERTISE), or, for an alias member, reused from the
-   ! already-materialized INTERNAL item it aliases. A nested composite
-   ! member (payload kind STATE) recurses rather than being treated as a
-   ! leaf.
+   ! under member_name. A member always owns its storage: a new
+   ! Field/FieldBundle is created here (deferred from ADVERTISE), or, for an
+   ! alias member, reused from the already-materialized INTERNAL item it
+   ! aliases. Nothing of another component is ever wired into a member. A
+   ! nested composite member (payload kind STATE) recurses rather than
+   ! being treated as a leaf.
    recursive subroutine realize_callback_member(graph, member_id, member_name, composite_state, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(in) :: member_id
@@ -217,10 +213,6 @@ contains
       type(ESMF_Field) :: field, field_alias
       type(ESMF_FieldBundle) :: bundle, bundle_alias
       character(:), allocatable :: msg
-      type(DependencyNetwork), pointer :: net
-      type(DependencyNetworkId) :: forward_net_id
-      type(NodeId) :: predecessor_id
-      logical :: has_predecessor
 
       generic_node => graph%get_node(member_id)
       msg = 'GraphBuilder: realize_callback_member - NodeId not found for member: ' // member_name
@@ -251,22 +243,10 @@ contains
            '" has an incomplete characteristic at REALIZE_ACCEPTED'
       _ASSERT(size(incomplete) == 0, msg)
 
-      forward_net_id = graph%get_forward_network_id(_RC)
-      net => graph%get_network(forward_net_id)
-      has_predecessor = .false.
-      if (.not. is_alias_member) then
-         predecessor_id = find_materialized_predecessor(graph, net, member_id, has_predecessor)
-      end if
-
-      if (has_predecessor) then
-         call get_item_if_materialized(graph, predecessor_id, field, bundle, kind_flag, has_predecessor, _RC)
-      end if
-      if (.not. has_predecessor) then
-         call materialize_field_extension(graph, member_id, name=member_name, with_members=.true., _RC)
-         kind_flag = payload%itemType(_RC)
-         if (kind_flag == ESMF_STATEITEM_FIELD) field = payload%get_field(_RC)
-         if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) bundle = payload%get_field_bundle(_RC)
-      end if
+      call materialize_field_extension(graph, member_id, name=member_name, with_members=.true., _RC)
+      kind_flag = payload%itemType(_RC)
+      if (kind_flag == ESMF_STATEITEM_FIELD) field = payload%get_field(_RC)
+      if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) bundle = payload%get_field_bundle(_RC)
 
       if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) then
          bundle_alias = MAPL_NamedAlias(bundle, name=member_name, _RC)
@@ -329,9 +309,81 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_fill_callback_collections
 
+   ! Adds member_state to collection_state under the last segment of path,
+   ! inside one substate per leading segment ("DU/cb" becomes substate DU
+   ! holding cb), creating each substate once. A path with no '/' goes
+   ! straight into collection_state. Add-or-replace, so a second pass does
+   ! not duplicate anything.
+   module subroutine add_member_at_path(collection_state, path, member_state, rc)
+      type(ESMF_State), intent(inout) :: collection_state
+      character(*), intent(in) :: path
+      type(ESMF_State), intent(in) :: member_state
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: start, slash
+      type(ESMF_State) :: parent, child, named_member
+      type(ESMF_StateItem_Flag) :: item_kind
+      character(:), allocatable :: segment, msg
+
+      msg = "GraphBuilder: add_member_at_path - callback member path '" // path // &
+           "' has an empty segment (leading, trailing or doubled '/')"
+      _ASSERT(len(path) > 0, msg)
+      _ASSERT(path(1:1) /= '/' .and. path(len(path):len(path)) /= '/' .and. index(path, '//') == 0, msg)
+
+      parent = collection_state
+      start = 1
+      do
+         slash = index(path(start:), '/')
+         if (slash == 0) exit
+         segment = path(start:start + slash - 2)
+         call ESMF_StateGet(parent, segment, itemType=item_kind, _RC)
+         msg = "GraphBuilder: add_member_at_path - callback member path '" // path // "': '" // segment // &
+              "' is already a collection item that is not a substate"
+         _ASSERT(item_kind == ESMF_STATEITEM_NOTFOUND .or. item_kind == ESMF_STATEITEM_STATE, msg)
+         if (item_kind == ESMF_STATEITEM_NOTFOUND) then
+            child = ESMF_StateCreate(name=segment, _RC)
+            call ESMF_StateAdd(parent, [child], _RC)
+         end if
+         call ESMF_StateGet(parent, segment, child, _RC)
+         parent = child
+         start = start + slash
+      end do
+
+      named_member = MAPL_NamedAlias(member_state, name=path(start:), _RC)
+      call ESMF_StateAddReplace(parent, [named_member], _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine add_member_at_path
+
+   ! A member's State sits at its full path, so no member name may be a
+   ! leading path of another ('DU' next to 'DU/cb'): the server State and
+   ! the substate would be one item.
+   module subroutine check_callback_member_paths(member_names, rc)
+      type(StringVector), intent(in) :: member_names
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i, j
+      character(:), allocatable :: msg
+
+      do i = 1, member_names%size()
+         do j = 1, member_names%size()
+            if (i == j) cycle
+            msg = "GraphBuilder: check_callback_member_paths - callback member '" // member_names%of(i) // &
+                 "' is also the leading path of member '" // member_names%of(j) // &
+                 "' (a Handler State name collides with a component path)"
+            _ASSERT(index(member_names%of(j), member_names%of(i) // '/') /= 1, msg)
+         end do
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine check_callback_member_paths
+
    ! ESMF_StateAddReplace keeps an existing record's item kind, so swapping
    ! a callback import's own created FIELD for the collection STATE needs
-   ! a remove then an add.
+   ! a remove then an add. Members are nested by component path (see
+   ! add_member_at_path).
    subroutine fill_callback_collection(graph, collection_id, short_name, target_state, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(in) :: collection_id
@@ -342,7 +394,7 @@ contains
       integer :: status
       class(GraphNode), pointer :: generic_node
       type(GraphStateItem), pointer :: payload
-      type(ESMF_State) :: collection_state, member_state, named_member, named_collection
+      type(ESMF_State) :: collection_state, member_state, named_collection
       type(StateItemMemberMap), pointer :: members
       type(StateItemMemberMapIterator) :: iter
       type(StringVector) :: member_names
@@ -376,6 +428,8 @@ contains
          call member_names%push_back(iter%first())
       end do
 
+      call check_callback_member_paths(member_names, _RC)
+
       do i = 1, member_names%size()
          member_id => members%at(member_names%of(i))
          msg = 'GraphBuilder: fill_callback_collection - matched member not found: ' // member_names%of(i)
@@ -390,8 +444,7 @@ contains
             _FAIL('GraphBuilder: fill_callback_collection - matched member is not a StateItemNode: ' // member_names%of(i))
          end select
          member_state = member_payload%get_state(_RC)
-         named_member = MAPL_NamedAlias(member_state, name=member_names%of(i), _RC)
-         call ESMF_StateAddReplace(collection_state, [named_member], _RC)
+         call add_member_at_path(collection_state, member_names%of(i), member_state, _RC)
       end do
 
       named_collection = MAPL_NamedAlias(collection_state, name=short_name, _RC)

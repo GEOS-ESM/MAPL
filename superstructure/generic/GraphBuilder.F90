@@ -164,6 +164,8 @@ module mapl_GraphBuilder_mod
    public :: graphbuilder_allocate_internals
    public :: graphbuilder_realize_callback_states
    public :: graphbuilder_fill_callback_collections
+   public :: add_member_at_path
+   public :: check_callback_member_paths
 
    ! Stateless by design: every bound procedure still takes the
    ! OuterMetaComponent it operates on. All bindings are NOPASS, e.g.
@@ -320,9 +322,13 @@ module mapl_GraphBuilder_mod
       class(StateItemNode), pointer :: collection_node => null()
       character(:), allocatable :: member_qualified_name
       type(ESMF_State) :: member_state
+      ! The interface the Invoker's import declares: what a later
+      ! conformance check compares the handed State against.
+      type(CallbackInterfaceId) :: interface_id
    contains
       procedure :: execute => callback_member_handle_execute
       procedure :: get_state => callback_member_handle_get_state
+      procedure :: get_interface_id => callback_member_handle_get_interface_id
       procedure :: get_member_qualified_name => callback_member_handle_get_member_qualified_name
    end type CallbackMemberHandle
 
@@ -348,6 +354,7 @@ module mapl_GraphBuilder_mod
       ! intervening calls.
       type(StringVector) :: member_names
       integer :: position = 0
+      type(CallbackInterfaceId) :: interface_id
    contains
       procedure :: advance => callback_collection_iterator_advance
       procedure :: done => callback_collection_iterator_done
@@ -465,6 +472,16 @@ module mapl_GraphBuilder_mod
       type(ESMF_State), intent(inout) :: import_state
       integer, optional, intent(out) :: rc
    end subroutine graphbuilder_fill_callback_collections
+   module subroutine add_member_at_path(collection_state, path, member_state, rc)
+      type(ESMF_State), intent(inout) :: collection_state
+      character(*), intent(in) :: path
+      type(ESMF_State), intent(in) :: member_state
+      integer, optional, intent(out) :: rc
+   end subroutine add_member_at_path
+   module subroutine check_callback_member_paths(member_names, rc)
+      type(StringVector), intent(in) :: member_names
+      integer, optional, intent(out) :: rc
+   end subroutine check_callback_member_paths
    module subroutine for_each_matching_import(dst_graph, dst_pt, op, rc)
       type(ComponentGraph), target, intent(in) :: dst_graph
       type(ConnectionPt), intent(in) :: dst_pt
@@ -908,10 +925,11 @@ module mapl_GraphBuilder_mod
       type(CallbackMethodBinding) :: binding
 
    end function build_callback_method_binding
-   module subroutine build_callback_bindings_for_match(this, src_component_name, entry, &
+   module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
         expected_interface_id, iface, collection_node, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
       type(QualifiedExportEntry), intent(in) :: entry
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(CallbackInterface), intent(in) :: iface
@@ -966,6 +984,11 @@ module mapl_GraphBuilder_mod
       character(:), allocatable :: name
 
    end function callback_member_handle_get_member_qualified_name
+   module function callback_member_handle_get_interface_id(this) result(interface_id)
+      class(CallbackMemberHandle), intent(in) :: this
+      type(CallbackInterfaceId) :: interface_id
+
+   end function callback_member_handle_get_interface_id
 
       ! Ordinary-phase MethodGraphNode construction procedures (GraphBuilder_RunPhaseNode_smod.F90)
    module subroutine graphbuilder_build_run_phase_node(this, rc)

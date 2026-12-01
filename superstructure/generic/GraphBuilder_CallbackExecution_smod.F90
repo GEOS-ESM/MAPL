@@ -29,7 +29,7 @@ contains
       type(ComponentGraph), pointer :: graph
       type(NodeId), pointer :: id_ptr, collection_id
       character(:), allocatable :: collection_key, msg
-      class(GraphNode), pointer :: generic_node
+      class(GraphNode), pointer :: generic_node, import_node
       type(GraphStateItem), pointer :: payload
       type(StateItemMemberMap), pointer :: members
       type(StateItemMemberMapIterator) :: member_iter
@@ -42,6 +42,15 @@ contains
       id_ptr => graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, import_short_name))
       if (.not. associated(id_ptr)) then
          _RETURN(_SUCCESS)
+      end if
+
+      ! Recorded even for a collection with no matched Handler.
+      import_node => graph%get_node(id_ptr)
+      if (associated(import_node)) then
+         select type (import_node)
+         class is (StateItemNode)
+            iter%interface_id = import_node%get_callback_interface_id()
+         end select
       end if
 
       collection_key = 'CALLBACK_COLLECTION:' // id_ptr%to_string()
@@ -131,6 +140,7 @@ contains
       handle%collection_node => this%collection_node
       handle%member_qualified_name = name
       handle%member_state = member_payload%get_state(_RC)
+      handle%interface_id = this%interface_id
 
       _RETURN(_SUCCESS)
    end function callback_collection_iterator_current
@@ -170,6 +180,15 @@ contains
 
       _RETURN(_SUCCESS)
    end function callback_member_handle_get_state
+
+   ! The interface the Invoker's import declares (invalid when it declares
+   ! none), for the lazy conformance check.
+   module function callback_member_handle_get_interface_id(this) result(interface_id)
+      class(CallbackMemberHandle), intent(in) :: this
+      type(CallbackInterfaceId) :: interface_id
+
+      interface_id = this%interface_id
+   end function callback_member_handle_get_interface_id
 
    ! The matched export's own qualified name (materialize_callback_collection),
    ! e.g. "cb" for a single top-level Handler or "HANDLER2/cb" when more

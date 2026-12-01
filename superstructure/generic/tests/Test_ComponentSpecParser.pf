@@ -831,58 +831,11 @@ contains
       call reset_callback_registry_for_testing()
    end subroutine test_parse_var_specs_rejects_members_plus_expression_or_class
 
-   ! `provides:`/`receives:` on an Invoker
-   ! callback IMPORT: each resolves to a VariableSpec%callback_provides/
-   ! callback_receives entry (argument name -> this Invoker's own item
-   ! short name), readable back via StringStringMap%at. Item-name
-   ! validity against the Invoker's own items is GraphBuilder's job, not
-   ! the parser's - only the argument name is checked here, against the
-   ! declared interface.
+   ! `provides:`/`receives:` are never valid: an Invoker works on the members
+   ! of the callback State it is handed, so there is nothing to provide or
+   ! receive. Rejected at parse time wherever they appear.
    @test
-   subroutine test_parse_var_specs_accepts_provides_and_receives()
-      type(ESMF_HConfig) :: config
-      type(StateRegistry) :: registry
-      type(VariableSpecVector) :: var_specs
-      type(VariableSpec), pointer :: var_spec
-      type(VariableSpecVectorIterator) :: iter
-      type(CallbackInterface) :: iface
-      type(CallbackInterfaceId) :: expected_id
-      character(:), pointer :: item_name
-      integer :: rc, status
-
-      call reset_callback_registry_for_testing()
-      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', _RC)
-      call register_callback_interface('toy_provides_receives', iface, expected_id, _RC)
-
-      config = ESMF_HConfigCreate(content='{states: {import: {' // &
-           'cb: {callback_interface: toy_provides_receives, ' // &
-           'provides: {quantity: provide_item}, receives: {quantity: receive_item}}' // &
-           '}}}', _RC)
-      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(1, var_specs%size())
-
-      iter = var_specs%ftn_begin()
-      call iter%next()
-      var_spec => iter%of()
-      @assertEqual(1, var_spec%callback_provides%size())
-      item_name => var_spec%callback_provides%at('quantity')
-      @assertTrue(associated(item_name))
-      @assertEqual('provide_item', item_name)
-      @assertEqual(1, var_spec%callback_receives%size())
-      item_name => var_spec%callback_receives%at('quantity')
-      @assertTrue(associated(item_name))
-      @assertEqual('receive_item', item_name)
-
-      call ESMF_HConfigDestroy(config, _RC)
-      call reset_callback_registry_for_testing()
-   end subroutine test_parse_var_specs_accepts_provides_and_receives
-
-   ! `provides:` on an EXPORT (even one declaring `callback_interface:`,
-   ! the Handler role) is rejected: `provides:`/`receives:` are restricted
-   ! to an Invoker callback IMPORT.
-   @test
-   subroutine test_parse_var_specs_rejects_provides_not_on_import()
+   subroutine test_parse_var_specs_rejects_provides_on_invoker_import()
       type(ESMF_HConfig) :: config
       type(StateRegistry) :: registry
       type(VariableSpecVector) :: var_specs
@@ -890,8 +843,71 @@ contains
       type(CallbackInterfaceId) :: expected_id
       integer :: rc, status
       character(*), parameter :: expected = &
-           '"provides" is only valid on an Invoker callback IMPORT ' // &
-           'declaring "callback_interface": cb'
+           '`provides:`/`receives:` are not supported: an Invoker works on the members of ' // &
+           'the callback State it is handed: cb'
+
+      call reset_callback_registry_for_testing()
+      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', _RC)
+      call register_callback_interface('toy_provides_receives', iface, expected_id, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'cb: {callback_interface: toy_provides_receives, ' // &
+           'provides: {quantity: provide_item}}' // &
+           '}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised(expected)
+      ! parse_var_specs propagates the parse_state_specs failure.
+      @assertExceptionRaised('status=1')
+      @assertEqual(1, status)
+      @assertEqual(0, var_specs%size())
+
+      call ESMF_HConfigDestroy(config, _RC)
+      call reset_callback_registry_for_testing()
+   end subroutine test_parse_var_specs_rejects_provides_on_invoker_import
+
+   @test
+   subroutine test_parse_var_specs_rejects_receives_on_invoker_import()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: expected_id
+      integer :: rc, status
+      character(*), parameter :: expected = &
+           '`provides:`/`receives:` are not supported: an Invoker works on the members of ' // &
+           'the callback State it is handed: cb'
+
+      call reset_callback_registry_for_testing()
+      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', _RC)
+      call register_callback_interface('toy_receives_import', iface, expected_id, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'cb: {callback_interface: toy_receives_import, ' // &
+           'receives: {quantity: receive_item}}' // &
+           '}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised(expected)
+      @assertExceptionRaised('status=1')
+      @assertEqual(1, status)
+      @assertEqual(0, var_specs%size())
+
+      call ESMF_HConfigDestroy(config, _RC)
+      call reset_callback_registry_for_testing()
+   end subroutine test_parse_var_specs_rejects_receives_on_invoker_import
+
+   ! On an EXPORT (even one declaring `callback_interface:`, the Handler
+   ! role) `provides:` is rejected with the same message.
+   @test
+   subroutine test_parse_var_specs_rejects_provides_on_export()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: expected_id
+      integer :: rc, status
+      character(*), parameter :: expected = &
+           '`provides:`/`receives:` are not supported: an Invoker works on the members of ' // &
+           'the callback State it is handed: cb'
 
       call reset_callback_registry_for_testing()
       call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', _RC)
@@ -909,19 +925,19 @@ contains
 
       call ESMF_HConfigDestroy(config, _RC)
       call reset_callback_registry_for_testing()
-   end subroutine test_parse_var_specs_rejects_provides_not_on_import
+   end subroutine test_parse_var_specs_rejects_provides_on_export
 
-   ! `receives:` on a plain IMPORT with no `callback_interface:` is the
-   ! same is_callback_import gate, hit from the other missing condition.
+   ! `receives:` on a plain IMPORT with no `callback_interface:` is rejected
+   ! with the same message.
    @test
-   subroutine test_parse_var_specs_rejects_receives_no_callback_interface()
+   subroutine test_parse_var_specs_rejects_receives_no_interface()
       type(ESMF_HConfig) :: config
       type(StateRegistry) :: registry
       type(VariableSpecVector) :: var_specs
       integer :: rc, status
       character(*), parameter :: expected = &
-           '"receives" is only valid on an Invoker callback IMPORT ' // &
-           'declaring "callback_interface": cb'
+           '`provides:`/`receives:` are not supported: an Invoker works on the members of ' // &
+           'the callback State it is handed: cb'
 
       config = ESMF_HConfigCreate(content='{states: {import: {' // &
            'cb: {typekind: R4, receives: {quantity: receive_item}}' // &
@@ -933,42 +949,7 @@ contains
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
-   end subroutine test_parse_var_specs_rejects_receives_no_callback_interface
-
-   ! An argument name `provides:`/`receives:` does not declare on the
-   ! interface is rejected by parse_callback_provider_map, not silently
-   ! accepted (the item-name side, by contrast, is left to GraphBuilder).
-   @test
-   subroutine test_parse_var_specs_rejects_provides_unknown_argument()
-      type(ESMF_HConfig) :: config
-      type(StateRegistry) :: registry
-      type(VariableSpecVector) :: var_specs
-      type(CallbackInterface) :: iface
-      type(CallbackInterfaceId) :: expected_id
-      integer :: rc, status
-      character(*), parameter :: expected = &
-           '"receives" entry names argument "bogus" ' // &
-           'not declared on interface "toy_provides_unknown_arg": cb'
-
-      call reset_callback_registry_for_testing()
-      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', _RC)
-      call register_callback_interface('toy_provides_unknown_arg', iface, expected_id, _RC)
-
-      config = ESMF_HConfigCreate(content='{states: {import: {' // &
-           'cb: {callback_interface: toy_provides_unknown_arg, ' // &
-           'receives: {bogus: receive_item}}' // &
-           '}}}', _RC)
-      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
-      @assertExceptionRaised(expected)
-      ! parse_state_specs's own call site, then parse_var_specs's own call
-      ! site, each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
-      @assertEqual(1, status)
-
-      call ESMF_HConfigDestroy(config, _RC)
-      call reset_callback_registry_for_testing()
-   end subroutine test_parse_var_specs_rejects_provides_unknown_argument
+   end subroutine test_parse_var_specs_rejects_receives_no_interface
 
    ! vertical_alignment reaches the VariableSpec as written; omitted stays unallocated.
    @test

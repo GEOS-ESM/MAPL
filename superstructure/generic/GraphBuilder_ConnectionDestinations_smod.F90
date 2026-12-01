@@ -263,7 +263,7 @@ contains
          ! that cannot be bound fails here rather than waiting for a later
          ! resolution pass.
          do i = 1, size(matches)
-            call build_callback_bindings_for_match(this, src_pt%component_name, matches(i), &
+            call build_callback_bindings_for_match(this, src_pt%component_name, dst_pt%component_name, matches(i), &
                  expected_interface_id, iface, generic_node, rc=status)
             if (status /= 0) then
                report = "could not bind callback member '" // matches(i)%qualified_name // &
