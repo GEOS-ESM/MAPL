@@ -9,6 +9,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Freeze_smod
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_ValidationPolicy_mod, only: validation_is_strict
+   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
    use gFTL2_StringVector, only: StringVector
    implicit none(type, external)
 
@@ -161,6 +162,8 @@ contains
 
       integer :: status, i
       type(ComponentGraph), pointer :: graph
+      type(DependencyNetwork), pointer :: forward
+      type(DependencyNetworkId) :: net_id
       type(NodeIdSet), target :: node_ids
       type(NodeIdSetIterator) :: iter
       class(GraphNode), pointer :: node
@@ -178,6 +181,15 @@ contains
       end if
 
       graph => this%get_component_graph()
+      ! In registry mode legacy fills the states and never allocates an
+      ! unconnected item, so nothing supplies its DEFERRED characteristics
+      ! (e.g. an ExtData export no component imports gets no geometry).
+      ! Such an item is not checked; GRAPH and BOTH modes still check it.
+      forward => null()
+      if (graph_mode() == GRAPH_MODE_REGISTRY) then
+         net_id = graph%get_forward_network_id(rc=status)
+         if (status == 0) forward => graph%get_network(net_id)
+      end if
       node_ids = graph%get_node_ids()
       associate (e => node_ids%ftn_end())
          iter = node_ids%ftn_begin()
@@ -187,6 +199,10 @@ contains
             if (.not. associated(node)) cycle
             select type (node)
             class is (StateItemNode)
+               if (associated(forward)) then
+                  if (.not. (forward%has_predecessors(iter%of()) .or. &
+                       forward%has_successors(iter%of()))) cycle
+               end if
                descriptor => node%get_descriptor()
                if (node%has_short_name()) then
                   item_name = node%get_short_name()

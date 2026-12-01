@@ -109,6 +109,9 @@ pass (`OuterMetaComponent` `begin/end_connection_pass`,
 is not compared. At freeze, `run_graph_freeze_hook` calls
 `StateItemDescriptor%check_resolved` on every owned `StateItemNode` and
 reports any `DEFERRED`/`INVALID` entry through `report_if_failed`.
+In `GRAPH_MODE_REGISTRY` it skips a node with no forward-network edge
+(an unconnected item, e.g. an ExtData export no component imports): legacy
+never allocates it, so nothing can fill its `DEFERRED` entries.
 A `DEFERRED` value is filled in two ways: `resolve_deferred` offers the
 component's default geom (`CharacteristicDefaults`) at GEOM_B (the descriptor offers
 it to every `DEFERRED`, `UNCHECKED` and `SPECIFIED` entry; each override stays
