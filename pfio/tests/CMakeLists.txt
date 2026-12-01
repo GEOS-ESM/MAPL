@@ -99,8 +99,8 @@ add_test(NAME pFIO_tests_mpi_2comm
   COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 18 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -s multicomm -nw 3
   )
 
-add_test(NAME pFIO_tests_mpi_2group
-  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 18 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -s multigroup -nw 3
+add_test(NAME pFIO_tests_mpi_2layer
+  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 18 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -s multilayer -nw 3
   )
 
 set (pfio_tests
@@ -108,7 +108,7 @@ set (pfio_tests
   pFIO_tests_simple
   pFIO_tests_hybrid
   pFIO_tests_mpi_2comm
-  pFIO_tests_mpi_2group
+  pFIO_tests_mpi_2layer
   )
 
 foreach (test ${pfio_tests})
@@ -119,7 +119,7 @@ set_tests_properties(pFIO_tests_mpi PROPERTIES PROCESSORS 18 RESOURCE_LOCK pfio_
 set_tests_properties(pFIO_tests_simple PROPERTIES PROCESSORS 24 RESOURCE_LOCK pfio_ctest_io)
 set_tests_properties(pFIO_tests_hybrid PROPERTIES PROCESSORS 12 RESOURCE_LOCK pfio_ctest_io)
 set_tests_properties(pFIO_tests_mpi_2comm PROPERTIES PROCESSORS 18 RESOURCE_LOCK pfio_ctest_io)
-set_tests_properties(pFIO_tests_mpi_2group PROPERTIES PROCESSORS 18 RESOURCE_LOCK pfio_ctest_io)
+set_tests_properties(pFIO_tests_mpi_2layer PROPERTIES PROCESSORS 18 RESOURCE_LOCK pfio_ctest_io)
 
 add_dependencies(build-tests MAPL.pfio.tests)
 add_dependencies(build-tests ${TESTO})

@@ -1,7 +1,7 @@
 #include "MAPL_ErrLog.h"
 #include "unused_dummy.H"
 
-module pFIO_MultiGroupServerMod
+module pFIO_MultiLayerServerMod
    use, intrinsic :: iso_c_binding, only: c_ptr
    use, intrinsic :: iso_c_binding, only: c_loc
    use, intrinsic :: iso_fortran_env, only: REAL64, INT32, INT64
@@ -51,14 +51,14 @@ module pFIO_MultiGroupServerMod
    implicit none
    private
 
-   public :: MultiGroupServer
+   public :: MultiLayerServer
 
    type :: vector_array
       integer :: request
       integer, allocatable :: buffer(:)
    end type
 
-   type,extends (BaseServer) :: MultiGroupServer
+   type,extends (BaseServer) :: MultiLayerServer
       character(len=:), allocatable :: port_name
       integer :: front_Comm
       integer :: back_Comm
@@ -80,18 +80,18 @@ module pFIO_MultiGroupServerMod
       procedure :: put_dataToFile
       procedure :: clean_up
       procedure :: terminate_backend_server
-   end type MultiGroupServer
+   end type MultiLayerServer
 
-   interface MultiGroupServer
-      module procedure new_MultiGroupServer
-   end interface MultiGroupServer
+   interface MultiLayerServer
+      module procedure new_MultiLayerServer
+   end interface MultiLayerServer
 
    integer, parameter :: FNAME_LEN = 512
 
 contains
 
-   function new_MultiGroupServer(server_comm, port_name, nwriter_per_node, with_profiler, rc) result(s)
-      type (MultiGroupServer) :: s
+   function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, rc) result(s)
+      type (MultiLayerServer) :: s
       integer, intent(in) :: server_comm
       character(*), intent(in) :: port_name
       integer, intent (in) :: nwriter_per_node
@@ -189,10 +189,10 @@ contains
 
       if (s_rank == 0) print*, "MultiServer Start: nfront, nwriter", s%nfront, s%nwriter-1
       _RETURN(_SUCCESS)
-   end function new_MultiGroupServer
+   end function new_MultiLayerServer
 
    subroutine start(this, rc)
-      class (MultiGroupServer), target, intent(inout) :: this
+      class (MultiLayerServer), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
       integer :: status
 
@@ -253,14 +253,14 @@ contains
    end subroutine start
 
    subroutine create_remote_win(this, rc)
-      class (MultiGroupServer), target, intent(inout) :: this
+      class (MultiLayerServer), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(this)
    end subroutine create_remote_win
 
    subroutine put_DataToFile(this, rc)
-     class (MultiGroupServer),target, intent(inout) :: this
+     class (MultiLayerServer),target, intent(inout) :: this
      integer, optional, intent(out) :: rc
      if (this%front_Comm == MPI_COMM_NULL) then
         _FAIL("hey backend does not call this")
@@ -270,7 +270,7 @@ contains
    end subroutine put_DataToFile
 
    subroutine clean_up(this, rc)
-      class(MultiGroupServer), target, intent(inout) :: this
+      class(MultiLayerServer), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
       integer :: num_clients, n
       integer :: status
@@ -302,14 +302,14 @@ contains
    end subroutine clean_up
 
    integer function get_communicator(this) result(communicator)
-      class (MultiGroupServer), intent(in) :: this
+      class (MultiLayerServer), intent(in) :: this
 
       communicator = this%front_comm
 
    end function get_communicator
 
   subroutine receive_output_data(this, rc)
-     class (MultiGroupServer),target, intent(inout) :: this
+     class (MultiLayerServer),target, intent(inout) :: this
      integer, optional, intent(out) :: rc
 
      integer :: i, client_num, status
@@ -444,9 +444,9 @@ contains
      _RETURN(_SUCCESS)
    end subroutine receive_output_data
 
-   ! the logic is similar to pfio_writer
+   ! Back-end root is a captain that dispatches collections to idle writer ranks.
    subroutine start_back(this, rc)
-     class (MultiGroupServer),target, intent(inout) :: this
+     class (MultiLayerServer),target, intent(inout) :: this
      integer, optional, intent(out) :: rc
      integer, parameter :: stag = 6782
 
@@ -897,7 +897,7 @@ contains
    end subroutine start_back
 
    subroutine terminate_backend_server(this, rc)
-      class (MultiGroupServer), intent(inout) :: this
+      class (MultiLayerServer), intent(inout) :: this
       integer, optional, intent(out) :: rc
       integer :: terminate
       integer :: ierr, i
@@ -925,4 +925,4 @@ contains
       _RETURN(_SUCCESS)
    end subroutine terminate_backend_server
 
-end module pFIO_MultiGroupServerMod
+end module pFIO_MultiLayerServerMod

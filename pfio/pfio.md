@@ -5,12 +5,12 @@
 - [2 Types of `Oserver`](#2-types-of--oserver-)
   * [2.1 Simple Server or MpiServer Class](#21-simple-server-or-mpiserver-class)
     + [Command Line](#command-line)
-  * [2.2 MultiGroupServer Class](#22-multigroupserver-class)
+  * [2.2 MultiLayerServer Class](#22-multilayerserver-class)
     + [Command Line](#command-line-1)
       - [`n1` processes for the model and `n2` processes for the `MpiServer`](#-n1--processes-for-the-model-and--n2--processes-for-the--mpiserver-)
-      - [`n1` processes for the model and `n2` processes for the `MultiGroupServer`](#-n1--processes-for-the-model-and--n2--processes-for-the--multigroupserver-)
+      - [`n1` processes for the model and `n2` processes for the `MultiLayerServer`](#-n1--processes-for-the-model-and--n2--processes-for-the--multilayerserver-)
       - [Passing a vector of `oservers`](#passing-a-vector-of--oservers-)
-      - [Passing a vector of `oservers` and the `MultiGroupServer`](#passing-a-vector-of--oservers--and-the--multigroupserver-)
+      - [Passing a vector of `oservers` and the `MultiLayerServer`](#passing-a-vector-of--oservers--and-the--multilayerserver-)
       - [`MpiServer` using one-sided `MPI_PUT` and shared memory](#-mpiserver--using-one-sided--mpi-put--and-shared-memory)
       - [Additional Options](#additional-options)
 - [3 Profiling Features of PFIO](#3-profiling-features-of-pfio)
@@ -99,25 +99,25 @@ The `Client` and `Oserver` are sequentially working together.
 When `Client` sends data, it actually makes a copy, then the `Oserver` takes over the work,
 i.e., shuffling data and writing data to the disk. After `MpiServer` is done, the `Client` moves on.
 
-## 2.2 MultiGroupServer Class
+## 2.2 MultiLayerServer Class
 
-For exploiting asynchronous output when using HISTORY, we recommend using the `MultiGroupServer` option for the PFIO Server.
+For exploiting asynchronous output when using HISTORY, we recommend using the `MultiLayerServer` option for the PFIO Server.
 With PFIO Server, the model (or application) does not write the data to the disk directly.
 Instead the user launches the application on more MPI tasks than is needed for the application.
-The extra MPI tasks are dedicated to running the the PFIO Server. When the user chooses the `MultiGroupServer` option, the server is itself split into a `frontend` and `backend`. Only the `backend` actually writes to disk.
+The extra MPI tasks are dedicated to running the the PFIO Server. When the user chooses the `MultiLayerServer` option, the server is itself split into a `frontend` and `backend`. Only the `backend` actually writes to disk.
 
 The `frontend` of the server functions as a memory buffer.
 When HISTORY decides it is time to write, the data is processed if necessary (regridding for example) to the final form. Then the data is forwarded from the application MPI ranks to the "front end" of the server which is on a different set of MPI ranks. As soon as the data is forwarded the model continues.
 
 Once all the data has been received by the `frontend` of the server, the data is forwarded to the `backend` on yet a different set of MPI ranks. In the currently implementation each collection to be written is forwarded to a single processor on the backend based on what are available. Note that some may still be writing from the previous write request. That's fine as long as there are still some resources on the backend available. Also note that this implies **a collection must fit in a single node memory**.
 
-PFIO follows these steps in the execution of the `MultiGroupServer` option:
+PFIO follows these steps in the execution of the `MultiLayerServer` option:
 
 - The `Oserver` is divided into frontend and backend.
 - **When the frontend receive the data,  its root process asks `backend`‘s root (or head) for an idle process for each collection**. Then it broadcasts the info to the other `frontend` processes.
 - When the `frontend` processors forward (`MPI_SEND`) the data to the backend ( different collections to different `backend` processors), they get back to the clients without waiting for the actual writing.
 
-![MultiGroup](fig_MultiGroupServerClass.png)
+![MultiLayer](fig_MultiLayerServerClass.png)
 
 ![dist](fig_FrontendBackend.png)
 
@@ -137,10 +137,10 @@ mpirun -np npes executable_file –npes_model n1 --npes_output_server n2
 - If  `--isolate_nodes` is set to false (by default, it is true), the `oserver` and `client` can co-exist in the same node, and $npes = n1 + n2$.
 - `--npes_output_server n2` can be replaced by  `--nodes_output_server n2`. Then the $npes = \lceil \frac{n1}{n} \rceil \times n + n2 \times n$.
 
-#### `n1` processes for the model and `n2` processes for the `MultiGroupServer`
+#### `n1` processes for the model and `n2` processes for the `MultiLayerServer`
 
 ```bash
-mpirun -np npes executable_file –npes_model n1 --npes_output_server n2 --oserver_type multigroup --npes_backend_pernode n3
+mpirun -np npes executable_file –npes_model n1 --npes_output_server n2 --oserver_type multilayer --npes_backend_pernode n3
 ```
 
 - For each node of oserver, $n3$ processes are used as backend.
@@ -160,13 +160,13 @@ mpirun -np npes executable_file –npes_model n1  --npes_output_server n2 n3 n4
 - **Advantage**: Since the `oservers` are independent, the `client` has the choice to send the data to the idle `oserver`.
 - **Disavantage**: Finding an idle `oserver` is not easy.
 
-#### Passing a vector of `oservers` and the `MultiGroupServer`
+#### Passing a vector of `oservers` and the `MultiLayerServer`
 
 ```bash
-mpirun -np npes executable_file –npes_model n1  --npes_output_server n2 n3 n4 --oserver_type multigroup --npes_backend_pernode n5
+mpirun -np npes executable_file –npes_model n1  --npes_output_server n2 n3 n4 --oserver_type multilayer --npes_backend_pernode n5
 ```
 
-- The command creates $n2$-node, $n3$-nodes and $n4$-nodes `MultiGroupServer`.
+- The command creates $n2$-node, $n3$-nodes and $n4$-nodes `MultiLayerServer`.
 - The `oservers` are independent. The `client` would take turns to send data to different `oservers`.
 - If each node has $n$ processors, then $npes = \lceil \frac{n1}{n} \rceil \times n + (n2+n3+n4) \times n$.
 - Each `oserver` has $n2 \times n5$, $n3 \times n5$, and $n4 \times n5$ backend processes respectively.
@@ -239,7 +239,7 @@ All above number should round up to an integer.
 The run command line would look like
 
 ```
-mpirun -np TOTAL_PES ./GEOSgcm.x --npes_model NUM_MODEL_PES --nodes_output_server O_NODES --oserver_type multigroup --npes_backend_pernode NPES_BACKEND
+mpirun -np TOTAL_PES ./GEOSgcm.x --npes_model NUM_MODEL_PES --nodes_output_server O_NODES --oserver_type multilayer --npes_backend_pernode NPES_BACKEND
 ```
 
 # 5 Exercising PFIO
@@ -349,10 +349,10 @@ This program is written to mimic the execution steps of MAPL_Cap and can be used
 It writes several time records of 2D and 3D arrays.
 The compilation of the program generates the executable named `pfio_MAPL_demo.x`.
 
-If we reserve 2 `haswell` nodes (28 cores in each), run the model on 28 cores and use 1 `MultiGroup` with 5 backend processes, then the execution command is:
+If we reserve 2 `haswell` nodes (28 cores in each), run the model on 28 cores and use 1 `MultiLayer` with 5 backend processes, then the execution command is:
 
 ```bash
-mpiexec -np 56 pfio_MAPL_demo.x --npes_model 28 --oserver_type multigroup --nodes_output_server 1 --npes_backend_pernode 5
+mpiexec -np 56 pfio_MAPL_demo.x --npes_model 28 --oserver_type multilayer --nodes_output_server 1 --npes_backend_pernode 5
 ```
 
 - The frontend has $28-5=23$ processes and the backend has $5$ processes.
@@ -369,7 +369,7 @@ Note that no calculations are involved here. We only do the array initialization
 We run the model (with `IM=360`, `JM=181`, `KM=72` and 5 Backend) by turning on the PFIO profiling tool:
 
 ```bash
-mpiexec -np 56 $MAPLBIN/pfio_MAPL_demo.x --npes_model 28 --oserver_type multigroup --nodes_output_server 1 --npes_backend_pernode 5 --with_io_profiler
+mpiexec -np 56 $MAPLBIN/pfio_MAPL_demo.x --npes_model 28 --oserver_type multilayer --nodes_output_server 1 --npes_backend_pernode 5 --with_io_profiler
 ```
 
 The profiling tool generated the report:

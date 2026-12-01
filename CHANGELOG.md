@@ -108,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the pFIO `MultiGroupServer` to `MultiLayerServer` (module
+  `pFIO_MultiLayerServerMod`, file `pfio/MultiLayerServer.F90`), reflecting the
+  layered path from compute ranks to the server front end and on to the
+  writing back end. **Breaking:** the `subclass:` value of a `servers:` entry
+  in the application YAML is now `MultiLayerServer`; `MultiGroupServer` is no
+  longer accepted. The `pfio_ctest_io.x` option is `-s multilayer` and the
+  ctest is `pFIO_tests_mpi_2layer`.
 - The members of a field bundle in a checkpointed state (`MAPL_StateGet` into a
   bundle, used by the netCDF and in-memory checkpoints) are named
   `<bundle>_<member name>` instead of `<bundle>_<index>`, so a checkpoint no

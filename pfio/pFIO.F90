@@ -12,7 +12,7 @@ module pFIO
    use pFIO_BaseServerMod
    use pFIO_MpiServerMod
    use pFIO_MultiCommServerMod
-   use pFIO_MultiGroupServerMod
+   use pFIO_MultiLayerServerMod
    use pFIO_UtilitiesMod
 !C$   use pFIO_OpenMPServerMod
    use pFIO_ServerThreadMod

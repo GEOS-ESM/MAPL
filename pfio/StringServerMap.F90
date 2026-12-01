@@ -2,7 +2,7 @@ module pFIO_StringServerMapMod
    use pFIO_BaseServerMod
 
    ! Create a map (associative array) between string names and BaseServer objects.
-   ! Supports polymorphic server values (MpiServer, MultiGroupServer, etc.)
+   ! Supports polymorphic server values (MpiServer, MultiLayerServer, etc.)
 
 #define Key __CHARACTER_DEFERRED
 #define T BaseServer

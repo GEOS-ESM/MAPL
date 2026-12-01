@@ -507,7 +507,7 @@ program main
       app_end_rank = npes-1
    else if (options%server_type == 'mpi' .or. &
             options%server_type == 'multicomm'  .or. &
-            options%server_type == 'multigroup' ) then 
+            options%server_type == 'multilayer' ) then 
       size_iclient = N_iclient_group*options%npes_iserver
       size_oclient = N_oclient_group*options%npes_oserver
       client_start = npes - size_iclient-size_oclient
@@ -623,8 +623,8 @@ program main
       else if (trim(options%server_type) == 'multicomm') then
          allocate(oserver, source = MultiCommServer(my_ocomm, 'oserver', &
                options%n_writer))
-      else if (trim(options%server_type) == 'multigroup') then
-         allocate(oserver, source = MultiGroupServer(my_ocomm, 'oserver', &
+      else if (trim(options%server_type) == 'multilayer') then
+         allocate(oserver, source = MultiLayerServer(my_ocomm, 'oserver', &
                options%n_writer))
       endif
 

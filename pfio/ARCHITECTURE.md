@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `pfio/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `ef5b8d3cc` plus the `MultiLayerServer` removal (2026-12-01).
+**Verified against:** `MAPL` @ `34fe6142c` plus the `MultiGroupServer` to `MultiLayerServer` rename (2026-12-01).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -26,7 +26,7 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 | Data references | `AbstractDataReference`, `ArrayReference`, `LocalMemReference`, `ShmemReference`, `RDMAReference` | Where message payload lives. |
 | Transport | `AbstractSocket`, `MpiSocket`, `SimpleSocket`, `AbstractRequestHandle`, `AbstractDirectoryService`, `DirectoryService`, `MpiMutex` | Client-server connection; the directory service publishes and connects named ports. |
 | Threads | `BaseThread`, `ServerThread`, `ClientThread`, `FastClientThread` | One server thread per connected client; client thread issues requests. |
-| Servers | `AbstractServer`, `BaseServer`, `MpiServer`, `MultiCommServer`, `MultiGroupServer` | See below. |
+| Servers | `AbstractServer`, `BaseServer`, `MpiServer`, `MultiCommServer`, `MultiLayerServer` | See below. |
 | Client registry | `ClientManager` | Module `pFIO_ClientManagerMod` with `add_client` and `get_client` only. |
 | Names | `ServerNames.F90` | `MAPL_DEFAULT_INPUT_SERVER`, `MAPL_DEFAULT_OUTPUT_SERVER`. |
 | Collections | `ExtDataCollection`, `HistoryCollection` | Per-client collection records (*Inferred* from names) |
@@ -37,9 +37,9 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 
 ### Servers
 - `MpiServer`: server ranks receive and write.
-- `MultiCommServer`, `MultiGroupServer`: front end receives, back end writes (compiled; not named in the framework code below).
+- `MultiCommServer`, `MultiLayerServer`: front end receives, back end writes (compiled; not named in the framework code below).
 - The framework (`mapl/MaplFramework.F90`, `add_local_server`; `mapl/PfioServerGridComp.F90`, `run`) creates only `MpiServer` and
-  `MultiGroupServer`, chosen by the `subclass` key of a `servers:` entry; any other value fails with "Unknown server subclass".
+  `MultiLayerServer`, chosen by the `subclass` key of a `servers:` entry; any other value fails with "Unknown server subclass".
   See [../mapl/ARCHITECTURE.md](../mapl/ARCHITECTURE.md).
 
 ### Client registry
@@ -70,7 +70,7 @@ Client operations are type-bound procedures of `ClientThread`: `collective_stage
 - `programs/CMakeLists.txt` builds `pfio_open_close.x`, `pfio_server_demo.x`, `pfio_collective_demo.x`.
 - `tests/CMakeLists.txt` (only when `PFUNIT_FOUND`, `EXCLUDE_FROM_ALL`): pFUnit target `MAPL.pfio.tests` (`Test_*.pf`, with mocks `MockClient*.F90`,
   `MockServer*.F90`, `MockSocket.F90`; `MAX_PES 8`; label `ESSENTIAL`). Executable `pfio_ctest_io.x` runs through the ctest tests
-  `pFIO_tests_mpi`, `pFIO_tests_simple`, `pFIO_tests_hybrid`, `pFIO_tests_mpi_2comm`, `pFIO_tests_mpi_2group`, all labelled `PERFORMANCE`
+  `pFIO_tests_mpi`, `pFIO_tests_simple`, `pFIO_tests_hybrid`, `pFIO_tests_mpi_2comm`, `pFIO_tests_mpi_2layer`, all labelled `PERFORMANCE`
   (12 to 24 processes each).
 
 ## Known traps
@@ -81,9 +81,10 @@ Client operations are type-bound procedures of `ClientThread`: `collective_stage
 
 ## Comparison with MAPL2 (`origin/release/v2:pfio/ARCHITECTURE.md`)
 - Carries over (checked in the files above): the layering metadata / file access / messages / transport / threads / servers; the visitor-style message
-  handling; `MpiSocket` and `SimpleSocket`; `DirectoryService`; the `MultiCommServer`, `MultiGroupServer` set; `OpenMPServer.F90` not compiled;
+  handling; `MpiSocket` and `SimpleSocket`; `DirectoryService`; the `MultiCommServer`, `MultiLayerServer` set; `OpenMPServer.F90` not compiled;
   the netCDF-C quantize and zstd probes.
-- Removed here: `MultiLayerServer` and its spawned `pfio_writer.x` back end (MAPL2 still has them).
+- Removed here: the MAPL2 `MultiLayerServer` that spawned `pfio_writer.x` as its back end. The name `MultiLayerServer` now
+  denotes what MAPL2 calls `MultiGroupServer` (front-end and back-end ranks split from one server communicator).
 - Differs: the `ClientManager` is a name-keyed registry of `add_client`/`get_client` (MAPL2: `i_Clients`/`o_Clients` with methods); `ServerManager` and
   the `--npes_*` options live in MAPL2 `base/` and `gridcomps/Cap` and are not in `pfio/` or this tree; the framework object `MaplFramework` creates servers.
 

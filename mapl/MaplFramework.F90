@@ -25,7 +25,7 @@ module mapl_MaplFramework_mod
      use pfio_DirectoryServiceMod, only: DirectoryService
      use pfio_ClientManagerMod, only: get_client, add_client
     use pfio_MpiServerMod, only: MpiServer
-    use pfio_MultiGroupServerMod, only: MultiGroupServer
+    use pfio_MultiLayerServerMod, only: MultiLayerServer
     use pfio_BaseServerMod, only: BaseServer
     use pfio_StringServerMapMod, only: StringServerMap
     use pfio_ClientThreadMod, only: ClientThread
@@ -707,8 +707,8 @@ contains
          allocate(tmp, source=MpiServer(this%model_comm, server_name, rc=status), stat=alloc_stat)
          _VERIFY(status)
          _VERIFY(alloc_stat)
-      case ('MultiGroupServer')
-         allocate(tmp, source=MultiGroupServer(this%model_comm, server_name, nwriter_per_node=1, rc=status), &
+      case ('MultiLayerServer')
+         allocate(tmp, source=MultiLayerServer(this%model_comm, server_name, nwriter_per_node=1, rc=status), &
               stat=alloc_stat)
          _VERIFY(status)
          _VERIFY(alloc_stat)
