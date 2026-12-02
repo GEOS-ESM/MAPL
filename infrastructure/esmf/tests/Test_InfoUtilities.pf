@@ -1085,10 +1085,6 @@ contains
       state = ESMF_StateCreate(name='export', _RC)
       call MAPL_InfoGetShared(state, key='nokey', value=i, rc=status)
 
-      ! one exception per level of rc propagation: the assertion
-      ! inside the raw getter, then the verify where the shared
-      ! wrapper's own call re-raises it
-      @assertExceptionRaised()
       @assertExceptionRaised()
       @assertTrue(status /= _SUCCESS)
 
@@ -1105,10 +1101,6 @@ contains
       call MAPL_InfoSetShared(state, key='a', value=2.5_ESMF_KIND_R8, _RC)
       call MAPL_InfoGetShared(state, key='a', value=i, rc=status)
 
-      ! one exception per level of rc propagation: the kind-mismatch
-      ! failure from ESMF, then the verify where the shared wrapper's
-      ! own call re-raises it
-      @assertExceptionRaised()
       @assertExceptionRaised()
       @assertTrue(status /= _SUCCESS)
 

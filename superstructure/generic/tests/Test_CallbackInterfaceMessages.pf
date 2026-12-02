@@ -43,7 +43,6 @@ contains
       call iface%declare_attribute('mix_like', CALLBACK_VALUE_STRING, &
            host_argument='quantiy', rc=status)
       @assertExceptionRaised('CallbackInterface: attribute mix_like names unknown host argument quantiy; declared arguments: air_mass, mixed_quantity, offset_value')
-      @assertExceptionRaised('status=1')
       @assertTrue(status /= 0)
    end subroutine test_host_argument_unknown_names_it_and_legal_names
 
@@ -60,7 +59,6 @@ contains
            dims='xyz', extensive=.true., weight_for='mixed_quantiy', &
            rc=status)
       @assertExceptionRaised('CallbackInterface: argument air_mass is the weight for unknown argument mixed_quantiy; declared arguments: mixed_quantity')
-      @assertExceptionRaised('status=1')
       @assertTrue(status /= 0)
    end subroutine test_weight_of_unknown_names_it_and_legal_names
 

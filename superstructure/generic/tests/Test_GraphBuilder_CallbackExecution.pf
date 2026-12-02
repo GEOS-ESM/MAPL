@@ -948,12 +948,10 @@ contains
 
       call handle%execute('get', status)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertFalse(g_cb_get_called)
 
       call handle%execute('get', status)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertFalse(g_cb_get_called)
 
       is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
@@ -991,7 +989,6 @@ contains
       expected = mode_report('svc-lazy-val', HANDLER_NAME, 'cb', violation)
       call handle%execute('put', status)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertFalse(g_cb_put_called)
 
       _UNUSED_DUMMY(this)
@@ -1243,7 +1240,6 @@ contains
       expected = mode_report('svc-lazy-undecl', HANDLER_NAME, 'cb', violation)
       call handle%execute('get', status)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertFalse(g_cb_get_called)
 
       _UNUSED_DUMMY(this)

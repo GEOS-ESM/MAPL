@@ -280,7 +280,7 @@ contains
    end subroutine test_bottom_boundary_from_name
 
    ! Each condition requires the inputs it uses and rejects the ones it does not.
-   ! A failed check raises its message, then the propagating step raises status=1.
+   ! A failed check raises its message once.
    @test
    subroutine test_inputs_checked()
       type(ImplicitColumnDiffusion) :: op
@@ -292,40 +292,31 @@ contains
 
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_NEUMANN, rc=status)
       @assertExceptionRaised('neumann requires surface_upward_flux')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'neumann without flux')
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_ROBIN, rc=status)
       @assertExceptionRaised('robin requires robin_coefficient')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'robin without coefficient')
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_DIRICHLET, rc=status)
       @assertExceptionRaised('dirichlet requires surface_value')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'dirichlet without surface value')
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_NEUMANN_HOMOGENEOUS, surface_upward_flux=1._R8, rc=status)
       @assertExceptionRaised('neumann_homogeneous takes no surface_upward_flux')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'neumann_homogeneous with flux')
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_DIRICHLET, surface_value=1._R8, &
            surface_upward_flux=1._R8, rc=status)
       @assertExceptionRaised('dirichlet takes no surface_upward_flux')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'dirichlet with flux')
       call op%step(phi, [1._R8, 1._R8], 1._R8, BOTTOM_ROBIN, robin_coefficient=-1._R8, rc=status)
       @assertExceptionRaised('robin_coefficient must be non-negative')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'negative robin coefficient')
       call op%step(phi, [1._R8, 0._R8], 1._R8, BOTTOM_NEUMANN_HOMOGENEOUS, rc=status)
       @assertExceptionRaised('layer mass must be positive')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'zero layer mass')
       call op%step(phi, [1._R8, 1._R8, 1._R8], 1._R8, BOTTOM_NEUMANN_HOMOGENEOUS, rc=status)
       @assertExceptionRaised('mass size must equal the number of layers')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'mass size mismatch')
       call op%step(phi, [1._R8, 1._R8], 1._R8, 99, rc=status)
       @assertExceptionRaised('unknown bottom boundary condition')
-      @assertExceptionRaised('status=1')
       @assertFalse(status == 0, 'unknown condition')
    end subroutine test_inputs_checked
 

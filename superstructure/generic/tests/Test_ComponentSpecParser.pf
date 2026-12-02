@@ -220,8 +220,6 @@ contains
               'A: {typekind: R4, non_negative: ' // trim(values(i)) // '}}}}', _RC)
          call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
          @assertExceptionRaised('non_negative must be a map with only a scalar fill key, e.g. {fill: column}')
-         @assertExceptionRaised('status=1')
-         @assertExceptionRaised('status=1')
          @assertEqual(1, status)
          call ESMF_HConfigDestroy(config, _RC)
       end do
@@ -487,10 +485,6 @@ contains
            'A: {callback_interface: no_such_interface}}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! make_VariableSpec, parse_state_specs and parse_var_specs each pass it up
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
       call reset_callback_registry_for_testing()
@@ -514,8 +508,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -539,8 +531,6 @@ contains
            "}}}", _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -565,8 +555,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -596,10 +584,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -632,10 +616,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -665,10 +645,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -699,10 +675,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -735,10 +707,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -770,10 +738,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_callback_members's own call site and parse_var_specs's own
-      ! call site each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -800,10 +764,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised('"members:" cannot be combined with "expression:" on the same item')
-      ! to_itemtype's own call site and parse_var_specs's own call site
-      ! each pass the failure up (two more propagation levels).
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
 
@@ -813,8 +773,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised('"members:" cannot be combined with "class:" on the same item')
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
 
@@ -846,8 +804,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       @assertEqual(0, var_specs%size())
 
@@ -877,7 +833,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       @assertEqual(0, var_specs%size())
 
@@ -909,8 +864,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -934,8 +887,6 @@ contains
            '}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
       @assertExceptionRaised(expected)
-      ! parse_var_specs propagates the parse_state_specs failure.
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
 
       call ESMF_HConfigDestroy(config, _RC)
