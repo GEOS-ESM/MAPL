@@ -29,6 +29,7 @@ module Test_GraphBuilderPropagation
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
    use esmf
@@ -1016,6 +1017,105 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_propagated_export_resolves_via_unmodified_resolution
+
+   ! A connection to a propagated export (port A/T) marks A's own export node
+   ! as subscribed; a propagated export nothing imports (A/U) stays unmarked.
+   @test(npes=[0])
+   subroutine test_propagated_export_has_subscribers(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: cap_gc
+      type(OuterMetaComponent), pointer :: cap_meta
+      type(OuterMetaComponent), pointer :: root_meta, a_meta, dst_meta
+      type(GriddedComponentDriver) :: root_driver, a_driver, dst_driver
+      type(ESMF_GridComp) :: root_gc, a_gc, dst_gc
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: cap_spec, a_spec, dst_spec
+      type(ComponentGraph), pointer :: a_graph
+      type(NodeId), pointer :: t_id, u_id
+      class(GraphNode), pointer :: node
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved_report
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('comp_export_subscribed_cap', cap_gc, cap_meta, _RC)
+      child_spec = ChildSpec()
+      call cap_meta%add_child('root', child_spec, _RC)
+      child_spec = ChildSpec()
+      call cap_meta%add_child('dst', child_spec, _RC)
+
+      root_driver = cap_meta%get_child('root', _RC)
+      root_gc = root_driver%get_gridcomp()
+      root_meta => get_outer_meta(root_gc, _RC)
+
+      child_spec = ChildSpec()
+      call root_meta%add_child('A', child_spec, _RC)
+      a_driver = root_meta%get_child('A', _RC)
+      a_gc = a_driver%get_gridcomp()
+      a_meta => get_outer_meta(a_gc, _RC)
+
+      dst_driver = cap_meta%get_child('dst', _RC)
+      dst_gc = dst_driver%get_gridcomp()
+      dst_meta => get_outer_meta(dst_gc, _RC)
+
+      a_spec => a_meta%get_component_spec()
+      call a_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'T'))
+      call a_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'U'))
+
+      dst_spec => dst_meta%get_component_spec()
+      call dst_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'A/T'))
+
+      call gb%advertise(a_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(dst_meta, status)
+      @assert_that(status, is(0))
+      call gb%run_export_propagate_hook(root_meta)
+
+      conn = MatchConnection( &
+           ConnectionPt('root', VirtualConnectionPt( &
+           state_intent='export', short_name='^.*$')), &
+           ConnectionPt('dst', VirtualConnectionPt( &
+           state_intent='import', short_name='^.*$')))
+      cap_spec => cap_meta%get_component_spec()
+      call cap_spec%add_connection(conn)
+
+      call gb%resolve_connections(cap_meta, &
+           unresolved_imports=unresolved_report, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, unresolved_report%size())
+
+      a_graph => a_meta%get_component_graph()
+      t_id => a_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'T'))
+      u_id => a_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'U'))
+      @assert_that(associated(t_id), is(true()))
+      @assert_that(associated(u_id), is(true()))
+      if (.not. (associated(t_id) .and. associated(u_id))) return
+
+      node => a_graph%get_node(t_id)
+      @assert_that(associated(node), is(true()))
+      if (associated(node)) then
+         select type (node)
+         class is (StateItemNode)
+            @assertTrue(node%has_subscribers(), 'A/T is imported by dst')
+         class default
+            @assert_that(.false., is(true()))
+         end select
+      end if
+
+      node => a_graph%get_node(u_id)
+      @assert_that(associated(node), is(true()))
+      if (associated(node)) then
+         select type (node)
+         class is (StateItemNode)
+            @assertFalse(node%has_subscribers(), 'A/U is imported by nothing')
+         class default
+            @assert_that(.false., is(true()))
+         end select
+      end if
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_propagated_export_has_subscribers
 
    ! Local helper shared by the four tests above: finds target_id's own
    ! effective name (get_export_port_name) in graph's own export-port
