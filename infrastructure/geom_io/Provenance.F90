@@ -27,6 +27,7 @@ module mapl_Provenance_mod
    character(*), parameter :: TAG_BOOL = 'tag:yaml.org,2002:bool'
    character(*), parameter :: TAG_NULL = 'tag:yaml.org,2002:null'
    integer, parameter :: MAX_VALUE_LENGTH = 256
+   integer, parameter :: MAX_LIST_SIZE = 256
 
 contains
 
@@ -80,7 +81,7 @@ contains
       _RETURN(_SUCCESS)
    end function resolve_provenance
 
-   ! Copies the scalar pairs of source_cfg into flat, skipping keys flat already has.
+   ! Copies the pairs of source_cfg into flat, skipping keys flat already has.
    subroutine add_new_pairs_(flat, source_cfg, source, rc)
       type(ESMF_HConfig), intent(inout) :: flat
       type(ESMF_HConfig), intent(in) :: source_cfg
@@ -114,8 +115,9 @@ contains
    end subroutine add_new_pairs_
 
    ! A key must be a CF-style name ([A-Za-z][A-Za-z0-9_]*); a leading
-   ! underscore is reserved for NetCDF special attributes. A value must not be
-   ! null, contain control characters, or exceed MAX_VALUE_LENGTH characters.
+   ! underscore is reserved for NetCDF special attributes. A value is either a
+   ! non-empty list of at most MAX_LIST_SIZE numbers, or a non-null scalar of at
+   ! most MAX_VALUE_LENGTH characters without control characters.
    subroutine validate_pair_(iter, key, source, rc)
       type(ESMF_HConfigIter), intent(in) :: iter
       character(*), intent(in) :: key
@@ -123,8 +125,8 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status, i, code
-      logical :: valid, is_scalar
-      character(:), allocatable :: tag, value
+      logical :: valid, is_scalar, is_sequence
+      character(:), allocatable :: tag, value, prefix
 
       valid = len(key) > 0
       if (valid) valid = is_letter_(key(1:1))
@@ -134,21 +136,99 @@ contains
       end do
       _ASSERT(valid, "'" // PROVENANCE_KEY // "' key '" // key // "' in " // source // " is not a valid attribute name")
 
+      prefix = "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source
+
+      is_sequence = ESMF_HConfigIsSequenceMapVal(iter, _RC)
+      if (is_sequence) then
+         call validate_list_(iter, prefix, _RC)
+         _RETURN(_SUCCESS)
+      end if
+
       tag = ESMF_HConfigGetTagMapVal(iter, _RC)
-      _ASSERT(tag /= TAG_NULL, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " is null")
+      _ASSERT(tag /= TAG_NULL, prefix // " is null")
 
       is_scalar = ESMF_HConfigIsScalarMapVal(iter, _RC)
-      _ASSERT(is_scalar, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " must be a scalar")
+      _ASSERT(is_scalar, prefix // " must be a scalar or a list of numbers")
 
       value = ESMF_HConfigAsStringMapVal(iter, _RC)
-      _ASSERT(len(value) <= MAX_VALUE_LENGTH, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " is too long")
+      _ASSERT(len(value) <= MAX_VALUE_LENGTH, prefix // " is too long")
       do i = 1, len(value)
          code = iachar(value(i:i))
-         _ASSERT(code >= 32 .and. code /= 127, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " has a control character")
+         _ASSERT(code >= 32 .and. code /= 127, prefix // " has a control character")
       end do
 
       _RETURN(_SUCCESS)
    end subroutine validate_pair_
+
+   ! NetCDF writes 1-D numeric attributes but not arrays of strings.
+   subroutine validate_list_(iter, prefix, rc)
+      type(ESMF_HConfigIter), intent(in) :: iter
+      character(*), intent(in) :: prefix
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i, n
+      logical :: is_scalar
+      character(:), allocatable :: tag
+      type(ESMF_HConfig) :: list
+
+      list = ESMF_HConfigCreateAtMapVal(iter, _RC)
+      n = ESMF_HConfigGetSize(list, _RC)
+      _ASSERT(n > 0, prefix // " is an empty list")
+      _ASSERT(n <= MAX_LIST_SIZE, prefix // " is too long a list")
+      do i = 1, n
+         is_scalar = ESMF_HConfigIsScalar(list, index=i, _RC)
+         tag = ''
+         if (is_scalar) tag = ESMF_HConfigGetTag(list, index=i, _RC)
+         _ASSERT(tag == TAG_INT .or. tag == TAG_FLOAT, prefix // " must be a list of only integers or reals")
+      end do
+      call ESMF_HConfigDestroy(list, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine validate_list_
+
+   ! Integers become int32 (int64 if any is out of range); a list with any real
+   ! becomes real64.
+   function list_attribute_(iter, rc) result(attr)
+      type(Attribute) :: attr
+      type(ESMF_HConfigIter), intent(in) :: iter
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i, n
+      logical :: has_real
+      character(:), allocatable :: tag
+      type(ESMF_HConfig) :: list
+      integer(kind=INT64), allocatable :: int_values(:)
+      real(kind=REAL64), allocatable :: real_values(:)
+
+      list = ESMF_HConfigCreateAtMapVal(iter, _RC)
+      n = ESMF_HConfigGetSize(list, _RC)
+      has_real = .false.
+      do i = 1, n
+         tag = ESMF_HConfigGetTag(list, index=i, _RC)
+         has_real = has_real .or. tag == TAG_FLOAT
+      end do
+
+      if (has_real) then
+         allocate(real_values(n))
+         do i = 1, n
+            real_values(i) = ESMF_HConfigAsR8(list, index=i, _RC)
+         end do
+         attr = Attribute(real_values)
+      else
+         allocate(int_values(n))
+         do i = 1, n
+            int_values(i) = ESMF_HConfigAsI8(list, index=i, _RC)
+         end do
+         if (all(int_values >= -huge(1_INT32) .and. int_values <= huge(1_INT32))) then
+            attr = Attribute(int(int_values, kind=INT32))
+         else
+            attr = Attribute(int_values)
+         end if
+      end if
+      call ESMF_HConfigDestroy(list, _RC)
+
+      _RETURN(_SUCCESS)
+   end function list_attribute_
 
    logical function is_letter_(c)
       character(1), intent(in) :: c
@@ -163,14 +243,15 @@ contains
    ! Returns the provenance of hconfig as typed attributes (empty if
    ! the key is absent). YAML integers become int32 (int64 if out of range),
    ! floats real64, booleans the strings 'true'/'false'; every other scalar
-   ! (including quoted numbers) is a string.
+   ! (including quoted numbers) is a string. Numeric lists become 1-D attributes.
    function get_provenance(hconfig, rc) result(attributes)
       type(StringAttributeMap) :: attributes
       type(ESMF_HConfig), intent(in) :: hconfig
       integer, optional, intent(out) :: rc
 
       integer :: status
-      logical :: has_key, is_map
+      logical :: has_key, is_map, is_sequence
+      type(Attribute) :: list_attr
       type(ESMF_HConfig) :: metadata_cfg
       type(ESMF_HConfigIter) :: iter, iter_begin, iter_end
       character(:), allocatable :: key, tag, string_value
@@ -192,6 +273,13 @@ contains
          _VERIFY(status)
          key = ESMF_HConfigAsStringMapKey(iter, _RC)
          call validate_pair_(iter, key, PROVENANCE_KEY, _RC)
+
+         is_sequence = ESMF_HConfigIsSequenceMapVal(iter, _RC)
+         if (is_sequence) then
+            list_attr = list_attribute_(iter, _RC)
+            call attributes%insert(key, list_attr)
+            cycle
+         end if
 
          tag = ESMF_HConfigGetTagMapVal(iter, _RC)
          select case (tag)

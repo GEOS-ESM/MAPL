@@ -107,7 +107,7 @@ contains
 
       hconfig = ESMF_HConfigCreate(content='{provenance: {a: {b: 1}}}', _RC)
       attributes = get_provenance(hconfig, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in provenance must be a scalar")
+      @assertExceptionRaised("'provenance' value for 'a' in provenance must be a scalar or a list of numbers")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_get_nested_value_fails
@@ -268,6 +268,142 @@ contains
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_get_bad_key_fails
+
+   @test
+   subroutine test_get_lists()
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap), target :: attributes
+      type(Attribute), pointer :: attr
+      class(*), pointer :: values(:)
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content= &
+           '{provenance: {i: [1, 2, 3], big: [1, 30000000000], r: [1.5, 2.5], mixed: [1, 2.5]}}', _RC)
+      attributes = get_provenance(hconfig, _RC)
+      @assert_that(int(attributes%size()), is(4))
+
+      attr => attributes%at('i')
+      values => attr%get_values()
+      select type (values)
+      type is (integer(INT32))
+         @assertEqual([1, 2, 3], values)
+      class default
+         @assertTrue(.false., 'i should be int32 list')
+      end select
+
+      attr => attributes%at('big')
+      values => attr%get_values()
+      select type (values)
+      type is (integer(INT64))
+         @assertTrue(all(values == [1_INT64, 30000000000_INT64]))
+      class default
+         @assertTrue(.false., 'big should be int64 list')
+      end select
+
+      attr => attributes%at('r')
+      values => attr%get_values()
+      select type (values)
+      type is (real(REAL64))
+         @assertEqual([1.5_REAL64, 2.5_REAL64], values)
+      class default
+         @assertTrue(.false., 'r should be real64 list')
+      end select
+
+      attr => attributes%at('mixed')
+      values => attr%get_values()
+      select type (values)
+      type is (real(REAL64))
+         @assertEqual([1.0_REAL64, 2.5_REAL64], values)
+      class default
+         @assertTrue(.false., 'mixed should be real64 list')
+      end select
+
+      call ESMF_HConfigDestroy(hconfig, _RC)
+   end subroutine test_get_lists
+
+   @test
+   subroutine test_resolve_bad_lists_fail()
+      character(len=32), parameter :: LISTS(5) = [character(len=32) :: &
+           '[1, a]', '[1, true]', '[1, [2]]', '[1, ~]', '[1, "2"]']
+      type(ESMF_HConfig) :: section, flat
+      integer :: status, i
+
+      do i = 1, size(LISTS)
+         section = ESMF_HConfigCreate(content='{attributes: {a: ' // trim(LISTS(i)) // '}}', _RC)
+         flat = resolve_provenance(section, rc=status)
+         @assertExceptionRaised("'provenance' value for 'a' in attributes must be a list of only integers or reals")
+         call drain_propagation()
+         @assertFalse(status == 0)
+      end do
+   end subroutine test_resolve_bad_lists_fail
+
+   @test
+   subroutine test_resolve_empty_list_fails()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: []}}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' value for 'a' in attributes is an empty list")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_empty_list_fails
+
+   @test
+   subroutine test_resolve_list_size_limit()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: [' // repeat('1, ', 255) // '1]}}', _RC)
+      flat = resolve_provenance(section, _RC)
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: [' // repeat('1, ', 256) // '1]}}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' value for 'a' in attributes is too long a list")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_list_size_limit
+
+   @test
+   subroutine test_resolve_file_list()
+      character(*), parameter :: FILENAME = 'provenance_list_test.yaml'
+      type(ESMF_HConfig) :: section, flat, wrapper
+      type(StringAttributeMap), target :: attributes
+      type(Attribute), pointer :: attr
+      integer, allocatable :: shp(:)
+      integer :: status, unit
+
+      open(newunit=unit, file=FILENAME, status='replace', action='write')
+      write(unit, '(a)') 'levels: [10, 20, 30]'
+      close(unit)
+
+      section = ESMF_HConfigCreate(content='{file: ' // FILENAME // '}', _RC)
+      flat = resolve_provenance(section, _RC)
+      wrapper = ESMF_HConfigCreate(content='{}', _RC)
+      call ESMF_HConfigAdd(wrapper, content=flat, addKeyString='provenance', _RC)
+      attributes = get_provenance(wrapper, _RC)
+      attr => attributes%at('levels')
+      shp = attr%get_shape()
+      @assertEqual([3], shp)
+
+      open(newunit=unit, file=FILENAME, status='old')
+      close(unit, status='delete')
+   end subroutine test_resolve_file_list
+
+   @test
+   subroutine test_add_list_attribute()
+      type(FileMetadata), target :: metadata
+      type(StringAttributeMap) :: attributes
+      type(Attribute), pointer :: attr
+      integer, allocatable :: shp(:)
+      integer :: status
+
+      call attributes%insert('levels', Attribute([1, 2, 3]))
+      call add_provenance(metadata, attributes, _RC)
+      attr => metadata%get_attribute('levels')
+      shp = attr%get_shape()
+      @assertEqual([3], shp)
+   end subroutine test_add_list_attribute
 
    @test
    subroutine test_add_writes_global_attributes()

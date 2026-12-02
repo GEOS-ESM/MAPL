@@ -61,8 +61,10 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 - `provenance` (top-level key of `mapl.yaml`): `{file: <flat yaml>, attributes: {...}}`, at least one entry; inline `attributes` override pairs from `file`.
   `resolve_app_config` flattens it (`resolve_provenance`, `infrastructure/geom_io/Provenance.F90`) into one key/value map and adds it to the app config
   under the same key; defining the key in the app config too is an error. From there hconfig inheritance gives it to every component, and checkpoints and History
-  files write it as NetCDF global attributes. Values must be scalars: integers are written as int32 (int64 when out of range), floats as real64, booleans as the
-  strings `true`/`false`, everything else (including quoted numbers) as strings. A key that clashes with a global attribute the geom already writes is an error.
+  files write it as NetCDF global attributes. Keys must match `[A-Za-z][A-Za-z0-9_]*`. A scalar value (non-null, at most 256 characters, no control
+  characters): integers are written as int32 (int64 when out of range), floats as real64, booleans as the strings `true`/`false`, everything else (including
+  quoted numbers) as strings. A list value (1 to 256 elements, integers or reals only) is written as a 1-D attribute: int32 (int64 when any element is out of
+  range), or real64 when any element is a real. A key that clashes with a global attribute the geom already writes is an error.
 
 ## Server gridded component (`PfioServerGridComp.F90`)
 Registers only a run phase. `run` takes the gridded component name as server name, reads the `ServerResources` private state stored by `make_server_gridcomp`,
