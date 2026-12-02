@@ -135,6 +135,8 @@ module mapl_GraphBuilder_mod
    public :: build_callback_method_binding
    public :: build_callback_bindings_for_match
    public :: callback_method_binding_key
+   public :: callback_member_key
+   public :: extend_callback_collection
    public :: invoke_callback_method
 
    ! Per-call Invoker-side handle/iterator over a collection node's bound
@@ -910,6 +912,14 @@ module mapl_GraphBuilder_mod
       type(NodeId) :: collection_id
 
    end function materialize_callback_collection
+   module subroutine extend_callback_collection(this, collection_id, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(NodeId), intent(in) :: collection_id
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+   end subroutine extend_callback_collection
    module function build_callback_state_binding(this, src_component_name, entry, expected_interface_id, &
         expected_iface, rc) result(binding)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -1116,8 +1126,8 @@ contains
    ! Compound key for a callback collection node's CallbackMethodBindingMap
    ! (StateItemNode%add_callback_method_binding/get_callback_method_binding):
    ! one CallbackMethodBinding per (matched member, declared method) pair,
-   ! member identified by its qualified name (unique within one collection,
-   ! see materialize_callback_collection), rather than a map-of-maps.
+   ! member identified by its callback_member_key (unique within one
+   ! collection), rather than a map-of-maps.
    function callback_method_binding_key(member_qualified_name, method_name) result(key)
       character(*), intent(in) :: member_qualified_name
       character(*), intent(in) :: method_name
@@ -1125,6 +1135,24 @@ contains
 
       key = member_qualified_name // '::' // method_name
    end function callback_method_binding_key
+
+   ! Name under which one matched Handler sits in its Invoker import's
+   ! collection (and the name its method bindings are keyed by). A Handler
+   ! found through another component carries that component's name in front,
+   ! so Handlers of the same name in different source components stay
+   ! distinct, and one collection can take several connections.
+   function callback_member_key(this, src_component_name, entry) result(key)
+      class(OuterMetaComponent), intent(in) :: this
+      character(*), intent(in) :: src_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      character(:), allocatable :: key
+
+      if (is_self(this, src_component_name)) then
+         key = entry%qualified_name
+      else
+         key = src_component_name // '/' // entry%qualified_name
+      end if
+   end function callback_member_key
 
    logical function is_self(this, comp_name) result(self_ref)
       class(OuterMetaComponent), intent(in) :: this

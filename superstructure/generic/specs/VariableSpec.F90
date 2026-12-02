@@ -771,6 +771,7 @@ contains
       aspects = this%make_aspects(registry, component_geom, component_geom_id, vertical_grid, _RC)
       dependencies = this%make_dependencies(_RC)
       spec = new_StateItemSpec(this%state_intent, aspects, dependencies=dependencies)
+      call spec%set_declares_callback(this%callback_interface_id%is_valid())
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)

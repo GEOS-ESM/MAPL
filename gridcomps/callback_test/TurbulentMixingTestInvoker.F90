@@ -3,9 +3,10 @@
 !------------------------------------------------------------------------------
 ! mapl_TurbulentMixingTestInvoker_mod: a real ESMF_GridComp that invokes
 ! turbulent_mixing on every Handler its import "MIXING_CB" matched. SetServices
-! declares that import through the Fortran API as a STATE item: the YAML
-! callback_interface key makes a FIELD item, which the legacy registry
-! cannot connect to a Handler's STATE export.
+! declares that import through the Fortran API as a STATE item; the YAML
+! variant (setServicesTurbulentMixingTestInvokerYaml) leaves the declaration
+! to a callback_interface key in the component's YAML, which makes a FIELD
+! item the graph fills with the collection all the same.
 !
 ! Run walks the import's collection with the iterator: for each Handler it
 ! executes the Handler's "get" method, mixes the Handler's tracer in place
@@ -33,6 +34,7 @@ module mapl_TurbulentMixingTestInvoker_mod
    private
 
    public :: setServices
+   public :: setServicesYamlImport
    public :: MixingRecord
    public :: MIXING_IMPORT_NAME
    public :: get_mixing_log
@@ -73,6 +75,18 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine setServices
+
+   ! The variant whose import comes from the component's YAML.
+   subroutine setServicesYamlImport(gridcomp, rc)
+      type(ESMF_GridComp) :: gridcomp
+      integer, intent(out) :: rc
+
+      integer :: status
+
+      call MAPL_GridCompSetEntryPoint(gridcomp, ESMF_METHOD_RUN, run, phase_name='run', _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine setServicesYamlImport
 
    subroutine run(gridcomp, importState, exportState, clock, rc)
       type(ESMF_GridComp) :: gridcomp
@@ -170,3 +184,17 @@ subroutine setServicesTurbulentMixingTestInvoker(gridcomp, rc)
 
    _RETURN(_SUCCESS)
 end subroutine setServicesTurbulentMixingTestInvoker
+
+subroutine setServicesTurbulentMixingTestInvokerYaml(gridcomp, rc)
+   use esmf, only: ESMF_GridComp
+   use mapl_ErrorHandling_mod
+   use mapl_TurbulentMixingTestInvoker_mod, only: invoker_setServices => setServicesYamlImport
+   type(ESMF_GridComp) :: gridcomp
+   integer, intent(out) :: rc
+
+   integer :: status
+
+   call invoker_setServices(gridcomp, _RC)
+
+   _RETURN(_SUCCESS)
+end subroutine setServicesTurbulentMixingTestInvokerYaml

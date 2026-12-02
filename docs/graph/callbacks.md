@@ -84,6 +84,25 @@ invoking Advection) the invoker does not own/provide the data; in
 another (Aerosol) the same component both handles callbacks *and*
 provides the science.
 
+## Graph-only wiring
+
+Callbacks are wired by the graph alone (design.md decision 25). The legacy
+connection layer (`SimpleConnection`, `MatchConnection`,
+`ReexportConnection`, and through them `StateClassAspect%connect_to_export`)
+does nothing, at activate or connect, for a connection whose destination
+import or source export declares a `callback_interface`. It finds such items
+with `StateRegistry%declares_callback`, which is true when any spec in the
+family at the virtual point carries the flag. Only the primary
+`StateItemSpec` of a variable that declares a `callback_interface` carries
+it; extensions made later do not. All other connections are unchanged.
+
+In practice: a Handler need not be named like the import it feeds; a
+callback import can be declared in YAML (a FIELD item; give it
+`vertical_dim_spec: NONE`, since nothing else fills its stagger) or in
+Fortran as a STATE item; and one import can be fed by any number of
+connections. `all_unsatisfied: true` on a callback import collects every
+Handler of `src_comp` that matches the interface.
+
 ## Wildcard aggregation
 
 A wildcard callback connection (one Invoker destination, N Handler
@@ -235,14 +254,26 @@ realization order between a server and its Invoker does not matter.
 server's composite State, which shares storage with it, so what the server
 inserts later is seen.
 
+**Several connections, one collection.** An import has one collection, built
+by the first connection that resolves and extended by each later one
+(`extend_callback_collection`); `resolve_callback_destination` keeps one
+reuse entry per connection source (`CALLBACK_COLLECTION:<import>|<src_comp>|<pattern>`),
+so a repeated resolve adds nothing. A member name already in the collection
+fails ("collection already holds a Handler named ..."): the same Handler
+reached by two connection shapes that produce one key (for example a `<self>`
+connection naming `CHEM/DU/cb` and a `CHEM/DU` connection naming `cb`) is
+rejected, not merged. Connections to one import should reach each Handler
+one way.
+
 **Nested collection members.** `fill_callback_collection` nests each member
 by component path (`add_member_at_path`): the collection holds substate
-`DU`, which holds the server State `MIXING_CB_DU001`, and
-`ESMF_StateGet(collection, 'DU/MIXING_CB_DU001', ...)` finds it. A member
+`OWNER_A`, which holds the server State `MIXING_CB`, and
+`ESMF_StateGet(collection, 'OWNER_A/MIXING_CB', ...)` finds it. A member
 with no path stays flat. An empty path segment fails with a message
 (`add_member_at_path`), and so does a member name that is the leading path
 of another ('DU' next to 'DU/cb'; `check_callback_member_paths`). The graph-side names (iterator, handle,
-method binding keys) stay the full qualified name.
+method binding keys) are `callback_member_key`: `<src_comp>/<qualified
+name>`, unprefixed for `<self>`.
 
 ## Invoker-side execution: iterating a collection and invoking a method
 
@@ -270,11 +301,12 @@ calls, so it cannot hold a live `StateItemMemberMap` iterator into a map
 later code could in principle touch again.
 
 One iterator "member" is one matched Handler, not one interface
-argument: `StateItemMemberMap`'s keys are the matched export's own
-qualified name (`materialize_callback_collection`, e.g. `cb` for a
-single top-level Handler state, or `HANDLER/cb`/`HANDLER2/cb` when a
-regex source pattern matches more than one Handler), not an argument
-name like `quantity`.
+argument: `StateItemMemberMap`'s keys are `callback_member_key`, the
+matched export's qualified name with the source component's name in
+front (`OWNER_A/MIXING_CB` for a Handler of component `OWNER_A`; the
+qualified name alone when the connection's source is `<self>`, e.g.
+`HANDLER/cb`/`HANDLER2/cb` for a regex that matches two children), not an
+argument name like `quantity`.
 
 `%current(rc)` returns a `CallbackMemberHandle`: the server's own composite
 `ESMF_State` (`%get_state(rc)`, the State the Invoker reads and writes in

@@ -278,6 +278,7 @@ set(core_test_srcs
   Test_FieldDictionary.pf
   Test_FieldDictIntegration.pf
   Test_StateRegistry.pf
+  Test_CallbackLegacySkip.pf
   Test_Couplers.pf
   Test_CSR_SparseMatrix.pf
   Test_timestep_propagation.pf

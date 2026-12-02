@@ -609,8 +609,8 @@ Decision 12).**
     re-exported source merged under it, and every template expansion
     declared under it (below). A regex `src_name` keeps the existing
     full-path match over the descendant namespace. The Invoker
-    collection fill (5.2a, members keyed by qualified name) does not
-    change.
+    collection fill (5.2a) does not change, except that a member's key is
+    now `callback_member_key` (decision 25).
   - *Declared name.* For an ordinary callback export it is its own
     short name. For a `template: true` expansion (5.1b) it is the name
     the template was declared under. Each expansion gets a generated,
@@ -743,10 +743,12 @@ the Invoker's units):
   typo in a method label is otherwise silent). A "must attach" flag is a
   later option.
 - **Collection members nest by component path.** The Invoker's collection
-  holds a substate `DU` containing the server State `MIXING_CB_DU001`;
-  `ESMF_StateGet(collection, 'DU/MIXING_CB_DU001', ...)` finds it. Members
-  with no path stay flat. The graph-side names (iterator, handle, method
-  binding keys) stay the qualified name. An empty path segment, or a
+  holds a substate `GOCART/DU` (for a connection from `GOCART`) containing
+  the server State `MIXING_CB_DU001`;
+  `ESMF_StateGet(collection, 'GOCART/DU/MIXING_CB_DU001', ...)` finds it.
+  Members with no path stay flat. The graph-side names (iterator, handle,
+  method binding keys) are `callback_member_key` (decision 25):
+  `<src_comp>/<qualified name>`, unprefixed for `<self>`. An empty path segment, or a
   member name that is the leading path of another, fails with a message.
 - **Many Invokers per server work sequentially.** Each invoke updates the
   tracer in place and a later invoke sees it. Components running
@@ -777,6 +779,35 @@ the Invoker's units):
 made sibling realization order matter, and allowed only one Invoker per
 server); converting units or regridding by default (the known use needs
 neither, and a silent conversion hides a configuration error).
+
+**25. Callbacks are wired by the graph alone; the legacy connection layer
+steps aside (owner decision 2026-12-02, task 9.2b).** The legacy layer
+never exercised callbacks: its connections were written for one-to-one
+cases, and it is the abandonment of friendly/service connections that makes
+the callback situation (many Handlers into one import) more complex. So
+`SimpleConnection`, `MatchConnection` and `ReexportConnection` do nothing
+(activate or connect) for a connection whose destination, or whose source
+export, declares a `callback_interface` (`StateRegistry%declares_callback`,
+set from the `VariableSpec` when its `StateItemSpec` is made). Other
+connections are unchanged. The graph does the rest:
+- A Handler is matched to an import by interface and the connection's
+  source pattern, never by name, so a Handler may be named differently from
+  the import; `all_unsatisfied: true` on a callback import means "collect
+  every matching Handler of `src_comp`" (no regex-source key was added).
+- One import has one collection, however many connections feed it. A
+  member is named `<src_comp>/<qualified name>` (the qualified name alone
+  when the source is `<self>`), and its method bindings are keyed by that
+  name, so Handlers of the same name in different source components stay
+  distinct. Each connection has its own reuse entry
+  (`CALLBACK_COLLECTION:<import>|<src_comp>|<pattern>`), which keeps a
+  repeated resolve idempotent.
+- A callback import declared in YAML is a FIELD item and works like one
+  declared in Fortran as a STATE item; a YAML one must say
+  `vertical_dim_spec` (NONE), since nothing later fills its stagger.
+- Same-named Handlers merge through re-export (decision 21) in the graph
+  alone.
+*Rejected:* teaching the legacy `connect_to_export` to merge several
+exports (callbacks are not exercised there, and the graph needs none of it).
 
 ## Risks / Trade-offs
 

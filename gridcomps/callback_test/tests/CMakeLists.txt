@@ -27,6 +27,12 @@ set(lifecycle_files
   cap_bad_owner_missing.yaml
   cap_two_owners.yaml
   cap_robin_owner.yaml
+  cap_renamed_owner.yaml
+  cap_yaml_import.yaml
+  cap_reexport_group.yaml
+  group.yaml
+  invoker_yaml_import.yaml
+  owner_d.yaml
   owner_a.yaml
   owner_a_unattached.yaml
   owner_a_bad_value.yaml

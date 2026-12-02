@@ -5,10 +5,11 @@
 ! to a turbulent_mixing Invoker. It touches only its own data.
 !
 ! Everything shape-like is in the component's YAML: the INTERNAL tracer
-! and air mass, and the export callback State MIXING_CB whose members alias
-! those INTERNAL items. The export is named like the Invoker's import
-! because the connection's legacy activation pairs an import with an export
-! of the same name. The YAML section "tracer_owner" holds what only Fortran
+! and air mass, and the export callback State (MIXING_CB unless the YAML
+! section "tracer_owner" names another with callback_state) whose members
+! alias those INTERNAL items. The graph matches a Handler to an Invoker's
+! import by the callback interface, not by name. The YAML section
+! "tracer_owner" holds what only Fortran
 ! can do at run time: the tracer's name, the callback attributes this owner
 ! sets (mix_like, and bottom_boundary when it differs from the interface
 ! default), the initial column profile, a constant source this owner adds
@@ -78,6 +79,7 @@ contains
 
       type(ESMF_HConfig) :: hconfig, owner_cfg
       type(ESMF_State) :: internal_state, cb_state
+      character(:), allocatable :: cb_name
       integer :: status
 
       call MAPL_GridCompGet(gridcomp, hconfig=hconfig, _RC)
@@ -85,7 +87,8 @@ contains
 
       owner_cfg = ESMF_HConfigCreateAt(hconfig, keyString=OWNER_SECTION, _RC)
       call fill_air_mass(owner_cfg, internal_state, _RC)
-      call ESMF_StateGet(exportState, CALLBACK_STATE_NAME, cb_state, _RC)
+      call get_callback_state_name(owner_cfg, cb_name, _RC)
+      call ESMF_StateGet(exportState, cb_name, cb_state, _RC)
       call initialize_tracer(owner_cfg, internal_state, cb_state, _RC)
       call ESMF_HConfigDestroy(owner_cfg, _RC)
 
@@ -93,6 +96,25 @@ contains
       _UNUSED_DUMMY(importState)
       _UNUSED_DUMMY(clock)
    end subroutine initialize
+
+   ! The export callback State's name: callback_state in the owner section,
+   ! MIXING_CB when it is left out.
+   subroutine get_callback_state_name(owner_cfg, name, rc)
+      type(ESMF_HConfig), intent(in) :: owner_cfg
+      character(:), allocatable, intent(out) :: name
+      integer, optional, intent(out) :: rc
+
+      logical :: is_present
+      integer :: status
+
+      name = CALLBACK_STATE_NAME
+      is_present = ESMF_HConfigIsDefined(owner_cfg, keyString='callback_state', _RC)
+      if (is_present) then
+         name = ESMF_HConfigAsString(owner_cfg, keyString='callback_state', _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine get_callback_state_name
 
    subroutine fill_air_mass(owner_cfg, internal_state, rc)
       type(ESMF_HConfig), intent(in) :: owner_cfg

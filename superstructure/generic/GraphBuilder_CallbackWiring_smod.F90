@@ -351,8 +351,7 @@ contains
    ! Materializes a flat callback collection: builds one
    ! StateItemNode (a real, structurally empty ESMF_State) in this's
    ! graph whose state_members map has one entry per resolved match,
-   ! keyed by its qualified name (unique within one resolution) and
-   ! mapping to the match's NodeId
+   ! keyed by callback_member_key and mapping to the match's NodeId
    ! (resolve_qualified_export_node_id). Built directly rather than via
    ! CompositeStateMaterialization's VariableSpec-tree walk.
    module function materialize_callback_collection(this, src_pt, matches, rc) result(collection_id)
@@ -368,18 +367,13 @@ contains
       type(GraphStateItem) :: payload
       type(NodeRevision) :: revision
       type(StateItemNode) :: node
-      type(NodeId) :: member_id
-      integer :: i
 
       graph => this%get_component_graph()
 
       state = ESMF_StateCreate(_RC)
       call payload%set(state, _RC)
 
-      do i = 1, size(matches)
-         member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
-         call payload%add_state_member(matches(i)%qualified_name, member_id, _RC)
-      end do
+      call add_matches_to_payload(this, payload, src_pt, matches, _RC)
 
       collection_id = graph%next_node_id(_RC)
       node = StateItemNode(collection_id, payload, revision)
@@ -387,6 +381,63 @@ contains
 
       _RETURN(_SUCCESS)
    end function materialize_callback_collection
+
+   ! Adds one connection's matches to a collection that already exists, in
+   ! place: an import fed by several connections has one collection.
+   module subroutine extend_callback_collection(this, collection_id, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(NodeId), intent(in) :: collection_id
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ComponentGraph), pointer :: graph
+      class(GraphNode), pointer :: generic_node
+      type(GraphStateItem), pointer :: payload
+
+      graph => this%get_component_graph()
+      generic_node => graph%get_node(collection_id)
+      _ASSERT(associated(generic_node), 'GraphBuilder: extend_callback_collection - collection node not found')
+      select type (generic_node)
+      class is (StateItemNode)
+         payload => generic_node%get_payload_ptr()
+      class default
+         _FAIL('GraphBuilder: extend_callback_collection - collection node is not a StateItemNode')
+      end select
+
+      call add_matches_to_payload(this, payload, src_pt, matches, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine extend_callback_collection
+
+   ! One state member per match, named by callback_member_key. A name
+   ! already in the collection is an error: it would make two Handlers one.
+   subroutine add_matches_to_payload(this, payload, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(GraphStateItem), intent(inout) :: payload
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(NodeId) :: member_id
+      type(StateItemMemberMap), pointer :: members
+      type(NodeId), pointer :: existing_id
+      character(:), allocatable :: member_key
+      integer :: i
+
+      do i = 1, size(matches)
+         member_key = callback_member_key(this, src_pt%component_name, matches(i))
+         members => payload%state_members_ptr()
+         existing_id => members%at(member_key)
+         _ASSERT(.not. associated(existing_id), 'GraphBuilder: callback collection already holds a Handler named ' // member_key)
+         member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
+         call payload%add_state_member(member_key, member_id, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine add_matches_to_payload
 
    ! Builds a CallbackStateBinding using the matched callback state's
    ! already-materialized composite member NodeIds, read from its owning
@@ -606,11 +657,7 @@ contains
       type(GeomId) :: caller_geom_id
       integer :: i
 
-      if (is_self(this, src_component_name)) then
-         handler_name = entry%qualified_name
-      else
-         handler_name = src_component_name // '/' // entry%qualified_name
-      end if
+      handler_name = callback_member_key(this, src_component_name, entry)
 
       graph => this%get_component_graph()
       caller_meta => resolve_qualified_component(this, caller_component_name, _RC)
@@ -701,7 +748,7 @@ contains
    ! method on the same member, since arguments/method attachments do not
    ! vary by method), then one CallbackMethodBinding per method the
    ! interface declares, stored on collection_node under
-   ! callback_method_binding_key(entry%qualified_name, method_name), for an
+   ! callback_method_binding_key(callback_member_key(...), method_name), for an
    ! Invoker to look up a matched member's bound methods later.
    module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
         expected_interface_id, iface, collection_node, rc)
@@ -736,7 +783,8 @@ contains
 
          method_binding = build_callback_method_binding(this, iface, method_name, state_binding, _RC)
          call collection_node%add_callback_method_binding( &
-              callback_method_binding_key(entry%qualified_name, method_name), method_binding, _RC)
+              callback_method_binding_key(callback_member_key(this, src_component_name, entry), method_name), &
+              method_binding, _RC)
       end do
 
       _RETURN(_SUCCESS)

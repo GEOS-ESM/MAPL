@@ -193,7 +193,10 @@ contains
    ! hierarchy-wide reuse key derived from the import's NodeId is checked
    ! first (as find_or_build_extension_chain's chain_key is), so a repeat
    ! resolve_connections() call, from any declaring component, does not
-   ! duplicate collection members or bindings.
+   ! duplicate collection members or bindings. An import fed by several
+   ! connections has one collection: each connection adds its own matches,
+   ! under member names that carry its source component, and has its own
+   ! reuse entry.
    module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
@@ -208,7 +211,9 @@ contains
       type(ComponentGraph), pointer :: graph
       type(NodeId) :: import_id
       character(:), allocatable :: collection_key
-      type(NodeId), pointer :: existing_collection
+      type(NodeId), pointer :: existing_collection, existing_source
+      logical :: collection_exists
+      character(:), allocatable :: source_key
       type(QualifiedExportEntry), allocatable :: matches(:)
       type(NodeId) :: collection_id
       type(DependencyNetworkId) :: net_id
@@ -222,11 +227,15 @@ contains
       import_id = resolve_local_node_id(this, dst_pt%component_name, ESMF_STATEINTENT_IMPORT, dst_short_name, _RC)
 
       collection_key = 'CALLBACK_COLLECTION:' // import_id%to_string()
-      existing_collection => graph%get_reuse_entry(collection_key, _RC)
-      if (associated(existing_collection)) then
+      source_key = collection_key // '|' // src_pt%component_name // '|' // src_pt%v_pt%get_full_name()
+      existing_source => graph%get_reuse_entry(source_key, _RC)
+      if (associated(existing_source)) then
          if (present(rejected)) rejected = StringVector()
          _RETURN(_SUCCESS)
       end if
+      existing_collection => graph%get_reuse_entry(collection_key, _RC)
+      collection_exists = associated(existing_collection)
+      if (collection_exists) collection_id = existing_collection
 
       call resolve_callback_import(this, src_pt, expected_interface_id, &
            matches, rejected, failure_report, rc=status)
@@ -240,7 +249,11 @@ contains
          _VERIFY(status)
       end if
 
-      collection_id = materialize_callback_collection(this, src_pt, matches, rc=status)
+      if (collection_exists) then
+         call extend_callback_collection(this, collection_id, src_pt, matches, rc=status)
+      else
+         collection_id = materialize_callback_collection(this, src_pt, matches, rc=status)
+      end if
       if (status /= 0) then
          report = 'could not materialize the callback collection for source ' // &
               src_pt%component_name // ':' // src_pt%v_pt%get_full_name()
@@ -278,9 +291,14 @@ contains
 
       ! Registered only once every binding succeeded, so a failed binding
       ! never leaves an import that looks resolved.
-      net_id = graph%get_forward_network_id(_RC)
-      call graph%add_dependency(net_id, collection_id, import_id, _RC)
-      call graph%add_reuse_entry(collection_key, collection_id, _RC)
+      ! Members already added to a shared collection stay if a later binding
+      ! fails, so a retry after a hard failure reports a duplicate-key error.
+      if (.not. collection_exists) then
+         net_id = graph%get_forward_network_id(_RC)
+         call graph%add_dependency(net_id, collection_id, import_id, _RC)
+         call graph%add_reuse_entry(collection_key, collection_id, _RC)
+      end if
+      call graph%add_reuse_entry(source_key, collection_id, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine resolve_callback_destination

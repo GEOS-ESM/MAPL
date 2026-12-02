@@ -4412,8 +4412,8 @@ contains
       end select
       members => collection_payload%state_members_ptr()
       @assertEqual(2, members%size())
-      @assert_that(associated(members%at('DU/tracer_callback')), is(true()))
-      @assert_that(associated(members%at('SS/tracer_callback')), is(true()))
+      @assert_that(associated(members%at('CHEM/DU/tracer_callback')), is(true()))
+      @assert_that(associated(members%at('CHEM/SS/tracer_callback')), is(true()))
 
       ! Idempotency: re-resolving does not create a second collection.
       call gb%resolve_connections(root_meta, unresolved_imports=unresolved, rc=status)
@@ -6150,7 +6150,8 @@ contains
    end subroutine test_wildcard_missing_qualified_source_fails
 
    ! A callback import whose source is a depth-2 component (CHEM/DU)
-   ! expands against the exports of that component, keyed relative to it.
+   ! expands against the exports of that component; each member is keyed by the
+   ! source component's path in front of the export's name relative to it.
    @test(npes=[0])
    subroutine test_callback_qualified_source_expands_against_its_exports(this)
       class(MpiTestMethod), intent(inout) :: this
@@ -6220,8 +6221,8 @@ contains
       end select
       members => collection_payload%state_members_ptr()
       n_members = members%size()
-      member_id => members%at('tracer_callback')
-      has_ss = associated(members%at('SS/tracer_callback'))
+      member_id => members%at('CHEM/DU/tracer_callback')
+      has_ss = associated(members%at('CHEM/SS/tracer_callback'))
       @assertEqual(1, n_members)
       @assert_that(associated(member_id), is(true()))
       @assert_that(has_ss, is(false()))
@@ -6234,6 +6235,142 @@ contains
       _UNUSED_DUMMY(chem_meta)
       _UNUSED_DUMMY(ss_meta)
    end subroutine test_callback_qualified_source_expands_against_its_exports
+
+   ! Two connections into one callback import (CHEM/DU and CHEM/SS, which
+   ! export a Handler of the same name) fill one collection holding both
+   ! Handlers, keyed by their source components; resolving again adds
+   ! nothing.
+   @test(npes=[0])
+   subroutine test_callback_import_fed_by_two_connections_has_one_collection(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, du_meta, ss_meta, dyn_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: root_spec
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      type(ComponentGraph), pointer :: root_graph, dyn_graph, du_graph, ss_graph
+      type(NodeId), pointer :: import_id, du_export_id, ss_export_id, member_id
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: pred_iter
+      type(NodeId) :: collection_id
+      class(GraphNode), pointer :: collection_node
+      type(GraphStateItem), pointer :: collection_payload
+      type(StateItemMemberMap), pointer :: members
+      integer :: status, pass
+      type(GraphBuilder) :: gb
+
+      call build_tracer_hierarchy('svc-two-src', root_gc, root_meta, chem_meta, du_meta, ss_meta, &
+           dyn_meta, iface, interface_id, _RC)
+
+      call add_dyn_tracers_import(dyn_meta, interface_id, _RC)
+      call gb%advertise(dyn_meta, status)
+      @assert_that(status, is(0))
+
+      root_spec => root_meta%get_component_spec()
+      conn = MatchConnection( &
+           ConnectionPt('CHEM/DU', VirtualConnectionPt(state_intent='export', short_name='tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt(state_intent='import', short_name='tracers')))
+      call root_spec%add_connection(conn)
+      conn = MatchConnection( &
+           ConnectionPt('CHEM/SS', VirtualConnectionPt(state_intent='export', short_name='tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt(state_intent='import', short_name='tracers')))
+      call root_spec%add_connection(conn)
+
+      do pass = 1, 2
+         call gb%resolve_connections(root_meta, unresolved_imports=unresolved, rc=status)
+         @assert_that(status, is(0))
+         @assertEqual(0, unresolved%size())
+      end do
+
+      root_graph => root_meta%get_component_graph()
+      dyn_graph => dyn_meta%get_component_graph()
+      import_id => dyn_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'tracers'))
+      @assert_that(associated(import_id), is(true()))
+
+      net => root_graph%get_network(root_graph%get_forward_network_id())
+      preds = net%get_predecessors(import_id)
+      @assertEqual(1, preds%size())
+      pred_iter = preds%ftn_begin()
+      call pred_iter%next()
+      collection_id = pred_iter%of()
+
+      collection_node => root_graph%get_node(collection_id)
+      select type (collection_node)
+      class is (StateItemNode)
+         collection_payload => collection_node%get_payload_ptr()
+      class default
+         @assert_that(.false., is(true()))
+      end select
+      members => collection_payload%state_members_ptr()
+      @assertEqual(2, members%size())
+
+      du_graph => du_meta%get_component_graph()
+      ss_graph => ss_meta%get_component_graph()
+      du_export_id => du_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'tracer_callback'))
+      ss_export_id => ss_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'tracer_callback'))
+      member_id => members%at('CHEM/DU/tracer_callback')
+      @assert_that(associated(member_id), is(true()))
+      @assert_that(member_id == du_export_id, is(true()))
+      member_id => members%at('CHEM/SS/tracer_callback')
+      @assert_that(associated(member_id), is(true()))
+      @assert_that(member_id == ss_export_id, is(true()))
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(chem_meta)
+   end subroutine test_callback_import_fed_by_two_connections_has_one_collection
+
+   ! The same Handler reached by two connection shapes (a <self> source by
+   ! its full path, and its own component by short name) gets one key
+   ! twice, which is rejected rather than merged.
+   @test(npes=[0])
+   subroutine test_callback_same_handler_under_one_key_twice_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, du_meta, ss_meta, dyn_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: root_spec
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      logical :: reported, wrapped
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_tracer_hierarchy('svc-dup-key', root_gc, root_meta, chem_meta, du_meta, ss_meta, &
+           dyn_meta, iface, interface_id, _RC)
+
+      call add_dyn_tracers_import(dyn_meta, interface_id, _RC)
+      call gb%advertise(dyn_meta, status)
+      @assert_that(status, is(0))
+
+      root_spec => root_meta%get_component_spec()
+      conn = MatchConnection( &
+           ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name='CHEM/DU/tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt(state_intent='import', short_name='tracers')))
+      call root_spec%add_connection(conn)
+      conn = MatchConnection( &
+           ConnectionPt('CHEM/DU', VirtualConnectionPt(state_intent='export', short_name='tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt(state_intent='import', short_name='tracers')))
+      call root_spec%add_connection(conn)
+
+      call gb%resolve_connections(root_meta, unresolved_imports=unresolved, rc=status)
+      reported = catchMatch('collection already holds a Handler named CHEM/DU/tracer_callback')
+      wrapped = catchMatch('could not materialize the callback collection for source CHEM/DU')
+      do while (catchMatch('status=[0-9]+'))
+      end do
+      @assertTrue(reported, 'the duplicate key must be reported')
+      @assertTrue(wrapped, 'the failure must name the connection source')
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(chem_meta)
+      _UNUSED_DUMMY(ss_meta)
+   end subroutine test_callback_same_handler_under_one_key_twice_fails
 
    ! A callback source path naming a component that does not exist fails
    ! cleanly.
