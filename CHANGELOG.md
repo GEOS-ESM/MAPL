@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `provenance` to the top-level `mapl.yaml` (`file:` naming a
   flat key/value yaml and/or inline `attributes:`). Every component inherits
   the flattened map, and checkpoint and History NetCDF files write it as
-  global attributes.
+  global attributes. Keys must be CF-style names; values must be non-null
+  scalars of at most 256 characters without control characters.
 - Added the `callback-contracts-and-registry` OpenSpec change proposal
   (planning artifacts only, no code): a registration file of named
   callback interfaces (argument/attribute/rule/call-scalar schema), a

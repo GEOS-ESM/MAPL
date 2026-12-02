@@ -107,7 +107,7 @@ contains
 
       hconfig = ESMF_HConfigCreate(content='{provenance: {a: {b: 1}}}', _RC)
       attributes = get_provenance(hconfig, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' must be a scalar")
+      @assertExceptionRaised("'provenance' value for 'a' in provenance must be a scalar")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_get_nested_value_fails
@@ -167,6 +167,107 @@ contains
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_unknown_entry_fails
+
+   @test
+   subroutine test_resolve_bad_key_names_fail()
+      character(len=16), parameter :: BAD(5) = [character(len=16) :: '"a b"', '9lives', '_FillValue', '"a/b"', '""']
+      character(len=16), parameter :: NAMES(5) = [character(len=16) :: 'a b', '9lives', '_FillValue', 'a/b', '']
+      type(ESMF_HConfig) :: section, flat
+      integer :: status, i
+
+      do i = 1, size(BAD)
+         section = ESMF_HConfigCreate(content='{attributes: {' // trim(BAD(i)) // ': 1}}', _RC)
+         flat = resolve_provenance(section, rc=status)
+         @assertExceptionRaised("'provenance' key '" // trim(NAMES(i)) // "' in attributes is not a valid attribute name")
+         call drain_propagation()
+         @assertFalse(status == 0)
+      end do
+   end subroutine test_resolve_bad_key_names_fail
+
+   @test
+   subroutine test_resolve_good_key_names_pass()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {Exp_1: a, b2: ""}}', _RC)
+      flat = resolve_provenance(section, _RC)
+      @assertEqual(2, int(ESMF_HConfigGetSize(flat, rc=status)))
+   end subroutine test_resolve_good_key_names_pass
+
+   @test
+   subroutine test_resolve_null_value_fails()
+      character(len=16), parameter :: NULLS(3) = [character(len=16) :: '', '~', 'null']
+      type(ESMF_HConfig) :: section, flat
+      integer :: status, i
+
+      do i = 1, size(NULLS)
+         section = ESMF_HConfigCreate(content='{attributes: {a: ' // trim(NULLS(i)) // '}}', _RC)
+         flat = resolve_provenance(section, rc=status)
+         @assertExceptionRaised("'provenance' value for 'a' in attributes is null")
+         call drain_propagation()
+         @assertFalse(status == 0)
+      end do
+   end subroutine test_resolve_null_value_fails
+
+   @test
+   subroutine test_resolve_file_bad_pair_fails()
+      character(*), parameter :: FILENAME = 'provenance_bad_test.yaml'
+      type(ESMF_HConfig) :: section, flat
+      integer :: status, unit
+
+      open(newunit=unit, file=FILENAME, status='replace', action='write')
+      write(unit, '(a)') 'bad key: 1'
+      close(unit)
+
+      section = ESMF_HConfigCreate(content='{file: ' // FILENAME // '}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' key 'bad key' in " // FILENAME // " is not a valid attribute name")
+      call drain_propagation()
+      @assertFalse(status == 0)
+
+      open(newunit=unit, file=FILENAME, status='old')
+      close(unit, status='delete')
+   end subroutine test_resolve_file_bad_pair_fails
+
+   @test
+   subroutine test_resolve_value_length_limit()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: "' // repeat('x', 256) // '"}}', _RC)
+      flat = resolve_provenance(section, _RC)
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: "' // repeat('x', 257) // '"}}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' value for 'a' in attributes is too long")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_value_length_limit
+
+   @test
+   subroutine test_resolve_control_character_fails()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: "line1\nline2"}}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' value for 'a' in attributes has a control character")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_control_character_fails
+
+   @test
+   subroutine test_get_bad_key_fails()
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap) :: attributes
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content='{provenance: {"a b": 1}}', _RC)
+      attributes = get_provenance(hconfig, rc=status)
+      @assertExceptionRaised("'provenance' key 'a b' in provenance is not a valid attribute name")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_get_bad_key_fails
 
    @test
    subroutine test_add_writes_global_attributes()

@@ -25,6 +25,8 @@ module mapl_Provenance_mod
    character(*), parameter :: TAG_INT = 'tag:yaml.org,2002:int'
    character(*), parameter :: TAG_FLOAT = 'tag:yaml.org,2002:float'
    character(*), parameter :: TAG_BOOL = 'tag:yaml.org,2002:bool'
+   character(*), parameter :: TAG_NULL = 'tag:yaml.org,2002:null'
+   integer, parameter :: MAX_VALUE_LENGTH = 256
 
 contains
 
@@ -86,7 +88,7 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      logical :: is_map, is_scalar, is_defined
+      logical :: is_map, is_defined
       character(:), allocatable :: key
       type(ESMF_HConfig) :: val
       type(ESMF_HConfigIter) :: iter, iter_begin, iter_end
@@ -100,8 +102,7 @@ contains
       do while (ESMF_HConfigIterLoop(iter, iter_begin, iter_end, rc=status))
          _VERIFY(status)
          key = ESMF_HConfigAsStringMapKey(iter, _RC)
-         is_scalar = ESMF_HConfigIsScalarMapVal(iter, _RC)
-         _ASSERT(is_scalar, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " must be a scalar")
+         call validate_pair_(iter, key, source, _RC)
          is_defined = ESMF_HConfigIsDefined(flat, keyString=key, _RC)
          if (is_defined) cycle
          val = ESMF_HConfigCreateAtMapVal(iter, _RC)
@@ -111,6 +112,53 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine add_new_pairs_
+
+   ! A key must be a CF-style name ([A-Za-z][A-Za-z0-9_]*); a leading
+   ! underscore is reserved for NetCDF special attributes. A value must not be
+   ! null, contain control characters, or exceed MAX_VALUE_LENGTH characters.
+   subroutine validate_pair_(iter, key, source, rc)
+      type(ESMF_HConfigIter), intent(in) :: iter
+      character(*), intent(in) :: key
+      character(*), intent(in) :: source
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i, code
+      logical :: valid, is_scalar
+      character(:), allocatable :: tag, value
+
+      valid = len(key) > 0
+      if (valid) valid = is_letter_(key(1:1))
+      do i = 2, len(key)
+         if (.not. valid) exit
+         valid = is_letter_(key(i:i)) .or. is_digit_(key(i:i)) .or. key(i:i) == '_'
+      end do
+      _ASSERT(valid, "'" // PROVENANCE_KEY // "' key '" // key // "' in " // source // " is not a valid attribute name")
+
+      tag = ESMF_HConfigGetTagMapVal(iter, _RC)
+      _ASSERT(tag /= TAG_NULL, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " is null")
+
+      is_scalar = ESMF_HConfigIsScalarMapVal(iter, _RC)
+      _ASSERT(is_scalar, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " must be a scalar")
+
+      value = ESMF_HConfigAsStringMapVal(iter, _RC)
+      _ASSERT(len(value) <= MAX_VALUE_LENGTH, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " is too long")
+      do i = 1, len(value)
+         code = iachar(value(i:i))
+         _ASSERT(code >= 32 .and. code /= 127, "'" // PROVENANCE_KEY // "' value for '" // key // "' in " // source // " has a control character")
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine validate_pair_
+
+   logical function is_letter_(c)
+      character(1), intent(in) :: c
+      is_letter_ = (c >= 'a' .and. c <= 'z') .or. (c >= 'A' .and. c <= 'Z')
+   end function is_letter_
+
+   logical function is_digit_(c)
+      character(1), intent(in) :: c
+      is_digit_ = c >= '0' .and. c <= '9'
+   end function is_digit_
 
    ! Returns the provenance of hconfig as typed attributes (empty if
    ! the key is absent). YAML integers become int32 (int64 if out of range),
@@ -122,7 +170,7 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      logical :: has_key, is_map, is_scalar
+      logical :: has_key, is_map
       type(ESMF_HConfig) :: metadata_cfg
       type(ESMF_HConfigIter) :: iter, iter_begin, iter_end
       character(:), allocatable :: key, tag, string_value
@@ -143,8 +191,7 @@ contains
       do while (ESMF_HConfigIterLoop(iter, iter_begin, iter_end, rc=status))
          _VERIFY(status)
          key = ESMF_HConfigAsStringMapKey(iter, _RC)
-         is_scalar = ESMF_HConfigIsScalarMapVal(iter, _RC)
-         _ASSERT(is_scalar, "'" // PROVENANCE_KEY // "' value for '" // key // "' must be a scalar")
+         call validate_pair_(iter, key, PROVENANCE_KEY, _RC)
 
          tag = ESMF_HConfigGetTagMapVal(iter, _RC)
          select case (tag)
