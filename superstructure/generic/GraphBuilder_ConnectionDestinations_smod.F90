@@ -105,6 +105,7 @@ contains
          call push_entry(unsupported, dst_pt, dst_node, 'inout borrower has no identifiable owner')
          _RETURN(_SUCCESS)
       end if
+      call owner_node%set_has_subscribers()
 
       ! Chained borrowing: owner_node is the source's EXPORT-intent node, and
       ! is_inout_borrower() is only true on IMPORT-intent nodes, so checking it
@@ -330,6 +331,7 @@ contains
       type(GraphStateItem), pointer :: payload
       type(ESMF_State) :: state
       type(NodeId) :: member_id
+      class(GraphNode), pointer :: member
       type(NodeId) :: dst_node_id
       class(Logger), pointer :: lgr
       character(:), allocatable :: msg
@@ -405,6 +407,13 @@ contains
       do i = 1, size(matches)
          member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
          call payload%add_state_member(matches(i)%qualified_name, member_id, _RC)
+         member => graph%get_node(member_id)
+         if (associated(member)) then
+            select type (member)
+            class is (StateItemNode)
+               call member%set_has_subscribers()
+            end select
+         end if
       end do
 
       call graph%add_reuse_entry(collection_key, dst_node_id, _RC)

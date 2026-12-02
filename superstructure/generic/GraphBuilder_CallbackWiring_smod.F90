@@ -425,8 +425,11 @@ contains
       type(StateItemMemberMap), pointer :: members
       type(NodeId), pointer :: existing_id
       character(:), allocatable :: member_key
+      class(GraphNode), pointer :: member
+      type(ComponentGraph), pointer :: graph
       integer :: i
 
+      graph => this%get_component_graph()
       do i = 1, size(matches)
          member_key = callback_member_key(this, src_pt%component_name, matches(i))
          members => payload%state_members_ptr()
@@ -434,6 +437,14 @@ contains
          _ASSERT(.not. associated(existing_id), 'GraphBuilder: callback collection already holds a Handler named ' // member_key)
          member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
          call payload%add_state_member(member_key, member_id, _RC)
+         ! The collection consumes this export; freeze must check it.
+         member => graph%get_node(member_id)
+         if (associated(member)) then
+            select type (member)
+            class is (StateItemNode)
+               call member%set_has_subscribers()
+            end select
+         end if
       end do
 
       _RETURN(_SUCCESS)

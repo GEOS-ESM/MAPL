@@ -48,6 +48,9 @@ module mapl_StateItemNode_mod
       character(:), allocatable :: short_name
       type(ESMF_StateIntent_Flag) :: state_intent = ESMF_STATEINTENT_INVALID
       logical :: is_inout_borrower_ = .false.
+      ! Set once a connection pairs an import with this export, whatever the
+      ! pair's outcome; legacy calls such an item "active". Never cleared.
+      logical :: has_subscribers_ = .false.
       type(CallbackInterfaceId) :: callback_interface_id
       ! A callback collection node only (materialize_callback_collection):
       ! every CallbackMethodBinding built for its matched members, keyed by
@@ -69,6 +72,8 @@ module mapl_StateItemNode_mod
       procedure :: set_state_intent => stateitemnode_set_state_intent
       procedure :: is_inout_borrower => stateitemnode_is_inout_borrower
       procedure :: set_is_inout_borrower => stateitemnode_set_is_inout_borrower
+      procedure :: has_subscribers => stateitemnode_has_subscribers
+      procedure :: set_has_subscribers => stateitemnode_set_has_subscribers
       procedure :: get_callback_interface_id => stateitemnode_get_callback_interface_id
       procedure :: set_callback_interface_id => stateitemnode_set_callback_interface_id
       procedure :: add_callback_method_binding => stateitemnode_add_callback_method_binding
@@ -162,6 +167,18 @@ contains
 
       this%is_inout_borrower_ = is_inout_borrower
    end subroutine stateitemnode_set_is_inout_borrower
+
+   logical function stateitemnode_has_subscribers(this) result(has)
+      class(StateItemNode), intent(in) :: this
+
+      has = this%has_subscribers_
+   end function stateitemnode_has_subscribers
+
+   subroutine stateitemnode_set_has_subscribers(this)
+      class(StateItemNode), intent(inout) :: this
+
+      this%has_subscribers_ = .true.
+   end subroutine stateitemnode_set_has_subscribers
 
    function stateitemnode_get_callback_interface_id(this) result(callback_interface_id)
       class(StateItemNode), intent(in) :: this

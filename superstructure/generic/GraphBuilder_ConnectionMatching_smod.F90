@@ -267,6 +267,8 @@ contains
             call push_entry(unresolved, dst_pt, dst_node)
             _RETURN(_SUCCESS)
          end if
+         ! Before any outcome: a pair left waiting still counts at freeze.
+         call export_node%set_has_subscribers()
 
          export_item => export_node%get_descriptor()
          import_item => mutable_descriptor(dst_graph, import_node_id, _RC)

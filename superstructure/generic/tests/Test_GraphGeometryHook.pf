@@ -428,21 +428,9 @@ contains
       call gb%run_geometry_hook(child_meta)
       call gb%run_geometry_hook(parent_meta)
 
-      ! graphbuilder_run_geometry_hook swallows the failure into a logged
-      ! warning (report_if_failed) rather than propagating rc - a GraphBuilder
-      ! defect must never break real component initialization - but the
-      ! underlying _ASSERT/_VERIFY chain still throws pFUnit-visible exceptions
-      ! that must be explicitly consumed here, matching this test target's own
-      ! established idiom (e.g. Test_MemoryCheckpoint.pf).
-      @assertExceptionRaised('GraphBuilder: geometry from child geom_provider2 does not match the receiving component' // &
-           ' own resolved geometry (unsupported: GEOMETRY) - should be unreachable given GeometrySpec own exclusive resolution')
-      
-      ! graphbuilder_resolve_geometry's own RC on the call into
-      ! resolve_geometry_from_child adds one more generic layer, same
-      ! precedent as Test_MemoryCheckpoint.pf/
-      ! Test_OuterMetaComponentDriverResolver.pf's own multi-layer
-      ! exception chains.
-      @assertExceptionRaised('status=1')
+      ! graphbuilder_run_geometry_hook logs the failure instead of returning
+      ! an rc, but the underlying _ASSERT still raises a pFUnit exception.
+      @assertExceptionMatches('^GraphBuilder: geometry from child geom_provider2 does not match .*[(]unsupported: GEOMETRY[)]')
 
       parent_graph => parent_meta%get_component_graph()
       child_graph => child_meta%get_component_graph()
@@ -890,6 +878,31 @@ contains
       end select
       _RETURN(_SUCCESS)
    end subroutine find_descriptor
+
+   ! Sets the flag a connection sets when it pairs an import with the item.
+   subroutine mark_subscribed(meta, name, intent, rc)
+      type(OuterMetaComponent), pointer, intent(inout) :: meta
+      character(*), intent(in) :: name
+      type(ESMF_StateIntent_Flag), intent(in) :: intent
+      integer, optional, intent(out) :: rc
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: node
+      integer :: status
+
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(intent, name))
+      @assert_that(associated(id), is(true()))
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         call node%set_has_subscribers()
+      class default
+         @assert_that(.false., is(true()))
+      end select
+      _RETURN(_SUCCESS)
+   end subroutine mark_subscribed
 
    ! The direction and directionless flag of the item VERTICAL_ORIENTATION
    ! entry.
@@ -1474,7 +1487,8 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_geometry_hook_resolves_undeclared_stagger
 
-   ! A stagger that is never harvested fails freeze, naming the item.
+   ! A consumed export whose stagger is never harvested fails freeze, naming
+   ! the item.
    @test(type=ESMF_TestMethod, npes=[1])
    subroutine test_unharvested_stagger_fails_freeze(this)
       class(ESMF_TestMethod), intent(inout) :: this
@@ -1488,6 +1502,8 @@ contains
       call make_outer_meta('stagger_freeze', gc, meta, _RC)
       call advertise_undeclared_stagger(meta, ESMF_STATEINTENT_EXPORT, with_vgrid=.true., _RC)
       call gb%run_geometry_hook(meta)
+      ! Only a consumed export is checked at freeze.
+      call mark_subscribed(meta, 'T', ESMF_STATEINTENT_EXPORT, _RC)
 
       call gb%run_graph_freeze_hook(meta)
       @assertExceptionRaised('StateItemDescriptor: item ' // meta%get_name() // ':T has characteristic VERTICAL_STAGGER still DEFERRED at freeze')
