@@ -415,7 +415,7 @@ contains
    ! already in the collection is an error: it would make two Handlers one.
    subroutine add_matches_to_payload(this, payload, src_pt, matches, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
-      type(GraphStateItem), intent(inout) :: payload
+      type(GraphStateItem), target, intent(inout) :: payload
       type(ConnectionPt), intent(in) :: src_pt
       type(QualifiedExportEntry), intent(in) :: matches(:)
       integer, optional, intent(out) :: rc
