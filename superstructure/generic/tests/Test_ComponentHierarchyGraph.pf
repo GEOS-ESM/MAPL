@@ -16,6 +16,8 @@
 module Test_ComponentHierarchyGraph
    use mapl_OuterMetaComponent_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
+   use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, operator(==)
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ChildSpec_mod, only: ChildSpec
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -113,6 +115,41 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_sibling_components_have_distinct_graphs
+
+   ! get_hierarchy_graph returns the one HierarchyGraph every component in
+   ! the hierarchy shares: the same object for a parent and its child, and
+   ! the same forward network the component's own graph reports.
+   @test(npes=[0])
+   subroutine test_components_share_one_hierarchy_graph(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(HierarchyGraph), pointer :: parent_hg, child_hg
+      type(ComponentGraph), pointer :: graph
+      type(GriddedComponentDriver) :: child_driver
+      type(ChildSpec) :: child_spec
+      type(DependencyNetworkId) :: forward_id
+      integer :: status
+
+      call make_outer_meta('comp_c', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child', child_spec, _RC)
+      child_driver = parent_meta%get_child('child', _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      parent_hg => parent_meta%get_hierarchy_graph()
+      child_hg => child_meta%get_hierarchy_graph()
+      @assert_that(associated(parent_hg), is(true()))
+      @assert_that(associated(parent_hg, child_hg), is(true()))
+
+      graph => child_meta%get_component_graph()
+      forward_id = graph%get_forward_network_id()
+      @assert_that(parent_hg%get_forward_network_id() == forward_id, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_components_share_one_hierarchy_graph
 
    ! The graph reachable through
    ! OuterMetaComponent%get_component_graph() is fully functional for

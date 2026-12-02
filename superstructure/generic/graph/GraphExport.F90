@@ -229,14 +229,13 @@ contains
 
       network_ids = graph%get_network_ids()
 
-      ! A cross-component connection declared at THIS component (e.g. a parent
-      ! naming two children's exports/imports by qualified path) calls
-      ! add_dependency() on this component's network with endpoints this component
-      ! does not own. Walking only graph%get_node_ids() would never declare those
-      ! foreign ids or check them via has_successors(). So union in each network's
-      ! get_referenced_ids() before declaring nodes and walking edges; every
-      ! referenced endpoint is then declared (unlabeled if need be) and
-      ! reachable by the edge walk.
+      ! A cross-component connection (e.g. a parent naming two children's
+      ! exports/imports by qualified path) adds an edge to the hierarchy's
+      ! forward network whose endpoints this component did not register. Walking
+      ! only graph%get_node_ids() would never declare those ids or check them via
+      ! has_successors(). So union in each network's get_referenced_ids() before
+      ! declaring nodes and walking edges; every referenced endpoint is then
+      ! declared (unlabeled if need be) and reachable by the edge walk.
       node_ids = graph%get_node_ids()
       net_iter = network_ids%ftn_begin()
       do while (net_iter /= network_ids%ftn_end())

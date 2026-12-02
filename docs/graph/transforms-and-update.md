@@ -2,7 +2,7 @@
 
 Source: `superstructure/generic/graph/{TransformBase,Transform,TransformGraphNode,PortSpec,PortBindingKey,PortBindingTable}.F90`,
 containers `PortSpecMap`/`PortNameRevisionMap`/`PortNameGraphStateItemMap`/`PortBindingKeyPortMap`.
-Update algorithm lives in `ComponentGraph_DemandDrivenUpdate.F90`
+Update algorithm lives in `HierarchyGraph_DemandDrivenUpdate.F90`
 (described in `hierarchy-and-component-graph.md`; this file covers the
 Transform/port side it drives).
 
@@ -56,20 +56,20 @@ algorithm below.
 ## Port bindings: external, not on-node (REQ-XFORM-005)
 
 **Settled, after an explicit design back-and-forth** (`open-questions.md`
-Q3): bindings are stored externally in `ComponentGraph`'s
-`PortBindingTable`, keyed `(DependencyNetworkId, NodeId) -> port name
--> NodeId` (`PortBindingTable.F90:1`), **uniformly** — not on-node even
+Q3): bindings are stored externally in the hierarchy's
+`PortBindingTable` (held by `HierarchyGraph`), keyed `(DependencyNetworkId, NodeId) -> port name
+-> NodeId` (`PortBindingTable.F90`), **uniformly** — not on-node even
 for the (common) single-network case. The network id in the key
 is the hierarchy's one forward network for a connection-resolution
-Transform (`bind_port` accepts the forward network or a network this
-component created, `ComponentGraph.F90:647`); a callback put network is the
+Transform (`ComponentGraph%bind_port` accepts the forward network or a
+network this component created, then calls `HierarchyGraph%bind_port`); a callback put network is the
 other kind of network a binding can name. Code that walks bindings never
 branches on "on-node vs. external storage" per node kind.
 
 `PortBindingTable` itself knows nothing about ownership or declared
-port names — those checks (does this `NodeId` belong to this component,
+port names — those checks (is this `NodeId` registered in the hierarchy,
 does the target node actually declare this port name, kind-constraint
-matching) are `ComponentGraph%bind_port()`'s job, one layer up
+matching) are `HierarchyGraph%bind_port()`'s job, one layer up
 (mirrors `DependencyNetwork`'s own "no ownership knowledge" stance).
 `bind()` rejects rebinding an already-bound port name for the same
 `(network, node)` pair — no silent replace. `get_binding()` returns

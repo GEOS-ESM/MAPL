@@ -62,8 +62,8 @@ written (a "put"-only argument), the unused map is simply empty — no
 special-casing needed.
 
 A write-back network is owned by the `ComponentGraph` that created it
-(`own_network_ids`, `ComponentGraph.F90:96-100`); the forward network
-belongs to the hierarchy (`HierarchyGraph.F90:14-20`). Port bindings
+(`own_network_ids` in `ComponentGraph`); the forward network
+belongs to the hierarchy (see `HierarchyGraph.F90`). Port bindings
 for a Transform are keyed by `(DependencyNetworkId, NodeId)`, so the
 same node can still be bound in the forward network and in a put
 network (`transforms-and-update.md`).

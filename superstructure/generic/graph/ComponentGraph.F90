@@ -2,9 +2,8 @@
 
 !------------------------------------------------------------------------------
 ! ComponentGraph: graph-neutral owner of a component's own public import/
-! export ports, advertised-item resource index,
-! write-back networks, port-identity generation, and mutable/frozen/finalized
-! lifecycle state.
+! export ports, advertised-item resource index, write-back networks,
+! port-identity generation, and mutable/frozen/finalized lifecycle state.
 !
 ! The polymorphic node map (NodeId -> GraphNode), the dependency-network
 ! map (DependencyNetworkId -> DependencyNetwork), the node/network id
@@ -13,6 +12,9 @@
 ! HierarchyId-keyed registry (mapl_HierarchyRegistry_mod). This type holds
 ! only a HierarchyId and resolves the shared storage through
 ! get_hierarchy_resources() wherever needed, never caching a reference.
+! Operations that need no component identity (add_dependency, bind_port,
+! update, forward-network freeze) are forwarders here: they check this
+! instance's lifecycle and write-back ownership, then call HierarchyGraph.
 ! Each instance also keeps explicit NodeIdSet/DependencyNetworkIdSet
 ! records of the ids it registered itself: "owned" means "recorded in this
 ! instance's set", since every component's ids share the one HierarchyGraph.
@@ -25,11 +27,9 @@
 ! keyed (DependencyNetworkId, NodeId) -> port name -> NodeId) is shared by
 ! the hierarchy (external storage, never on-node).
 !
-! update() is type-bound here but implemented in the
-! submodule ComponentGraph_DemandDrivenUpdate.F90 purely for file size.
-! mapl_GraphExport_mod, by contrast, is deliberately a separate module: a
-! submodule can reach private components, which would void the "depends only
-! on the public query API" guarantee of REQ-VIZ-003.
+! mapl_GraphExport_mod is deliberately a separate module: a submodule can
+! reach private components, which would void the "depends only on the public
+! query API" guarantee of REQ-VIZ-003.
 !
 ! PortId is the only per-instance generator. The two PortId -> NodeId
 ! tables (import ports, export ports) and the export-name side table are
@@ -49,11 +49,7 @@ module mapl_ComponentGraph_mod
    use mapl_HierarchyResources_mod, only: HierarchyResources
    use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources
    use mapl_GraphNode_mod, only: GraphNode
-   use mapl_OperationGraphNode_mod, only: OperationGraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
-   use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_TransformGraphNode_mod, only: TransformGraphNode
-   use mapl_PortSpec_mod, only: PortSpec
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_NodeIdSet_mod
    use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet, DependencyNetworkIdSetIterator, operator(/=)
@@ -61,7 +57,6 @@ module mapl_ComponentGraph_mod
    use mapl_PortIdStringMap_mod, only: PortIdStringMap
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
    use mapl_PortBindingTable_mod, only: PortBindingTable
-   use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, operator(==)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -144,7 +139,7 @@ module mapl_ComponentGraph_mod
       ! -- full-graph enumeration (for exporters / full-graph walks) --------
       procedure :: get_node_ids => graph_get_node_ids
       procedure :: get_network_ids => graph_get_network_ids
-      ! -- demand-driven update --
+      ! -- demand-driven update (implemented by HierarchyGraph) --
       procedure :: update => graph_update_item
       ! -- validation / lifecycle -------------------------------------------
       procedure :: validate => graph_validate
@@ -154,36 +149,11 @@ module mapl_ComponentGraph_mod
       procedure :: is_frozen => graph_is_frozen
       procedure :: finalize => graph_finalize
       procedure :: is_finalized => graph_is_finalized
-      ! -- private helpers ---------------------------------------------------
-      procedure, private :: classify_nodes => graph_classify_nodes
    end type ComponentGraph
 
    interface ComponentGraph
       module procedure new_ComponentGraph
    end interface ComponentGraph
-
-   ! One explicit-stack frame for graph_update_item's iterative traversal; not
-   ! part of the public API. Declared here rather than in the submodule because
-   ! a submodule-local derived type broke the ifx shared-library version script
-   ! (`version node not found for symbol ...@..._UPDATEFRAME`).
-   type :: UpdateFrame
-      type(NodeId) :: node_id
-      class(GraphNode), pointer :: node => null()
-      type(NodeId), allocatable :: predecessor_ids(:)
-      integer :: next_index = 1
-   end type UpdateFrame
-
-   ! The walk behind update() is implemented in
-   ! mapl_ComponentGraph_DemandDrivenUpdate_smod
-   ! (ComponentGraph_DemandDrivenUpdate.F90) to keep this file from growing;
-   ! callers see an ordinary graph%update(node_id) type-bound call.
-   interface
-      module subroutine graph_update_item(this, node_id, rc)
-         class(ComponentGraph), target, intent(in) :: this
-         type(NodeId), intent(in) :: node_id
-         integer, optional, intent(out) :: rc
-      end subroutine graph_update_item
-   end interface
 
 contains
 
@@ -297,7 +267,10 @@ contains
       class(ComponentGraph), intent(in) :: this
       type(DependencyNetworkId), intent(in) :: id
 
-      is_forward = (id == this%get_forward_network_id())
+      type(HierarchyResources), pointer :: resources
+
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      is_forward = resources%graph%is_forward_network(id)
    end function graph_is_forward_network
 
    ! No new DependencyNetworks may be created after freeze.
@@ -350,17 +323,8 @@ contains
    end function graph_owns_network
 
    ! network_id is the hierarchy's forward network (accepted from any graph in
-   ! the hierarchy) or a write-back network this instance created.
-   !
-   ! source/target may be another component's real NodeId (resolved by
-   ! GraphBuilder's resolve_qualified_component, whose one-directional tree walk
-   ! is what prevents resolving upward past the declaring component; this layer
-   ! cannot know the component tree). Either endpoint must be
-   ! registered somewhere in this hierarchy; an id never registered is rejected.
-   !
-   ! In the forward network a state item has at most one producer, whichever
-   ! component declares the edge; re-adding the identical edge is a no-op,
-   ! since two-pass initialization may resolve one connection twice.
+   ! the hierarchy) or a write-back network this instance created. The edge
+   ! rules live in HierarchyGraph%add_dependency.
    subroutine graph_add_dependency(this, network_id, source, target, rc)
       class(ComponentGraph), target, intent(inout) :: this
       type(DependencyNetworkId), intent(in) :: network_id
@@ -368,81 +332,46 @@ contains
       type(NodeId), intent(in) :: target
       integer, optional, intent(out) :: rc
 
-      type(DependencyNetwork), pointer :: network
-      logical :: is_forward
-      character(:), allocatable :: item_name
-      integer :: status
+      type(HierarchyResources), pointer :: resources
 
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: add_dependency called after finalize')
       _ASSERT(.not. this%is_frozen(), 'ComponentGraph: add_dependency called on a frozen graph')
-      is_forward = this%is_forward_network(network_id)
-      _ASSERT(is_forward .or. this%owns_network(network_id), 'ComponentGraph: add_dependency - unknown DependencyNetworkId')
+      _ASSERT(this%is_forward_network(network_id) .or. this%owns_network(network_id), 'ComponentGraph: add_dependency - unknown DependencyNetworkId')
 
-      network => this%get_network(network_id)
-      _ASSERT(associated(network), 'ComponentGraph: add_dependency - unknown DependencyNetworkId')
-      _ASSERT(.not. network%is_frozen(), 'ComponentGraph: add_dependency called on a frozen network')
-
-      _ASSERT(this%allowed_foreign_node(source), 'ComponentGraph: add_dependency - source NodeId is not registered anywhere in this hierarchy')
-      _ASSERT(this%allowed_foreign_node(target), 'ComponentGraph: add_dependency - target NodeId is not registered anywhere in this hierarchy')
-
-      if (network%contains_dependency(source, target)) then
-         _RETURN(_SUCCESS)
-      end if
-
-      if (is_forward) then
-         item_name = this%forward_producer_conflict(source, target)
-         _ASSERT(item_name == '', 'ComponentGraph: forward network item "' // item_name // '" already has a different producer')
-      end if
-
-      call network%add_dependency(source, target, _RC)
-
-      _RETURN(_SUCCESS)
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      ! rc passes straight through so a failure raises one exception, not two
+      call resources%graph%add_dependency(network_id, source, target, rc=rc)
    end subroutine graph_add_dependency
 
    ! Returns the item's name when adding source -> target to the forward
    ! network would give StateItemNode target a second, different producer;
-   ! '' otherwise (no conflict, identical edge, or target not a state item).
+   ! '' otherwise (also once finalized).
    function graph_forward_producer_conflict(this, source, target) result(item_name)
       character(:), allocatable :: item_name
       class(ComponentGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: source
       type(NodeId), intent(in) :: target
 
-      class(GraphNode), pointer :: node
-      type(DependencyNetwork), pointer :: network
-      integer :: status
+      type(HierarchyResources), pointer :: resources
 
       item_name = ''
-      network => this%get_network(this%get_forward_network_id(rc=status))
-      if (status /= 0 .or. .not. associated(network)) return
-      if (network%contains_dependency(source, target)) return
-      if (.not. network%has_predecessors(target)) return
-      node => this%get_node(target)
-      if (.not. associated(node)) return
-      select type (node)
-      class is (StateItemNode)
-         if (node%has_short_name()) then
-            item_name = node%get_short_name()
-         else
-            item_name = target%to_string()
-         end if
-      class default
-         ! Transforms and other operations may have many inputs.
-      end select
+      if (this%is_finalized()) return
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      item_name = resources%graph%forward_producer_conflict(source, target)
    end function graph_forward_producer_conflict
 
    ! True iff id is registered in this hierarchy's shared HierarchyGraph by
-   ! ANY component. Admits already-resolved cross-component edge endpoints;
-   ! it does not answer "is this mine" (owns_node()) and does not enforce the
-   ! "descendant only" rule (resolve_qualified_component does).
+   ! ANY component; it does not answer "is this mine" (owns_node()).
    logical function graph_allowed_foreign_node(this, id) result(allowed)
       class(ComponentGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: id
 
-      class(GraphNode), pointer :: node
+      type(HierarchyResources), pointer :: resources
 
-      node => this%get_node(id)
-      allowed = associated(node)
+      allowed = .false.
+      if (this%is_finalized()) return
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      allowed = resources%graph%has_node(id)
    end function graph_allowed_foreign_node
 
    ! -- ports / bindings / resource index ---------------------------------
@@ -463,11 +392,10 @@ contains
       _RETURN(_SUCCESS)
    end function graph_next_port_id
 
-   ! Not finalized, not frozen, port_id valid and not
-   ! already bound (no silent replace). node_id must be owned by this
-   ! instance (owns_node(), not mere presence in the shared HierarchyGraph),
-   ! or be a node registered elsewhere in this hierarchy: a mirrored import
-   ! port's node is a child component's real NodeId.
+   ! Not finalized, not frozen, port_id valid and not already bound (no
+   ! silent replace). node_id must be registered in this hierarchy by any
+   ! component: a mirrored import port's node is a child component's real
+   ! NodeId.
    subroutine graph_add_import_port(this, port_id, node_id, rc)
       class(ComponentGraph), target, intent(inout) :: this
       type(PortId), intent(in) :: port_id
@@ -478,9 +406,7 @@ contains
       _ASSERT(.not. this%is_frozen(), 'ComponentGraph: add_import_port called on a frozen graph')
       _ASSERT(port_id%is_valid(), 'ComponentGraph: add_import_port requires a PortId obtained via next_port_id()')
       _ASSERT(this%ports%import_ports%count(port_id) == 0, 'ComponentGraph: add_import_port - PortId is already bound')
-      if (.not. this%owns_node(node_id)) then
-         _ASSERT(this%allowed_foreign_node(node_id), 'ComponentGraph: add_import_port - NodeId is not registered anywhere in this hierarchy')
-      end if
+      _ASSERT(this%allowed_foreign_node(node_id), 'ComponentGraph: add_import_port - NodeId is not registered anywhere in this hierarchy')
 
       call this%ports%import_ports%insert(port_id, node_id)
 
@@ -489,7 +415,7 @@ contains
 
    ! Optional qualified_name records an export-propagation override (see
    ! GraphPortRegistry); absent for a directly advertised export, present for
-   ! a propagated one. As for import ports, a foreign node registered in this
+   ! a propagated one. As for import ports, any node registered in this
    ! hierarchy is admitted: a propagated export's node is a descendant's.
    subroutine graph_add_export_port(this, port_id, node_id, rc, qualified_name)
       class(ComponentGraph), target, intent(inout) :: this
@@ -502,9 +428,7 @@ contains
       _ASSERT(.not. this%is_frozen(), 'ComponentGraph: add_export_port called on a frozen graph')
       _ASSERT(port_id%is_valid(), 'ComponentGraph: add_export_port requires a PortId obtained via next_port_id()')
       _ASSERT(this%ports%export_ports%count(port_id) == 0, 'ComponentGraph: add_export_port - PortId is already bound')
-      if (.not. this%owns_node(node_id)) then
-         _ASSERT(this%allowed_foreign_node(node_id), 'ComponentGraph: add_export_port - NodeId is not registered anywhere in this hierarchy')
-      end if
+      _ASSERT(this%allowed_foreign_node(node_id), 'ComponentGraph: add_export_port - NodeId is not registered anywhere in this hierarchy')
 
       call this%ports%export_ports%insert(port_id, node_id)
       if (present(qualified_name)) then
@@ -668,11 +592,8 @@ contains
    ! -- transform port bindings --
 
    ! Validates: graph not finalized/frozen; network_id is the forward network
-   ! or owned by this instance, and not frozen; node_id is a TransformGraphNode
-   ! registered in this hierarchy that declared port_name; if
-   ! that declaration is kind-constrained and target_id is a StateItemNode, its
-   ! GraphStateItem%variant() matches. Storage (no silent replace) is the
-   ! hierarchy's shared PortBindingTable.
+   ! or owned by this instance. The rest (port declaration, kind constraint,
+   ! storage) is HierarchyGraph%bind_port.
    subroutine graph_bind_port(this, network_id, node_id, port_name, target_id, rc)
       class(ComponentGraph), target, intent(inout) :: this
       type(DependencyNetworkId), intent(in) :: network_id
@@ -681,64 +602,15 @@ contains
       type(NodeId), intent(in) :: target_id
       integer, optional, intent(out) :: rc
 
-      class(GraphNode), pointer :: node, target_node
-      logical :: is_input, is_output
-      type(PortSpec) :: spec
-      type(MAPL_StateItem_Flag) :: expected_kind, actual_kind
-      type(GraphStateItem) :: target_payload
-      type(DependencyNetwork), pointer :: network
-      type(PortBindingTable), pointer :: table
       type(HierarchyResources), pointer :: resources
-      logical :: is_forward
-      integer :: status
 
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: bind_port called after finalize')
       _ASSERT(.not. this%is_frozen(), 'ComponentGraph: bind_port called on a frozen graph')
-      is_forward = this%is_forward_network(network_id)
-      _ASSERT(is_forward .or. this%owns_network(network_id), 'ComponentGraph: bind_port - unknown DependencyNetworkId')
-      network => this%get_network(network_id)
-      _ASSERT(associated(network), 'ComponentGraph: bind_port - unknown DependencyNetworkId')
-      _ASSERT(.not. network%is_frozen(), 'ComponentGraph: bind_port called on a frozen network')
-      _ASSERT(this%allowed_foreign_node(node_id), 'ComponentGraph: bind_port - transform NodeId is not registered anywhere in this hierarchy')
-      _ASSERT(this%allowed_foreign_node(target_id), 'ComponentGraph: bind_port - target NodeId is not registered anywhere in this hierarchy')
-
-      node => this%get_node(node_id)
-      select type (node)
-      class is (TransformGraphNode)
-         is_input = node%is_input_port(port_name)
-         is_output = node%is_output_port(port_name)
-         _ASSERT(is_input .or. is_output, 'ComponentGraph: bind_port - port name not declared by this TransformGraphNode')
-
-         if (is_input) then
-            spec = node%get_input_port(port_name, _RC)
-         else
-            spec = node%get_output_port(port_name, _RC)
-         end if
-
-         if (spec%is_kind_constrained()) then
-            expected_kind = spec%get_expected_kind(_RC)
-            target_node => this%get_node(target_id)
-            select type (target_node)
-            class is (StateItemNode)
-               target_payload = target_node%get_payload()
-               actual_kind = target_payload%variant(_RC)
-               _ASSERT(actual_kind == expected_kind, 'ComponentGraph: bind_port - bound NodeId kind does not match declared port kind constraint')
-            class default
-               ! Binding target is not a StateItemNode: the kind
-               ! constraint is not checkable at this layer - documented
-               ! intentional no-op, not an oversight. In practice every
-               ! port binding target is expected to be a StateItemNode.
-            end select
-         end if
-      class default
-         _ASSERT(.false., 'ComponentGraph: bind_port - node_id does not refer to a TransformGraphNode')
-      end select
+      _ASSERT(this%is_forward_network(network_id) .or. this%owns_network(network_id), 'ComponentGraph: bind_port - unknown DependencyNetworkId')
 
       resources => get_hierarchy_resources(this%hierarchy_id)
-      table => resources%graph%get_port_bindings_ptr()
-      call table%bind(network_id, node_id, port_name, target_id, _RC)
-
-      _RETURN(_SUCCESS)
+      ! rc passes straight through so a failure raises one exception, not two
+      call resources%graph%bind_port(network_id, node_id, port_name, target_id, rc=rc)
    end subroutine graph_bind_port
 
    function graph_get_port_binding(this, network_id, node_id, port_name) result(target_id)
@@ -749,13 +621,11 @@ contains
       type(NodeId), pointer :: target_id
 
       type(HierarchyResources), pointer :: resources
-      type(PortBindingTable), pointer :: table
 
       target_id => null()
       if (this%is_finalized()) return
       resources => get_hierarchy_resources(this%hierarchy_id)
-      table => resources%graph%get_port_bindings_ptr()
-      target_id => table%get_binding(network_id, node_id, port_name)
+      target_id => resources%graph%get_port_binding(network_id, node_id, port_name)
    end function graph_get_port_binding
 
    function graph_get_port_bindings(this, network_id, node_id) result(port_map)
@@ -849,10 +719,12 @@ contains
 
       type(DependencyNetworkIdSetIterator) :: net_iter
       type(DependencyNetworkId) :: net_id
+      type(HierarchyResources), pointer :: resources
       type(DependencyNetwork), pointer :: network
       integer :: status
 
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: validate called after finalize')
+      resources => get_hierarchy_resources(this%hierarchy_id)
 
       net_iter = this%own_network_ids%ftn_begin()
       do while (net_iter /= this%own_network_ids%ftn_end())
@@ -860,38 +732,11 @@ contains
          net_id = net_iter%of()
          network => this%get_network(net_id)
          _ASSERT(associated(network), 'ComponentGraph: validate - owned DependencyNetworkId not found')
-         call validate_network(this, network, _RC)
+         call resources%graph%validate_network(network, _RC)
       end do
 
       _RETURN(_SUCCESS)
    end subroutine graph_validate
-
-   ! Every referenced id must be registered in this hierarchy; producer
-   ! counts use the referenced nodes' own kinds, whichever graph owns them.
-   subroutine validate_network(this, network, rc)
-      class(ComponentGraph), target, intent(in) :: this
-      type(DependencyNetwork), intent(in) :: network
-      integer, optional, intent(out) :: rc
-
-      type(NodeIdSet), target :: referenced_ids, producer_ids, state_item_ids
-      type(NodeIdSetIterator) :: ref_iter
-      type(NodeId) :: ref_id
-      integer :: status
-
-      referenced_ids = network%get_referenced_ids()
-      ref_iter = referenced_ids%ftn_begin()
-      do while (ref_iter /= referenced_ids%ftn_end())
-         call ref_iter%next()
-         ref_id = ref_iter%of()
-         _ASSERT(this%allowed_foreign_node(ref_id), 'ComponentGraph: validate - referenced NodeId is not registered anywhere in this hierarchy')
-      end do
-
-      call this%classify_nodes(referenced_ids, producer_ids, state_item_ids)
-      call network%validate(valid_ids=referenced_ids, producer_ids=producer_ids, &
-                              state_item_ids=state_item_ids, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine validate_network
 
    ! Validates first (no freeze state changes on
    ! failure), then freezes every write-back network this instance owns,
@@ -933,20 +778,12 @@ contains
       class(ComponentGraph), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
 
-      type(DependencyNetwork), pointer :: network
-      integer :: status
+      type(HierarchyResources), pointer :: resources
 
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: freeze_forward_network called after finalize')
-      network => this%get_network(this%get_forward_network_id())
-      _ASSERT(associated(network), 'ComponentGraph: freeze_forward_network - forward network not found')
-      if (network%is_frozen()) then
-         _RETURN(_SUCCESS)
-      end if
-
-      call validate_network(this, network, _RC)
-      call network%freeze()
-
-      _RETURN(_SUCCESS)
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      ! rc passes straight through so a failure raises one exception, not two
+      call resources%graph%freeze_forward_network(rc=rc)
    end subroutine graph_freeze_forward_network
 
    ! Frozen and finalized are both "structure is immutable" states -
@@ -1000,38 +837,21 @@ contains
       call ids%insert(this%get_forward_network_id())
    end function graph_get_network_ids
 
-   ! -- private helpers --------------------------------------------------------
+   ! -- demand-driven update ------------------------------------------------
 
-   ! Classifies ids: an OperationGraphNode descendant is
-   ! producer-capable; a StateItemNode is subject to the one-producer-per-
-   ! state-item check.
-   subroutine graph_classify_nodes(this, ids, producer_ids, state_item_ids)
+   ! The walk is HierarchyGraph%update; it follows the hierarchy's forward
+   ! network only, so the result does not depend on which graph asks.
+   subroutine graph_update_item(this, node_id, rc)
       class(ComponentGraph), target, intent(in) :: this
-      type(NodeIdSet), target, intent(in) :: ids
-      type(NodeIdSet), intent(out) :: producer_ids
-      type(NodeIdSet), intent(out) :: state_item_ids
+      type(NodeId), intent(in) :: node_id
+      integer, optional, intent(out) :: rc
 
-      type(NodeIdSetIterator) :: iter
-      type(NodeId) :: id
-      class(GraphNode), pointer :: node
+      type(HierarchyResources), pointer :: resources
 
-      iter = ids%ftn_begin()
-      do while (iter /= ids%ftn_end())
-         call iter%next()
-         id = iter%of()
-         node => this%get_node(id)
-         if (.not. associated(node)) cycle
-         select type (node)
-         class is (OperationGraphNode)
-            call producer_ids%insert(id)
-         class is (StateItemNode)
-            call state_item_ids%insert(id)
-         class default
-            ! Any other GraphNode kind (e.g. a bare BaseGraphNode with no
-            ! more specific role) is neither producer-capable nor subject
-            ! to the one-producer-per-state-item constraint.
-         end select
-      end do
-   end subroutine graph_classify_nodes
+      _ASSERT(.not. this%is_finalized(), 'ComponentGraph: update called after finalize')
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      ! rc passes straight through so a failure raises one exception, not two
+      call resources%graph%update(node_id, rc=rc)
+   end subroutine graph_update_item
 
 end module mapl_ComponentGraph_mod

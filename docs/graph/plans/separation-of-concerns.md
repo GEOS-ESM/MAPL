@@ -2684,7 +2684,15 @@ per component; line-number citations), the `component-graph` spec scenario
 graph" (C4-b carve-out), the duplicated comment in `OuterMetaComponent.F90`
 (`connections_resolved`), the `GraphExport.F90` comment before
 `graph%get_node_ids()`, and the `HierarchyRegistry.F90` header.
-- **Status:** not started
+- **Status:** F4a done on the working tree (gfortran and ifx ESSENTIAL:
+  100% tests passed out of 75 each; NAG not run); F4b-F4d not started. New
+  tests: `Test_HierarchyRegistry` (pointer rule) and
+  `test_components_share_one_hierarchy_graph`. gFTL map entries are address-stable (each
+  entry has its own tree node; rebalancing moves node allocations), so the
+  "valid within one routine" rule needed no registry change. Moved
+  assertions now start with `HierarchyGraph:` (two tests that assert the
+  forward-producer text were updated); `update` on a finalized graph now
+  fails with "update called after finalize".
 
 ### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
 

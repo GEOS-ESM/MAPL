@@ -62,7 +62,7 @@ target_sources(MAPL.generic PRIVATE
   HierarchyRegistry.F90
 
   ComponentGraph.F90
-  ComponentGraph_DemandDrivenUpdate.F90
+  HierarchyGraph_DemandDrivenUpdate.F90
   GraphExport.F90
   StateItemNodeWalk.F90
 
