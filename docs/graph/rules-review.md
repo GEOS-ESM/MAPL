@@ -509,8 +509,8 @@ anyway. See R1.
   connect pass both reach `resolve_one` (an import is marked settled only
   by `end_connection_pass`, `OuterMetaComponent/connections_resolved.F90`).
   The forward network refuses a second, different producer into a
-  `StateItemNode` (`ComponentGraph%forward_producer_conflict`,
-  `ComponentGraph.F90:365-433`). For ordinary and inout-borrower pairings
+  `StateItemNode` (`HierarchyGraph%forward_producer_conflict`,
+  called by `HierarchyGraph%add_dependency`). For ordinary and inout-borrower pairings
   connection resolution checks first and records a per-pair
   `connection_conflicts` entry naming the item, skips the second producer,
   and continues the pass (`record_second_producer`, called in
@@ -523,9 +523,9 @@ anyway. See R1.
   silently skipped and the first wins, with no report.
 - Legacy: by reading, the last connection wins silently
   (`scenario-parity.md`, "Two connections into one import").
-- `DependencyNetwork` `validate` asserts at most one producer
-  (`DependencyNetwork.F90:368`) and the demand-driven update does too
-  (`ComponentGraph_DemandDrivenUpdate.F90:140`); these count producer
+- `DependencyNetwork%validate` asserts at most one producer
+  and the demand-driven update does too
+  (`HierarchyGraph%update`, `HierarchyGraph_DemandDrivenUpdate.F90`); these count producer
   operation nodes, not connections.
 
 Legacy does not enforce the owner's connection rule 5 (last wins, by

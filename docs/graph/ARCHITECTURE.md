@@ -45,6 +45,9 @@ the shared-helper rows of §1.1 and §1.2 (`ItemClassPredicates.F90`,
 `StateItemNodeWalk.F90`, `GraphExport.F90`'s `collect_graph`,
 `wire_geometry`, `ensure_export_payload`, `collect_spec_entries`,
 `insert_alias`) and the item-class and aliasing text of §2.6 and §2.7.
+Re-verified on 2026-12-02 against `beef4e1ee`: the `HierarchyGraph`,
+`HierarchyRegistry` and `ComponentGraph` rows of §1.1 and the forward-network,
+`add_dependency` and freeze text of §2.2.
 
 ## 1. Module map (`superstructure/generic/`)
 
@@ -74,13 +77,13 @@ order, early return on a failing `op`, empty and finalized graphs), and
 | File | Responsibility |
 |---|---|
 | `id_types/NodeId.F90`, `DependencyNetworkId.F90`, `PortId.F90`, `HierarchyId.F90`, `CallbackInterfaceId.F90` | Identity types generated from `id_types/IdTemplate.inc` |
-| `HierarchyGraph.F90` | Hierarchy-wide `NodeId→GraphNode` and `DependencyNetworkId→DependencyNetwork` maps plus the shared id generators. Also owns the hierarchy's one forward network (created in `initialize`), the transform `PortBindingTable`, and the reuse index (`add_reuse_entry`/`get_reuse_entry`; keys `EXTCHAIN:`, `EXPREVAL:`, `CALLBACK_COLLECTION:`, `WILDCARD_COLLECTION:`) |
-| `HierarchyResources.F90`, `HierarchyRegistry.F90` | Container for one `HierarchyGraph`; process-wide registry keyed by `HierarchyId` (`request_new_hierarchy`, `get_hierarchy_resources`, `release_hierarchy`) |
+| `HierarchyGraph.F90`, `HierarchyGraph_DemandDrivenUpdate.F90` | Hierarchy-wide `NodeId→GraphNode` and `DependencyNetworkId→DependencyNetwork` maps plus the shared id generators. Also owns the hierarchy's one forward network (created in `initialize`), the transform `PortBindingTable`, and the reuse index (`add_reuse_entry`/`get_reuse_entry`; keys `EXTCHAIN:`, `EXPREVAL:`, `CALLBACK_COLLECTION:`, `WILDCARD_COLLECTION:`). Owns the hierarchy-wide graph operations: `add_dependency` with the one-producer rule (`forward_producer_conflict`), `bind_port` validation, `validate_network` (with the private `classify_nodes`), `freeze_forward_network`, and the demand-driven `update(node_id, rc)` (the submodule file) |
+| `HierarchyResources.F90`, `HierarchyRegistry.F90` | Container for one `HierarchyGraph`; process-wide registry keyed by `HierarchyId` (`request_new_hierarchy`, `get_hierarchy_resources`, `release_hierarchy`). A pointer from `get_hierarchy_resources` is valid within one routine and is never stored in a module variable or a component; the backing gFTL map keeps entry addresses stable until that entry is erased, so inserting or releasing other hierarchies does not invalidate it, and `release_hierarchy` leaves only pointers into the released entry stale |
 | `GraphNode.F90`, `BaseGraphNode.F90`, `StateItemNode.F90`, `OperationGraphNode.F90`, `MethodGraphNode.F90` | Node hierarchy. `StateItemNode%has_short_name()` is false for a nameless node (extension, expression result); `get_short_name()` then returns `''`. |
 | `GraphStateItem.F90` | Payload of a `StateItemNode`: Field/FieldBundle/State handle (at most one allocated) and the member maps. The variant tag is read and written only through `MAPL_FieldGet/Set(state_item_variant=)`, `MAPL_FieldBundleGet/Set(state_item_variant=)` and `MAPL_StateGet/Set(state_item_variant=)`; `MAPL_StateItem_Flag` lives in `enums/StateItemFlag.F90` and its Info key in `infrastructure/field/StateItemVariantInfo.F90` and `utils/MAPL_ESMF_InfoKeys.F90`. |
 | `StateItemDescriptor.F90` | Description of a state item, owned by `StateItemNode` (`get_descriptor()` returns a pointer): the characteristics map (`has/get/set_characteristic`, `get_characteristics`) plus the `declared_*` values, and the (item type, kind) mirrored-export allowlist. Independent of any ESMF handle. |
 | `DependencyNetwork.F90` | Acyclic adjacency-list storage |
-| `ComponentGraph.F90`, `ComponentGraph_DemandDrivenUpdate.F90` | Per-`OuterComponent` owner of resource index, import/export port tables, its own write-back networks, lifecycle state; demand-driven `update(node_id, rc)` over the forward network. It has no network of its own for forward edges: `get_forward_network_id` returns the hierarchy's. Node/network storage is in `HierarchyGraph`, reached via a stored `HierarchyId`. |
+| `ComponentGraph.F90` | Per-`OuterComponent` owner of resource index, import/export port tables, its own write-back networks, lifecycle state. Its `add_dependency`, `bind_port`, `validate`, `freeze_forward_network`, `forward_producer_conflict` and `update(node_id, rc)` are forwarders: each checks this graph's own lifecycle (finalized, frozen) and which write-back networks it owns, then calls the `HierarchyGraph` routine of the same name with `rc` passed straight through. It has no network of its own for forward edges: `get_forward_network_id` returns the hierarchy's. Node/network storage is in `HierarchyGraph`, reached via a stored `HierarchyId`. |
 | `NodeRevision.F90`, `NodeLabel.F90` | Revision stamps; visualization labels |
 | `PortSpec.F90`, `PortBindingKey.F90`, `PortBindingTable.F90`, `ArgumentSpec.F90`, `AccessSpec.F90` | Transform port declarations and external port-binding table; method argument specs |
 | `ExtensionResolution.F90` | Mismatch detection (`find_mismatched_characteristics`), extension-chain build (`find_or_build_extension_chain`), reuse lookup |
@@ -396,7 +399,9 @@ Also: `GraphResolutionEntry*.F90` (structured resolution report),
 `GraphScenarioBootstrap.F90` (YAML-driven fixture setup used by scenario
 tests and `apps/graph_diagnostic`), `OuterMetaComponent.F90` +
 `OuterMetaComponent/` (submodule files; owns a `HierarchyId`, a
-`ComponentGraph`, child drivers, and the legacy `StateRegistry`).
+`ComponentGraph`, child drivers, and the legacy `StateRegistry`;
+`get_hierarchy_graph()` returns a pointer to the hierarchy's one
+`HierarchyGraph`, valid within one routine, not to be stored).
 
 Three shared walk helpers, all using the same internal-procedure callback
 idiom (the caller passes a host-associated internal procedure as `op`, so no
@@ -478,7 +483,11 @@ Graph code also must not call into the legacy `specs/*Aspect`,
 
 - `NodeId`/`DependencyNetworkId` are valid **hierarchy-wide**.
 - A `ComponentGraph` holds a `HierarchyId` (value, not pointer) and
-  resolves shared maps via `get_hierarchy_resources`.
+  resolves shared maps via `get_hierarchy_resources`. The pointer it
+  returns is used within one routine and not stored.
+- `OuterMetaComponent%get_hierarchy_graph()` returns the hierarchy's one
+  `HierarchyGraph` (the `graph` of that component's `HierarchyResources`);
+  the same pointer rule applies.
 - Each `ComponentGraph` keeps a private set of the ids it registered
   (`own_node_ids`, queried with `owns_node()`).
 - The hierarchy has exactly one **forward** `DependencyNetwork`, owned by
@@ -494,9 +503,14 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   follows one. `ComponentGraph%update(node_id, rc)` takes no network id.
   The transform `PortBindingTable` and the reuse index are shared the same
   way; the advertised-item resource index stays per component.
-- `add_dependency` into the forward network: an identical re-add is a
-  no-op, and a second, different producer into a `StateItemNode` fails
-  naming the item (`forward_producer_conflict`). Edges into a `TransformGraphNode` are not
+- `HierarchyGraph%add_dependency` into the forward network (reached through
+  `ComponentGraph%add_dependency`, which first checks its own lifecycle and
+  that the network is the forward network or one it owns): both ids must be
+  registered in the hierarchy; an identical re-add is a no-op, and a second,
+  different producer into a `StateItemNode` fails naming the item
+  (`HierarchyGraph%forward_producer_conflict`; the `ComponentGraph` method
+  of that name forwards to it). The failure text starts with
+  `HierarchyGraph:`. Edges into a `TransformGraphNode` are not
   limited. For ordinary and inout-borrower pairings, connection resolution
   checks first and records a pair-level `connection_conflicts` entry
   instead of failing the pass: the second producer is skipped and the first
@@ -511,8 +525,13 @@ Graph code also must not call into the legacy `specs/*Aspect`,
 - Cross-component edges connect two real `NodeId`s directly:
   `add_dependency`/`validate`/`bind_port`/`add_import_port`/
   `add_export_port` accept an id owned by `this` **or** registered
-  anywhere in the hierarchy (`allowed_foreign_node`, checked via
-  `get_node(id)` being associated; never by reverse lookup).
+  anywhere in the hierarchy (`allowed_foreign_node` for the port tables;
+  `HierarchyGraph%has_node` in `add_dependency`, `bind_port` and
+  `validate_network`; both are an association check on `get_node(id)`,
+  never a reverse lookup). `bind_port` additionally checks that the node is
+  a registered `TransformGraphNode` that declared the port and, for a
+  kind-constrained port, that a `StateItemNode` target has the matching
+  variant.
 - There are no proxy nodes: a cross-component edge always joins two real
   `NodeId`s. `push_geometry_to_child` (`GraphBuilder_Geometry_smod.F90`)
   connects the parent's and child's real geometry nodes.
@@ -521,7 +540,8 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   root and `GraphBuilder_Freeze_smod.F90` freezes every component's
   `ComponentGraph` (each validates and freezes its own write-back
   networks), then validates and freezes the forward network once
-  (`freeze_forward_network`, idempotent), then runs the hierarchy-wide
+  (`HierarchyGraph%freeze_forward_network`, idempotent; reached through
+  `ComponentGraph%freeze_forward_network`), then runs the hierarchy-wide
   convergence check (any remaining unresolved required import is a hard
   failure).
   `graphbuilder_resolve_connections` is made idempotent by
