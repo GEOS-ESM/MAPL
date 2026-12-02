@@ -39,7 +39,12 @@ vertical-regridding limitation in §3, all against
 `VerticalColumnRegridTransform.F90` and `make_characteristics.F90`.
 Bundle-geom ownership (`UnownedGeom.F90`, harvest, `BundleMemberSupport.F90`,
 `HorizontalBundleRegridTransform.F90`) verified against the source on
-2026-11-21.
+2026-11-21. Re-verified on 2026-12-02 against `0c588703d`, branch
+`feature/#5286-graph-phase-6`: the bundle-geom ownership paragraph above,
+the shared-helper rows of §1.1 and §1.2 (`ItemClassPredicates.F90`,
+`StateItemNodeWalk.F90`, `GraphExport.F90`'s `collect_graph`,
+`wire_geometry`, `ensure_export_payload`, `collect_spec_entries`,
+`insert_alias`) and the item-class and aliasing text of §2.6 and §2.7.
 
 ## 1. Module map (`superstructure/generic/`)
 
@@ -61,12 +66,15 @@ a Field link),
 `Test_HorizontalBundleRegridTransform.pf` for
 the bundle-only regrid, `Test_BundleMemberSupport.pf` for the geom created
 output members sit on, and `Test_UnitsConverterTransform.pf` and
-`Test_TypeKindConverterTransform.pf`, which cover Fields and bundles).
+`Test_TypeKindConverterTransform.pf`, which cover Fields and bundles,
+`Test_StateItemNodeWalk.pf` for `for_each_state_item_node` (skipped ids, visit
+order, early return on a failing `op`, empty and finalized graphs), and
+`Test_GraphExport.pf` for both exporters).
 
 | File | Responsibility |
 |---|---|
 | `id_types/NodeId.F90`, `DependencyNetworkId.F90`, `PortId.F90`, `HierarchyId.F90`, `CallbackInterfaceId.F90` | Identity types generated from `id_types/IdTemplate.inc` |
-| `HierarchyGraph.F90` | Hierarchy-wide `NodeId→GraphNode` and `DependencyNetworkId→DependencyNetwork` maps plus the shared id generators. Also owns the hierarchy's one forward network (created in `initialize`), the transform `PortBindingTable`, and the reuse index (`add_reuse_entry`/`get_reuse_entry`; keys `EXTCHAIN:`, `EXPREVAL:`, `CALLBACK_COLLECTION:`, `WILDCARD_COLLECTION:`) (`HierarchyGraph.F90:43-57,62-74`) |
+| `HierarchyGraph.F90` | Hierarchy-wide `NodeId→GraphNode` and `DependencyNetworkId→DependencyNetwork` maps plus the shared id generators. Also owns the hierarchy's one forward network (created in `initialize`), the transform `PortBindingTable`, and the reuse index (`add_reuse_entry`/`get_reuse_entry`; keys `EXTCHAIN:`, `EXPREVAL:`, `CALLBACK_COLLECTION:`, `WILDCARD_COLLECTION:`) |
 | `HierarchyResources.F90`, `HierarchyRegistry.F90` | Container for one `HierarchyGraph`; process-wide registry keyed by `HierarchyId` (`request_new_hierarchy`, `get_hierarchy_resources`, `release_hierarchy`) |
 | `GraphNode.F90`, `BaseGraphNode.F90`, `StateItemNode.F90`, `OperationGraphNode.F90`, `MethodGraphNode.F90` | Node hierarchy. `StateItemNode%has_short_name()` is false for a nameless node (extension, expression result); `get_short_name()` then returns `''`. |
 | `GraphStateItem.F90` | Payload of a `StateItemNode`: Field/FieldBundle/State handle (at most one allocated) and the member maps. The variant tag is read and written only through `MAPL_FieldGet/Set(state_item_variant=)`, `MAPL_FieldBundleGet/Set(state_item_variant=)` and `MAPL_StateGet/Set(state_item_variant=)`; `MAPL_StateItem_Flag` lives in `enums/StateItemFlag.F90` and its Info key in `infrastructure/field/StateItemVariantInfo.F90` and `utils/MAPL_ESMF_InfoKeys.F90`. |
@@ -79,7 +87,9 @@ output members sit on, and `Test_UnitsConverterTransform.pf` and
 | `ExtensionMaterialization.F90`, `CompositeStateMaterialization.F90`, `GeomProxyField.F90` | Real ESMF object creation for extension nodes, composite members, geometry nodes |
 | `MethodInvocation*.F90`, `GridCompMethodInvocation.F90`, `StateMethodInvocation.F90`, `GridCompDriverPhaseInvoker.F90` | Method invocation layer |
 | `callback/*` | Callback interface/method/state-binding data model and registry |
-| `GraphExport.F90` | Graph-neutral DOT/JSON topology export |
+| `GraphExport.F90` | Graph-neutral DOT/JSON topology export. `export_graph_dot` and `export_graph_json` format the same records: the private `collect_graph` walks the graph once into `ExportNode`/`ExportEdge` arrays (nodes in `NodeIdSet` order, including ids a network references but the graph does not own; edges network by network, then source node, then successor), so the two outputs always hold the same nodes, edges and revision/label choices |
+| `StateItemNodeWalk.F90` | `for_each_state_item_node(graph, op, rc)` (`mapl_StateItemNodeWalk_mod`): calls `op` on each `StateItemNode` among `graph%get_node_ids()` (that graph's own nodes only, in `NodeIdSet` order), skipping an id with no node or a node of another class; a failing `op` stops the walk |
+| `ItemClassPredicates.F90` | `is_graph_creatable_class(item_class)` (`mapl_ItemClassPredicates_mod`): true for FIELD, VECTOR and BRACKET, the item classes the graph creates a payload for (SERVICE, STATE and the rest are outside the set). Not `pure`: ESMF's `==` on `ESMF_StateItem_Flag` is not |
 | `UnownedGeom.F90` | `get_unowned_geom(geom, unowned, rc)`: for a geom read from an `ESMF_FieldBundle` (the bundle's own wrapper, freed by ESMF when the bundle goes empty), the `GeomManager` geom with the same MAPL geom id and an equal grid (`ESMF_GridMatch` EXACT or better, since ids minted outside the manager can coincide), else a new wrapper of the grid or mesh. Used wherever the graph keeps a bundle's geom: harvest, `ensure_output_members`, `HorizontalBundleRegridTransform`'s cached regridder geoms |
 | `GraphOwnsUserStates.F90` | Test-only switch `set_graph_owns_user_states` (off by default); `graph_populates_user_states()` is the switch AND `GRAPH` mode, and every gate asks that, never the bare switch |
 | `GraphMode.F90` | `registry` / `graph` / `both` selector (`mapl_GraphMode_mod`) |
@@ -171,7 +181,7 @@ that carries the same status key is not mistaken for one
 (`payload_is_created` in `ExtensionMaterialization.F90`).
 A node whose descriptor declares a VECTOR or BRACKET goes through the same
 statuses with a `FieldBundle` of that type (`is_bundle_class`, `new_bundle`,
-`complete_bundle`, `create_members`, `ExtensionMaterialization.F90:395-544`).
+`complete_bundle`, `create_members`).
 `create_bundle_extension` makes the empty `CREATED` bundle (alias id 0, with
 the vector basis, default `NS`, or `bracket_updated`);
 `materialize_field_extension` completes a `CREATED` bundle in place: the
@@ -179,7 +189,7 @@ descriptor is written, then, when `with_members` is true, a VECTOR gets two
 members named for the components and a BRACKET `bracket_size` members (a
 missing `bracket_size`, or more than 2, fails), each a complete Field with
 units, typekind, geom and fill value (`create_members`); the status becomes
-`ALLOCATED`. A completed bundle is left alone (`:101-109`). A chain link is
+`ALLOCATED`. A completed bundle is left alone. A chain link is
 completed without members: the Transform that fills it creates them at
 compute. `payload_is_created` is true for such a bundle (an original, with
 an allocation status in its Info) as for a Field.
@@ -189,13 +199,12 @@ bundle (`create_bundle_extension`) for every VECTOR item and for a BRACKET
 export, whichever way the user-state switch is set. A BRACKET import or
 internal gets none (a bracket exists only for ExtData, as an export).
 Composites, expressions, services, state items and plain FIELDBUNDLEs get
-no payload (`GraphBuilder_Advertising_smod.F90:109-134`). A declared name
+no payload. A declared name
 containing `/` gets a Field or bundle named by the part after the last slash.
 `make_characteristics` records a VECTOR's `vector_basis_kind` and component
 names (split from a `(n1,n2) suffix` standard name; none when there is no
 tuple) and a BRACKET's `bracket_size` as plain descriptor attributes, like
-`fill_value`: never compared or mirrored, only used to shape the members
-(`StateItemDescriptor.F90:89-97`, `make_characteristics.F90:107-165`).
+`fill_value`: never compared or mirrored, only used to shape the members.
 `StateItemCharacteristic%is_complete()` (default `.true.`) feeds
 `StateItemDescriptor%get_incomplete_kinds` and `check_materializable`
 (failure reason `incomplete_characteristic:<KIND>`). `harvest(handle,
@@ -209,10 +218,9 @@ Info writes: `StateItemDescriptor%sync_to_info(handle, phase)` calls
 each SPECIFIED/UNCHECKED characteristic's `write_info` (phases
 `SYNC_PHASE_STRUCTURAL`, `SYNC_PHASE_DESCRIPTIVE` and
 `SYNC_PHASE_ADVERTISED`; `is_structural()` kinds are skipped in both
-non-STRUCTURAL phases, `StateItemDescriptor.F90:719-727`; ADVERTISED is for
-a Field that is only created, `StateItemCharacteristic.F90:86-94`, and
-`PhysicalUnits` writes `units` in STRUCTURAL and ADVERTISED only,
-`PhysicalUnitsCharacteristic.F90:130-133`). Every kind with a factory overrides
+non-STRUCTURAL phases; ADVERTISED is for
+a Field that is only created, and
+`PhysicalUnits` writes `units` in STRUCTURAL and ADVERTISED only). Every kind with a factory overrides
 `write_info` (`Attributes` as a no-op: no Info key). The base version
 fails, so a new kind without one fails `sync_to_info` loudly. Only `populate_one` calls into it, through `StateItemDescriptor%sync_per_alias_to_info` (entries whose `is_per_alias()` is true: `RestartMode`, `LongName`); extension and export field materialization calls
 `sync_to_info(STRUCTURAL)` on the node's own descriptor. An import with no declared `long_name` inherits the export's: the owning field's alias-0 entry is written by the full STRUCTURAL sync. Factories live in
@@ -222,13 +230,13 @@ factories (so far units, typekind, ungridded dims, geometry, vertical grid, vert
 
 | Characteristic | Kind constant | `build_transform` today |
 |---|---|---|
-| `PhysicalUnits` | `PHYSICAL_UNITS_CHARACTERISTIC_KIND` | Real: `UnitsConverterTransform`, for a Field or, member by member, a VECTOR bundle (`UnitsConverterTransform.F90:114`; only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
-| `TypeKind` | `TYPE_KIND_…` | Real: `TypeKindConverterTransform`, for a Field or, member by member, a VECTOR bundle (`TypeKindConverterTransform.F90:101`; only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
+| `PhysicalUnits` | `PHYSICAL_UNITS_CHARACTERISTIC_KIND` | Real: `UnitsConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
+| `TypeKind` | `TYPE_KIND_…` | Real: `TypeKindConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
 | `ItemShape` | `ITEM_SHAPE_…` | Every shape. Real for `BRACKET`→`FIELD` only (`BracketTimeInterpolationTransform`); `VECTORBRACKET`→`VECTOR` unsupported; pairs the shape matrix rejects (including `VECTORBRACKET`→`VECTORBRACKET`) are incompatible. Owns `get_extension_order` |
-| `Geometry` | `GEOMETRY_…` | Real for a pair that both hold an `ESMF_Geom`, with the param from `select_regridder_param` (the side that declares one, else the default). An id-only pair (component-level geometry wiring) is unsupported; both sides declaring a regridder param is incompatible, checked first (`GeometryCharacteristic.F90:190-224`, shared by both item paths). Overrides `build_transform_for_item` to dispatch on the tip's `ITEM_SHAPE` item class: FIELD gets `HorizontalRegridTransform`; VECTOR and BRACKET get `HorizontalBundleRegridTransform`; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported. A tip with no `ITEM_SHAPE` entry (component-level wiring) is not restricted (`:230-263`). `get_signature` appends the regridder param's `to_string()`, so imports asking for different methods do not share a chain (`:267-303`) |
-| `VerticalGrid` | `VERTICAL_GRID_…` | Real: `VerticalColumnRegridTransform`, for a Field or, member by member, a VECTOR bundle (`vcoord_build_transform`, `vcoord_build_transform_for_item`). `needs_extension_for` follows the legacy `VerticalGridAspect%typesafe_matches` rule when both sides hold a grid (no mismatch iff the same id or `export_grid%matches(import_grid)`; a `BasicVerticalGrid` matches any grid with the same level count); two real referenced NodeIds are compared as ids first, and a side holding no grid falls back to the grid id token, then the dimension set. `build_transform` (one shared dimension): both grids hold level values for it (`VerticalGrid%has_column_coordinate`, true only for `FixedLevelsVerticalGrid` and its own dimension, `FixedLevelsVerticalGrid.F90:223-230`) gives the regrid; two Basic grids of different level counts are incompatible; a model grid, or a side with no grid, is unsupported (the graph cannot bind a model grid's PLE/ZLE field as a Transform input). A Basic grid names no physical dimension, so against a fixed or model grid of another level count there is no common dimension and `build_transform` fails (status 1, the value of `BUILD_TRANSFORM_UNSUPPORTED`), which `ExtensionResolution` reports unsupported. `build_transform_for_item` makes an item class other than FIELD and VECTOR (a BRACKET becomes a Field before the vertical step; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported), and a non-`CENTER` stagger unsupported at connect, when the pair holds both grids; the stagger and holds-both guards apply to a VECTOR as to a Field; a tip with no `ITEM_SHAPE` entry is not restricted. `covered_kinds` adds `VERTICAL_ORIENTATION`. Other overlaps `_FAIL` with distinct messages (no overlap, or more than one) |
+| `Geometry` | `GEOMETRY_…` | Real for a pair that both hold an `ESMF_Geom`, with the param from `select_regridder_param` (the side that declares one, else the default). An id-only pair (component-level geometry wiring) is unsupported; both sides declaring a regridder param is incompatible, checked first (shared by both item paths). Overrides `build_transform_for_item` to dispatch on the tip's `ITEM_SHAPE` item class: FIELD gets `HorizontalRegridTransform`; VECTOR and BRACKET get `HorizontalBundleRegridTransform`; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported. A tip with no `ITEM_SHAPE` entry (component-level wiring) is not restricted. `get_signature` appends the regridder param's `to_string()`, so imports asking for different methods do not share a chain |
+| `VerticalGrid` | `VERTICAL_GRID_…` | Real: `VerticalColumnRegridTransform`, for a Field or, member by member, a VECTOR bundle (`vcoord_build_transform`, `vcoord_build_transform_for_item`). `needs_extension_for` follows the legacy `VerticalGridAspect%typesafe_matches` rule when both sides hold a grid (no mismatch iff the same id or `export_grid%matches(import_grid)`; a `BasicVerticalGrid` matches any grid with the same level count); two real referenced NodeIds are compared as ids first, and a side holding no grid falls back to the grid id token, then the dimension set. `build_transform` (one shared dimension): both grids hold level values for it (`VerticalGrid%has_column_coordinate`, true only for `FixedLevelsVerticalGrid` and its own dimension) gives the regrid; two Basic grids of different level counts are incompatible; a model grid, or a side with no grid, is unsupported (the graph cannot bind a model grid's PLE/ZLE field as a Transform input). A Basic grid names no physical dimension, so against a fixed or model grid of another level count there is no common dimension and `build_transform` fails (status 1, the value of `BUILD_TRANSFORM_UNSUPPORTED`), which `ExtensionResolution` reports unsupported. `build_transform_for_item` makes an item class other than FIELD and VECTOR (a BRACKET becomes a Field before the vertical step; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported), and a non-`CENTER` stagger unsupported at connect, when the pair holds both grids; the stagger and holds-both guards apply to a VECTOR as to a Field; a tip with no `ITEM_SHAPE` entry is not restricted. `covered_kinds` adds `VERTICAL_ORIENTATION`. Other overlaps `_FAIL` with distinct messages (no overlap, or more than one) |
 | `VerticalStagger` | `VERTICAL_STAGGER_…` | Unsupported — mismatch is detected, repair is a stub: no Transform moves data between level centers and edges (`stagger_build_transform`). A stagger-only mismatch stays unsupported, and a vertical-grid step needs `CENTER` on the tip |
-| `VerticalOrientation` | `VERTICAL_ORIENTATION_…` | Real: `VerticalFlipTransform` for a Field or, member by member, a VECTOR bundle (`orientation_build_transform`); `orientation_build_transform_for_item` makes an item class other than FIELD and VECTOR unsupported, and a tip with no `ITEM_SHAPE` entry is not restricted. When the vertical grids also mismatch, the vertical-grid step covers the orientation and no flip step is built. A Basic grid has no direction (`VerticalGrid%carries_direction()` is false for `BasicVerticalGrid`, which stores DOWN only as a placeholder), so an entry on a Basic grid is directionless (private `directionless` flag, `is_directionless()`): `needs_extension_for` is false when either side is directionless, no flip step is built, and the data are copied in the export's level order. `match_warning` logs a connect-time warning only when a Basic side has an explicit alignment opposite to the partner's real direction; a Basic side with no alignment holds `UNSPECIFIED` and never warns. An explicit `vertical_alignment` on a Basic item is still stored and written to the Field but never flips. `descriptor_resolve_deferred` also reaches `SPECIFIED` entries, so an explicit alignment learns that the component grid is Basic (`resolve_deferred`); an entry built from the item's own grid (private `grid_known` flag) is not overwritten. A grid with no direction (a single level) leaves the entry `SPECIFIED` holding `UNSPECIFIED`; `write_info` writes nothing for it, so the Field keeps `with_grid` (`orientation_write_info`). An `INVALID` direction still fails `write_info`. `UNSPECIFIED` against an explicit up or down still compares unequal. `FixedLevelsVerticalGrid%derive_direction` sets a fixed-levels grid's direction from its levels and `physical_dimension` (exact, case-sensitive): `height` and `altitude` increasing = UP, decreasing = DOWN; `pressure`, `depth`, `layer`, any other name or an unset dimension: increasing = DOWN, decreasing = UP; one level is `UNSPECIFIED`; non-monotonic levels fail (`FixedLevelsVerticalGrid.F90:81-111`). `MirrorVerticalGrid` is DOWN (the default in `VerticalGrid.F90:17`) and `BasicVerticalGrid` stores that DOWN but carries no direction (see above); `ModelVerticalGrid` is DOWN unless its YAML `direction:` is set (`ModelVerticalGrid.F90:47,330,445-449`). So by default a fixed height grid (UP) and a model height grid (DOWN) differ in direction |
+| `VerticalOrientation` | `VERTICAL_ORIENTATION_…` | Real: `VerticalFlipTransform` for a Field or, member by member, a VECTOR bundle (`orientation_build_transform`); `orientation_build_transform_for_item` makes an item class other than FIELD and VECTOR unsupported, and a tip with no `ITEM_SHAPE` entry is not restricted. When the vertical grids also mismatch, the vertical-grid step covers the orientation and no flip step is built. A Basic grid has no direction (`VerticalGrid%carries_direction()` is false for `BasicVerticalGrid`, which stores DOWN only as a placeholder), so an entry on a Basic grid is directionless (private `directionless` flag, `is_directionless()`): `needs_extension_for` is false when either side is directionless, no flip step is built, and the data are copied in the export's level order. `match_warning` logs a connect-time warning only when a Basic side has an explicit alignment opposite to the partner's real direction; a Basic side with no alignment holds `UNSPECIFIED` and never warns. An explicit `vertical_alignment` on a Basic item is still stored and written to the Field but never flips. `descriptor_resolve_deferred` also reaches `SPECIFIED` entries, so an explicit alignment learns that the component grid is Basic (`resolve_deferred`); an entry built from the item's own grid (private `grid_known` flag) is not overwritten. A grid with no direction (a single level) leaves the entry `SPECIFIED` holding `UNSPECIFIED`; `write_info` writes nothing for it, so the Field keeps `with_grid` (`orientation_write_info`). An `INVALID` direction still fails `write_info`. `UNSPECIFIED` against an explicit up or down still compares unequal. `FixedLevelsVerticalGrid%derive_direction` sets a fixed-levels grid's direction from its levels and `physical_dimension` (exact, case-sensitive): `height` and `altitude` increasing = UP, decreasing = DOWN; `pressure`, `depth`, `layer`, any other name or an unset dimension: increasing = DOWN, decreasing = UP; one level is `UNSPECIFIED`; non-monotonic levels fail. `MirrorVerticalGrid` is DOWN (the default in `VerticalGrid.F90`) and `BasicVerticalGrid` stores that DOWN but carries no direction (see above); `ModelVerticalGrid` is DOWN unless its YAML `direction:` is set. So by default a fixed height grid (UP) and a model height grid (DOWN) differ in direction |
 | `HorizontalDimsSpec` | `HORIZONTAL_DIMS_SPEC_…` | Incompatible — GEOM vs NONE is detected in both directions and can never connect |
 | `Attributes`, `UngriddedDims`, `Conservation`, `Normalization` | `…_CHARACTERISTIC_KIND` | Incompatible — legacy rejects every mismatch of two non-mirror values, so a detected mismatch can never connect |
 | `QuantityType` | `QUANTITY_TYPE_CHARACTERISTIC_KIND` | Incompatible for a quantity-type mismatch; unsupported when only the basis differs (both real bases; `BASIS_NONE` is a basis wildcard, `QUANTITY_UNKNOWN` is not a wildcard): a conversion is possible but not built. Factory status by intent: declared -> `SPECIFIED`; undeclared (or declared `QUANTITY_UNKNOWN`) -> `DEFERRED` on EXPORT/INTERNAL, `UNCHECKED` on IMPORT. `is_deferred_fatal` is `quantity_type_required()` (`ValidationPolicy.F90`, key `field_dictionary: require_quantity_type`, no legacy counterpart; strict validation alone does not set it). An unsupplied one falls back to `UNCHECKED` with one summary warning |
@@ -283,7 +291,7 @@ time, before any aliasing (§2.7).
 
 `TransformBase`, `Transform` (abstract; `Transform` adds the compute
 interface over named ports), `TransformGraphNode` (`get_transformer()`
-returns the held `Transform` read-only, `TransformGraphNode.F90:96-101`),
+returns the held `Transform` read-only),
 and eight concrete transforms: `UnitsConverterTransform`,
 `TypeKindConverterTransform` (both also convert a VECTOR bundle member by
 member), `BracketTimeInterpolationTransform` (built by
@@ -323,9 +331,9 @@ member takes the output bundle's level count, vertical grid, stagger and
 alignment instead of the input member's. The chain
 links they fill are memberless bundles made by `materialize_extension_chain`
 (§2.6). A units or typekind step never sees a BRACKET: its chain order
-(`BRACKET_ORDER`, `ItemShapeCharacteristic.F90:206-207`) has neither kind.
+(`BRACKET_ORDER`) has neither kind.
 `EsmfRegridderParam%to_string` (a deferred `RegridderParam` method; compact
-JSON of `make_info`, `EsmfRegridder.F90:292-306`) is what the Geometry
+JSON of `make_info`) is what the Geometry
 signature, and so the chain key, carries.
 
 `VerticalColumnRegridTransform` (Field or VECTOR bundle, R4 and R8, linear only; copy or
@@ -374,14 +382,14 @@ holding helpers shared by more than one of the other five — see
 | `GraphBuilder_ConnectionMatching_smod.F90` | Match-connection resolution (`resolve_match_connection`, `for_each_matching_import`); unsatisfied-import checks (`graphbuilder_check_unsatisfied_imports`, `graphbuilder_unresolved_import_node_ids`, `connection_resolves_import`) |
 | `GraphBuilder_ConnectionDestinations_smod.F90` | Destination-kind resolution for a matched connection: inout-borrower aliasing (`resolve_inout_destination`), callback destinations (`resolve_callback_destination`), Wildcard fan-in (`resolve_wildcard_destination`) |
 | `GraphBuilder_ImportExportPropagation_smod.F90` | Import mirroring (`run_propagate_hook`) and export propagation (`run_export_propagate_hook`) up the hierarchy; re-export passthrough (`run_reexport_hook`, `reexport_one`); qualified-name resolution |
-| `GraphBuilder_PayloadMaterialization_smod.F90` | Aliasing of a legacy export's Field or FieldBundle (`try_alias_export_field`, `find_alias_owner`, §2.7); export payload creation (`ensure_export_payload`); chain-link materialization (`materialize_extension_chain`, `check_materializable`) |
+| `GraphBuilder_PayloadMaterialization_smod.F90` | Aliasing of a legacy export's Field or FieldBundle (`try_alias_export_field`, `find_alias_owner`, §2.7); export payload creation (`ensure_export_payload`: the one place that tries the alias first and creates a payload only when none was found; called twice from `resolve_one_pair` and once per expression input from `build_expression_evaluation`); chain-link materialization (`materialize_extension_chain`, `check_materializable`). Every item-class allowlist test here (chain-input gate in `ensure_export_payload`, both sides of `check_materializable`, the link check in `materialize_extension_chain`) is `is_graph_creatable_class`, each keeping its own failure message |
 | `GraphBuilder_ExpressionResolution_smod.F90` | Expression names check (`run_expression_hook`, `check_expression_item`) and per-consumer evaluation (`build_expression_evaluation`) |
-| `GraphBuilder_Freeze_smod.F90` | Hierarchy-wide freeze and convergence check (`run_graph_freeze_hook`): freezes every component's graph, then the hierarchy's forward network once (`freeze_forward_network`, `GraphBuilder_Freeze_smod.F90:49-54`) |
-| `GraphBuilder_Geometry_smod.F90` | Geometry push/pull (`run_geometry_hook`); its edges go in the forward network. The push skips a component's own `FROM_CHILD` provider, which would close a cycle (`:300-306`) |
-| `GraphBuilder_CallbackWiring_smod.F90` | Wildcard/regex callback-argument wiring against the flattened qualified-export namespace. Get arguments join the forward network; each method gets its own put (write-back) network (`:384-427`) |
+| `GraphBuilder_Freeze_smod.F90` | Hierarchy-wide freeze and convergence check (`run_graph_freeze_hook`): freezes every component's graph, then the hierarchy's forward network once (`freeze_forward_network`) |
+| `GraphBuilder_Geometry_smod.F90` | Geometry push/pull (`run_geometry_hook`); its edges go in the forward network. `resolve_geometry_from_child` (pull) and `push_geometry_to_child` (push) are thin wrappers over one direction-parameterized `wire_geometry`, which adds the edge (or an extension chain when the characteristics mismatch) on the graph that owns the destination node: the component's own for a pull, the child's for a push. The push skips a component's own `FROM_CHILD` provider, which would close a cycle (`graphbuilder_resolve_geometry`). The same file holds the deferred-characteristic passes: `graphbuilder_resolve_deferred` and `graphbuilder_harvest_deferred`, whose `fill_deferred_from_handle` reads a bundle's geom through `get_unowned_geom` (§1.1) |
+| `GraphBuilder_CallbackWiring_smod.F90` | Wildcard/regex callback-argument wiring against the flattened qualified-export namespace. Get arguments join the forward network; each method gets its own put (write-back) network |
 | `GraphBuilder_LifecycleHooks_smod.F90` | Wrappers called from `OuterMetaComponent` lifecycle sites: advertise, activate, connect, populate-state hooks; logs `GraphResolutionEntry` results |
-| `GraphBuilder_RunPhaseNode_smod.F90`, `GraphBuilder_RunPhasePull_smod.F90` | Dormant `MethodGraphNode` construction (no lifecycle hook builds the run-phase node; nothing reads or invokes it); run-phase pull and advance. `run_pull_hook` runs `ComponentGraph%update` on each of the component's own advertised imports before its user run, through the hierarchy's forward network, so it reaches a producer wherever the connection was declared; `run_advance_hook` advances the revision of its own advertised exports after a successful run. Both are no-ops outside `GRAPH` mode (`GraphBuilder_RunPhasePull_smod.F90:25-93`) |
-| `GraphBuilder_StatePopulation_smod.F90` | Populates the real `ESMF_State` from graph nodes (`graph` mode only; a no-op in `registry` and `both`). Optional `own_only` for advertise time; `populate_descendants` walks every descendant; `graphbuilder_populate_outer_state` fills the parent-visible outer states at realize_accepted (switch on) |
+| `GraphBuilder_RunPhaseNode_smod.F90`, `GraphBuilder_RunPhasePull_smod.F90` | Dormant `MethodGraphNode` construction (no lifecycle hook builds the run-phase node; nothing reads or invokes it); run-phase pull and advance. `run_pull_hook` runs `ComponentGraph%update` on each of the component's own advertised imports before its user run, through the hierarchy's forward network, so it reaches a producer wherever the connection was declared; `run_advance_hook` advances the revision of its own advertised exports after a successful run. Both are no-ops outside `GRAPH` mode |
+| `GraphBuilder_StatePopulation_smod.F90` | Populates the real `ESMF_State` from graph nodes (`graph` mode only; a no-op in `registry` and `both`). Optional `own_only` for advertise time; `populate_descendants` walks every descendant; `graphbuilder_populate_outer_state` fills the parent-visible outer states at realize_accepted (switch on). `collect_spec_entries` (declared items of the wanted intents, each with its resource-index node id, as private `SpecEntry` records) is the one intent filter behind `graphbuilder_populate_state`, `graphbuilder_populate_outer_state`, `populate_descendants` and `graphbuilder_allocate_internals`; `insert_alias` is the one add-or-replace of a named Field or FieldBundle alias plus `sync_alias_info`, used by `populate_one` and `populate_export_port` |
 | `GraphBuilder_Visualization_smod.F90` | DOT/JSON enrichment |
 
 Also: `GraphResolutionEntry*.F90` (structured resolution report),
@@ -398,12 +406,15 @@ the three connection-resolution passes); `for_each_child`/
 `for_each_descendant` (`GraphBuilder.F90`, public for the same gfortran
 cross-submodule linkage reason as `is_self`; pre-order over the component
 tree, the op can clear its `descend` flag to skip a subtree); and
-`for_each_state_item_node` (`mapl_StateItemNodeWalk_mod`, a
+`for_each_state_item_node` (`graph/StateItemNodeWalk.F90`, a
 `StateItemNode`-filtered walk over a graph's own `get_node_ids()`, skipping
-null or non-`StateItemNode` targets).
+null or non-`StateItemNode` targets; it stops at the first failing `op`, so
+an `op` that must see every node reports success itself).
 
 `superstructure/generic/tests/` holds `Test_GraphBuilder_*.pf` (one per
-submodule area), `Test_GraphBuilderPropagation.pf`,
+submodule area), `Test_ComponentHierarchyGraph.pf` (includes the
+`find_export_port`, `has_export_port` and `has_import_port_value` lookups),
+`Test_GraphBuilderPropagation.pf`,
 `Test_GraphBuilderEquivalence.pf`, `Test_GraphEquivalenceHarness.pf`,
 `Test_GraphModeDemonstration.pf`, `Test_GraphMode.pf`,
 `Test_GraphBuilderMaterializeGate.pf` (materialization gates, export
@@ -485,16 +496,15 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   way; the advertised-item resource index stays per component.
 - `add_dependency` into the forward network: an identical re-add is a
   no-op, and a second, different producer into a `StateItemNode` fails
-  naming the item (`forward_producer_conflict`,
-  `ComponentGraph.F90:365-433`). Edges into a `TransformGraphNode` are not
+  naming the item (`forward_producer_conflict`). Edges into a `TransformGraphNode` are not
   limited. For ordinary and inout-borrower pairings, connection resolution
   checks first and records a pair-level `connection_conflicts` entry
   instead of failing the pass: the second producer is skipped and the first
   stays (`record_second_producer`, called at
-  `GraphBuilder_ConnectionMatching_smod.F90:294,367`; the inout borrower
-  case at `GraphBuilder_ConnectionDestinations_smod.F90:167`). Only a second producer resolved in the same
+  `GraphBuilder_ConnectionMatching_smod.F90`; the inout borrower
+  case at `GraphBuilder_ConnectionDestinations_smod.F90`). Only a second producer resolved in the same
   connect pass is seen: an import settled by an earlier pass is skipped
-  silently (`:263-275`). Wildcard fan-in, expression, callback-collection
+  silently. Wildcard fan-in, expression, callback-collection
   and geometry edges have no pre-check and hit the `add_dependency`
   assertion. `Test_ForwardNetworkErrors.pf`
   and `Test_ForwardNetwork.pf` cover the graph side.
@@ -503,10 +513,9 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   `add_export_port` accept an id owned by `this` **or** registered
   anywhere in the hierarchy (`allowed_foreign_node`, checked via
   `get_node(id)` being associated; never by reverse lookup).
-- There are no proxy nodes. `get_or_make_local_node_id` and
-  `parent_geometry_proxy_key` no longer exist. `push_geometry_to_child`
-  (`GraphBuilder_Geometry_smod.F90`) remains, but connects the parent's
-  and child's real geometry nodes rather than creating a proxy.
+- There are no proxy nodes: a cross-component edge always joins two real
+  `NodeId`s. `push_geometry_to_child` (`GraphBuilder_Geometry_smod.F90`)
+  connects the parent's and child's real geometry nodes.
 - `freeze()` is one hierarchy-wide operation: the
   `GENERIC_INIT_GRAPH_FREEZE` phase runs once at the true hierarchy
   root and `GraphBuilder_Freeze_smod.F90` freezes every component's
@@ -546,25 +555,25 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   `has_import_port_value(node_id)` (`NodeId` match on the import-port
   values). `find_export_node` (`GraphBuilder_ConnectionResolution_smod.F90`,
   the hot path for connection/expression lookups) is a thin wrapper over
-  `find_export_port` and no longer copies the port table.
+  `find_export_port` and does not copy the port table.
 
 ### 2.4 Lifecycle call sites (all in `OuterMetaComponent/`)
 
 | File | Sequence |
 |---|---|
-| `initialize_advertise.F90` | `recurse()` (children first) → `self_advertise` → `gb%run_advertise_hook` → `gb%run_reexport_hook` → legacy `process_connections` → `gb%run_activate_hook` → `gb%run_propagate_hook` → `registry%propagate_unsatisfied_imports` → `gb%run_export_propagate_hook` → `registry%propagate_exports` → either `gb%run_populate_state_hook(..., own_only=.true.)` (user-state switch on) or `registry%add_to_states(mode='user')` (`initialize_advertise.F90:48-123`) |
+| `initialize_advertise.F90` | `recurse()` (children first) → `self_advertise` → `gb%run_advertise_hook` → `gb%run_reexport_hook` → legacy `process_connections` → `gb%run_activate_hook` → `gb%run_propagate_hook` → `registry%propagate_unsatisfied_imports` → `gb%run_export_propagate_hook` → `registry%propagate_exports` → either `gb%run_populate_state_hook(..., own_only=.true.)` (user-state switch on) or `registry%add_to_states(mode='user')` |
 | `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
 | `initialize_geom_b.F90` | `gb%run_geometry_hook` |
-| `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_internals` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` (`initialize_realize_accepted.F90:26-43`) |
+| `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_internals` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` |
 | `initialize_graph_freeze.F90` | `gb%run_graph_freeze_hook` (root only) |
-| `run_user.F90` | import couplers (legacy) → `gb%run_pull_hook` → user run → `gb%run_advance_hook` → export couplers (legacy); both coupler loops are skipped when `graph_populates_user_states()`, and so is the import-coupler initialize in `initialize_user.F90:32-38` (`run_user.F90:51-57,71-77`) |
+| `run_user.F90` | import couplers (legacy) → `gb%run_pull_hook` → user run → `gb%run_advance_hook` → export couplers (legacy); both coupler loops are skipped when `graph_populates_user_states()`, and so is the import-coupler initialize in `initialize_user.F90` |
 
 `run_reexport_hook` runs after `run_advertise_hook` and before export
 propagation: for each `ReexportConnection` it adds an export port named by
 the re-export destination, bound to the source's existing node (an own
 INTERNAL-intent node by resource index, or a descendant export's node by
 port name). A repeat of the same name and node is a no-op; a different node
-fails (`reexport_one`, `GraphBuilder_ImportExportPropagation_smod.F90:266-317`).
+fails (`reexport_one`).
 The internal gets no port or mirror of its own.
 
 With the user-state switch off (default) legacy fills the real user states and
@@ -575,14 +584,13 @@ SERVICE or BRACKET export (§2.7); `populate` inserts only completed Fields
 and skips INTERNAL and EXPORT, which legacy filled and its gridcomp holds
 (`populate_one`). At accept_transfer, off: legacy fills
 the real user states, then the call site passes scratch states (real import
-state, throwaway export and internal) to the populate hook
-(`initialize_accept_transfer.F90:62-86`). On, in `GRAPH` mode: legacy
+state, throwaway export and internal) to the populate hook. On, in `GRAPH` mode: legacy
 user-state population is skipped (`initialize_advertise`,
 `initialize_realize_accepted`), the call site passes the real user states,
 and `populate` fills the real user import, internal and export states and
 completes INTERNAL Fields. In that mode the legacy import and export couplers
-do not run (`run_user.F90:51-57,71-77`), and the import couplers are not
-initialized (`initialize_user.F90:32-38`): their payload Fields are never
+do not run, and the import couplers are not
+initialized: their payload Fields are never
 written, so running them would convert the unwritten fill value. The graph
 pulls the imports itself (`run_pull_hook`) and advances the exports
 (`run_advance_hook`). With the switch off, in `REGISTRY` mode and in `BOTH`
@@ -593,31 +601,25 @@ scenarios that set the switch (`invalidate`, `units_mismatch_run_phase`,
 legacy coupler's `import[1]` and `export[1]` Field still holds the fill
 sentinel, compared by bits (`check_legacy_couplers`).
 
-With the switch on, population runs twice. At the end of ADVERTISE
-(`initialize_advertise.F90:118-121`) the hook runs with `own_only`: only the
+With the switch on, population runs twice. At the end of ADVERTISE the hook runs with `own_only`: only the
 component's own user states, each item's own created Field, with the
 non-structural keys written through `SYNC_PHASE_ADVERTISED` (units, standard
 name, long name, ...; never geom or typekind), no child walk, no completion
-and no allocation (`GraphBuilder_StatePopulation_smod.F90:51-55,84-86`;
-`write_advertised_keys`, `ExtensionMaterialization.F90:233-247`). A user
+and no allocation (`write_advertised_keys`). A user
 gridcomp that reads its own state in `INIT_MODIFY_ADVERTISED` therefore
 finds its items. `populate_one` is substate-aware (`get_target_substate`,
 shared with the export-port walk): a qualified name `A/E_A1` is inserted as
 `E_A1` in substate `A`. With the switch off, `own_only` is a no-op, which
 keeps the key write off graph-created Fields. The advertise-time call is
-hook style: a failure is logged as a warning by `report_if_failed`
-(`GraphBuilder_LifecycleHooks_smod.F90:293-306`) and advertise continues. The accept_transfer pass then repeats the insert (add-or-replace
+hook style: a failure is logged as a warning by `report_if_failed` and advertise continues. The accept_transfer pass then repeats the insert (add-or-replace
 by alias name, so it is idempotent) and walks every descendant, not only
 direct children (`populate_descendants`), each against the forward network;
 below the direct children an import with no producer yet gets no
 own-created fallback, because an ancestor whose connection supplies it
-inserts the right Field and the fallback would replace it
-(`GraphBuilder_StatePopulation_smod.F90:168-220`, `:277-283`). `allocate_internals`
-(`initialize_realize_accepted.F90:30`) allocates each INTERNAL whose
+inserts the right Field and the fallback would replace it. `allocate_internals` allocates each INTERNAL whose
 descriptor is complete by then; an unconnected export stays created, never
 allocated. With the switch on, `populate` also walks the component's
-export-port table (`populate_export_ports`, `populate_export_port`,
-`GraphBuilder_StatePopulation_smod.F90:319-399`). Each port's bound-node
+export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the
 declared export of the same name resolves to the same node; a same-named re-export of a child's export is a different node
@@ -625,49 +627,43 @@ and is added. An INTERNAL-bound port is completed and allocated; an
 export-bound port is only described, so it stays `CREATED`/`GRIDSET`.
 A node holding neither a Field nor a FieldBundle is skipped. A propagated port (a slash in the name)
 is skipped by the user passes (advertise and accept_transfer): the
-`include_propagated` argument is false for them
-(`GraphBuilder_StatePopulation_smod.F90:111,352`), and a propagated child
-export is written only to the outer export state, as legacy does
-(`registry/StateRegistry_Actions_smod.F90:73`). `sync_alias_info` writes the
+`include_propagated` argument is false for them, and a propagated child
+export is written only to the outer export state, as legacy does. `sync_alias_info` writes the
 per-alias keys (long_name, restart mode) on each alias. With the switch off,
 or in `BOTH` mode, the walk adds nothing.
 
 Bundles: with the switch on, `populate_one` and `populate_export_port` read
 the node's payload with `get_item_if_materialized` (a Field or a FieldBundle)
-and insert a bundle as a named alias, like a Field
-(`GraphBuilder_StatePopulation_smod.F90:233-336,565-599`). A VECTOR or
+and insert a bundle as a named alias, like a Field. A VECTOR or
 BRACKET export goes into the user and outer export states; an import is
 found by the producer walk (`find_materialized_predecessor` accepts a bundle
 payload that is not merely created); an unconnected VECTOR import keeps its
 own empty bundle, and an unconnected export keeps its empty bundle too.
 `allocate_internals` completes a VECTOR internal with its two members, as it
 does a Field internal. With the switch off legacy fills the states and the
-graph adds only Fields (`:299-301`). `sync_alias_info` does nothing for a
+graph adds only Fields. `sync_alias_info` does nothing for a
 bundle alias.
 
 The graph also fills the **outer** import and export states, the ones the
-parent sees, at `INIT_REALIZE_ACCEPTED` (`initialize_realize_accepted.F90:38-44`,
-not accept_transfer: a child's accept_transfer fill runs before the parent's
+parent sees, at `INIT_REALIZE_ACCEPTED` (not accept_transfer: a child's accept_transfer fill runs before the parent's
 connect step). `gb%run_populate_outer_hook` calls
-`graphbuilder_populate_outer_state`
-(`GraphBuilder_StatePopulation_smod.F90:131-167`): a third populate call,
+`graphbuilder_populate_outer_state`: a third populate call,
 on the outer `MultiState`, reusing `populate_one` (declared IMPORT and
 EXPORT items only, `own_only` false, own-created fallback allowed) and then
 `populate_export_ports` with `include_propagated` true, so a propagated
 `child/E` lands in a substate of the outer export state, made by
 `get_substate` as `FieldClassAspect%add_to_state` does
-(`populate_export_port`, `GraphBuilder_StatePopulation_smod.F90:363-399`). INTERNAL items and
+(`populate_export_port`). INTERNAL items and
 descendants are skipped: each component fills its own outer states at its
 own realize_accepted. The user and outer aliases are two named aliases of one
 `ESMF_Field` (`Test_GraphModeDemonstration.pf`,
 `test_switch_on_outer_states_share_user_fields`). A hook failure is a
-warning, like the other hooks (`report_if_failed`,
-`GraphBuilder_LifecycleHooks_smod.F90:268-276`). The legacy path that stays:
+warning, like the other hooks (`report_if_failed`). The legacy path that stays:
 with the switch off, or outside `GRAPH` mode (the switch is gated by
-`graph_populates_user_states()`, `graph/GraphOwnsUserStates.F90:32-34`),
+`graph_populates_user_states()`),
 `registry%add_to_states(mode='outer')` fills the outer states at
-`initialize_realize_accepted.F90:42`; in `REGISTRY` and `BOTH` mode legacy also fills
-them at accept_transfer (`initialize_accept_transfer.F90:89-91`). The graph
+`initialize_realize_accepted.F90`; in `REGISTRY` and `BOTH` mode legacy also fills
+them at accept_transfer. The graph
 does not write position-labelled names such as `T(1)`; their expectation
 items carry `legacy_only: true`, which `Test_Scenarios` skips when it applied
 the switch (the `legacy_only` test in `check`).
@@ -704,7 +700,7 @@ accepts a missing one; gfortran fails at link with `Undefined symbols`.
 | Item class | Graph-mode path |
 |---|---|
 | FIELD, FIELDBUNDLE, STATE | Ordinary resolution + characteristic extension chain |
-| VECTOR, BRACKET (geometry mismatch) | The extension chain holds a `HorizontalBundleRegridTransform` link of the item's class (BRACKET→FIELD adds time interpolation after it). `materialize_extension_chain` completes a VECTOR or BRACKET link as an `ALLOCATED` memberless `FieldBundle` of that type; the Transforms create the members at compute. A link declared any other non-FIELD class is refused with `unsupported_item_class:<class>` (`GraphBuilder_PayloadMaterialization_smod.F90:421-464`). `check_materializable` (`:393-420`) admits FIELD, VECTOR and BRACKET on both sides (a BRACKET import side is admitted for a chain input, where the export is passed as its own import); SERVICE and every other class give `unsupported_item_class:<class>`. A VECTOR or BRACKET export the graph consumes (exact match, or the input of a chain) is not aliased from legacy when none is there: the graph's advertise-created bundle is completed in place with its members by `try_materialize_field_extension` (`with_members`, `:308-335`); a legacy bundle in the owner's user export state is aliased instead when the switch is off (§2.7). A VECTOR with a vertical-grid or orientation mismatch gets a vertical Transform link of the item's class (`VerticalColumnRegridTransform` or `VerticalFlipTransform`, bundle branch), a memberless bundle filled at compute like the horizontal link; a BRACKET's vertical link is a Field link, because the time interpolation makes it a Field first. A chain link takes its declared class from its `ITEM_SHAPE` entry (`StateItemDescriptor%take_declared_item_type_from_shape`; an EXPRESSION shape gives FIELD) |
+| VECTOR, BRACKET (geometry mismatch) | The extension chain holds a `HorizontalBundleRegridTransform` link of the item's class (BRACKET→FIELD adds time interpolation after it). `materialize_extension_chain` completes a VECTOR or BRACKET link as an `ALLOCATED` memberless `FieldBundle` of that type; the Transforms create the members at compute. A link declared any other non-FIELD class is refused with `unsupported_item_class:<class>` (`materialize_extension_chain`). `check_materializable` admits FIELD, VECTOR and BRACKET on both sides (`is_graph_creatable_class`; a BRACKET import is admitted unconditionally, not only for a chain input); SERVICE and every other class give `unsupported_item_class:<class>`. A VECTOR or BRACKET export the graph consumes (exact match, or the input of a chain) is not aliased from legacy when none is there: the graph's advertise-created bundle is completed in place with its members by `try_materialize_field_extension` (`with_members`); a legacy bundle in the owner's user export state is aliased instead when the switch is off (§2.7). A VECTOR with a vertical-grid or orientation mismatch gets a vertical Transform link of the item's class (`VerticalColumnRegridTransform` or `VerticalFlipTransform`, bundle branch), a memberless bundle filled at compute like the horizontal link; a BRACKET's vertical link is a Field link, because the time interpolation makes it a Field first. A chain link takes its declared class from its `ITEM_SHAPE` entry (`StateItemDescriptor%take_declared_item_type_from_shape`; an EXPRESSION shape gives FIELD) |
 | BRACKET → FIELD | `ItemShapeCharacteristic` + `BracketTimeInterpolationTransform` |
 | VECTORBRACKET | Not handled: legacy only (matrix: VECTOR unsupported, others incompatible). `to_itemtype` in the compiled parser does not parse `'vector_bracket'`. |
 | EXPRESSION | Placeholder export; names check in `graphbuilder_run_expression_hook`; one `ExpressionTransform` (N:1) evaluation per consumer, built in `resolve_one_pair` |
@@ -717,8 +713,7 @@ accepts a missing one; gfortran fails at link with `Undefined symbols`.
 With the user-state switch off, resolution aliases the export's real payload
 from the legacy user export state instead of creating one. With the switch
 on (`graph_populates_user_states()`) it returns `found = .false.` at once,
-because the state holds the node's own created Field
-(`GraphBuilder_PayloadMaterialization_smod.F90:125-241`).
+because the state holds the node's own created Field.
 
 - It takes the export **port name** (`effective_source_name`, the key
   `find_export_node_id` uses), not the node's short name. A qualified source
@@ -737,10 +732,9 @@ because the state holds the node's own created Field
   before the last `/`, because legacy `FieldClassAspect%add_to_state` puts
   that Field under the leaf in the nested State `<sub_path>`. Port names are
   qualified once, at the immediate parent, so a split at the last `/` alone
-  is wrong for a port propagated through two or more ancestors
-  (`:256-294`). No owner found gives `found = .false.`.
+  is wrong for a port propagated through two or more ancestors. No owner found gives `found = .false.`.
 - `try_alias_export_field` reads the leaf from that sub-state through the
-  read-only `find_substate` (`:299-331`): it walks the `sub_path` levels
+  read-only `find_substate`: it walks the `sub_path` levels
   without creating any, and a level that is absent, or not a State, gives
   `found = .false.` (nothing to alias yet, as for a missing item). Only
   the owner's own export state is searched; the alias is made under the leaf
@@ -752,16 +746,13 @@ because the state holds the node's own created Field
   that is only created is replaced and destroyed: the placeholder Field of
   a node declared FIELD, or an advertise-created VECTOR or BRACKET bundle
   with its members (`MAPL_FieldBundleDestroy`). A legacy Field aliased over
-  a created bundle destroys it the same way (`:205-212`). A bundle already completed
+  a created bundle destroys it the same way. A bundle already completed
   by a connection is not destroyed when later replaced by an alias. Any
   other kind (a nested State), or no item, gives `found = .false.` without
-  failure and the caller falls through to its existing path
-  (`:179-189`, `:215-231`).
+  failure and the caller falls through to its existing path.
 - An expression input is not aliased unless its declared item type is FIELD:
-  `ExpressionTransform` reads every input with `get_field`
-  (`ExpressionTransform.F90:157`), so `build_expression_evaluation` reports
-  `unsupported_item_class:<class>` at resolve time, before the alias call
-  (`GraphBuilder_ExpressionResolution_smod.F90:265-278`).
+  `ExpressionTransform` reads every input with `get_field`, so `build_expression_evaluation` reports
+  `unsupported_item_class:<class>` at resolve time, before the alias call.
 - The Wildcard and callback paths resolve a qualified source component
   (`MID/SRC`) with `resolve_qualified_component`, like the other paths; the
   namespace entry names are relative to that source component.
@@ -821,8 +812,7 @@ because the state holds the node's own created Field
 - The outer states are written by the graph only with the user-state switch
   on in `GRAPH` mode (§2.4); otherwise legacy fills them. The outer
   population covers Fields and, with the switch on, VECTOR and BRACKET
-  bundles (`graphbuilder_populate_outer_state` reuses `populate_one`,
-  `GraphBuilder_StatePopulation_smod.F90:318-323`), and never writes
+  bundles (`graphbuilder_populate_outer_state` reuses `populate_one`), and never writes
   position-labelled names (`T(1)`).
 - User-state population covers Fields and, with the switch on, VECTOR and
   BRACKET bundles (empty at advertise, §2.4); states and composites are
@@ -886,7 +876,7 @@ names, not the `generic3g`/`MAPL.generic3g.*` names in the generic
 
 | Target | Covers |
 |---|---|
-| `MAPL.generic.graph` | `graph/tests/` (core, characteristics, transforms, callbacks, forward network). The executable initializes through `GraphCoreTestInit.F90`: ESMF, udunits and `pfl_initialize()` (`GraphCoreTestInit.F90:11,32-34`), because code under test may log warnings (the vertical regrid does) and pflogger aborts if never set up |
+| `MAPL.generic.graph` | `graph/tests/` (core, characteristics, transforms, callbacks, forward network). The executable initializes through `GraphCoreTestInit.F90`: ESMF, udunits and `pfl_initialize()`, because code under test may log warnings (the vertical regrid does) and pflogger aborts if never set up |
 | `MAPL.field_bundle.tests` | `infrastructure/field_bundle/tests/`, including `Test_FieldBundleSet.pf` (`vert_alignment` round trip on a memberless bundle; `with_grid` default). `MAPL_FieldBundleSet` stores `vert_alignment` on the bundle itself, so a bundle with no members records its alignment |
 | `MAPL.generic.components` | `Test_GraphBuilder*.pf`, propagation, mode tests, spec/parser tests |
 | `MAPL.generic.components.quiet` | Two deliberate negative-path hook tests, run at `--level ERROR` |
