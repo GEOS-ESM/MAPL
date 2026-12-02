@@ -26,7 +26,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 | `CapDriver.F90` | `mapl_CapDriver_mod` | `MAPL_CapCreate`, `MAPL_CapRun`. |
 | `GEOS.F90` | program `geos` (executable `GEOS.x`) | Calls the framework and driver in order. |
 | `cap_driver.yaml` | data | Driver configuration (below). |
-| `mapl.yaml` | data | Top-level application configuration example: `app.config`, `esmf`, `pflogger`, `app_petcount`, `servers`. |
+| `mapl.yaml` | data | Top-level application configuration example: `app.config`, `esmf`, `pflogger`, `app_petcount`, `servers`, `provenance`. |
 | `tests/` | | pFUnit tests of `MaplServerUtilities`. |
 
 ## Program flow (`GEOS.F90`)
@@ -58,6 +58,11 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 - `MAPL_ConnectToServer(server_name)` and `MAPL_PublishServer` go through `directory_service` (`connect_to_server`, `publish`, `connect_to_client`). `History` calls `MAPL_ConnectToServer` (gridcomps/history/HistoryGridComp.F90).
 - `finalize` order: servers, directory-service resources, `model_comm`, profiler, logger, ESMF.
 - `MAPL_Get` returns `directory_service`, `is_model_pet`, `hconfig`.
+- `provenance` (top-level key of `mapl.yaml`): `{file: <flat yaml>, attributes: {...}}`, at least one entry; inline `attributes` override pairs from `file`.
+  `resolve_app_config` flattens it (`resolve_provenance`, `infrastructure/geom_io/Provenance.F90`) into one key/value map and adds it to the app config
+  under the same key; defining the key in the app config too is an error. From there hconfig inheritance gives it to every component, and checkpoints and History
+  files write it as NetCDF global attributes. Values must be scalars: integers are written as int32 (int64 when out of range), floats as real64, booleans as the
+  strings `true`/`false`, everything else (including quoted numbers) as strings. A key that clashes with a global attribute the geom already writes is an error.
 
 ## Server gridded component (`PfioServerGridComp.F90`)
 Registers only a run phase. `run` takes the gridded component name as server name, reads the `ServerResources` private state stored by `make_server_gridcomp`,

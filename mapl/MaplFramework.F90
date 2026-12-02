@@ -32,6 +32,7 @@ module mapl_MaplFramework_mod
     use pfio_FastClientThreadMod, only: FastClientThread
     use pfio_AbstractDirectoryServiceMod, only: PortInfo
    use udunits2f, only: UDUNITS_Initialize => Initialize
+   use mapl_Provenance_mod, only: PROVENANCE_KEY, resolve_provenance
    use pflogger, only: logging
    use pflogger, only: Logger
    use mpi
@@ -199,6 +200,8 @@ contains
       type(ESMF_HConfig) :: app_hconfig
       character(:), allocatable :: config_file
       logical :: has_app
+      logical :: has_metadata, app_has_metadata
+      type(ESMF_HConfig) :: metadata_section, flat_metadata
 
       has_app = ESMF_HConfigIsDefined(hconfig, keystring='app', _RC)
       _ASSERT(has_app, "app_config requested but top-level 'app:' key is not defined")
@@ -206,6 +209,18 @@ contains
       config_file = ESMF_HConfigAsString(app_hconfig, keystring='config', _RC)
       app_config = ESMF_HConfigCreate(filename=config_file, _RC)
       call ESMF_HConfigDestroy(app_hconfig, _RC)
+
+      ! provenance reaches every component through hconfig inheritance
+      ! from the app config, so copy its flattened form there.
+      has_metadata = ESMF_HConfigIsDefined(hconfig, keystring=PROVENANCE_KEY, _RC)
+      if (has_metadata) then
+         app_has_metadata = ESMF_HConfigIsDefined(app_config, keystring=PROVENANCE_KEY, _RC)
+         _ASSERT(.not. app_has_metadata, "'" // PROVENANCE_KEY // "' must be set in the top-level config only, not in " // config_file)
+         metadata_section = ESMF_HConfigCreateAt(hconfig, keystring=PROVENANCE_KEY, _RC)
+         flat_metadata = resolve_provenance(metadata_section, _RC)
+         call ESMF_HConfigAdd(app_config, content=flat_metadata, addKeyString=PROVENANCE_KEY, _RC)
+         call ESMF_HConfigDestroy(metadata_section, _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end function resolve_app_config

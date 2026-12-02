@@ -99,6 +99,9 @@ Driver (`CapDriver.F90`, public `MAPL_CapCreate`, `MAPL_CapRun`), called from
 `run_extdata`, `run_history` (both default `.false.`), and `mapl: children:`.
 `cap_restart.yaml`: `currTime`, optional `repeatCount`.
 The clock stop time is `currTime + segment_duration`, not `clock: stop`.
+`provenance` is set in `mapl.yaml`, not here; `MAPL_Initialize` copies its
+flattened form into the `cap_driver.yaml` hconfig, so it reaches every component
+(see [../../mapl/ARCHITECTURE.md](../../mapl/ARCHITECTURE.md)).
 
 ## 6. Dependencies
 

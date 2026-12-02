@@ -1,0 +1,198 @@
+#include "MAPL_TestErr.h"
+module Test_Provenance
+
+   use pfunit
+   use esmf
+   use pfio, only: Attribute, StringAttributeMap, FileMetadata
+   use mapl_Provenance_mod
+   use, intrinsic :: iso_fortran_env, only: INT32, INT64, REAL64
+
+   implicit none
+
+contains
+
+   ! Drop the 'status=1' exceptions thrown as a failure propagates up the callers.
+   subroutine drain_propagation()
+      do while (catch('status=1'))
+      end do
+   end subroutine drain_propagation
+
+   @test
+   subroutine test_get_absent_key_is_empty()
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap) :: attributes
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content='{a: 1}', _RC)
+      attributes = get_provenance(hconfig, _RC)
+      @assert_that(int(attributes%size()), is(0))
+      call ESMF_HConfigDestroy(hconfig, _RC)
+   end subroutine test_get_absent_key_is_empty
+
+   @test
+   subroutine test_get_keeps_types()
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap), target :: attributes
+      type(Attribute), pointer :: attr
+      class(*), pointer :: value
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content= &
+           '{provenance: {flag: true, n: 4, big: 30000000000, x: 1.5, s: hello, q: "12345"}}', _RC)
+      attributes = get_provenance(hconfig, _RC)
+      @assert_that(int(attributes%size()), is(6))
+
+      attr => attributes%at('flag')
+      value => attr%get_value()
+      select type (value)
+      type is (character(*))
+         @assertEqual('true', value)
+      class default
+         @assertTrue(.false., 'flag should be a string')
+      end select
+
+      attr => attributes%at('n')
+      value => attr%get_value()
+      select type (value)
+      type is (integer(INT32))
+         @assertEqual(4, value)
+      class default
+         @assertTrue(.false., 'n should be int32')
+      end select
+
+      attr => attributes%at('big')
+      value => attr%get_value()
+      select type (value)
+      type is (integer(INT64))
+         @assertTrue(value == 30000000000_INT64)
+      class default
+         @assertTrue(.false., 'big should be int64')
+      end select
+
+      attr => attributes%at('x')
+      value => attr%get_value()
+      select type (value)
+      type is (real(REAL64))
+         @assertEqual(1.5_REAL64, value)
+      class default
+         @assertTrue(.false., 'x should be real64')
+      end select
+
+      attr => attributes%at('s')
+      value => attr%get_value()
+      select type (value)
+      type is (character(*))
+         @assertEqual('hello', value)
+      class default
+         @assertTrue(.false., 's should be a string')
+      end select
+
+      attr => attributes%at('q')
+      value => attr%get_value()
+      select type (value)
+      type is (character(*))
+         @assertEqual('12345', value)
+      class default
+         @assertTrue(.false., 'quoted number should be a string')
+      end select
+
+      call ESMF_HConfigDestroy(hconfig, _RC)
+   end subroutine test_get_keeps_types
+
+   @test
+   subroutine test_get_nested_value_fails()
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap) :: attributes
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content='{provenance: {a: {b: 1}}}', _RC)
+      attributes = get_provenance(hconfig, rc=status)
+      @assertExceptionRaised("'provenance' value for 'a' must be a scalar")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_get_nested_value_fails
+
+   @test
+   subroutine test_resolve_inline_only()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: x, n: 3}}', _RC)
+      flat = resolve_provenance(section, _RC)
+      @assertEqual('x', ESMF_HConfigAsString(flat, keyString='a', rc=status))
+      @assertEqual(3, ESMF_HConfigAsI4(flat, keyString='n', rc=status))
+   end subroutine test_resolve_inline_only
+
+   @test
+   subroutine test_resolve_file_with_inline_override()
+      character(*), parameter :: FILENAME = 'provenance_test.yaml'
+      type(ESMF_HConfig) :: section, flat
+      integer :: status, unit
+
+      open(newunit=unit, file=FILENAME, status='replace', action='write')
+      write(unit, '(a)') 'job_id: "12345"'
+      write(unit, '(a)') 'host: discover'
+      close(unit)
+
+      section = ESMF_HConfigCreate(content='{file: ' // FILENAME // ', attributes: {host: bucy}}', _RC)
+      flat = resolve_provenance(section, _RC)
+      @assertEqual('12345', ESMF_HConfigAsString(flat, keyString='job_id', rc=status))
+      @assertEqual('bucy', ESMF_HConfigAsString(flat, keyString='host', rc=status))
+      @assertEqual(2, int(ESMF_HConfigGetSize(flat, rc=status)))
+
+      open(newunit=unit, file=FILENAME, status='old')
+      close(unit, status='delete')
+   end subroutine test_resolve_file_with_inline_override
+
+   @test
+   subroutine test_resolve_missing_file_fails()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{file: no_such_provenance.yaml}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("'provenance' file 'no_such_provenance.yaml' does not exist")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_missing_file_fails
+
+   @test
+   subroutine test_resolve_unknown_entry_fails()
+      type(ESMF_HConfig) :: section, flat
+      integer :: status
+
+      section = ESMF_HConfigCreate(content='{attributes: {a: 1}, extra: 2}', _RC)
+      flat = resolve_provenance(section, rc=status)
+      @assertExceptionRaised("unknown 'provenance' entry 'extra'")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_resolve_unknown_entry_fails
+
+   @test
+   subroutine test_add_writes_global_attributes()
+      type(FileMetadata) :: metadata
+      type(StringAttributeMap) :: attributes
+      integer :: status
+
+      call metadata%add_attribute('grid_type', 'LatLon')
+      call attributes%insert('experiment', Attribute('e5303'))
+      call add_provenance(metadata, attributes, _RC)
+      @assertTrue(metadata%has_attribute('experiment'))
+      @assertTrue(metadata%has_attribute('grid_type'))
+   end subroutine test_add_writes_global_attributes
+
+   @test
+   subroutine test_add_clash_fails()
+      type(FileMetadata) :: metadata
+      type(StringAttributeMap) :: attributes
+      integer :: status
+
+      call metadata%add_attribute('grid_type', 'LatLon')
+      call attributes%insert('grid_type', Attribute('mine'))
+      call add_provenance(metadata, attributes, rc=status)
+      @assertExceptionRaised("'provenance' key 'grid_type' clashes with an existing global attribute")
+      call drain_propagation()
+      @assertFalse(status == 0)
+   end subroutine test_add_clash_fails
+
+end module Test_Provenance
