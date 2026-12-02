@@ -187,6 +187,10 @@ contains
             if (.not. associated(node)) cycle
             select type (node)
             class is (StateItemNode)
+               ! Nothing consumes it, so nothing can supply what it defers
+               ! (e.g. an ExtData export no component imports).
+               if (node%get_state_intent() == ESMF_STATEINTENT_EXPORT .and. &
+                    .not. node%has_subscribers()) cycle
                descriptor => node%get_descriptor()
                if (node%has_short_name()) then
                   item_name = node%get_short_name()

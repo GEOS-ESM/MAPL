@@ -141,6 +141,7 @@ contains
                  'expression ' // item_name // ' references missing item ' // name))
             cycle
          end if
+         call ref_node%set_has_subscribers()
          ref_descriptor => ref_node%get_descriptor()
          if (ref_descriptor%get_declared_item_type() == MAPL_STATEITEM_EXPRESSION) then
             call unsupported%push_back(GraphResolutionEntry(this_name, &
@@ -241,6 +242,7 @@ contains
          found = find_export_node_id(this, src_comp, name, input_id, &
               input_node, _RC)
          _RETURN_UNLESS(found)
+         call input_node%set_has_subscribers()
          input_desc => input_node%get_descriptor()
          input_type = input_desc%get_declared_item_type()
          _RETURN_IF(input_type == MAPL_STATEITEM_EXPRESSION)
