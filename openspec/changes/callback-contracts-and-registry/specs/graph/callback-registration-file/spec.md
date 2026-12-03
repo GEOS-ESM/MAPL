@@ -26,7 +26,7 @@ An interface entry SHALL accept these keys and no others: `version`
 empty), `methods` (mapping, required, at least one method), `attributes`
 (mapping, optional), `call_scalars` (mapping, optional), `rules` (list,
 optional). An argument entry SHALL accept `kind` (`field`, `bundle` or
-`state`, default `field`), `dims` (`xyz` or `xy`, required for fields),
+`state`, default `field`), `dims` (`xyz`, `xy` or `z`, required for fields),
 `optional`, `extensive`, `weight_for`, `description`. A method entry
 SHALL map each argument name either to an access (`in`, `out`, `inout`)
 or to a mapping with `access` and per-argument options (`put_flavour`).

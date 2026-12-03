@@ -12,6 +12,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, CallbackMethodSpecMapIterator, operator(/=)
    use mapl_EsmfStateMethodInvoker_mod, only: EsmfStateMethodInvoker
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
    use mapl_GeomId_mod, only: GeomId
@@ -210,14 +211,15 @@ contains
    ! (an optional argument, CallbackArgumentSpec%is_optional, may be
    ! absent with no violation), each present member matching the
    ! argument's expected itemType (compared by name) and, for a FIELD
-   ! argument, its declared dims ('xy'/'xyz', read from the member's own
-   ! vertical_stagger - a real YAML-declared member's normal source of
-   ! truth for 2D/3D - rather than from resolved graph characteristics;
-   ! this runs before any graph node exists for the member). A kind
-   ! mismatch skips the dims comparison for that argument: dims are only
-   ! meaningful once the kind itself matches. A mirrored or not-yet-given
-   ! stagger (member_dims's `determinable` output false) also skips the
-   ! dims comparison, rather than guessing - see member_dims. Every
+   ! argument, its declared dims ('xyz'/'xy'/'z', read from the member's
+   ! own horizontal dims and vertical stagger - a real YAML-declared
+   ! member's normal source of truth - rather than from resolved graph
+   ! characteristics; this runs before any graph node exists for the
+   ! member). A kind mismatch skips the dims comparison for that
+   ! argument: dims are only meaningful once the kind itself matches. A
+   ! mirrored or not-yet-given stagger or horizontal spec (member_dims's
+   ! `determinable` output false) also skips the dims comparison, rather
+   ! than guessing - see member_dims. Every
    ! violation found is returned, not just the first. Method presence is
    ! not checked here or at binding time: a declared method nothing
    ! attached to the server's State is a no-op at invoke.
@@ -308,43 +310,62 @@ contains
       call move_alloc(grown, violations)
    end subroutine append_violation
 
-   ! Declaration-level dims source of truth: the member VariableSpec's own
-   ! vertical_stagger - parse_var_specs sets this from the YAML
-   ! 'vertical_dim_spec' key (CENTER/EDGE/NONE/MIRROR), not a resolved
-   ! StateItemDescriptor characteristic (no graph node exists for the
-   ! member yet at this point). A directly-set vertical_grid takes
-   ! precedence when present: parse_callback_members sets one from a
-   ! member's own 'vertical_grid:' key, and a top-level item can carry one
-   ! the same way. MIRROR defers the real vertical grid to another item
-   ! and an unallocated stagger means the declaration never said - either
-   ! way dims cannot be determined yet, so dims returns unset and
-   ! determinable is false rather than guessing 'xy'. Neither case is
-   ! reachable for a member (parse_callback_members always sets an
-   ! explicit NONE/CENTER/given value, never MIRROR or unallocated); only
-   ! a top-level item whose YAML omitted vertical_dim_spec reaches them.
+   ! Dims come from the member's own horizontal dims spec and vertical
+   ! info because no graph node exists for it yet, so a resolved
+   ! characteristic is not available. A vertical_grid wins over the stagger
+   ! (a member's own 'vertical_grid:' key sets one). A member with neither
+   ! dimension returns 'none', which matches nothing, so the caller reports
+   ! it rather than guessing. A MIRROR or unset spec defers the answer to
+   ! another item, so it is undeterminable and skipped; only a top-level
+   ! item can have one (a member always gets an explicit spec and stagger).
    function member_dims(member, dims) result(determinable)
       type(VariableSpec), intent(in) :: member
       character(:), allocatable, intent(out) :: dims
       logical :: determinable
 
+      logical :: gridded, vertical
+
       determinable = .true.
+
+      if (member%horizontal_dims_spec == HORIZONTAL_DIMS_GEOM) then
+         gridded = .true.
+      else if (member%horizontal_dims_spec == HORIZONTAL_DIMS_NONE) then
+         gridded = .false.
+      else
+         determinable = .false.
+         return
+      end if
+
       if (allocated(member%vertical_grid)) then
-         dims = 'xyz'
+         vertical = .true.
       else if (.not. allocated(member%vertical_stagger)) then
          determinable = .false.
+         return
       else if (member%vertical_stagger%is_mirror()) then
          determinable = .false.
+         return
       else if (member%vertical_stagger%is_none()) then
-         dims = 'xy'
+         vertical = .false.
       else if (member%vertical_stagger == VERTICAL_STAGGER_CENTER .or. &
            member%vertical_stagger == VERTICAL_STAGGER_EDGE) then
-         dims = 'xyz'
+         vertical = .true.
       else
          ! Explicit VERTICAL_STAGGER_INVALID: a top-level item's default
          ! when its YAML omits vertical_dim_spec, deferred to a later
          ! harvest pass. Not reachable for a member (parse_callback_members
          ! never leaves a member's stagger INVALID).
          determinable = .false.
+         return
+      end if
+
+      if (gridded .and. vertical) then
+         dims = 'xyz'
+      else if (gridded) then
+         dims = 'xy'
+      else if (vertical) then
+         dims = 'z'
+      else
+         dims = 'none'
       end if
    end function member_dims
 

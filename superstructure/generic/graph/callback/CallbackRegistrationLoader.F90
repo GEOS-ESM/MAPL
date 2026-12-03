@@ -68,6 +68,7 @@ module mapl_CallbackRegistrationLoader_mod
    use mapl_CallbackArgumentOptions_mod, only: CallbackArgumentOptions
    use mapl_AccessSpec_mod, only: AccessSpec
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT, MAPL_ACCESS_INOUT
+   use mapl_CallbackArgumentSpec_mod, only: is_legal_dims, DIMS_LEGAL_VALUES
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELD
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELDBUNDLE
@@ -480,6 +481,12 @@ contains
       is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='dims', _RC)
       if (is_defined) then
          dims = ESMF_HConfigAsString(one_cfg, keyString='dims', _RC)
+         if (.not. is_legal_dims(dims)) then
+            msg = trim(path) // ': interface ' // iface_name // &
+                 ': argument ' // name // ': unknown dims ' // dims // &
+                 '; legal dims: ' // DIMS_LEGAL_VALUES
+            _FAIL(msg)
+         end if
       end if
 
       is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='optional', _RC)

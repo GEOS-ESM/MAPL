@@ -28,7 +28,7 @@ module Test_ConfigurableCallbackHandler
    character(*), parameter :: NL = new_line('a')
    real(kind=ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
 
-   ! A small callback_interfaces.yaml with two interfaces:
+   ! A small callback_interfaces.yaml with three interfaces:
    !  - mock_toy: a 2-D argument (quantity, out in "get") plus a
    !    second, in-only argument (bias, in in "get") so supply's
    !    out/inout restriction has something illegal to reject. tag is a
@@ -38,6 +38,8 @@ module Test_ConfigurableCallbackHandler
    !  - mock_mixing: a 3-D argument (mixed_quantity), out in "get" and
    !    in in "put" (the PassiveTracer-style shared-argument pattern),
    !    so record has a legal (put) and an illegal (get) method to name.
+   !  - mock_profile: a vertical-only argument (profile, dims z), which
+   !    the Handler cannot build.
    character(*), parameter :: INTERFACES_YAML = &
         'mock_toy:' // NL // &
         '  version: 1' // NL // &
@@ -85,7 +87,17 @@ module Test_ConfigurableCallbackHandler
         '      scope: member' // NL // &
         '      host_argument: mixed_quantity' // NL // &
         '      required: true' // NL // &
-        '      allowed: [heat, moisture]' // NL
+        '      allowed: [heat, moisture]' // NL // &
+        'mock_profile:' // NL // &
+        '  version: 1' // NL // &
+        '  summary: mock vertical-only interface for the Configurable Handler tests' // NL // &
+        '  arguments:' // NL // &
+        '    profile:' // NL // &
+        '      kind: field' // NL // &
+        '      dims: z' // NL // &
+        '  methods:' // NL // &
+        '    get:' // NL // &
+        '      profile: out' // NL
 
 contains
 
@@ -109,7 +121,7 @@ contains
       close(unit, status='delete')
    end subroutine delete_file
 
-   ! Registers mock_toy and mock_mixing from INTERFACES_YAML into a
+   ! Registers mock_toy, mock_mixing and mock_profile from INTERFACES_YAML into a
    ! freshly reset registry.
    subroutine load_mock_interfaces(filename)
       character(*), intent(in) :: filename
@@ -764,6 +776,41 @@ contains
       call ESMF_HConfigDestroy(hconfig, rc=status)
       @assertEqual(0, status)
    end subroutine test_unknown_top_level_key_fails
+
+   ! A vertical-only (dims z) argument is legal in an interface but the
+   ! Handler builds only xy and xyz fields: it fails by name instead of
+   ! building a 2-D field.
+   @test
+   subroutine test_vertical_only_argument_fails()
+      character(*), parameter :: FILENAME = 'vertical_only_argument_fails.yaml'
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_State) :: cb_state, mock_state
+      character(ESMF_MAXSTR), allocatable :: non_negative_names(:)
+      type(StateItemDescriptor), allocatable :: non_negative_descriptors(:)
+      character(:), allocatable :: interface_name, handler_cfg
+      integer :: status
+
+      call load_mock_interfaces(FILENAME)
+
+      handler_cfg = &
+           'interface: mock_profile' // NL // &
+           geometry_yaml(num_levels=2) // &
+           'supply:' // NL // &
+           '  profile: {constant: 1.0}' // NL
+      hconfig = ESMF_HConfigCreate(content=handler_cfg, rc=status)
+      @assertEqual(0, status)
+
+      call build_configurable_handler(hconfig, 'profile_handler', interface_name, &
+           cb_state, mock_state, non_negative_names, non_negative_descriptors, rc=status)
+      @assertExceptionRaised('ConfigurableCallbackHandler profile_handler: argument profile: ' // &
+           'dims must be xyz or xy (a vertical-only z argument is not supported), found <z>')
+      do while (catch('status=1'))
+      end do
+      @assertFalse(status == 0, 'a vertical-only argument must be rejected by name')
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_vertical_only_argument_fails
 
    @test
    subroutine test_missing_geometry_fails()

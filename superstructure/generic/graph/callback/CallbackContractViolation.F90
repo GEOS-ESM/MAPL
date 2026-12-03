@@ -111,15 +111,24 @@ contains
            "', expected '" // expected_kind // "'")
    end function kind_mismatch_violation
 
-   ! Declaration-level dims check (CallbackArgumentSpec%get_dims, 'xy' or
-   ! 'xyz'), compared against the matched export's declared member; the
-   ! realized-State checker (CallbackStateConformance.F90) does not check
+   ! Declaration-level dims check (CallbackArgumentSpec%get_dims, 'xyz',
+   ! 'xy' or 'z'), compared against the matched export's declared member;
+   ! the realized-State checker (CallbackStateConformance.F90) does not check
    ! dims at all, only the declaration-level check does.
    function dims_mismatch_violation(argument_name, found_dims, expected_dims) result(violation)
       character(*), intent(in) :: argument_name
       character(*), intent(in) :: found_dims
       character(*), intent(in) :: expected_dims
       type(CallbackContractViolation) :: violation
+
+      ! 'none' is member_dims's word for a member with neither a
+      ! horizontal nor a vertical dimension.
+      if (found_dims == 'none') then
+         violation = new_violation('dims_mismatch:' // argument_name, &
+              "argument '" // argument_name // "' has no horizontal or vertical dims, expected '" // &
+              expected_dims // "'")
+         return
+      end if
 
       violation = new_violation('dims_mismatch:' // argument_name, &
            "argument '" // argument_name // "' has dims '" // found_dims // &

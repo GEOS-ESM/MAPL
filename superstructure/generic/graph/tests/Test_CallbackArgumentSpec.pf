@@ -60,13 +60,26 @@ contains
    end subroutine test_field_argument_without_dims_rejected
 
    @test
-   subroutine test_dims_other_than_xyz_or_xy_rejected()
+   subroutine test_dims_other_than_xyz_xy_or_z_rejected()
       type(CallbackArgumentSpec) :: spec
       integer :: status
 
-      spec = CallbackArgumentSpec('mixed_quantity', MAPL_STATEITEM_FIELD, dims='z', rc=status)
+      spec = CallbackArgumentSpec('mixed_quantity', MAPL_STATEITEM_FIELD, dims='yz', rc=status)
       @assertTrue(status /= 0)
-   end subroutine test_dims_other_than_xyz_or_xy_rejected
+      spec = CallbackArgumentSpec('mixed_quantity', MAPL_STATEITEM_FIELD, dims='XYZ', rc=status)
+      @assertTrue(status /= 0)
+   end subroutine test_dims_other_than_xyz_xy_or_z_rejected
+
+   @test
+   subroutine test_vertical_only_dims_accepted()
+      type(CallbackArgumentSpec) :: spec
+      integer :: status
+
+      spec = CallbackArgumentSpec('profile', MAPL_STATEITEM_FIELD, dims='z', rc=status)
+      @assertEqual(0, status)
+      @assertTrue(spec%has_dims())
+      @assertEqual('z', spec%get_dims())
+   end subroutine test_vertical_only_dims_accepted
 
    @test
    subroutine test_xy_dims_and_optional_retrievable()

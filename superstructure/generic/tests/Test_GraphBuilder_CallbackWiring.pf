@@ -27,6 +27,7 @@ module Test_GraphBuilder_CallbackWiring
    use mapl_ChildSpec_mod, only: ChildSpec
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_MIRROR
    use mapl_ConnectionPt_mod, only: ConnectionPt
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_NodeId_mod, only: NodeId, operator(==)
@@ -398,11 +399,13 @@ contains
    ! real YAML-declared member never sets (only vertical_stagger, via
    ! the 'vertical_dim_spec' key - see parse_var_specs.F90's
    ! to_VerticalStaggerLoc). vertical_dim_spec is the YAML value ('none',
-   ! 'center', 'edge', 'mirror'), or '' to omit the key entirely.
-   function make_parsed_field_member(short_name, vertical_dim_spec, rc) result(member)
+   ! 'center', 'edge', 'mirror'), or '' to omit the key entirely. dims, if
+   ! present, is the YAML 'dims' value ('z' for a vertical-only field).
+   function make_parsed_field_member(short_name, vertical_dim_spec, rc, dims) result(member)
       character(*), intent(in) :: short_name
       character(*), intent(in) :: vertical_dim_spec
       integer, optional, intent(out) :: rc
+      character(*), optional, intent(in) :: dims
       type(VariableSpec) :: member
 
       type(ESMF_HConfig) :: config
@@ -415,6 +418,7 @@ contains
 
       attrs = 'typekind: R4'
       if (len(vertical_dim_spec) > 0) attrs = attrs // ', vertical_dim_spec: ' // vertical_dim_spec
+      if (present(dims)) attrs = attrs // ', dims: ' // dims
 
       config = ESMF_HConfigCreate(content='{states: {export: {' // short_name // ': {' // attrs // '}}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
@@ -428,6 +432,52 @@ contains
 
       _RETURN(_SUCCESS)
    end function make_parsed_field_member
+
+   ! 'tracers'/'weight' pair like make_profile_tracer_interface, with
+   ! 'weight' declared at the given dims ('xyz', 'xy' or 'z').
+   function make_weight_dims_interface(weight_dims, rc) result(iface)
+      character(*), intent(in) :: weight_dims
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims=weight_dims, rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_weight_dims_interface
+
+   ! A composite export whose 'weight' member is built from YAML the way a
+   ! real declaration would be (see make_parsed_field_member).
+   function make_export_with_parsed_weight(short_name, vertical_dim_spec, dims, mirror_horizontal) result(var_spec)
+      character(*), intent(in) :: short_name
+      character(*), intent(in) :: vertical_dim_spec
+      character(*), optional, intent(in) :: dims
+      logical, optional, intent(in) :: mirror_horizontal
+      type(VariableSpec) :: var_spec
+
+      type(VariableSpec) :: tracers_member, weight_member
+      integer :: status
+
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, short_name)
+      var_spec%itemType = MAPL_STATEITEM_STATE
+
+      tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call var_spec%declare_member('tracers', tracers_member, rc=status)
+      @assertEqual(0, status)
+
+      weight_member = make_parsed_field_member('weight', vertical_dim_spec, status, dims=dims)
+      @assertEqual(0, status)
+      if (present(mirror_horizontal)) then
+         if (mirror_horizontal) weight_member%horizontal_dims_spec = HORIZONTAL_DIMS_MIRROR
+      end if
+      call var_spec%declare_member('weight', weight_member, rc=status)
+      @assertEqual(0, status)
+   end function make_export_with_parsed_weight
 
    ! Spec "Declaration-level checks run at connect", scenario "Declared
    ! Handler with a missing member": a Handler export that declares
@@ -884,6 +934,233 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_export_conforms_to_interface_mirror_or_unset
+
+   ! A member's own 'dims: z' (vertical only) with a vertical stagger is a
+   ! rank-1 field; it must not be classified 'xyz' just because it has a
+   ! stagger.
+   @test(npes=[0])
+   subroutine test_export_conforms_z_member_against_xyz_interface(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: z_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status
+
+      iface = make_weight_dims_interface('xyz', status)
+      @assert_that(status, is(0))
+
+      z_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      conforms = export_conforms_to_interface(z_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'z', 'xyz')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_z_member_against_xyz_interface
+
+   @test(npes=[0])
+   subroutine test_export_conforms_z_member_against_z_interface(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: z_export, xyz_export, xy_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status
+
+      iface = make_weight_dims_interface('z', status)
+      @assert_that(status, is(0))
+
+      z_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      conforms = export_conforms_to_interface(z_export, iface, violations)
+      @assertTrue(conforms)
+      @assertEqual(0, size(violations))
+
+      xyz_export = make_export_with_parsed_weight('tracer_callback', 'center')
+      conforms = export_conforms_to_interface(xyz_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'xyz', 'z')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      xy_export = make_export_with_parsed_weight('tracer_callback', 'none')
+      conforms = export_conforms_to_interface(xy_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'xy', 'z')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_z_member_against_z_interface
+
+   ! 'dims: z' with no vertical stagger has neither a horizontal nor a
+   ! vertical dimension: it matches no argument dims, and is reported as
+   ! such rather than guessed.
+   @test(npes=[0])
+   subroutine test_export_conforms_member_with_no_gridded_dims(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: bare_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status, i
+      character(*), parameter :: dims_list(3) = [character(3) :: 'xyz', 'xy', 'z']
+
+      bare_export = make_export_with_parsed_weight('tracer_callback', 'none', dims='z')
+      do i = 1, size(dims_list)
+         iface = make_weight_dims_interface(trim(dims_list(i)), status)
+         @assert_that(status, is(0))
+         conforms = export_conforms_to_interface(bare_export, iface, violations)
+         @assertFalse(conforms)
+         @assertEqual(1, size(violations))
+         expected = dims_mismatch_violation('weight', 'none', trim(dims_list(i)))
+         @assertEqual(expected%get_text(), violations(1)%get_text())
+         @assertEqual("argument 'weight' has no horizontal or vertical dims, expected '" // &
+              trim(dims_list(i)) // "'", violations(1)%get_text())
+      end do
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_member_with_no_gridded_dims
+
+   ! A member whose horizontal dims spec is MIRROR takes its geometry from
+   ! another item, so its dims cannot be known here: the comparison is
+   ! skipped whatever the vertical stagger says.
+   @test(npes=[0])
+   subroutine test_export_conforms_mirror_horizontal_dims_skipped(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: export_spec
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status, i
+      character(*), parameter :: dims_list(3) = [character(3) :: 'xyz', 'xy', 'z']
+
+      export_spec = make_export_with_parsed_weight('tracer_callback', 'center', mirror_horizontal=.true.)
+
+      do i = 1, size(dims_list)
+         iface = make_weight_dims_interface(trim(dims_list(i)), status)
+         @assert_that(status, is(0))
+         conforms = export_conforms_to_interface(export_spec, iface, violations)
+         @assertTrue(conforms)
+         @assertEqual(0, size(violations))
+      end do
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_mirror_horizontal_dims_skipped
+
+   ! Connect time: a Handler declaring a vertical-only member where the
+   ! interface wants 'xyz' is a hard wiring error naming the dims.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_z_member_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-z', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_weight_dims_interface('xyz', status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-z', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = dims_mismatch_violation('weight', 'z', 'xyz')
+      expected_message = format_callback_contract_report('svc-decl-z', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_z_member_fails
+
+   ! The same vertical-only Handler against a 'z' interface connects.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_z_member_conforms(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-z-ok', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_weight_dims_interface('z', status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-z-ok', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('BAD/tracer_callback', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_z_member_conforms
 
    ! An export that does not declare expected_interface_id as its own
    ! callback_interface_id keeps today's skip-and-report behavior even

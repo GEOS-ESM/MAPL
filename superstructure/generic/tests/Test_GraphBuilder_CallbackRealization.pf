@@ -2380,11 +2380,9 @@ contains
       call GeomSetId(geom, 425, rc=status)
       @assertEqual(0, status)
 
-      ! The interface argument itself declares dims the only way
-      ! CallbackArgumentSpec accepts ('xyz' or 'xy'); the member's own
-      ! "dims: z" (checked below) controls the realized Field's actual
-      ! horizontal shape and is independent of this declaration.
-      call iface%declare_argument('arg1', MAPL_VARIANT_FIELD, dims='xyz', rc=status)
+      ! The interface argument declares the vertical-only dims the
+      ! member's own "dims: z" (checked below) gives its realized Field.
+      call iface%declare_argument('arg1', MAPL_VARIANT_FIELD, dims='z', rc=status)
       @assertEqual(0, status)
       call register_callback_interface('svc-yaml-dims-z', iface, interface_id, status)
       @assertEqual(0, status)

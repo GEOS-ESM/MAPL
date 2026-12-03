@@ -172,19 +172,19 @@
   ordinary top-level item's YAML can already express. Design: design.md
   decision 21 ("Minimal YAML syntax for declaring a Handler's
   callback-State members", 5.1a sub-bullet). Depends on 5.1.
-- [ ] 5.1c `member_dims` (the callback-conformance dims helper in
-  `GraphBuilder_CallbackWiring_smod.F90`) ignores a member's own
-  `HorizontalDimsSpec`/`dims:` key entirely and reports `'xyz'` for any
-  member with vertical info (stagger CENTER/EDGE or a vertical_grid),
-  so a real rank-3 `xyz` member and a rank-1 `dims: z` + stagger member
-  (5.1a's side effect, not otherwise restricted) are indistinguishable
-  to the conformance check. Fixing this needs `CallbackArgumentSpec` to
-  gain a `z`-only (or equivalent vertical-only) argument-dims
-  vocabulary it does not have today (today only `'xyz'`/`'xy'` are
-  legal); real design work, out of scope for 5.1a. Deferred rather than
-  rejecting `dims: z` outright: no in-tree YAML uses `members:` yet, and
-  the gap only ever errs toward over-accepting a conforming-looking
-  shape, never toward rejecting something valid. Depends on 5.1a.
+- [x] 5.1c `member_dims` (the callback-conformance dims helper in
+  `GraphBuilder_CallbackWiring_smod.F90`) read only vertical info, so a
+  real rank-3 `xyz` member and a rank-1 `dims: z` + stagger member (5.1a's
+  side effect) were indistinguishable. Done: the argument-dims vocabulary
+  is now `xyz`, `xy`, `z` (`z` = vertical only; `CallbackArgumentSpec`,
+  the registration-file loader and its messages). `member_dims` reads the
+  member's horizontal dims spec together with its vertical info: gridded +
+  vertical = `xyz`, gridded only = `xy`, vertical only = `z`, neither =
+  matches no argument dims (reported as "has no horizontal or vertical
+  dims"). A mirrored or unset spec stays undeterminable and is skipped as
+  before. No shipped interface file uses `z`; the test Handler
+  (`ConfigurableCallbackHandler`) rejects a `z` argument loudly rather
+  than building a 2-D field for it. Depends on 5.1a.
 - [x] 5.2a Fill the Invoker's collection State with each matched Handler's
   callback State (`fill_callback_collections`); `ESMF_MethodExecute`-backed
   `EsmfStateMethodInvoker`; `ESMF_StateAddReplace` stale-item-kind fix
@@ -504,7 +504,7 @@
     - MF9: `test_unused_argument_is_rejected_by_the_invoker` (the
       Invoker's own message; the framework accepts) and
       `Test_TurbulentMixingStep.pf`.
-    - Not done: the realized-State rank check; 5.1c.
+    - Not done: the realized-State rank check.
 
 ## 10. Docs
 

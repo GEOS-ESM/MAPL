@@ -750,6 +750,79 @@ contains
    end subroutine test_unknown_kind_legal_values_message
 
    @test
+   subroutine test_vertical_only_dims_loads()
+      character(len=*), parameter :: FILENAME = 'vertical_only_dims.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: content
+      type(CallbackInterface) :: iface
+      type(CallbackArgumentSpec) :: profile
+      logical :: found
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      content = &
+           'column_profile:' // NL // &
+           '  version: 1' // NL // &
+           '  summary: a vertical-only argument' // NL // &
+           '  arguments:' // NL // &
+           '    profile:' // NL // &
+           '      kind: field' // NL // &
+           '      dims: z' // NL // &
+           '  methods:' // NL // &
+           '    get:' // NL // &
+           '      profile: out' // NL
+
+      call write_file(FILENAME, content)
+
+      call load_callback_registration_file(FILENAME, found, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(found)
+
+      call delete_file(FILENAME)
+
+      iface = get_callback_interface_by_name('column_profile', rc=status)
+      @assertEqual(0, status)
+      profile = iface%get_argument('profile', rc=status)
+      @assertEqual(0, status)
+      @assertEqual('z', profile%get_dims())
+   end subroutine test_vertical_only_dims_loads
+
+   @test
+   subroutine test_unknown_dims_legal_values_message()
+      character(len=*), parameter :: FILENAME = 'toy_scaling_unknown_dims.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: content
+      logical :: found
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      content = &
+           'toy_scaling:' // NL // &
+           '  version: 1' // NL // &
+           '  summary: toy scaling callback interface' // NL // &
+           '  arguments:' // NL // &
+           '    quantity:' // NL // &
+           '      kind: field' // NL // &
+           '      dims: yz' // NL // &
+           '  methods:' // NL // &
+           '    get:' // NL // &
+           '      quantity: out' // NL
+
+      call write_file(FILENAME, content)
+
+      call load_callback_registration_file(FILENAME, found, rc=status)
+      @assertExceptionRaised(trim(FILENAME) // ': interface toy_scaling: argument quantity: unknown dims yz; legal dims: xyz, xy, z')
+      @assertTrue(status /= 0)
+
+      call delete_file(FILENAME)
+
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_unknown_dims_legal_values_message
+
+   @test
    subroutine test_partial_registration_all_or_nothing()
       character(len=*), parameter :: FILENAME = 'two_interfaces_one_bad.yaml'
       character(len=*), parameter :: NL = new_line('a')

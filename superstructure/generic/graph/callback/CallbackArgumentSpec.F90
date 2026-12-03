@@ -17,7 +17,8 @@
 ! The remaining attributes are optional and default to the meaning of a
 ! name-and-kind-only declaration: no gridded dims, required, not
 ! extensive, not the weight of another argument, no declared units.
-! A field argument must declare its gridded dims ('xyz' or 'xy').
+! A field argument must declare its dims: 'xyz' (gridded with a
+! vertical), 'xy' (gridded only) or 'z' (vertical only).
 ! weight_for is stored as a name only; checking that it names a real
 ! argument needs the whole interface. Read as "this argument is the
 ! weight for" the named one (not "this argument's weight is"), matching
@@ -36,6 +37,10 @@ module mapl_CallbackArgumentSpec_mod
    private
 
    public :: CallbackArgumentSpec
+   public :: is_legal_dims
+   public :: DIMS_LEGAL_VALUES
+
+   character(*), parameter :: DIMS_LEGAL_VALUES = 'xyz, xy, z'
 
    type :: CallbackArgumentSpec
       private
@@ -80,7 +85,7 @@ contains
       spec%expected_kind = expected_kind
 
       if (present(dims)) then
-         _ASSERT(dims == 'xyz' .or. dims == 'xy', 'CallbackArgumentSpec: dims must be xyz or xy for argument ' // name)
+         _ASSERT(is_legal_dims(dims), 'CallbackArgumentSpec: dims must be one of ' // DIMS_LEGAL_VALUES // ' for argument ' // name)
          spec%dims = dims
       end if
       if (expected_kind == MAPL_STATEITEM_FIELD) then
@@ -94,6 +99,12 @@ contains
 
       _RETURN(_SUCCESS)
    end function new_CallbackArgumentSpec
+
+   logical function is_legal_dims(dims) result(legal)
+      character(*), intent(in) :: dims
+
+      legal = dims == 'xyz' .or. dims == 'xy' .or. dims == 'z'
+   end function is_legal_dims
 
    function argspec_get_name(this) result(name)
       class(CallbackArgumentSpec), intent(in) :: this

@@ -288,8 +288,8 @@ contains
 
       dims = arg_spec%get_dims()
       msg = 'ConfigurableCallbackHandler ' // handler_name // ': argument ' // name // &
-           ': needs a declared dims (xy or xyz)'
-      _ASSERT(len(dims) > 0, msg)
+           ': dims must be xyz or xy (a vertical-only z argument is not supported), found <' // dims // '>'
+      _ASSERT(dims == 'xyz' .or. dims == 'xy', msg)
       is_xyz = dims == 'xyz'
 
       if (is_xyz) then

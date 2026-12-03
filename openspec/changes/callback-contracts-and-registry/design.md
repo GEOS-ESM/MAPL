@@ -488,8 +488,14 @@ Decision 12).**
   entry names its own `vertical_grid:`. `vertical_dim_spec: none`
   combined with an explicit `vertical_grid:` on the same entry is a
   parse-time error (a 2D field cannot also carry a vertical grid). See
-  tasks.md 5.1a. A member's own `dims:` is invisible to the
-  conformance-check dims helper, tracked as tasks.md 5.1c.
+  tasks.md 5.1a. **5.1c (member dims, resolved):** the argument-dims
+  vocabulary is `xyz`, `xy` and `z` (vertical only, spelled as in a
+  YAML item's `dims: z`). The conformance-check dims helper reads a
+  member's horizontal dims spec together with its vertical info: gridded
+  + vertical is `xyz`, gridded only `xy`, vertical only `z`, and neither
+  is reported as a dims mismatch ("has no horizontal or vertical dims")
+  rather than guessed. A mirrored or unset spec stays undeterminable and
+  is skipped.
 - **Invoker API shape for 5.3: an iterator, not count-and-index.**
   `MAPL_CallbackCollectionGet` and friends present an iterator over the
   bound Handlers for one collection (canonical pattern: advance, check
