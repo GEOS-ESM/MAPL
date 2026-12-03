@@ -2733,8 +2733,8 @@ callbacks; id-only geometry pairs stay unsupported.
   **Status:** done (`b0105123d`).
 - `F2-2-UngriddedDeferred`: the graph acts on the ungridded marker;
   conflicts raised at freeze; ExtData marks its file-backed exports.
-  **Status:** done on the working tree (gfortran and ifx ESSENTIAL 75/75;
-  NAG not run). Known follow-up: the Statistics gridcomps declare INTERNAL
+  **Status:** done (`ddf6a2a8f`; gfortran and ifx ESSENTIAL 75/75; NAG
+  not run). Known follow-up: the Statistics gridcomps declare INTERNAL
   items with concrete empty dims and record the input's dims at run time
   (`F2-internal-marker`, owner question open).
 - `F2-3` stagger read-back for memberless bundles; `F2-4` vertical grid and
