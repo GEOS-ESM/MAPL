@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **WIP, DO NOT MERGE** (#5426): `MAPL_EQsat` specific-humidity guard/clamp now matches `GEOS_QSAT` (guard `PP > es`, clamp 1.0 instead of 0.5)
+- Align `MAPL_EQsat` with `GEOS_QSAT` (#5426):
+  - Specific-humidity low-pressure guard/clamp now uses `PP > es` and clamps to `1.0` (instead of `PP > 2*es` and `0.5`); mixing-ratio mode keeps the `PP > 2*es` guard and `1.0` clamp
+  - Fix `base/eqsatramp.H` (`UseRamp`/`Ramp`) table path clobbering `EX`/`DDQ` before the pressure guard and non-table/custom-ramp path multiplying `DQ` by `DEGSUBS` twice
+  - Zero `DQ` at temperature table bounds in `base/eqsat.H` to match exact mode and `GEOS_Utilities`
 
 ### Added
 

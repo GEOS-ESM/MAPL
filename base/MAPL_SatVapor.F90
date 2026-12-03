@@ -76,8 +76,8 @@ module MAPL_SatVaporMod
 
 ! Physical parameters
 
-! WIP (see issue #5426): specific humidity guard/clamp now matches GEOS_QSAT
-! (guard PP > es, clamp to 1.0). Mixing-ratio mode keeps the old MINPFAC guard.
+! Specific humidity guard/clamp matches GEOS_QSAT (guard PP > es, clamp to 1.0).
+! Mixing-ratio mode keeps the MINPFAC = 2.0 guard and MAX_RS = 1.0 clamp.
   real(kind = REAL64), parameter :: MINPFAC_QS = 1.0
   real(kind = REAL64), parameter :: MAX_QS     = 1.0
   real(kind = REAL64), parameter :: MINPFAC    = 2.0
