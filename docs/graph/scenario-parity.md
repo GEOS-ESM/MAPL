@@ -288,7 +288,7 @@ With the user-state switch off (the default), `initialize_advertise` and
 `initialize_realize_accepted` call `StateRegistry%add_to_states` in every
 graph mode (only `initialize_accept_transfer` is gated on
 `GRAPH_MODE_GRAPH`); with the switch on in `GRAPH` mode the graph fills the
-user states and the outer states instead (`ARCHITECTURE.md` §2.4).
+user states and the outer states instead (`.opencode/skills/graph-architecture/references/lifecycle-and-ports.md`, "Lifecycle call sites").
 `GRAPH_MODE_BOTH` by design never writes graph output into the checked
 states. So a green graph/both run means "the graph path runs without error
 and the legacy-observed state matches", not "the graph path produced it".

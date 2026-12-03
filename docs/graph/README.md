@@ -16,6 +16,12 @@ budget fast for little marginal benefit on a typical change.
 
 ## How to use these docs
 
+0. For the module map, layering rule, `NodeId` scope, characteristics and
+   Transform status, lifecycle call sites, known limitations and ctest targets,
+   load the skill `graph-architecture` (`.opencode/skills/graph-architecture/`).
+   It replaces the old `docs/graph/ARCHITECTURE.md`, which is now a stub with
+   an old-section-to-new-file table. The topic files below go deeper on one
+   class or file at a time.
 1. Start with this file to find the right topic file.
 2. Read the one or two topic files relevant to your change. Each is
    self-contained and short (most under 150 lines).
