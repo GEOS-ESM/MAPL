@@ -2700,6 +2700,47 @@ graph" (C4-b carve-out), the duplicated comment in `OuterMetaComponent.F90`
   forward-producer text were updated); `update` on a finalized graph now
   fails with "update called after finalize".
 
+### Phase H - Provider read-back and deferred markers (owner, 2026-12-02/03)
+
+Goal: a provider such as ExtData records an export's shape and regrid method
+at realize time; the graph reads it back (legacy:
+`update_from_payload`). Owner decisions: the spec says explicitly
+`deferred` per characteristic (`ungridded_dims`, `vertical_dim_spec`,
+`vertical_grid`, `vertical_alignment`: `deferred`); a deferred entry takes
+the provider's record; any concrete setting that differs from a concrete
+record is an error naming both values (declared "none" included); the
+marker is valid on plain exports only (internal items: open question); a
+marked entry never takes a component-level grid; freeze checks only
+consumed exports for an unfilled DEFERRED entry (develop #5581) but
+raises a conflict on every export. ExtData and History depend on the
+generic transforms by design; plain FIELDBUNDLE gets no transforms
+(as the legacy `StateClassAspect`); SERVICE and STATE are replaced by
+callbacks; id-only geometry pairs stay unsupported.
+- `HorizRegrid-ab`: the regrid method (CONSERVE etc.) and a memberless
+  bundle's geom are read back. **Status:** done (`daf33749f`; gfortran, ifx
+  75/75; NAG all pass at `669b2f45b`).
+- `HorizRegrid-cd`: `extdata_bracket_conserve` and four FIELD chain
+  scenarios. **Status:** done (`f310de815`).
+- `HorizRegrid-f` (ungridded dims, first version): **Status:** done
+  (`40d3b86bf`), replaced by F2-2.
+- `ExtDataDerived-legacyfix`: a legacy expression input's extension Field
+  is allocated. **Status:** done (`75deb3596`); the graph still refuses
+  non-Field expression inputs (task `ExtDataDerived-graph`: interpolate
+  each bracket input first, then evaluate, as legacy).
+- `F2-0-MergeDevelop`: develop merged into the main line. **Status:** done
+  (`6b40acbdd`, `669b2f45b`).
+- `F2-1-DeferredMarkerPlumbing`: spec and YAML marker, no graph behaviour.
+  **Status:** done (`b0105123d`).
+- `F2-2-UngriddedDeferred`: the graph acts on the ungridded marker;
+  conflicts raised at freeze; ExtData marks its file-backed exports.
+  **Status:** done on the working tree (gfortran and ifx ESSENTIAL 75/75;
+  NAG not run). Known follow-up: the Statistics gridcomps declare INTERNAL
+  items with concrete empty dims and record the input's dims at run time
+  (`F2-internal-marker`, owner question open).
+- `F2-3` stagger read-back for memberless bundles; `F2-4` vertical grid and
+  orientation, turning `extdata_bracket_3d` on; `F2-5` docs sweep.
+  **Status:** not started.
+
 ### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
 
 Source: a two-stage survey of the full non-build source tree,
@@ -2959,6 +3000,10 @@ it may author D1/A4/B5 with sonnet review.
 | F4b-ComponentIdOwnerMap | opus | sonnet | after the callback branch merges; design-bearing (owner map, lifecycle, finalize at teardown) |
 | F4c-MigrateCallers | sonnet | sonnet | after F4b; one or two GraphBuilder submodules per commit |
 | F4d-ComponentNamespaceRename | sonnet | sonnet | with or after C4-b |
+| F2-3-StaggerReadBack | sonnet | gpt-sol | after F2-2 |
+| F2-4-VerticalDeferred | opus | gpt-sol | design-bearing; subtle component scope vs harvest scope in `drop_if_unsupplied` |
+| F2-internal-marker | sonnet | gpt-sol | after F2-2; owner question open (marker on INTERNAL items; Statistics gridcomps) |
+| ExtDataDerived-graph | sonnet | gpt-sol | interpolate bracket inputs first, then evaluate (legacy order) |
 | G1-Connection | sonnet | sonnet | main-line; coordinate with active B/C/D graph-layer task |
 | G2-ProfilerMeter | sonnet | sonnet | self-contained library, no public-interface impact |
 | G3-GeomFactory | sonnet | opus | public geometry API shape change; owner review (owner, 2026-11-26: spec-vs-factory concern, see task text) |
