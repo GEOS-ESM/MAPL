@@ -6,7 +6,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 ## 3. Known limitations (current)
 
 - A horizontal regrid is built only for a pair whose two sides hold an
-  `ESMF_Geom` (`characteristics-and-transforms.md`). An id-only geometry pair, and a geometry mismatch on a
+  `ESMF_Geom` (`characteristic-details.md`, Geometry). An id-only geometry pair, and a geometry mismatch on a
   FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE or WILDCARD item, are reported
   unsupported, so the graph leaves those connections unwired. A VECTOR or
   BRACKET geometry mismatch builds a `HorizontalBundleRegridTransform` chain
@@ -35,14 +35,14 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   becomes NONE, before the provider's own phase records them. Scenario
   `extdata_bracket_3d` (not `graph_ready`) shows it: `no registered extension
   provider for mismatched characteristic B:I_ED:VERTICAL_STAGGER`. Geometry's
-  regrid method and UngriddedDims are read back (`characteristics-and-transforms.md`).
+  regrid method and UngriddedDims are read back (`characteristic-details.md`).
 - The graph creates no SERVICE bundle: a SERVICE export is filled only by
   aliasing the bundle legacy put in the user export state (`graphbuilder-integration.md`, "Aliasing the legacy export"), and
   `check_materializable` reports an unaliased one
   `unsupported_item_class:SERVICE`. So the `service_*` scenarios do not set
   the user-state switch (plan task C2-service-exports). SERVICE is not
   planned for the graph: callbacks replace it.
-- A VECTOR or BRACKET export is created by the graph (`characteristics-and-transforms.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
+- A VECTOR or BRACKET export is created by the graph (`extension-chains-and-materialization.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
   user that reads the members of a chain-tip import bundle at init sees
   none until the first compute: chain links are memberless. A BRACKET
   export with no `bracket_size`, or more than 2, fails at connect with a
@@ -99,7 +99,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 - `find_materialized_predecessor` skips a created-only Field and reports
   not found past one; payload readers must tolerate EMPTY and GRIDSET
   Fields.
-- Some mismatches are detected but not repaired (see `characteristics-and-transforms.md`): VerticalGrid
+- Some mismatches are detected but not repaired (see `build-transform-coverage.md`, `characteristic-details.md`): VerticalGrid
   for a model grid, a non-`CENTER` stagger or an item class other
   than FIELD and VECTOR, VerticalStagger, VerticalOrientation for an item
   class other than FIELD and VECTOR, a QuantityType

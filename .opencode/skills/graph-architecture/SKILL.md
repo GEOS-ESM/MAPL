@@ -50,8 +50,12 @@ Paths are repo-relative or relative to this skill's directory. Read only the mat
 |---|---|
 | Which file or module owns what in `graph/` (module table) | `references/module-table.md` |
 | Decisions in force (shared storage, one forward network, freeze), phases, roadmap | `references/decisions.md` |
-| A characteristic, `build_transform`, a Transform, extension chains, DEFERRED fill, harvest | `references/characteristics-and-transforms.md` |
-| Adding or converting a characteristic | `docs/graph/adding-a-characteristic.md` (checklist), then `references/characteristics-and-transforms.md` |
+| Which characteristics have a real `build_transform`, which are unsupported or incompatible (coverage only) | `references/build-transform-coverage.md` |
+| One characteristic's rules (Geometry, VerticalGrid, VerticalOrientation, QuantityType, read-back, ...); status resolution, DEFERRED fill, harvest, Info writes, factories | `references/characteristic-details.md` (per kind); `references/characteristic-status-and-harvest.md` (status, DEFERRED, harvest, factories) |
+| Extension chains, `covered_kinds`, `build_chain`, field/bundle materialization, `advertise_one` | `references/extension-chains-and-materialization.md` |
+| Expression items and expression evaluation | `references/expression-items.md` |
+| Concrete Transform behavior (`graph/transforms/`: units, typekind, regrid, vertical, bracket) | `references/transforms-implementation.md` |
+| Adding or converting a characteristic | `docs/graph/adding-a-characteristic.md` (checklist); open one of the files above only when a step names it (the old `references/characteristics-and-transforms.md` is now an index) |
 | `GraphBuilder*.F90` submodules, item-class coverage, aliasing the legacy export | `references/graphbuilder-integration.md` |
 | Lifecycle call order in `OuterMetaComponent/`, import/export port tables | `references/lifecycle-and-ports.md` |
 | What graph mode does not do yet | `references/known-limitations.md` |

@@ -18,7 +18,7 @@ All paths below are relative to `.opencode/skills/graph-architecture/`.
 | "Verified" stamp paragraph (per-section verification record) | `references/verification-log.md` |
 | 1. Module map; 1.1 graph-neutral core: intro and file table | `references/module-table.md` |
 | 1.1 test-file list | `references/build-and-test.md` |
-| 1.1 Characteristics, Transforms | `references/characteristics-and-transforms.md` |
+| 1.1 Characteristics, Transforms | `references/characteristics-and-transforms.md` (an index; coverage table in `references/build-transform-coverage.md`, then the files it names) |
 | 1.2 Integration layer, 1.3 Specification-to-source correspondence | `references/graphbuilder-integration.md` |
 | 2.1 Layering rule, 2.2 `NodeId` scope | `SKILL.md` |
 | 2.3 Import-port table vs. resource index, 2.4 Lifecycle call sites | `references/lifecycle-and-ports.md` |

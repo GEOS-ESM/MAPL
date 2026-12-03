@@ -36,5 +36,5 @@ files at the top level, and subdirectories `characteristics/`,
 | `GraphMode.F90` | `registry` / `graph` / `both` selector (`mapl_GraphMode_mod`) |
 | `StringSortUtilities.F90` | Shared `sorted_names` helper |
 
-The `characteristics/` and `transforms/` subdirectories are described in `references/characteristics-and-transforms.md`;
+The `characteristics/` and `transforms/` subdirectories are described in `references/build-transform-coverage.md` (coverage), `references/characteristic-details.md`, `references/characteristic-status-and-harvest.md`, `references/extension-chains-and-materialization.md`, `references/expression-items.md` and `references/transforms-implementation.md` (index: `references/characteristics-and-transforms.md`);
 the integration layer (`GraphBuilder*.F90`) in `references/graphbuilder-integration.md`.

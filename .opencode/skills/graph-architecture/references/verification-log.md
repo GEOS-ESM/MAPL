@@ -31,3 +31,17 @@ list and count of §1.2, and the limitations of §3 (against
 `StateItemCharacteristic.F90`, `StateItemDescriptor.F90`,
 `GraphBuilder_Geometry_smod.F90`, `ExtensionResolution.F90`,
 `EsmfRegridder.F90` and `Test_Scenarios.pf`).
+
+Reference split (information architecture only; no facts re-verified, no source read): the former
+`characteristics-and-transforms.md` text was moved unchanged into `build-transform-coverage.md`,
+`characteristic-details.md`, `characteristic-status-and-harvest.md`,
+`extension-chains-and-materialization.md`, `expression-items.md` and `transforms-implementation.md`;
+the old filename is now an index. Wherever the stamps above name "the Geometry and UngriddedDims rows",
+"the VerticalOrientation row", the "DEFERRED-resolution paragraph", "the DEFERRED-fill and harvest
+paragraphs" or "the bundle-geom ownership paragraph" (status file; the member code is in `transforms-implementation.md`) of §1.1, read them as the sections of
+`characteristic-details.md` / `characteristic-status-and-harvest.md`; "the shared-helper rows of §1.1"
+(`ItemClassPredicates.F90`, `StateItemNodeWalk.F90`, `GraphExport.F90`) are in `module-table.md`, the §1.2 helpers
+(`wire_geometry`, `ensure_export_payload`, `collect_spec_entries`, `insert_alias`) are in
+`graphbuilder-integration.md`, and only the `BundleMemberSupport.F90` text is in `transforms-implementation.md`. The coverage table in
+`build-transform-coverage.md` condenses the former table's third column; the full cells are in
+`characteristic-details.md`.
