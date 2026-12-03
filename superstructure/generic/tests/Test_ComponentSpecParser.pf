@@ -324,17 +324,16 @@ contains
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_concrete_ungridded_dims_has_no_marker
 
-   ! Every key is rejected on an import and on an internal, naming the key and
-   ! the item.
+   ! Every key is rejected on an import, naming the key and the item.
    @test
-   subroutine test_parse_var_specs_rejects_deferred_on_import_and_internal()
+   subroutine test_parse_var_specs_rejects_deferred_on_import()
       type(ESMF_HConfig) :: config
       type(StateRegistry) :: registry
       type(VariableSpecVector) :: var_specs
       integer :: rc, status
       character(*), parameter :: WHY = &
-           ': deferred is only valid on a plain export ' // &
-           '(not an import, an internal or an expression): A'
+           ': deferred is only valid on a plain export or an internal ' // &
+           '(not an import or an expression): A'
 
       config = ESMF_HConfigCreate(content='{states: {import: {' // &
            'A: {ungridded_dims: deferred}}}}', _RC)
@@ -363,14 +362,31 @@ contains
       @assertExceptionRaised('vertical_alignment' // WHY)
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_rejects_deferred_on_import
+
+   ! Every key is accepted on an internal item.
+   @test
+   subroutine test_parse_var_specs_accepts_deferred_on_internal()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: var_spec
+      integer :: rc, status
 
       config = ESMF_HConfigCreate(content='{states: {internal: {' // &
-           'A: {ungridded_dims: deferred}}}}', _RC)
+           'A: {ungridded_dims: deferred, vertical_grid: deferred, ' // &
+           'vertical_dim_spec: deferred, vertical_alignment: deferred}}}}', &
+           _RC)
       var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
-      @assertExceptionRaised('ungridded_dims' // WHY)
-      @assertEqual(1, status)
+      @assertEqual(0, status)
+      @assertEqual(1, var_specs%size())
+      var_spec => var_specs%of(1)
+      @assertTrue(var_spec%ungridded_dims_deferred)
+      @assertTrue(var_spec%vertical_grid_deferred)
+      @assertTrue(var_spec%vertical_stagger_deferred)
+      @assertTrue(var_spec%vertical_alignment_deferred)
       call ESMF_HConfigDestroy(config, _RC)
-   end subroutine test_parse_var_specs_rejects_deferred_on_import_and_internal
+   end subroutine test_parse_var_specs_accepts_deferred_on_internal
 
    @test
    subroutine test_parse_var_specs_rejects_deferred_on_expression_export()
@@ -380,7 +396,7 @@ contains
       integer :: rc, status
       character(*), parameter :: WHY = &
            'vertical_dim_spec: deferred is only valid on a plain export ' // &
-           '(not an import, an internal or an expression): A'
+           'or an internal (not an import or an expression): A'
 
       config = ESMF_HConfigCreate(content='{states: {export: {' // &
            'A: {expression: "B + C", vertical_dim_spec: deferred}}}}', _RC)

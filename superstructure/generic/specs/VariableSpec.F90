@@ -151,9 +151,9 @@ module mapl_VariableSpec_mod
       logical :: mirror_vgrid = .false.
       type(VerticalStaggerLoc), allocatable :: vertical_stagger
       character(:), allocatable :: vertical_alignment  ! "upward" | "downward" | "with_grid" (default)
-      ! Explicit deferred markers (exports only): the provider records the
-      ! value at realize time. Each excludes a concrete value of the same
-      ! characteristic; see deferred_violation.
+      ! Explicit deferred markers (exports and internals): the owning
+      ! component records the value at realize time. Each excludes a
+      ! concrete value of the same characteristic; see deferred_violation.
       logical :: vertical_grid_deferred = .false.
       logical :: vertical_stagger_deferred = .false.
       logical :: vertical_alignment_deferred = .false.
@@ -476,9 +476,9 @@ contains
    end function requests_mirror
 
    ! The reason a spec breaks the explicit deferred-marker rules, or '' if none.
-   ! A marker is valid only on a plain export, and excludes any concrete value
-   ! (including a mirror request) of its own characteristic. The message names
-   ! the YAML key and the item.
+   ! A marker is valid only on a plain export or an internal, and excludes any
+   ! concrete value (including a mirror request) of its own characteristic.
+   ! The message names the YAML key and the item.
    function deferred_violation(this) result(reason)
       character(:), allocatable :: reason
       class(VariableSpec), intent(in) :: this

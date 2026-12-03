@@ -172,7 +172,7 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%ungridded_dims`) | Shape | Entry |
 |---|---|---|
-| `ungridded_dims_deferred` (explicit marker, plain exports only) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
+| `ungridded_dims_deferred` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
 | `is_mirror()` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | anything else, including the empty default | same | SPECIFIED with the dims |
 | any | every other flag (STATE, SERVICE, WILDCARD, ...) | none |

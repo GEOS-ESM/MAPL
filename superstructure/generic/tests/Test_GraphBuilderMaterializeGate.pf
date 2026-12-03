@@ -3239,13 +3239,45 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing
 
+   ! An INTERNAL item with the marker is its own provider: the dims the
+   ! component records on its internal Field fill the entry.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_ungridded_dims_from_internal_field(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_internal', PROVIDER_FIELD, &
+           populate=.true., deferred=.true., declared=UngriddedDims(), &
+           record=.true., recorded=UngriddedDims([4]), &
+           expected=UngriddedDims([4]), expect_deferred=.false., &
+           expect_conflict=.false., internal=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_ungridded_dims_from_internal_field
+
+   ! Without the marker an INTERNAL item declares no dims, so dims its
+   ! component records conflict at freeze, as for an export.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_internal_unmarked_dims_conflict(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_internal_plain', PROVIDER_FIELD, &
+           populate=.true., deferred=.false., declared=UngriddedDims(), &
+           record=.true., recorded=UngriddedDims([2]), &
+           expected=UngriddedDims(), expect_deferred=.false., &
+           expect_conflict=.true., internal=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_internal_unmarked_dims_conflict
+
    subroutine check_provider_dims(name, provider_kind, populate, deferred, &
-        declared, record, recorded, expected, expect_deferred, expect_conflict)
+        declared, record, recorded, expected, expect_deferred, &
+        expect_conflict, internal)
       character(*), intent(in) :: name
       integer, intent(in) :: provider_kind
       logical, intent(in) :: populate, deferred, record
       logical, intent(in) :: expect_deferred, expect_conflict
       type(UngriddedDims), intent(in) :: declared, recorded, expected
+      logical, optional, intent(in) :: internal
 
       type(OuterMetaComponent), pointer :: meta
       type(ComponentSpec), pointer :: spec
@@ -3268,6 +3300,13 @@ contains
       character(:), allocatable :: conflict
       integer :: status
       type(GraphBuilder) :: gb
+      type(ESMF_State) :: item_state
+      type(ESMF_StateIntent_Flag) :: item_intent
+
+      item_intent = ESMF_STATEINTENT_EXPORT
+      if (present(internal)) then
+         if (internal) item_intent = ESMF_STATEINTENT_INTERNAL
+      end if
 
       grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
       @assertEqual(0, status)
@@ -3280,7 +3319,7 @@ contains
       call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
       spec => meta%get_component_spec()
-      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%state_intent = item_intent
       var_spec%short_name = 'E'
       var_spec%units = 'm'
       var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
@@ -3300,14 +3339,16 @@ contains
       if (populate) then
          call gb%populate_state(meta, states, status, own_only=.true.)
          @assertEqual(0, status)
+         call states%get_state(item_state, item_intent, rc=status)
+         @assertEqual(0, status)
          if (record) then
             if (provider_kind == PROVIDER_BUNDLE) then
-               call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
+               call ESMF_StateGet(item_state, 'E', bundle, rc=status)
                @assertEqual(0, status)
                call MAPL_FieldBundleSet(bundle, ungridded_dims=recorded, rc=status)
                @assertEqual(0, status)
             else
-               call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+               call ESMF_StateGet(item_state, 'E', field, rc=status)
                @assertEqual(0, status)
                call MAPL_FieldSet(field, ungridded_dims=recorded, rc=status)
                @assertEqual(0, status)
@@ -3321,7 +3362,7 @@ contains
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
-      export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'E'))
+      export_id => graph%get_resource_index(item_key(item_intent, 'E'))
       @assertTrue(associated(export_id))
       node => graph%get_node(export_id)
       select type (node)

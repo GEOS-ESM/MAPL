@@ -5,6 +5,7 @@ module mapl_VariableSpec_private_mod
    use esmf, only: ESMF_StateItem_Flag, ESMF_StateIntent_Flag
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE
    use esmf, only: ESMF_STATEINTENT_UNSPECIFIED, ESMF_STATEINTENT_EXPORT, ESMF_STATEINTENT_IMPORT
+   use esmf, only: ESMF_STATEINTENT_INTERNAL
    use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION, MAPL_STATEITEM_BRACKET
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_WILDCARD
    use esmf, only: operator(==), operator(/=)
@@ -55,20 +56,24 @@ contains
       end if
    end function intent_rule_violation
 
-   ! The explicit deferred marker says the provider of an export records the
-   ! value at realize time, so it has meaning only on a plain export: not an
-   ! import (the connection supplies the value), not an internal, and not an
-   ! expression (which mirrors). Returns the reason, or '' if none.
+   ! The explicit deferred marker says the component that owns the item
+   ! records the value at realize time: the provider of an export, or the
+   ! component itself for an internal. It has no meaning on an import (the
+   ! connection supplies the value) or an expression (which mirrors).
+   ! Returns the reason, or '' if none.
    function deferred_intent_violation(state_intent, item_type) result(reason)
       character(:), allocatable :: reason
       type(ESMF_StateIntent_Flag), intent(in) :: state_intent
       type(ESMF_StateItem_Flag), intent(in) :: item_type
 
+      logical :: allowed_intent
+
+      allowed_intent = state_intent == ESMF_STATEINTENT_EXPORT .or. &
+           state_intent == ESMF_STATEINTENT_INTERNAL
       reason = ''
-      if (state_intent /= ESMF_STATEINTENT_EXPORT .or. &
-           item_type == MAPL_STATEITEM_EXPRESSION) then
-         reason = 'deferred is only valid on a plain export ' // &
-              '(not an import, an internal or an expression)'
+      if (.not. allowed_intent .or. item_type == MAPL_STATEITEM_EXPRESSION) then
+         reason = 'deferred is only valid on a plain export or an ' // &
+              'internal (not an import or an expression)'
       end if
    end function deferred_intent_violation
 

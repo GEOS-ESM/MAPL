@@ -2709,7 +2709,8 @@ at realize time; the graph reads it back (legacy:
 `vertical_grid`, `vertical_alignment`: `deferred`); a deferred entry takes
 the provider's record; any concrete setting that differs from a concrete
 record is an error naming both values (declared "none" included); the
-marker is valid on plain exports only (internal items: open question); a
+marker is valid on plain exports and on internal items (the component is
+its own provider; `F2-internal-marker`); a
 marked entry never takes a component-level grid; freeze checks only
 consumed exports for an unfilled DEFERRED entry (develop #5581) but
 raises a conflict on every export. ExtData and History depend on the
@@ -2736,7 +2737,10 @@ callbacks; id-only geometry pairs stay unsupported.
   **Status:** done (`ddf6a2a8f`; gfortran and ifx ESSENTIAL 75/75; NAG
   not run). Known follow-up: the Statistics gridcomps declare INTERNAL
   items with concrete empty dims and record the input's dims at run time
-  (`F2-internal-marker`, owner question open).
+  (`F2-internal-marker`).
+- `F2-internal-marker`: the four deferred markers are allowed on INTERNAL
+  items (owner, 2026-12-03); the Statistics gridcomps mark their internal
+  items `ungridded_dims_deferred`. **Status:** authored, in review.
 - `F2-3` stagger read-back for memberless bundles; `F2-4` vertical grid and
   orientation, turning `extdata_bracket_3d` on; `F2-5` docs sweep.
   **Status:** not started.

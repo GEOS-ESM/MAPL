@@ -1,8 +1,8 @@
 #include "MAPL_TestErr.h"
 
 ! The explicit deferred markers on a VariableSpec: fields, keyword plumbing,
-! and the rules (plain export only, no concrete value of the same
-! characteristic).
+! and the rules (plain export or internal only, no concrete value of the
+! same characteristic).
 module Test_VariableSpecDeferredMarker
    use pfunit
    use mapl_VariableSpec_mod, only: VariableSpec, make_VariableSpec
@@ -26,8 +26,8 @@ module Test_VariableSpecDeferredMarker
    implicit none(type, external)
 
    character(*), parameter :: PLAIN_EXPORT = &
-        ': deferred is only valid on a plain export ' // &
-        '(not an import, an internal or an expression): '
+        ': deferred is only valid on a plain export or an internal ' // &
+        '(not an import or an expression): '
    character(*), parameter :: CONFLICT = &
         ': deferred conflicts with a concrete value or a mirror request: '
 
@@ -179,16 +179,60 @@ contains
       @assertTrue(status /= 0)
    end subroutine test_alignment_marker_rejected_on_import
 
+   ! The component is its own provider of an internal item, so every marker
+   ! is accepted there, and a hand-built spec still makes its characteristics.
    @test
-   subroutine test_marker_rejected_on_internal()
+   subroutine test_all_markers_accepted_on_internal()
+      type(VariableSpec) :: var_spec
+      type(StateItemDescriptor) :: descriptor
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', ungridded_dims_deferred=.true., &
+           vertical_grid_deferred=.true., &
+           vertical_stagger_deferred=.true., &
+           vertical_alignment_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      @assertTrue(var_spec%ungridded_dims_deferred)
+      @assertTrue(var_spec%vertical_grid_deferred)
+      @assertTrue(var_spec%vertical_stagger_deferred)
+      @assertTrue(var_spec%vertical_alignment_deferred)
+      call var_spec%make_characteristics(descriptor, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_all_markers_accepted_on_internal
+
+   @test
+   subroutine test_each_marker_accepted_on_internal()
       type(VariableSpec) :: var_spec
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
            short_name='X', ungridded_dims_deferred=.true., rc=status)
-      @assertExceptionRaised('ungridded_dims' // PLAIN_EXPORT // 'X')
+      @assertEqual(0, status)
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', vertical_grid_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', vertical_stagger_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', vertical_alignment_deferred=.true., rc=status)
+      @assertEqual(0, status)
+   end subroutine test_each_marker_accepted_on_internal
+
+   ! A concrete value of the marked characteristic still conflicts on an
+   ! internal item.
+   @test
+   subroutine test_marker_with_concrete_dims_rejected_on_internal()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', ungridded_dims=UngriddedDims([3]), &
+           ungridded_dims_deferred=.true., rc=status)
+      @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
       @assertTrue(status /= 0)
-   end subroutine test_marker_rejected_on_internal
+   end subroutine test_marker_with_concrete_dims_rejected_on_internal
 
    @test
    subroutine test_marker_rejected_on_expression_export()

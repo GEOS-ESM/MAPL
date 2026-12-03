@@ -95,11 +95,12 @@ contains
    ! extra_src_export names a further child_src export with no import of the
    ! same name, so no connection pairs it.
    subroutine make_two_child_fixture(parent_meta, leave_unresolved, &
-        fallback_warnings, extra_src_export, rc)
+        fallback_warnings, extra_src_export, extra_src_internal, rc)
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
       logical, intent(in) :: leave_unresolved
       type(GraphResolutionEntryVector), optional, intent(out) :: fallback_warnings
       character(*), optional, intent(in) :: extra_src_export
+      character(*), optional, intent(in) :: extra_src_internal
       integer, optional, intent(out) :: rc
 
       type(ESMF_GridComp) :: parent_gc
@@ -130,6 +131,10 @@ contains
       if (present(extra_src_export)) then
          call src_spec%add_var_spec( &
               make_var(ESMF_STATEINTENT_EXPORT, extra_src_export))
+      end if
+      if (present(extra_src_internal)) then
+         call src_spec%add_var_spec( &
+              make_var(ESMF_STATEINTENT_INTERNAL, extra_src_internal))
       end if
 
       dst_spec => dst_meta%get_component_spec()
@@ -531,26 +536,109 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_ungridded_dims_deferred_unfilled_at_freeze_fails
 
-   function find_child_export(parent_meta, child_name, short_name, rc) &
-        result(node)
+   ! A conflict on an INTERNAL item is raised at freeze like an export's:
+   ! the component is the provider, and nothing subscribes to an internal.
+   @test(npes=[0])
+   subroutine test_internal_ungridded_conflict_at_freeze_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta
+      class(StateItemNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: recorded
+      character(:), allocatable :: expected
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call make_two_child_fixture(parent_meta, leave_unresolved=.false., &
+           extra_src_internal='N', _RC)
+      src_meta => parent_meta%get_child_outer_meta('child_src', _RC)
+      node => find_child_export(parent_meta, 'child_src', 'N', &
+           internal=.true., rc=status)
+      @assertEqual(0, status)
+      if (.not. associated(node)) return
+      descriptor => node%get_descriptor()
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call recorded%set_ungridded_dims(UngriddedDims([2]))
+      call entry%resolve_deferred(recorded, _RC)
+      call descriptor%set_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
+           entry, _RC)
+
+      call gb%run_graph_freeze_hook(parent_meta)
+      expected = 'ungridded dims: item ' // src_meta%get_name() // &
+           ':N declares [] but its provider recorded ' // &
+           "[NONE:2(NONE)]; declare 'ungridded_dims: deferred' to take " // &
+           "the provider's"
+      @assertExceptionRaised(expected)
+      @assertExceptionRaised( &
+           'GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_internal_ungridded_conflict_at_freeze_fails
+
+   ! An unfilled DEFERRED ungridded entry on an INTERNAL item fails freeze,
+   ! unlike one on an export nothing consumes.
+   @test(npes=[0])
+   subroutine test_internal_ungridded_deferred_unfilled_fails_freeze(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta
+      class(StateItemNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(UngriddedDimsCharacteristic) :: entry
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call make_two_child_fixture(parent_meta, leave_unresolved=.false., &
+           extra_src_internal='N', _RC)
+      src_meta => parent_meta%get_child_outer_meta('child_src', _RC)
+      node => find_child_export(parent_meta, 'child_src', 'N', &
+           internal=.true., rc=status)
+      @assertEqual(0, status)
+      if (.not. associated(node)) return
+      descriptor => node%get_descriptor()
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call descriptor%set_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
+           entry, _RC)
+
+      call gb%run_graph_freeze_hook(parent_meta)
+      @assertExceptionRaised('StateItemDescriptor: item ' // &
+           src_meta%get_name() // &
+           ':N has characteristic UNGRIDDED_DIMS still DEFERRED at freeze')
+      @assertExceptionRaised( &
+           'GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_internal_ungridded_deferred_unfilled_fails_freeze
+
+   function find_child_export(parent_meta, child_name, short_name, rc, &
+        internal) result(node)
       type(OuterMetaComponent), pointer, intent(in) :: parent_meta
       character(*), intent(in) :: child_name
       character(*), intent(in) :: short_name
       integer, optional, intent(out) :: rc
+      logical, optional, intent(in) :: internal
       class(StateItemNode), pointer :: node
 
       type(OuterMetaComponent), pointer :: child_meta
       type(ComponentGraph), pointer :: graph
       type(NodeId), pointer :: id
       class(GraphNode), pointer :: found
+      type(ESMF_StateIntent_Flag) :: item_intent
       integer :: status
 
+      item_intent = ESMF_STATEINTENT_EXPORT
+      if (present(internal)) then
+         if (internal) item_intent = ESMF_STATEINTENT_INTERNAL
+      end if
       node => null()
       child_meta => parent_meta%get_child_outer_meta(child_name, _RC)
       graph => child_meta%get_component_graph()
-      id => graph%get_resource_index( &
-           item_key(ESMF_STATEINTENT_EXPORT, short_name))
-      @assertTrue(associated(id), 'export ' // short_name // ' not advertised')
+      id => graph%get_resource_index(item_key(item_intent, short_name))
+      @assertTrue(associated(id), 'item ' // short_name // ' not advertised')
       found => null()
       if (associated(id)) found => graph%get_node(id)
       if (associated(found)) then
