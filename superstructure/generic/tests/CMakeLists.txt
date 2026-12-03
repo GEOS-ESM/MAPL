@@ -168,6 +168,7 @@ set(components_test_srcs
   Test_VariableSpecCallback.pf
   Test_VariableSpecInout.pf
   Test_VariableSpecCharacteristics.pf
+  Test_VariableSpecDeferredMarker.pf
   Test_ComponentSpecParser.pf
   Test_WriteYaml.pf
   Test_ExtensionFamily.pf

@@ -8,6 +8,9 @@ submodule (mapl_ComponentSpecParser_mod) parse_var_specs_smod
 
    character(*), parameter :: KEY_DIMS = 'dims'
    character(*), parameter :: KEY_QUANTITY_TYPE = 'quantity_type'
+   ! Item-level key; the component-level vertical_grid section is separate.
+   character(*), parameter :: KEY_ITEM_VERTICAL_GRID = 'vertical_grid'
+   character(*), parameter :: VALUE_DEFERRED = 'deferred'
 
 contains
 
@@ -57,6 +60,8 @@ contains
          character(:), allocatable :: vertical_alignment
          logical :: has_vertical_alignment
          type(UngriddedDims) :: ungridded_dims
+         logical :: ungridded_dims_deferred, vertical_grid_deferred
+         logical :: vertical_stagger_deferred, vertical_alignment_deferred
          character(:), allocatable :: standard_name
          character(:), allocatable :: long_name
          character(:), allocatable :: units
@@ -107,8 +112,16 @@ contains
 
             typekind = to_typekind(attributes, _RC)
             call val_to_float(fill_value, attributes, KEY_FILL_VALUE, _RC)
-            vertical_stagger = to_VerticalStaggerLoc(attributes,_RC)
-            ungridded_dims = to_UngriddedDims(attributes, _RC)
+            vertical_stagger = to_VerticalStaggerLoc(attributes, short_name, &
+                 vertical_stagger_deferred, _RC)
+            ungridded_dims_deferred = &
+                 is_deferred_ungridded_dims(attributes, short_name, _RC)
+            ungridded_dims = UngriddedDims()
+            if (.not. ungridded_dims_deferred) then
+               ungridded_dims = to_UngriddedDims(attributes, _RC)
+            end if
+            vertical_grid_deferred = &
+                 is_deferred_vertical_grid(attributes, short_name, _RC)
 
             horizontal_dims_spec = HORIZONTAL_DIMS_GEOM
             has_dims = ESMF_HConfigIsDefined(attributes, keyString=KEY_DIMS, _RC)
@@ -131,9 +144,14 @@ contains
             end if
 
             if (allocated(vertical_alignment)) deallocate(vertical_alignment)
+            vertical_alignment_deferred = .false.
             has_vertical_alignment = ESMF_HConfigIsDefined(attributes, keyString=KEY_VERTICAL_ALIGNMENT, _RC)
             if (has_vertical_alignment) then
                vertical_alignment = ESMF_HConfigAsString(attributes, keyString=KEY_VERTICAL_ALIGNMENT, _RC)
+               if (is_deferred_value(vertical_alignment)) then
+                  vertical_alignment_deferred = .true.
+                  deallocate(vertical_alignment)
+               end if
             end if
 
             mirror_vgrid = .false.
@@ -199,7 +217,11 @@ contains
                  horizontal_dims_spec=horizontal_dims_spec, &
                  quantity_type=quantity_type, &
                  mirror_geom=mirror_geom, &
-                 mirror_vgrid=mirror_vgrid, _RC)
+                 mirror_vgrid=mirror_vgrid, &
+                 ungridded_dims_deferred=ungridded_dims_deferred, &
+                 vertical_grid_deferred=vertical_grid_deferred, &
+                 vertical_stagger_deferred=vertical_stagger_deferred, &
+                 vertical_alignment_deferred=vertical_alignment_deferred, _RC)
 
             if (allocated(units)) deallocate(units)
             if (allocated(standard_name)) deallocate(standard_name)
@@ -291,15 +313,21 @@ contains
          _RETURN(_SUCCESS)
       end function to_typekind
 
-      function to_VerticalStaggerLoc(attributes, rc) result(vertical_stagger)
+      ! vertical_dim_spec: deferred leaves the stagger INVALID, as an omitted
+      ! key does, and reports the marker separately.
+      function to_VerticalStaggerLoc(attributes, short_name, deferred, rc) &
+           result(vertical_stagger)
          type(VerticalStaggerLoc) :: vertical_stagger
          type(ESMF_HConfig), intent(in) :: attributes
+         character(*), intent(in) :: short_name
+         logical, intent(out) :: deferred
          integer, optional, intent(out) :: rc
 
          integer :: status
-         character(:), allocatable :: vertical_str
+         character(:), allocatable :: vertical_str, msg
          logical :: has_vertical_stagger
 
+         deferred = .false.
          vertical_stagger = VERTICAL_STAGGER_INVALID
          has_vertical_stagger = ESMF_HConfigIsDefined(attributes,keyString=KEY_VERTICAL_STAGGER, _RC)
          _RETURN_UNLESS(has_vertical_stagger)
@@ -315,12 +343,82 @@ contains
             vertical_stagger = VERTICAL_STAGGER_EDGE
          case ('vertical_dim_mirror', 'm', 'mirror')
             vertical_stagger = VERTICAL_STAGGER_MIRROR
+         case (VALUE_DEFERRED)
+            deferred = .true.
          case default
-            _FAIL('Unsupported vertical_stagger')
+            msg = 'Unsupported vertical_dim_spec <' // vertical_str // '>: '
+            _FAIL(msg // short_name)
          end select
 
          _RETURN(_SUCCESS)
       end function to_VerticalStaggerLoc
+
+      logical function is_deferred_value(value)
+         character(*), intent(in) :: value
+
+         is_deferred_value = ESMF_UtilStringLowerCase(value) == VALUE_DEFERRED
+      end function is_deferred_value
+
+      ! ungridded_dims is normally a sequence; the scalar deferred is the
+      ! marker. Any other scalar is an error rather than an empty list.
+      function is_deferred_ungridded_dims(attributes, short_name, rc) &
+           result(deferred)
+         logical :: deferred
+         type(ESMF_HConfig), intent(in) :: attributes
+         character(*), intent(in) :: short_name
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         logical :: is_defined, is_scalar
+         character(:), allocatable :: value, msg
+         character(*), parameter :: KEY = KEY_UNGRIDDED_DIMS
+
+         deferred = .false.
+         is_defined = ESMF_HConfigIsDefined(attributes, keyString=KEY, _RC)
+         _RETURN_UNLESS(is_defined)
+
+         is_scalar = ESMF_HConfigIsScalar(attributes, keyString=KEY, _RC)
+         _RETURN_UNLESS(is_scalar)
+
+         value = ESMF_HConfigAsString(attributes, keyString=KEY, _RC)
+         msg = 'ungridded_dims must be a sequence or deferred, not <' // &
+              value // '>: ' // short_name
+         _ASSERT(is_deferred_value(value), msg)
+         deferred = .true.
+
+         _RETURN(_SUCCESS)
+      end function is_deferred_ungridded_dims
+
+      ! An item-level vertical_grid key exists only for the deferred marker;
+      ! a concrete item grid is declared under the item's geometry section.
+      function is_deferred_vertical_grid(attributes, short_name, rc) &
+           result(deferred)
+         logical :: deferred
+         type(ESMF_HConfig), intent(in) :: attributes
+         character(*), intent(in) :: short_name
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         logical :: is_defined, is_scalar
+         character(:), allocatable :: value, msg
+         character(*), parameter :: KEY = KEY_ITEM_VERTICAL_GRID
+
+         deferred = .false.
+         is_defined = ESMF_HConfigIsDefined(attributes, keyString=KEY, _RC)
+         _RETURN_UNLESS(is_defined)
+
+         is_scalar = ESMF_HConfigIsScalar(attributes, keyString=KEY, _RC)
+         msg = 'vertical_grid on an item must be the scalar deferred: ' // &
+              short_name
+         _ASSERT(is_scalar, msg)
+         value = ESMF_HConfigAsString(attributes, keyString=KEY, _RC)
+         msg = 'vertical_grid on an item must be deferred, not <' // &
+              value // '>: ' // short_name
+         _ASSERT(is_deferred_value(value), msg)
+         deferred = .true.
+
+         _RETURN(_SUCCESS)
+      end function is_deferred_vertical_grid
 
       function to_UngriddedDims(attributes,rc) result(ungridded_dims)
          type(UngriddedDims) :: ungridded_dims

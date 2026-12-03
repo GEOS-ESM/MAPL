@@ -18,6 +18,7 @@ module mapl_VariableSpec_private_mod
    public :: verify_state_intent
    public :: verify_regrid
    public :: intent_rule_violation
+   public :: deferred_intent_violation
 
 contains
 
@@ -53,6 +54,23 @@ contains
          reason = 'mirror is only valid on an import or an expression export'
       end if
    end function intent_rule_violation
+
+   ! The explicit deferred marker says the provider of an export records the
+   ! value at realize time, so it has meaning only on a plain export: not an
+   ! import (the connection supplies the value), not an internal, and not an
+   ! expression (which mirrors). Returns the reason, or '' if none.
+   function deferred_intent_violation(state_intent, item_type) result(reason)
+      character(:), allocatable :: reason
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
+      type(ESMF_StateItem_Flag), intent(in) :: item_type
+
+      reason = ''
+      if (state_intent /= ESMF_STATEINTENT_EXPORT .or. &
+           item_type == MAPL_STATEITEM_EXPRESSION) then
+         reason = 'deferred is only valid on a plain export ' // &
+              '(not an import, an internal or an expression)'
+      end if
+   end function deferred_intent_violation
 
    function to_string(array) result(string)
       character, intent(in) :: array(:)

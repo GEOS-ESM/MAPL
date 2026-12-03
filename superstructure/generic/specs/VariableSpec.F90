@@ -151,6 +151,12 @@ module mapl_VariableSpec_mod
       logical :: mirror_vgrid = .false.
       type(VerticalStaggerLoc), allocatable :: vertical_stagger
       character(:), allocatable :: vertical_alignment  ! "upward" | "downward" | "with_grid" (default)
+      ! Explicit deferred markers (exports only): the provider records the
+      ! value at realize time. Each excludes a concrete value of the same
+      ! characteristic; see deferred_violation.
+      logical :: vertical_grid_deferred = .false.
+      logical :: vertical_stagger_deferred = .false.
+      logical :: vertical_alignment_deferred = .false.
 
       !=====================
       ! units aspect
@@ -161,6 +167,8 @@ module mapl_VariableSpec_mod
       ! ungridded_dims aspect
       !=====================
       type(UngriddedDims) :: ungridded_dims ! default no ungridded
+      ! Kept outside UngriddedDims, which is serialized into Info and compared.
+      logical :: ungridded_dims_deferred = .false.
       !=====================
       ! attributes aspect
       !=====================
@@ -270,6 +278,7 @@ module mapl_VariableSpec_mod
 
       procedure :: make_characteristics
       procedure :: requests_mirror
+      procedure :: deferred_violation
 
       procedure :: declare_member
       procedure :: has_member
@@ -310,6 +319,10 @@ contains
         horizontal_dims_spec, &
         mirror_geom, &
         mirror_vgrid, &
+        ungridded_dims_deferred, &
+        vertical_grid_deferred, &
+        vertical_stagger_deferred, &
+        vertical_alignment_deferred, &
         vector_basis_kind, &
         restart_mode, &
         quantity_type, &
@@ -341,6 +354,10 @@ contains
       type(HorizontalDimsSpec), optional, intent(in) :: horizontal_dims_spec
       logical, optional, intent(in) :: mirror_geom
       logical, optional, intent(in) :: mirror_vgrid
+      logical, optional, intent(in) :: ungridded_dims_deferred
+      logical, optional, intent(in) :: vertical_grid_deferred
+      logical, optional, intent(in) :: vertical_stagger_deferred
+      logical, optional, intent(in) :: vertical_alignment_deferred
       character(*), optional, intent(in) :: vector_basis_kind
       type(RestartMode), optional, intent(in) :: restart_mode
       type(MAPL_QuantityType), optional, intent(in) :: quantity_type
@@ -393,8 +410,17 @@ contains
       _SET_OPTIONAL(horizontal_dims_spec)
       _SET_OPTIONAL(mirror_geom)
       _SET_OPTIONAL(mirror_vgrid)
+      _SET_OPTIONAL(ungridded_dims_deferred)
+      _SET_OPTIONAL(vertical_grid_deferred)
+      _SET_OPTIONAL(vertical_stagger_deferred)
+      _SET_OPTIONAL(vertical_alignment_deferred)
       _SET_OPTIONAL(restart_mode)
       _SET_OPTIONAL(quantity_type)
+
+      ! First, so a marker beside a mirror request reports the conflict rather
+      ! than the mirror rule.
+      reason = var_spec%deferred_violation()
+      _ASSERT(len(reason) == 0, reason)
 
       reason = intent_rule_violation(state_intent, var_spec%itemType, var_spec%requests_mirror())
       _ASSERT(len(reason) == 0, reason // ': ' // short_name)
@@ -448,6 +474,67 @@ contains
          requests_mirror = requests_mirror .or. (ESMF_UtilStringLowerCase(trim(this%vertical_alignment)) == 'mirror')
       end if
    end function requests_mirror
+
+   ! The reason a spec breaks the explicit deferred-marker rules, or '' if none.
+   ! A marker is valid only on a plain export, and excludes any concrete value
+   ! (including a mirror request) of its own characteristic. The message names
+   ! the YAML key and the item.
+   function deferred_violation(this) result(reason)
+      character(:), allocatable :: reason
+      class(VariableSpec), intent(in) :: this
+
+      character(:), allocatable :: why, name
+      logical :: concrete
+
+      reason = ''
+      why = deferred_intent_violation(this%state_intent, this%itemType)
+      name = this%short_name
+
+      if (this%ungridded_dims_deferred) then
+         concrete = this%ungridded_dims%get_num_ungridded() > 0
+         concrete = concrete .or. this%ungridded_dims%is_mirror()
+         reason = deferred_reason('ungridded_dims', why, concrete, name)
+      end if
+      if (len(reason) > 0) return
+
+      if (this%vertical_grid_deferred) then
+         concrete = allocated(this%vertical_grid) .or. this%mirror_vgrid
+         reason = deferred_reason('vertical_grid', why, concrete, name)
+      end if
+      if (len(reason) > 0) return
+
+      if (this%vertical_stagger_deferred) then
+         concrete = allocated(this%vertical_stagger)
+         ! Compare names: operator(/=) treats a mirror stagger as equal to
+         ! any other.
+         if (concrete) concrete = this%vertical_stagger%to_string() /= &
+              VERTICAL_STAGGER_INVALID%to_string()
+         reason = deferred_reason('vertical_dim_spec', why, concrete, name)
+      end if
+      if (len(reason) > 0) return
+
+      if (this%vertical_alignment_deferred) then
+         concrete = allocated(this%vertical_alignment)
+         reason = deferred_reason('vertical_alignment', why, concrete, name)
+      end if
+   end function deferred_violation
+
+   ! One marker's rule: the intent reason first, else a conflict.
+   function deferred_reason(key, why, concrete, name) result(reason)
+      character(:), allocatable :: reason
+      character(*), intent(in) :: key
+      character(*), intent(in) :: why
+      logical, intent(in) :: concrete
+      character(*), intent(in) :: name
+
+      reason = ''
+      if (len(why) > 0) then
+         reason = key // ': ' // why // ': ' // name
+      else if (concrete) then
+         reason = key // ': deferred conflicts with a concrete value ' // &
+              'or a mirror request: ' // name
+      end if
+   end function deferred_reason
 
    ! With require_standard_name set, a FIELD must declare a standard_name (a
    ! mirror request counts; '<unknown>' does not). Severity follows the

@@ -189,6 +189,9 @@ contains
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.false.)
       _ASSERT(len(reason) == 0, reason // ': ' // spec%short_name)
 
+      reason = spec%deferred_violation()
+      _ASSERT(len(reason) == 0, reason)
+
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.true.)
       _RETURN_IF(len(reason) == 0)
 
