@@ -24,6 +24,7 @@ if (UTBL) then ! Use table
    IT  = ceiling(TI)
    DDQ = TABLE(IT+1) - TABLE(max(IT,1))
    EX  = TABLE(IT+1) - DDQ*(IT-TI)
+   if (TX <= TMIN(PHASE) .or. TX >= TMAX(PHASE)) DDQ = 0.0
 
 ! Compute saturation specific humidity
 

@@ -436,8 +436,9 @@ contains
 !   $\frac{M_v}{M_d} = \frac{18.01}{28.97} \approx 0.622$.
 ! \newline
 
-!   At low pressures ($p < 2 e_s(T)$), the saturation mixing ratio is capped at 1 and the
-!   saturation specific humidity at $\frac{1}{2}$. In either case the derivative is set to zero.
+!   At low pressures ($p \le e_s(T)$), the saturation specific humidity is capped at 1
+!   (matching `GEOS_QSAT`). In mixing-ratio mode, at $p \le 2 e_s(T)$, the saturation
+!   mixing ratio is capped at 1. In either case the derivative is set to zero.
 ! \newline
 !
 
