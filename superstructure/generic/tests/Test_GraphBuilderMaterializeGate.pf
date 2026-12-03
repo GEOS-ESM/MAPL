@@ -70,8 +70,10 @@ module Test_GraphBuilderMaterializeGate
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
-   use mapl_StateItemCharacteristicKind_mod, only: GEOMETRY_CHARACTERISTIC_KIND
+   use mapl_StateItemCharacteristicKind_mod, only: GEOMETRY_CHARACTERISTIC_KIND, UNGRIDDED_DIMS_CHARACTERISTIC_KIND
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
+   use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
+   use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
@@ -3127,6 +3129,193 @@ contains
          @assertTrue(.false.)
       end select
    end subroutine check_provider
+
+   ! Provider read-back of ungridded dims, same set-up as above: the item
+   ! declares `declared` (empty = nothing declared), the user phase records
+   ! `recorded` (empty = nothing recorded) on the item the graph put in its
+   ! export state, and the dims entry must hold `expected` afterwards.
+
+   ! An item that declares no dims takes the ones its provider records on the
+   ! memberless bundle.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_ungridded_dims_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_bundle', PROVIDER_BUNDLE, populate=.true., &
+           declared=UngriddedDims(), recorded=UngriddedDims([2]), &
+           expected=UngriddedDims([2]))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_ungridded_dims_from_memberless_bundle
+
+   ! The same for a Field export.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_ungridded_dims_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_field', PROVIDER_FIELD, populate=.true., &
+           declared=UngriddedDims(), recorded=UngriddedDims([4]), &
+           expected=UngriddedDims([4]))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_ungridded_dims_from_field_export
+
+   ! Dims the item declares are kept, whatever the provider recorded.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_keeps_declared_ungridded_dims(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_declared', PROVIDER_BUNDLE, populate=.true., &
+           declared=UngriddedDims([3]), recorded=UngriddedDims([2]), &
+           expected=UngriddedDims([3]))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_keeps_declared_ungridded_dims
+
+   ! Nothing recorded, or an export the component never realized, leaves the
+   ! entry empty.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_nothing', PROVIDER_BUNDLE, populate=.true., &
+           declared=UngriddedDims(), recorded=UngriddedDims(), &
+           expected=UngriddedDims())
+      call check_provider_dims('dims_unrealized', PROVIDER_BUNDLE, populate=.false., &
+           declared=UngriddedDims(), recorded=UngriddedDims(), &
+           expected=UngriddedDims())
+      call check_provider_dims('dims_nothing_field', PROVIDER_FIELD, populate=.true., &
+           declared=UngriddedDims(), recorded=UngriddedDims(), &
+           expected=UngriddedDims())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing
+
+   subroutine check_provider_dims(name, provider_kind, populate, declared, recorded, expected)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: populate
+      type(UngriddedDims), intent(in) :: declared, recorded, expected
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(NodeId), pointer :: export_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      type(GraphStateItem), pointer :: payload
+      type(UngriddedDims) :: held
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 342, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      var_spec%ungridded_dims = declared
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      if (populate) then
+         call gb%populate_state(meta, states, status, own_only=.true.)
+         @assertEqual(0, status)
+         if (recorded%get_num_ungridded() > 0) then
+            if (provider_kind == PROVIDER_BUNDLE) then
+               call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
+               @assertEqual(0, status)
+               call MAPL_FieldBundleSet(bundle, ungridded_dims=recorded, rc=status)
+               @assertEqual(0, status)
+            else
+               call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+               @assertEqual(0, status)
+               call MAPL_FieldSet(field, ungridded_dims=recorded, rc=status)
+               @assertEqual(0, status)
+            end if
+         end if
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'E'))
+      @assertTrue(associated(export_id))
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+         return
+      end select
+      call descriptor%get_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (UngriddedDimsCharacteristic)
+         @assertTrue(characteristic%get_ungridded_dims() == expected)
+      class default
+         @assertTrue(.false.)
+      end select
+
+      ! The full population then writes the entry on the item (the structural
+      ! keys go on after the harvest), so what the provider recorded is what
+      ! the item holds, for a bundle and for a Field export alike.
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call gb%populate_state(meta, states, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+      end select
+      if (provider_kind == PROVIDER_BUNDLE) then
+         bundle = payload%get_field_bundle(rc=status)
+         @assertEqual(0, status)
+         call MAPL_FieldBundleGet(bundle, ungridded_dims=held, rc=status)
+      else
+         field = payload%get_field(rc=status)
+         @assertEqual(0, status)
+         call MAPL_FieldGet(field, ungridded_dims=held, rc=status)
+      end if
+      @assertEqual(0, status)
+      if (expected%get_num_ungridded() > 0) then
+         @assertTrue(held == expected)
+      else
+         @assertEqual(0, held%get_num_ungridded())
+      end if
+   end subroutine check_provider_dims
 
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle

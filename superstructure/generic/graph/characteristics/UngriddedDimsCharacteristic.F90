@@ -15,6 +15,11 @@
 ! `get_signature` derives a stable string from
 ! `ungridded_dims`'s own per-dimension name/extent pairs.
 !
+! A provider (ExtData) that learns the dims from its file records them on its
+! export at realize time. An entry that declares none (the empty default)
+! takes them at harvest, as legacy reads them back from the payload; dims
+! the entry declares are kept.
+!
 ! A MIRRORED instance holds no value (get_ungridded_dims returns an empty
 ! UngriddedDims). UngriddedDims(is_mirror=.true.) is not a value to compare:
 ! the VariableSpec factory turns it into MIRRORED status.
@@ -24,9 +29,10 @@ module mapl_UngriddedDimsCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED
+   use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_field_api, only: MAPL_FieldSet
-   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet, MAPL_FieldBundleGet
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, UNGRIDDED_DIMS_CHARACTERISTIC_KIND
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==), operator(/=)
    use mapl_UngriddedDim_mod, only: UngriddedDim
@@ -50,6 +56,9 @@ module mapl_UngriddedDimsCharacteristic_mod
       procedure :: get_signature => ungridded_dims_get_signature
       procedure :: write_info => ungridded_dims_write_info
       procedure :: is_structural => ungridded_dims_is_structural
+      procedure :: resolve_deferred => ungridded_dims_resolve_deferred
+      procedure :: harvest => ungridded_dims_harvest
+      procedure :: wants_harvest => ungridded_dims_wants_harvest
       procedure :: get_ungridded_dims
    end type UngriddedDimsCharacteristic
 
@@ -145,6 +154,61 @@ contains
       structural = .true.
       _UNUSED_DUMMY(this)
    end function ungridded_dims_is_structural
+
+   ! An entry that holds no dims may still be given some by its provider.
+   logical function ungridded_dims_wants_harvest(this) result(wants)
+      class(UngriddedDimsCharacteristic), intent(in) :: this
+
+      wants = this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
+           this%ungridded_dims%get_num_ungridded() == 0
+   end function ungridded_dims_wants_harvest
+
+   ! The dims the provider recorded on its Field or FieldBundle. Nothing
+   ! recorded reads back as a mirror, which holds no dims either, so one
+   ! test covers both and leaves defaults alone.
+   subroutine ungridded_dims_harvest(this, handle, defaults, rc)
+      class(UngriddedDimsCharacteristic), intent(in) :: this
+      type(GraphStateItem), intent(in) :: handle
+      type(CharacteristicDefaults), intent(inout) :: defaults
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_StateItem_Flag) :: item_type
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+      type(UngriddedDims) :: recorded
+
+      _RETURN_UNLESS(this%wants_harvest())
+
+      item_type = handle%itemType(_RC)
+      if (item_type == ESMF_STATEITEM_FIELD) then
+         field = handle%get_field(_RC)
+         call MAPL_FieldGet(field, ungridded_dims=recorded, _RC)
+      else if (item_type == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = handle%get_field_bundle(_RC)
+         call MAPL_FieldBundleGet(bundle, ungridded_dims=recorded, _RC)
+      else
+         _RETURN(_SUCCESS)
+      end if
+      _RETURN_IF(recorded%get_num_ungridded() == 0)
+
+      call defaults%set_ungridded_dims(recorded)
+
+      _RETURN(_SUCCESS)
+   end subroutine ungridded_dims_harvest
+
+   subroutine ungridded_dims_resolve_deferred(this, defaults, rc)
+      class(UngriddedDimsCharacteristic), intent(inout) :: this
+      type(CharacteristicDefaults), intent(in) :: defaults
+      integer, optional, intent(out) :: rc
+
+      _RETURN_UNLESS(this%wants_harvest())
+      _RETURN_UNLESS(defaults%has_ungridded_dims())
+
+      this%ungridded_dims = defaults%get_ungridded_dims()
+
+      _RETURN(_SUCCESS)
+   end subroutine ungridded_dims_resolve_deferred
 
    ! A stable, value-distinguishing signature: each dimension's own
    ! name/extent, in declaration order.

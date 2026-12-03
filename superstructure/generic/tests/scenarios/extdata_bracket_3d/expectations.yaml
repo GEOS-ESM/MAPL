@@ -1,0 +1,17 @@
+# As extdata_bracket_conserve, for a provider whose file variable is 3-D: it
+# records a 3-level Basic vertical grid and a centered stagger on its export.
+# The consumer's import has the same shape, so the members the graph creates
+# must be rank 3 and the data must arrive.
+
+- component: B/<user>
+  import:
+    I_ED: {status: complete, typekind: R4, rank: 3, value: 3., tolerance: 0.001}
+
+- component: B
+  import:
+    I_ED: {status: complete, typekind: R4, rank: 3, value: 3., tolerance: 0.001}
+
+- component: <root>
+  graph:
+    connections:
+      - {export: A/E_ED, import: B/I_ED, chain: [geometry, item_shape], conservative: true}

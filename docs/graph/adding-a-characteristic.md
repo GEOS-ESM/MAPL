@@ -188,12 +188,31 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 - Legacy absent-means-mirror: `UngriddedDimsAspect()` with no argument is
   mirror, but `make_UngriddedDimsAspect` always passes
   `this%ungridded_dims` (non-mirror default), so only an explicit
-  `UngriddedDims(is_mirror=.true.)` reaches it. None reproduced.
+  `UngriddedDims(is_mirror=.true.)` reaches it. No "absent means mirror"
+  default is reproduced. The other legacy path, `update_from_payload`
+  (reads the dims back from the realized Field or bundle), is reproduced
+  only in part: see the read-back bullet below.
 - The value constructor stores whatever it is given; the factory turns a
   mirror `UngriddedDims` into MIRRORED status, so a MIRRORED instance
   holds an empty `UngriddedDims` and never carries `is_mirror`.
 - `is_structural()` is `.true.`; `write_info` writes `ungridded_dims=`
   through `MAPL_FieldSet`/`MAPL_FieldBundleSet`. MIRRORED never reaches it.
+- Read-back (a provider that learns the dims at realize time, ExtData for a
+  file variable with an extra dimension, records them on its export):
+  `harvest` reads the non-empty dims from the realized Field or bundle Info
+  into `CharacteristicDefaults`; `wants_harvest` is true for a SPECIFIED
+  entry holding no dims, so the harvest visits that node although nothing is
+  unresolved; `resolve_deferred` (called for SPECIFIED entries) takes them.
+  Declared dims win: an entry that holds dims is never changed (legacy
+  `update_from_payload` always replaces them; the difference shows only when
+  a component declares dims and records others). Empty means undeclared:
+  the entry cannot tell "declared 2-D" from "declared nothing". MIRRORED
+  entries take nothing. The read-back is meant for bundle exports (ExtData's
+  case); a Field export that records dims in its own phase is also read,
+  and the item's structural write after the connect-time harvest keeps what
+  was recorded. The order matters: the harvest runs in the connect hook,
+  before the full state population writes the descriptor onto the created
+  item, so the descriptor holds the recorded dims by then.
 - `StateItemDescriptor` no longer has an `ungridded_dims` component or
   `get/set_ungridded_dims`. Materialization writes the value through
   `write_info`.
@@ -885,12 +904,17 @@ value, writes only its own Info key, and has no Transform.
   `StateItemDescriptor%get_incomplete_kinds` and `check_materializable`
   (`incomplete_characteristic:<KIND>`) and the harvest loop.
 - `harvest(handle, defaults)` (default no-op) fills the characteristic
-  from a realized field; `VerticalStagger`, `QuantityType` and `Geometry`
-  (the regrid method a provider recorded) override.
+  from a realized field; `VerticalStagger`, `QuantityType`, `Geometry`
+  (the regrid method a provider recorded) and `UngriddedDims` (the dims a
+  provider recorded) override.
 - `wants_harvest()` (default `.false.`) makes the harvest visit a node whose
   kinds are all resolved and complete, so a settled entry can still take a
   recorded value. `Geometry` returns true while a compared entry holds no
-  regridder param.
+  regridder param; `UngriddedDims` while a SPECIFIED entry holds no dims.
+  Such a kind takes the value in its own `resolve_deferred` (which the
+  descriptor calls for SPECIFIED entries too) and keeps a value the entry
+  declared. An empty `UngriddedDims` cannot tell "declared 2-D" from
+  "declared nothing", so empty counts as undeclared.
 - `descriptor%get_expression` returns the expression string;
   `add_expression_result_defaults` adds the creation defaults for an
   expression result.

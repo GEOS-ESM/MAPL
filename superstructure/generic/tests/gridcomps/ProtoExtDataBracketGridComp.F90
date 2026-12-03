@@ -5,12 +5,18 @@
 ! geometry, and no geometry on the component. The export's geom, units,
 ! typekind, stagger and regrid method are recorded on the bundle in its own
 ! INIT_REALIZE_PROVIDED phase, as a file reader would once it has opened the
-! file (the case with no vertical coordinate: no ungridded dims, no vgrid).
+! file. By default that is the case with no vertical coordinate (no ungridded
+! dims, no vgrid). setservices_3d is a 3-D file variable: it also records a
+! Basic vertical grid with its level count and a centered stagger, as the
+! SIMPLE_COORD branch of ExtData does. setservices_ungridded is a 2-D
+! variable with one more file dimension, recorded as ungridded dims. (Both
+! at once would be a rank-4 field, which the regridder's dynamic-mask path
+! does not slice.)
 ! Each run clears bracket_updated; only a step that "reads the file" fills
 ! the members and sets the weights and the flag.
 module ProtoExtDataBracketGridComp
    use mapl_Generic_mod
-   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER
    use mapl_ErrorHandling_mod
    use mapl_Generic_api, only: mapl_GridCompAddSpec, mapl_GridCompSetEntryPoint
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET
@@ -19,11 +25,26 @@ module ProtoExtDataBracketGridComp
    use mapl_regridder_mgr_api, only: mapl_generate_esmf_regrid_param, &
         mapl_regrid_method_string_to_int, mapl_EsmfRegridderParam
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
+   use mapl_esmf_api, only: mapl_UngriddedDims
+   use mapl_vertical_grid_api, only: mapl_VerticalGrid, mapl_VerticalGridManager, &
+        mapl_get_vertical_grid_manager, mapl_BasicVerticalGridSpec
    use esmf
    implicit none(type,external)
    private
 
    public :: setservices
+   public :: setservices_3d
+   public :: setservices_ungridded
+
+   integer, parameter :: NUM_LEVELS = 3
+   integer, parameter :: UNGRIDDED_EXTENT = 2
+
+   integer, parameter :: VARIANT_PLAIN = 0
+   integer, parameter :: VARIANT_3D = 1
+   integer, parameter :: VARIANT_UNGRIDDED = 2
+   ! One component instance per process: a second instance with another
+   ! variant would overwrite this.
+   integer, save :: variant = VARIANT_PLAIN
 
    ! Distinct finite values: the default member fill is a signalling NaN,
    ! which a debug build traps when the regrid reads it.
@@ -41,6 +62,7 @@ contains
       integer :: status
 
       run_count = 0
+      variant = VARIANT_PLAIN
       call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_INITIALIZE, init_realize_provided, &
            phase_name='GENERIC::INIT_REALIZE_PROVIDED', _RC)
       call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_RUN, run, phase_name="run", _RC)
@@ -52,6 +74,30 @@ contains
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices
+
+   subroutine setservices_3d(gc, rc)
+      type(ESMF_GridComp) :: gc
+      integer, intent(out) :: rc
+
+      integer :: status
+
+      call setservices(gc, _RC)
+      variant = VARIANT_3D
+
+      _RETURN(ESMF_SUCCESS)
+   end subroutine setservices_3d
+
+   subroutine setservices_ungridded(gc, rc)
+      type(ESMF_GridComp) :: gc
+      integer, intent(out) :: rc
+
+      integer :: status
+
+      call setservices(gc, _RC)
+      variant = VARIANT_UNGRIDDED
+
+      _RETURN(ESMF_SUCCESS)
+   end subroutine setservices_ungridded
 
    subroutine init_realize_provided(gc, importState, exportState, clock, rc)
       type(ESMF_GridComp) :: gc
@@ -68,6 +114,8 @@ contains
       type(ESMF_HConfig) :: hconfig
       type(mapl_EsmfRegridderParam) :: regridder_param
       type(ESMF_Info) :: regridder_param_info
+      class(mapl_VerticalGrid), pointer :: vertical_grid
+      type(mapl_VerticalGridManager), pointer :: vgrid_manager
 
       hconfig = ESMF_HConfigCreate(content='{class: latlon, im_world: 12, jm_world: 13, ' // &
            'pole: PC, dateline: DC}', _RC)
@@ -81,9 +129,23 @@ contains
       regridder_param_info = regridder_param%make_info(_RC)
 
       call ESMF_StateGet(exportState, itemName='E_ED', fieldBundle=bundle, _RC)
-      call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
-           typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
-           regridder_param_info=regridder_param_info, _RC)
+      if (variant == VARIANT_3D) then
+         vgrid_manager => mapl_get_vertical_grid_manager()
+         vertical_grid => vgrid_manager%create_grid(mapl_BasicVerticalGridSpec(num_levels=NUM_LEVELS), _RC)
+         call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              typekind=ESMF_TYPEKIND_R4, vgrid=vertical_grid, &
+              vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+              regridder_param_info=regridder_param_info, _RC)
+      else if (variant == VARIANT_UNGRIDDED) then
+         call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              ungridded_dims=mapl_UngriddedDims([UNGRIDDED_EXTENT]), &
+              typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
+              regridder_param_info=regridder_param_info, _RC)
+      else
+         call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
+              regridder_param_info=regridder_param_info, _RC)
+      end if
 
       _RETURN(ESMF_SUCCESS)
       _UNUSED_DUMMY(gc)
@@ -140,3 +202,33 @@ subroutine setServices(gc, rc)
 
    _RETURN(ESMF_SUCCESS)
 end subroutine setServices
+
+subroutine setServices_3d(gc, rc)
+   use esmf, only: ESMF_GridComp
+   use esmf, only: ESMF_SUCCESS
+   use mapl_ErrorHandling_mod
+   use ProtoExtDataBracketGridComp, only: inner_setservices_3d => setservices_3d
+   type(ESMF_GridComp) :: gc
+   integer, intent(out) :: rc
+
+   integer :: status
+
+   call inner_setservices_3d(gc, _RC)
+
+   _RETURN(ESMF_SUCCESS)
+end subroutine setServices_3d
+
+subroutine setServices_ungridded(gc, rc)
+   use esmf, only: ESMF_GridComp
+   use esmf, only: ESMF_SUCCESS
+   use mapl_ErrorHandling_mod
+   use ProtoExtDataBracketGridComp, only: inner_setservices_ungridded => setservices_ungridded
+   type(ESMF_GridComp) :: gc
+   integer, intent(out) :: rc
+
+   integer :: status
+
+   call inner_setservices_ungridded(gc, _RC)
+
+   _RETURN(ESMF_SUCCESS)
+end subroutine setServices_ungridded

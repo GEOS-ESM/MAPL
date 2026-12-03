@@ -20,6 +20,7 @@ module mapl_CharacteristicDefaults_mod
    use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc
    use mapl_QuantityType_mod, only: QuantityType, MixingRatioBasis
+   use mapl_UngriddedDims_mod, only: UngriddedDims
    implicit none(type, external)
    private
 
@@ -37,6 +38,7 @@ module mapl_CharacteristicDefaults_mod
       type(QuantityType), allocatable :: quantity_type_value
       type(MixingRatioBasis), allocatable :: basis_value
       type(EsmfRegridderParam), allocatable :: regridder_param_value
+      type(UngriddedDims), allocatable :: ungridded_dims_value
    contains
       procedure :: has_geom => defaults_has_geom
       procedure :: get_geom => defaults_get_geom
@@ -56,6 +58,9 @@ module mapl_CharacteristicDefaults_mod
       procedure :: has_regridder_param => defaults_has_regridder_param
       procedure :: get_regridder_param => defaults_get_regridder_param
       procedure :: set_regridder_param => defaults_set_regridder_param
+      procedure :: has_ungridded_dims => defaults_has_ungridded_dims
+      procedure :: get_ungridded_dims => defaults_get_ungridded_dims
+      procedure :: set_ungridded_dims => defaults_set_ungridded_dims
    end type CharacteristicDefaults
 
    interface CharacteristicDefaults
@@ -203,5 +208,26 @@ contains
       if (allocated(this%regridder_param_value)) deallocate(this%regridder_param_value)
       allocate(this%regridder_param_value, source=regridder_param)
    end subroutine defaults_set_regridder_param
+
+   logical function defaults_has_ungridded_dims(this) result(has)
+      class(CharacteristicDefaults), intent(in) :: this
+
+      has = allocated(this%ungridded_dims_value)
+   end function defaults_has_ungridded_dims
+
+   function defaults_get_ungridded_dims(this) result(ungridded_dims)
+      class(CharacteristicDefaults), intent(in) :: this
+      type(UngriddedDims) :: ungridded_dims
+
+      if (allocated(this%ungridded_dims_value)) ungridded_dims = this%ungridded_dims_value
+   end function defaults_get_ungridded_dims
+
+   subroutine defaults_set_ungridded_dims(this, ungridded_dims)
+      class(CharacteristicDefaults), intent(inout) :: this
+      type(UngriddedDims), intent(in) :: ungridded_dims
+
+      if (allocated(this%ungridded_dims_value)) deallocate(this%ungridded_dims_value)
+      allocate(this%ungridded_dims_value, source=ungridded_dims)
+   end subroutine defaults_set_ungridded_dims
 
 end module mapl_CharacteristicDefaults_mod
