@@ -102,6 +102,7 @@ module Test_StateItemCharacteristicSubclasses
         get_field_dictionary_config
 
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
+   use mapl_UngriddedDim_mod, only: UngriddedDim
    use mapl_QuantityType_mod, only: QUANTITY_MIXING_RATIO, QUANTITY_TEMPERATURE, QUANTITY_UNKNOWN, &
                                      BASIS_WET_MASS, BASIS_DRY_MASS, BASIS_NONE, operator(==)
    use mapl_ConservationMetadata_mod, only: ConservationMetadata, new_ConservationMetadata_mirror
@@ -1561,10 +1562,10 @@ contains
       @assertTrue(a%get_signature() /= b%get_signature())
    end subroutine test_ungridded_dims_get_signature_distinguishes_values
 
-   ! The dims a provider recorded on its Field are read back when the entry
-   ! declares none.
+   ! A DEFERRED entry takes the dims the provider recorded on its Field and
+   ! becomes SPECIFIED.
    @test
-   subroutine test_ungridded_dims_harvest_reads_dims_from_field()
+   subroutine test_ungridded_dims_deferred_fills_from_field()
       type(UngriddedDimsCharacteristic) :: entry
       type(CharacteristicDefaults) :: defaults
       type(ESMF_Field) :: field
@@ -1578,7 +1579,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
       @assertTrue(entry%wants_harvest())
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
@@ -1587,12 +1588,13 @@ contains
 
       call entry%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
       @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2]))
-      @assertFalse(entry%wants_harvest())
-   end subroutine test_ungridded_dims_harvest_reads_dims_from_field
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_deferred_fills_from_field
 
    @test
-   subroutine test_ungridded_dims_harvest_reads_dims_from_bundle()
+   subroutine test_ungridded_dims_deferred_fills_from_bundle()
       type(UngriddedDimsCharacteristic) :: entry
       type(CharacteristicDefaults) :: defaults
       type(ESMF_FieldBundle) :: bundle
@@ -1601,22 +1603,58 @@ contains
 
       bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
       @assertEqual(0, status)
-      call MAPL_FieldBundleSet(bundle, ungridded_dims=UngriddedDims([2, 3]), rc=status)
+      call MAPL_FieldBundleSet(bundle, &
+           ungridded_dims=UngriddedDims([2, 3]), rc=status)
       @assertEqual(0, status)
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertTrue(defaults%get_ungridded_dims() == UngriddedDims([2, 3]))
-   end subroutine test_ungridded_dims_harvest_reads_dims_from_bundle
 
-   ! Nothing recorded (the item reads back as mirror), or no dims, adds
-   ! nothing.
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2, 3]))
+   end subroutine test_ungridded_dims_deferred_fills_from_bundle
+
+   ! Recorded empty dims are a value (a 2-D file): the DEFERRED entry takes
+   ! them and is settled, unlike nothing recorded.
    @test
-   subroutine test_ungridded_dims_harvest_nothing_recorded()
+   subroutine test_ungridded_dims_deferred_takes_recorded_empty()
       type(UngriddedDimsCharacteristic) :: entry
+      type(UngriddedDims) :: held
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims(), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_ungridded_dims())
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_ungridded_dims()
+      @assertEqual(0, held%get_num_ungridded())
+   end subroutine test_ungridded_dims_deferred_takes_recorded_empty
+
+   ! Nothing recorded (the item reads back as mirror) never fills a DEFERRED
+   ! entry and never conflicts with a SPECIFIED one.
+   @test
+   subroutine test_ungridded_dims_nothing_recorded_changes_nothing()
+      type(UngriddedDimsCharacteristic) :: deferred, declared
       type(CharacteristicDefaults) :: defaults
       type(ESMF_Field) :: field
       type(GraphStateItem) :: handle
@@ -1626,23 +1664,32 @@ contains
       @assertEqual(0, status)
       call handle%set(field, rc=status)
       @assertEqual(0, status)
-      entry = UngriddedDimsCharacteristic(UngriddedDims())
-      call entry%harvest(handle, defaults, rc=status)
+
+      call deferred%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call deferred%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertFalse(defaults%has_ungridded_dims())
-
-      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims(), rc=status)
+      call deferred%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
-      call entry%harvest(handle, defaults, rc=status)
+      @assertTrue(deferred%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+
+      declared = UngriddedDimsCharacteristic(UngriddedDims([3]))
+      call declared%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertFalse(defaults%has_ungridded_dims())
-   end subroutine test_ungridded_dims_harvest_nothing_recorded
+      call declared%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(declared%get_ungridded_dims() == UngriddedDims([3]))
+      @assertEqual('', declared%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_nothing_recorded_changes_nothing
 
-   ! Dims the entry declares are not replaced by the provider's.
+   ! A declared entry is read too, so that a provider that records other
+   ! dims is caught: the declared value stays and the conflict names the
+   ! item and both values.
    @test
-   subroutine test_ungridded_dims_declared_not_overwritten_by_harvest()
+   subroutine test_ungridded_dims_declared_differs_from_recorded()
       type(UngriddedDimsCharacteristic) :: entry
-      type(CharacteristicDefaults) :: defaults, from_field
+      type(CharacteristicDefaults) :: defaults
       type(ESMF_Field) :: field
       type(GraphStateItem) :: handle
       integer :: status
@@ -1655,17 +1702,105 @@ contains
       @assertEqual(0, status)
 
       entry = UngriddedDimsCharacteristic(UngriddedDims([3]))
-      @assertFalse(entry%wants_harvest())
+      @assertTrue(entry%wants_harvest())
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
-      @assertFalse(defaults%has_ungridded_dims())
+      @assertTrue(defaults%has_ungridded_dims())
 
-      ! Even defaults that carry dims (another entry's harvest) are ignored.
-      call from_field%set_ungridded_dims(UngriddedDims([2]))
-      call entry%resolve_deferred(from_field, rc=status)
+      call entry%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
       @assertTrue(entry%get_ungridded_dims() == UngriddedDims([3]))
-   end subroutine test_ungridded_dims_declared_not_overwritten_by_harvest
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           'ungridded dims: item A:X declares [') == 1)
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           "'ungridded_dims: deferred' to take the provider's") > 0)
+      @assertTrue(entry%resolution_conflict('A:X') /= &
+           'ungridded dims: item A:X declares [] but its provider recorded []')
+   end subroutine test_ungridded_dims_declared_differs_from_recorded
+
+   ! A declared none is a concrete value too: a provider that records dims
+   ! conflicts with it, and one that records none matches it.
+   @test
+   subroutine test_ungridded_dims_declared_none_vs_recorded()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, recorded_empty
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      character(:), allocatable :: expected
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      expected = 'ungridded dims: item A:X declares [] but its provider ' // &
+           'recorded [NONE:2(NONE)]; declare ' // &
+           "'ungridded_dims: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call recorded_empty%set_ungridded_dims(UngriddedDims())
+      call entry%resolve_deferred(recorded_empty, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_declared_none_vs_recorded
+
+   ! Dims that print alike but differ in coordinates are a conflict whose
+   ! message says so.
+   @test
+   subroutine test_ungridded_dims_conflict_in_coordinates()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: recorded
+      character(:), allocatable :: expected
+      integer :: status
+
+      entry = UngriddedDimsCharacteristic( &
+           UngriddedDims([UngriddedDim([1., 2.])]))
+      call recorded%set_ungridded_dims( &
+           UngriddedDims([UngriddedDim([1., 3.])]))
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+
+      expected = 'ungridded dims: item A:X declares [NONE:2(NONE)] but ' // &
+           'its provider recorded [NONE:2(NONE)] (the printed dims are ' // &
+           'equal; dimension 1 differs in coordinates); declare ' // &
+           "'ungridded_dims: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_conflict_in_coordinates
+
+   ! The same value recorded as declared passes.
+   @test
+   subroutine test_ungridded_dims_declared_equals_recorded()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims([2]))
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2]))
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_declared_equals_recorded
 
    ! A MIRRORED entry takes nothing from the provider: it is filled from its
    ! export, so it neither asks for a harvest nor holds the dims after one.
@@ -1696,6 +1831,8 @@ contains
       @assertEqual(0, status)
       held = entry%get_ungridded_dims()
       @assertEqual(0, held%get_num_ungridded())
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_MIRRORED)
+      @assertEqual('', entry%resolution_conflict('A:X'))
    end subroutine test_ungridded_dims_mirrored_takes_nothing_from_harvest
 
    ! --- build_transform/get_signature for the four real, moved

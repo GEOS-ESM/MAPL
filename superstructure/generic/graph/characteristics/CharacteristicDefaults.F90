@@ -20,7 +20,7 @@ module mapl_CharacteristicDefaults_mod
    use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc
    use mapl_QuantityType_mod, only: QuantityType, MixingRatioBasis
-   use mapl_UngriddedDims_mod, only: UngriddedDims
+   use mapl_UngriddedDims_mod, only: UngriddedDims, operator(/=)
    implicit none(type, external)
    private
 
@@ -60,6 +60,7 @@ module mapl_CharacteristicDefaults_mod
       procedure :: set_regridder_param => defaults_set_regridder_param
       procedure :: has_ungridded_dims => defaults_has_ungridded_dims
       procedure :: get_ungridded_dims => defaults_get_ungridded_dims
+      procedure :: ungridded_dims_differ => defaults_ungridded_dims_differ
       procedure :: set_ungridded_dims => defaults_set_ungridded_dims
    end type CharacteristicDefaults
 
@@ -221,6 +222,18 @@ contains
 
       if (allocated(this%ungridded_dims_value)) ungridded_dims = this%ungridded_dims_value
    end function defaults_get_ungridded_dims
+
+   ! Compares in place: a gFTL-holding value is not copied just to be tested.
+   logical function defaults_ungridded_dims_differ(this, ungridded_dims) &
+        result(differ)
+      class(CharacteristicDefaults), intent(in) :: this
+      type(UngriddedDims), intent(in) :: ungridded_dims
+
+      differ = .false.
+      if (allocated(this%ungridded_dims_value)) then
+         differ = this%ungridded_dims_value /= ungridded_dims
+      end if
+   end function defaults_ungridded_dims_differ
 
    subroutine defaults_set_ungridded_dims(this, ungridded_dims)
       class(CharacteristicDefaults), intent(inout) :: this

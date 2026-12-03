@@ -106,6 +106,8 @@ module mapl_StateItemDescriptor_mod
       procedure :: harvest => descriptor_harvest
       procedure :: wants_harvest => descriptor_wants_harvest
       procedure :: check_resolved => descriptor_check_resolved
+      procedure :: get_resolution_conflict => descriptor_get_resolution_conflict
+      procedure :: check_conflicts => descriptor_check_conflicts
       procedure :: resolve_deferred => descriptor_resolve_deferred
       procedure :: drop_unsupplied => descriptor_drop_unsupplied
       procedure :: fallback_unsupplied_deferred => &
@@ -594,6 +596,41 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine descriptor_harvest
+
+   function descriptor_get_resolution_conflict(this, item_name) result(conflict)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      character(:), allocatable :: conflict
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      conflict = ''
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            conflict = c%resolution_conflict(item_name)
+            if (len(conflict) > 0) return
+         end do
+      end associate
+   end function descriptor_get_resolution_conflict
+
+   ! Fails with the first latched conflict. Separate from check_resolved:
+   ! freeze skips that one for unconsumed exports but not this.
+   subroutine descriptor_check_conflicts(this, item_name, rc)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: conflict
+
+      conflict = this%get_resolution_conflict(item_name)
+      _ASSERT(len(conflict) == 0, conflict)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_check_conflicts
 
    ! Freeze-time check: fails naming the item and the first unresolved kind.
    subroutine descriptor_check_resolved(this, item_name, rc)

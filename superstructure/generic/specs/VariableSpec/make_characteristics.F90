@@ -269,10 +269,11 @@ contains
    end subroutine make_typekind_characteristic
 
    ! An explicitly mirrored UngriddedDims is MIRRORED (the import adopts the
-   ! matched export's). Anything else, including the empty default, is
-   ! SPECIFIED; it is never DEFERRED. An EXPRESSION gets an entry from its own
-   ! declaration too (the empty default if it declares none), so an EXPRESSION
-   ! export mismatches a FIELD import that declares ungridded dims.
+   ! matched export's). The deferred marker makes it DEFERRED. Anything else,
+   ! including the empty default, is SPECIFIED. An EXPRESSION gets an entry
+   ! from its own declaration too (the empty default if it declares none), so
+   ! an EXPRESSION export mismatches a FIELD import that declares ungridded
+   ! dims.
    subroutine make_ungridded_dims_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -283,7 +284,9 @@ contains
 
       _RETURN_UNLESS(has_field_metadata(spec%itemType))
 
-      if (spec%ungridded_dims%is_mirror()) then
+      if (spec%ungridded_dims_deferred) then
+         call ungridded_dims%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      else if (spec%ungridded_dims%is_mirror()) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else
          ungridded_dims = UngriddedDimsCharacteristic(spec%ungridded_dims)

@@ -11,7 +11,8 @@
 ! SIMPLE_COORD branch of ExtData does. setservices_ungridded is a 2-D
 ! variable with one more file dimension, recorded as ungridded dims. (Both
 ! at once would be a rank-4 field, which the regridder's dynamic-mask path
-! does not slice.) setservices_derived declares two such 2-D brackets, E1_ED
+! does not slice.) Every variant marks the dims deferred and records them, as
+! ExtData does. setservices_derived declares two such 2-D brackets, E1_ED
 ! and E2_ED (constants 1 and 2), and an EXPRESSION export E3_ED = E1_ED+E2_ED
 ! declared as ExtData declares its Derived rules (units '<unknown>').
 ! Each run clears bracket_updated; only a step that "reads the file" fills
@@ -76,7 +77,8 @@ contains
       call mapl_GridCompAddSpec(gc, short_name='E_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
-           bracket_size=2, fill_value=0.0, _RC)
+           bracket_size=2, fill_value=0.0, &
+           ungridded_dims_deferred=.true., _RC)
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices
@@ -120,11 +122,13 @@ contains
       call mapl_GridCompAddSpec(gc, short_name='E1_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
-           bracket_size=2, fill_value=0.0, _RC)
+           bracket_size=2, fill_value=0.0, &
+           ungridded_dims_deferred=.true., _RC)
       call mapl_GridCompAddSpec(gc, short_name='E2_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
-           bracket_size=2, fill_value=0.0, _RC)
+           bracket_size=2, fill_value=0.0, &
+           ungridded_dims_deferred=.true., _RC)
       call mapl_GridCompAddSpec(gc, short_name='E3_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_EXPRESSION, &
@@ -165,10 +169,12 @@ contains
       if (variant == VARIANT_DERIVED) then
          call ESMF_StateGet(exportState, itemName='E1_ED', fieldBundle=bundle, _RC)
          call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              ungridded_dims=mapl_UngriddedDims(), &
               typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
               regridder_param_info=regridder_param_info, _RC)
          call ESMF_StateGet(exportState, itemName='E2_ED', fieldBundle=bundle, _RC)
          call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              ungridded_dims=mapl_UngriddedDims(), &
               typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
               regridder_param_info=regridder_param_info, _RC)
          _RETURN(ESMF_SUCCESS)
@@ -179,6 +185,7 @@ contains
          vgrid_manager => mapl_get_vertical_grid_manager()
          vertical_grid => vgrid_manager%create_grid(mapl_BasicVerticalGridSpec(num_levels=NUM_LEVELS), _RC)
          call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              ungridded_dims=mapl_UngriddedDims(), &
               typekind=ESMF_TYPEKIND_R4, vgrid=vertical_grid, &
               vert_staggerloc=VERTICAL_STAGGER_CENTER, &
               regridder_param_info=regridder_param_info, _RC)
@@ -189,6 +196,7 @@ contains
               regridder_param_info=regridder_param_info, _RC)
       else
          call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              ungridded_dims=mapl_UngriddedDims(), &
               typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
               regridder_param_info=regridder_param_info, _RC)
       end if

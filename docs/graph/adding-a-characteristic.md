@@ -172,6 +172,7 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%ungridded_dims`) | Shape | Entry |
 |---|---|---|
+| `ungridded_dims_deferred` (explicit marker, plain exports only) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
 | `is_mirror()` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | anything else, including the empty default | same | SPECIFIED with the dims |
 | any | every other flag (STATE, SERVICE, WILDCARD, ...) | none |
@@ -183,8 +184,10 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
   (task 3.12) widened `has_field_metadata` to include EXPRESSION, closing
   a gap where an EXPRESSION export had no UNGRIDDED_DIMS entry and so
   silently matched an import that declared ungridded dims.
-- Never DEFERRED: `VariableSpec%ungridded_dims` always has a value (empty
-  by default).
+- DEFERRED only with the explicit marker (`ungridded_dims: deferred` in
+  YAML, `ungridded_dims_deferred=` on `make_VariableSpec` and
+  `MAPL_GridCompAddSpec`); otherwise the value is as declared (empty by
+  default, and an empty declaration is a concrete "none").
 - Legacy absent-means-mirror: `UngriddedDimsAspect()` with no argument is
   mirror, but `make_UngriddedDimsAspect` always passes
   `this%ungridded_dims` (non-mirror default), so only an explicit
@@ -199,20 +202,27 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
   through `MAPL_FieldSet`/`MAPL_FieldBundleSet`. MIRRORED never reaches it.
 - Read-back (a provider that learns the dims at realize time, ExtData for a
   file variable with an extra dimension, records them on its export):
-  `harvest` reads the non-empty dims from the realized Field or bundle Info
-  into `CharacteristicDefaults`; `wants_harvest` is true for a SPECIFIED
-  entry holding no dims, so the harvest visits that node although nothing is
-  unresolved; `resolve_deferred` (called for SPECIFIED entries) takes them.
-  Declared dims win: an entry that holds dims is never changed (legacy
-  `update_from_payload` always replaces them; the difference shows only when
-  a component declares dims and records others). Empty means undeclared:
-  the entry cannot tell "declared 2-D" from "declared nothing". MIRRORED
-  entries take nothing. The read-back is meant for bundle exports (ExtData's
-  case); a Field export that records dims in its own phase is also read,
-  and the item's structural write after the connect-time harvest keeps what
-  was recorded. The order matters: the harvest runs in the connect hook,
-  before the full state population writes the descriptor onto the created
-  item, so the descriptor holds the recorded dims by then.
+  `harvest` reads the dims from the realized Field or bundle Info into
+  `CharacteristicDefaults`; `wants_harvest` is true for a DEFERRED and for a
+  SPECIFIED entry (the second so a conflict can be checked), so the harvest
+  visits every such node. A DEFERRED entry takes the recorded dims,
+  including recorded-empty dims (a 2-D file), and becomes SPECIFIED. A
+  SPECIFIED entry whose value differs from the recorded one keeps its value
+  and latches a conflict, `resolution_conflict(item_name)`. "Differs" is the
+  full `UngriddedDims /=`: the mirror flag, the number and order of
+  dimensions, and for each dimension its type, name, units, extent and
+  coordinates. The message prints `name:extent(units)` per dimension and,
+  when those forms are equal, says that the dimension type or the
+  coordinates differ. `descriptor%check_conflicts` raises it at freeze for
+  every node, consumed or not (connect only logs the failure of the
+  harvest), naming the item and both values and pointing at the marker.
+  Nothing recorded (the read-back is a mirror) never fills and never
+  conflicts; MIRRORED entries take nothing. A DEFERRED entry nobody fills
+  fails freeze like any other DEFERRED kind, but that check covers only
+  exports that something consumes. The item's structural write after the
+  connect-time harvest keeps what was recorded: the harvest runs in the
+  connect hook, before the full state population writes the descriptor onto
+  the created item.
 - `StateItemDescriptor` no longer has an `ungridded_dims` component or
   `get/set_ungridded_dims`. Materialization writes the value through
   `write_info`.
@@ -910,11 +920,13 @@ value, writes only its own Info key, and has no Transform.
 - `wants_harvest()` (default `.false.`) makes the harvest visit a node whose
   kinds are all resolved and complete, so a settled entry can still take a
   recorded value. `Geometry` returns true while a compared entry holds no
-  regridder param; `UngriddedDims` while a SPECIFIED entry holds no dims.
+  regridder param; `UngriddedDims` while an entry is DEFERRED or SPECIFIED.
   Such a kind takes the value in its own `resolve_deferred` (which the
   descriptor calls for SPECIFIED entries too) and keeps a value the entry
-  declared. An empty `UngriddedDims` cannot tell "declared 2-D" from
-  "declared nothing", so empty counts as undeclared.
+  declared; UngriddedDims latches a conflict instead.
+- `resolution_conflict(item_name)` (default `''`) is an error a kind found
+  while taking a component-supplied value; `check_conflicts` raises the first
+  one at freeze.
 - `descriptor%get_expression` returns the expression string;
   `add_expression_result_defaults` adds the creation defaults for an
   expression result.

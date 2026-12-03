@@ -69,8 +69,11 @@ module Test_GraphBuilderMaterializeGate
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, complete_created_field
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
-   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
-   use mapl_StateItemCharacteristicKind_mod, only: GEOMETRY_CHARACTERISTIC_KIND, UNGRIDDED_DIMS_CHARACTERISTIC_KIND
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, &
+        CHARACTERISTIC_STATUS_DEFERRED, operator(==)
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
+        UNGRIDDED_DIMS_CHARACTERISTIC_KIND
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
@@ -3131,19 +3134,21 @@ contains
    end subroutine check_provider
 
    ! Provider read-back of ungridded dims, same set-up as above: the item
-   ! declares `declared` (empty = nothing declared), the user phase records
-   ! `recorded` (empty = nothing recorded) on the item the graph put in its
-   ! export state, and the dims entry must hold `expected` afterwards.
+   ! declares `declared`, or carries the deferred marker; the user phase
+   ! records `recorded` (or nothing) on the item the graph put in its export
+   ! state; the dims entry must hold `expected` afterwards, with the given
+   ! status, and freeze must accept it or raise a conflict.
 
-   ! An item that declares no dims takes the ones its provider records on the
-   ! memberless bundle.
+   ! A deferred item takes the dims its provider records on the memberless
+   ! bundle.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_harvest_reads_ungridded_dims_from_memberless_bundle(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       call check_provider_dims('dims_bundle', PROVIDER_BUNDLE, populate=.true., &
-           declared=UngriddedDims(), recorded=UngriddedDims([2]), &
-           expected=UngriddedDims([2]))
+           deferred=.true., declared=UngriddedDims(), record=.true., &
+           recorded=UngriddedDims([2]), expected=UngriddedDims([2]), &
+           expect_deferred=.false., expect_conflict=.false.)
 
       _UNUSED_DUMMY(this)
    end subroutine test_harvest_reads_ungridded_dims_from_memberless_bundle
@@ -3154,47 +3159,92 @@ contains
       class(ESMF_TestMethod), intent(inout) :: this
 
       call check_provider_dims('dims_field', PROVIDER_FIELD, populate=.true., &
-           declared=UngriddedDims(), recorded=UngriddedDims([4]), &
-           expected=UngriddedDims([4]))
+           deferred=.true., declared=UngriddedDims(), record=.true., &
+           recorded=UngriddedDims([4]), expected=UngriddedDims([4]), &
+           expect_deferred=.false., expect_conflict=.false.)
 
       _UNUSED_DUMMY(this)
    end subroutine test_harvest_reads_ungridded_dims_from_field_export
 
-   ! Dims the item declares are kept, whatever the provider recorded.
+   ! Recorded empty dims (a 2-D file) settle a deferred item with none.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_harvest_keeps_declared_ungridded_dims(this)
+   subroutine test_harvest_deferred_takes_recorded_empty_dims(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_empty', PROVIDER_BUNDLE, populate=.true., &
+           deferred=.true., declared=UngriddedDims(), record=.true., &
+           recorded=UngriddedDims(), expected=UngriddedDims(), &
+           expect_deferred=.false., expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_deferred_takes_recorded_empty_dims
+
+   ! Dims the item declares that differ from the recorded ones stay, and
+   ! freeze raises the conflict.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_declared_ungridded_dims_conflict(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       call check_provider_dims('dims_declared', PROVIDER_BUNDLE, populate=.true., &
-           declared=UngriddedDims([3]), recorded=UngriddedDims([2]), &
-           expected=UngriddedDims([3]))
+           deferred=.false., declared=UngriddedDims([3]), record=.true., &
+           recorded=UngriddedDims([2]), expected=UngriddedDims([3]), &
+           expect_deferred=.false., expect_conflict=.true.)
+      call check_provider_dims('dims_declared_none', PROVIDER_FIELD, &
+           populate=.true., &
+           deferred=.false., declared=UngriddedDims(), record=.true., &
+           recorded=UngriddedDims([2]), expected=UngriddedDims(), &
+           expect_deferred=.false., expect_conflict=.true.)
 
       _UNUSED_DUMMY(this)
-   end subroutine test_harvest_keeps_declared_ungridded_dims
+   end subroutine test_harvest_declared_ungridded_dims_conflict
 
-   ! Nothing recorded, or an export the component never realized, leaves the
-   ! entry empty.
+   ! Declared equal to recorded passes freeze.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_declared_equal_ungridded_dims_pass(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_dims('dims_equal', PROVIDER_BUNDLE, populate=.true., &
+           deferred=.false., declared=UngriddedDims([3]), record=.true., &
+           recorded=UngriddedDims([3]), expected=UngriddedDims([3]), &
+           expect_deferred=.false., expect_conflict=.false.)
+      call check_provider_dims('dims_equal_none', PROVIDER_FIELD, &
+           populate=.true., &
+           deferred=.false., declared=UngriddedDims(), record=.true., &
+           recorded=UngriddedDims(), expected=UngriddedDims(), &
+           expect_deferred=.false., expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_declared_equal_ungridded_dims_pass
+
+   ! Nothing recorded, or an export the component never realized, changes
+   ! nothing: a deferred item stays deferred (freeze fails it) and a
+   ! declared one stays as declared.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       call check_provider_dims('dims_nothing', PROVIDER_BUNDLE, populate=.true., &
-           declared=UngriddedDims(), recorded=UngriddedDims(), &
-           expected=UngriddedDims())
+           deferred=.true., declared=UngriddedDims(), record=.false., &
+           recorded=UngriddedDims(), expected=UngriddedDims(), &
+           expect_deferred=.true., expect_conflict=.false.)
       call check_provider_dims('dims_unrealized', PROVIDER_BUNDLE, populate=.false., &
-           declared=UngriddedDims(), recorded=UngriddedDims(), &
-           expected=UngriddedDims())
+           deferred=.true., declared=UngriddedDims(), record=.false., &
+           recorded=UngriddedDims(), expected=UngriddedDims(), &
+           expect_deferred=.true., expect_conflict=.false.)
       call check_provider_dims('dims_nothing_field', PROVIDER_FIELD, populate=.true., &
-           declared=UngriddedDims(), recorded=UngriddedDims(), &
-           expected=UngriddedDims())
+           deferred=.false., declared=UngriddedDims([3]), record=.false., &
+           recorded=UngriddedDims(), expected=UngriddedDims([3]), &
+           expect_deferred=.false., expect_conflict=.false.)
 
       _UNUSED_DUMMY(this)
    end subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing
 
-   subroutine check_provider_dims(name, provider_kind, populate, declared, recorded, expected)
+   subroutine check_provider_dims(name, provider_kind, populate, deferred, &
+        declared, record, recorded, expected, expect_deferred, expect_conflict)
       character(*), intent(in) :: name
       integer, intent(in) :: provider_kind
-      logical, intent(in) :: populate
+      logical, intent(in) :: populate, deferred, record
+      logical, intent(in) :: expect_deferred, expect_conflict
       type(UngriddedDims), intent(in) :: declared, recorded, expected
 
       type(OuterMetaComponent), pointer :: meta
@@ -3214,6 +3264,8 @@ contains
       type(ESMF_Field) :: field
       type(GraphStateItem), pointer :: payload
       type(UngriddedDims) :: held
+      type(StateItemCharacteristicKind), allocatable :: fallen_back(:)
+      character(:), allocatable :: conflict
       integer :: status
       type(GraphBuilder) :: gb
 
@@ -3233,6 +3285,7 @@ contains
       var_spec%units = 'm'
       var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
       var_spec%ungridded_dims = declared
+      var_spec%ungridded_dims_deferred = deferred
       if (provider_kind == PROVIDER_BUNDLE) then
          var_spec%itemType = MAPL_STATEITEM_BRACKET
       else
@@ -3247,7 +3300,7 @@ contains
       if (populate) then
          call gb%populate_state(meta, states, status, own_only=.true.)
          @assertEqual(0, status)
-         if (recorded%get_num_ungridded() > 0) then
+         if (record) then
             if (provider_kind == PROVIDER_BUNDLE) then
                call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
                @assertEqual(0, status)
@@ -3283,9 +3336,24 @@ contains
       select type (characteristic)
       class is (UngriddedDimsCharacteristic)
          @assertTrue(characteristic%get_ungridded_dims() == expected)
+         @assertTrue(expect_deferred .eqv. &
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
       class default
          @assertTrue(.false.)
       end select
+
+      ! A conflict is raised at freeze (its message is checked in
+      ! Test_GraphBuilder_ConvergenceCheck: a failing check logs an error
+      ! this suite would count), as is an entry nobody filled. Kinds that
+      ! fall back when unsupplied do so first, as at connect.
+      conflict = descriptor%get_resolution_conflict('comp:E')
+      @assertTrue(expect_conflict .eqv. (len(conflict) > 0))
+      if (.not. expect_conflict .and. .not. expect_deferred) then
+         call descriptor%fallback_unsupplied_deferred(fallen_back, rc=status)
+         @assertEqual(0, status)
+         call descriptor%check_resolved('comp:E', rc=status)
+         @assertEqual(0, status)
+      end if
 
       ! The full population then writes the entry on the item (the structural
       ! keys go on after the harvest), so what the provider recorded is what

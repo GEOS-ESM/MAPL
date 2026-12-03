@@ -119,6 +119,7 @@ module mapl_StateItemCharacteristic_mod
       procedure :: drop_if_unsupplied => char_drop_if_unsupplied
       procedure :: is_deferred_fatal => char_is_deferred_fatal
       procedure :: match_warning => char_match_warning
+      procedure :: resolution_conflict => char_resolution_conflict
       procedure :: is_complete => char_is_complete
       procedure :: harvest => char_harvest
       procedure :: wants_harvest => char_wants_harvest
@@ -386,6 +387,18 @@ contains
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
    end function char_match_warning
+
+   ! Error text for a declared value the component's record contradicts, ''
+   ! for none. Raised at freeze: the connect-time harvest only logs.
+   function char_resolution_conflict(this, item_name) result(msg)
+      class(StateItemCharacteristic), intent(in) :: this
+      character(*), intent(in) :: item_name
+      character(:), allocatable :: msg
+
+      msg = ''
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(item_name)
+   end function char_resolution_conflict
 
    ! False while a settled entry still lacks a value its field needs to be
    ! created (e.g. a geometry that is not compared but has no geom yet).
