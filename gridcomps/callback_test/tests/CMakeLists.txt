@@ -42,6 +42,7 @@ set(lifecycle_files
   invoker.yaml
   cap_four_modes.yaml
   cap_nonuniform_mass.yaml
+  cap_robin_zero.yaml
   cap_no_air_mass.yaml
   cap_robin_no_ddv.yaml
   cap_extra_key.yaml
@@ -54,6 +55,7 @@ set(lifecycle_files
   owner_robin.yaml
   owner_dirichlet.yaml
   owner_e.yaml
+  owner_robin_zero.yaml
   owner_no_air_mass.yaml
   owner_robin_no_ddv.yaml
   owner_extra_key.yaml

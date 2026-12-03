@@ -462,16 +462,20 @@
   `vertical_dim_spec`; no Cap/GEOS.x path turns graph-owns-user-states on,
   so callback States exist only in test code.
 - [x] 9.3 Mock tracer owners on the three owner geometries.
-- [ ] 9.4 Test matrix M1, M3-M9 and MF1-MF9 (M2 is 6.3).
-  - **Status:** same-grid slice done (commit trailer `Plan-Task:
-    CB-9.4-minimal`); the cross-grid halves wait for 6.5. Per label, the
-    test that covers it (all lifecycle tests are in
-    `Test_TurbulentMixingLifecycle.pf`):
+- [x] 9.4 Test matrix M1, M3-M9 and MF1-MF9 (M2 is 6.3).
+  - **Status:** done for everything the same-grid slice can reach (commit
+    trailers `Plan-Task: CB-9.4-minimal`, `CB-9.4-addendum`). Deferred to
+    6.5: the budget closure and the column fill of M3 and M4 (the connect
+    failures are tested). Per label, the test that covers it (all
+    lifecycle tests are in `Test_TurbulentMixingLifecycle.pf`):
     - M1: `test_invoker_mixes_owner_in_place`,
       `test_four_bottom_boundaries_close_their_budgets` (a heat and a
       moisture owner; the owner's own Field is mixed in place and the
-      values are hand-checked). Not asserted: that no transform node or
-      snapshot is inserted. Not covered: `realized_surface_upward_flux`
+      values are hand-checked), and
+      `test_collection_entry_has_no_transform`
+      (the collection's entry is the owner's own export NodeId, and no
+      transform node is a neighbor of it or of its members in the forward
+      network). Not covered: `realized_surface_upward_flux`
       bound by the owner (the shipped interface has no such argument).
     - M2: task 6.3.
     - M3, M4: connect fails for a coarser or finer owner,
@@ -486,8 +490,17 @@
       column, the pinned value c*_L = 2 and the flux 3/2.
       The coarser half is the connect failure above; its budget closure
       waits for 6.5.
-    - M9 (positivity of the robin M-matrix): solver level only, in
-      `Test_ImplicitColumnDiffusion.pf`; no lifecycle test.
+    - M9 (positivity of the robin M-matrix): the solver level in
+      `Test_ImplicitColumnDiffusion.pf`, and through the lifecycle in
+      `test_robin_owner_with_zeros_stays_nonnegative` (a robin owner,
+      air mass [1, 3], a column with an exact zero, two steps: every layer
+      >= 0 with no fill and the column equals the hand-solved one: heat,
+      kappa 1, dt 1, dry_deposition_velocity 5 so the robin term is 6,
+      operator [[2,-1],[-1,10]] c_new = m c_old, start [0, 3], so step 1
+      is [9, 18]/19 and step 2 is [144, 117]/361; a flipped off-diagonal
+      sign would give a top layer of -9/19). The
+      mock owners give a constant kappa per class, so a non-uniform kappa
+      is solver level only; the step has no fill diagnostic to read.
     - Extra: `test_nonuniform_air_mass_conserves_the_weighted_total` (air
       mass [1, 3], mass-weighted total unchanged, exact column).
     - MF1: `test_owner_without_air_mass_fails_before_mixing` (fails at

@@ -59,12 +59,26 @@ module Test_TurbulentMixingLifecycle
    use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
    use mapl_TurbulentMixingTestInvoker_mod, only: MixingRecord, get_mixing_log, reset_mixing_log
    use mapl_MockTracerOwner_mod, only: get_method_calls, put_method_calls, reset_method_counters
+   use mapl_GraphBuilder_mod, only: begin_callback_collection, &
+        CallbackCollectionIterator, item_key
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_NodeId_mod, only: NodeId, operator(==)
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
+        StateItemMemberMapIterator
+   use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use ESMF_TestMethod_mod
    use esmf
    use funit
    implicit none
 
    real(ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
+   integer, parameter :: R8 = ESMF_KIND_R8
+   character(*), parameter :: CB_NAME = 'MIXING_CB'
    character(*), parameter :: GEOS_INTERFACES_FILE = 'callback_interfaces_geos.yaml'
    ! The check walks the arguments in name order and stops at the first
    ! difference, so air_mass is the one reported.
@@ -259,6 +273,158 @@ contains
          column(k) = tracer(1,1,k)
       end do
    end subroutine read_tracer
+
+   ! No assertions, for the reason given at start_gcm. is_owners_node: the
+   ! collection's entry is the NodeId the owner advertised for its callback
+   ! export (a copy would carry another). num_transforms counts transform
+   ! nodes among the entry, its members, and their forward-network
+   ! neighbors.
+   subroutine inspect_collection_wiring(g, owner_name, invoker_name, &
+        num_members, is_owners_node, num_checked, num_transforms, status)
+      type(Gcm), intent(in) :: g
+      character(*), intent(in) :: owner_name
+      character(*), intent(in) :: invoker_name
+      integer, intent(out) :: num_members
+      logical, intent(out) :: is_owners_node
+      integer, intent(out) :: num_checked
+      integer, intent(out) :: num_transforms
+      integer, intent(out) :: status
+
+      type(OuterMetaComponent), pointer :: root_meta, inv_meta, own_meta
+      type(GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: root_gc, child_gc
+      type(CallbackCollectionIterator), target :: iter
+      type(ComponentGraph), pointer :: inv_graph, own_graph
+      type(DependencyNetwork), pointer :: net
+      type(StateItemMemberMap), pointer :: coll_members, entry_members
+      type(StateItemMemberMapIterator) :: member_iter
+      type(GraphStateItem), pointer :: payload
+      type(NodeId), pointer :: entry_id, owner_id
+      type(NodeId), allocatable :: checked(:)
+      class(GraphNode), pointer :: node
+      integer :: i, n
+
+      num_members = 0
+      is_owners_node = .false.
+      num_checked = 0
+      num_transforms = 0
+
+      root_gc = g%outer_gc
+      root_meta => get_outer_meta(root_gc, rc=status)
+      if (status /= 0) return
+      driver = root_meta%get_child(invoker_name, rc=status)
+      if (status /= 0) return
+      child_gc = driver%get_gridcomp()
+      inv_meta => get_outer_meta(child_gc, rc=status)
+      if (status /= 0) return
+      driver = root_meta%get_child(owner_name, rc=status)
+      if (status /= 0) return
+      child_gc = driver%get_gridcomp()
+      own_meta => get_outer_meta(child_gc, rc=status)
+      if (status /= 0) return
+
+      iter = begin_callback_collection(inv_meta, CB_NAME, rc=status)
+      if (status /= 0) return
+      num_members = int(iter%member_names%size())
+      status = -1
+      if (.not. associated(iter%collection_node)) return
+
+      inv_graph => inv_meta%get_component_graph()
+      own_graph => own_meta%get_component_graph()
+      net => inv_graph%get_network(inv_graph%get_forward_network_id())
+      if (.not. associated(net)) return
+
+      payload => iter%collection_node%get_payload_ptr()
+      coll_members => payload%state_members_ptr()
+      entry_id => coll_members%at(owner_name // '/' // CB_NAME)
+      owner_id => own_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, CB_NAME))
+      if (.not. (associated(entry_id) .and. associated(owner_id))) return
+      is_owners_node = (entry_id == owner_id)
+
+      node => inv_graph%get_node(entry_id)
+      if (.not. associated(node)) return
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         entry_members => payload%state_members_ptr()
+      class default
+         num_transforms = 1
+         status = 0
+         return
+      end select
+
+      ! Drained into an array before any lookup that could touch the map.
+      n = int(entry_members%size())
+      allocate(checked(n + 1))
+      checked(1) = entry_id
+      member_iter = entry_members%ftn_begin()
+      do i = 1, n
+         call member_iter%next()
+         checked(i + 1) = member_iter%second()
+      end do
+
+      do i = 1, size(checked)
+         if (is_transform_node(inv_graph, checked(i))) then
+            num_transforms = num_transforms + 1
+         end if
+         call count_transform_neighbors(inv_graph, net, checked(i), &
+              num_transforms)
+      end do
+      num_checked = size(checked)
+      status = 0
+   end subroutine inspect_collection_wiring
+
+   ! Adds one to num_transforms for each transform node among the
+   ! forward-network predecessors and successors of id.
+   subroutine count_transform_neighbors(graph, net, id, num_transforms)
+      type(ComponentGraph), intent(in) :: graph
+      type(DependencyNetwork), intent(in) :: net
+      type(NodeId), intent(in) :: id
+      integer, intent(inout) :: num_transforms
+
+      type(NodeIdSet), target :: preds, succs
+      type(NodeIdSetIterator) :: set_iter
+      type(NodeId), allocatable :: neighbors(:)
+      integer :: i, n_preds, n_succs
+
+      preds = net%get_predecessors(id)
+      succs = net%get_successors(id)
+      n_preds = int(preds%size())
+      n_succs = int(succs%size())
+      allocate(neighbors(n_preds + n_succs))
+      set_iter = preds%ftn_begin()
+      do i = 1, n_preds
+         call set_iter%next()
+         neighbors(i) = set_iter%of()
+      end do
+      set_iter = succs%ftn_begin()
+      do i = 1, n_succs
+         call set_iter%next()
+         neighbors(n_preds + i) = set_iter%of()
+      end do
+
+      do i = 1, size(neighbors)
+         if (is_transform_node(graph, neighbors(i))) then
+            num_transforms = num_transforms + 1
+         end if
+      end do
+   end subroutine count_transform_neighbors
+
+   logical function is_transform_node(graph, id)
+      type(ComponentGraph), intent(in) :: graph
+      type(NodeId), intent(in) :: id
+
+      class(GraphNode), pointer :: node
+
+      is_transform_node = .false.
+      node => graph%get_node(id)
+      if (.not. associated(node)) return
+      select type (node)
+      class is (TransformGraphNode)
+         is_transform_node = .true.
+      end select
+   end function is_transform_node
 
    ! A failure inside the GCM leaves one "status=N" entry per frame it
    ! propagated through. The test asserts the entry that carries the
@@ -800,6 +966,82 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_nonuniform_air_mass_conserves_the_weighted_total
+
+   ! The Invoker mixes the owner's own State, not a copy: no regrid, unit
+   ! conversion or snapshot node sits at or next to the collection entry.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_collection_entry_has_no_transform(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, num_members, num_checked, num_transforms
+      logical :: is_owners_node
+
+      num_members = -1
+      num_checked = -1
+      num_transforms = -1
+      is_owners_node = .false.
+      call start_gcm('lifecycle/cap_one_owner.yaml', g, status)
+      if (status == 0) then
+         call inspect_collection_wiring(g, 'OWNER_A', 'INVOKER', &
+              num_members, is_owners_node, num_checked, num_transforms, status)
+      end if
+      call stop_gcm()
+
+      @assertEqual(0, status, 'inspecting the graph failed')
+      @assertEqual(1, num_members)
+      @assertTrue(is_owners_node, 'entry is not the owner export node')
+      ! The State and its two members.
+      @assertEqual(3, num_checked)
+      @assertEqual(0, num_transforms, 'a transform node is in the way')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_collection_entry_has_no_transform
+
+   ! Robin owner, air mass [1, 3], exact zero in the column: the operator
+   ! is an M-matrix, so no layer goes negative (the step does no fill) and
+   ! the column is the hand-solved one (see tasks.md).
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_robin_owner_with_zeros_stays_nonnegative(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(R8), parameter :: MASS(2) = [1.0_R8, 3.0_R8]
+      real(R8), parameter :: START(2) = [0.0_R8, 3.0_R8]
+      real(R8) :: z1(2), z2(2)
+      logical :: same1, same2
+      integer :: status, step_status(2), read_status(2)
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_robin_zero.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status(1))
+         call read_tracer(g, 'OWNER_Z', 'TRZ', z1, same1, read_status(1))
+         call run_one_step(g, step_status(2))
+         call read_tracer(g, 'OWNER_Z', 'TRZ', z2, same2, read_status(2))
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual([0, 0], step_status, 'a run step failed')
+      @assertEqual([0, 0], read_status, 'reading the tracer failed')
+      @assertTrue(same1 .and. same2, 'the columns differ')
+
+      @assertTrue(all(z1 >= 0), 'a layer went negative on step 1')
+      @assertTrue(all(z2 >= 0), 'a layer went negative on step 2')
+      @assertEqual([9.0_R8, 18.0_R8] / 19, z1, tolerance=TOL)
+      @assertEqual([144.0_R8, 117.0_R8] / 361, z2, tolerance=TOL)
+
+      @assertEqual(2, size(records))
+      @assertEqual(-108.0_R8 / 19, records(1)%first_column_flux, tolerance=TOL)
+      @assertEqual(0.0_R8, budget_residual(MASS, START, z1, records(1)), &
+           tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_robin_owner_with_zeros_stays_nonnegative
 
    ! The Invoker alone rejects an unused argument: robin's dry_deposition_velocity
    ! bound on a neumann_homogeneous owner passes the interface (no rule forbids
