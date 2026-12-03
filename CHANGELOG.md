@@ -85,9 +85,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when an EXPRESSION item cannot be resolved or is unsupported. It does not
   yet replace the legacy path. Also see `docs/graph/GLOSSARY.md` and
   `superstructure/generic/AGENTS.md`.
+- Added a configurable callback mock State (mark 1, GEOS-ESM/MAPL#5534):
+  `mapl_ConfigurableCallback_mod`/`mapl_ConfigurableCallbackSpec_mod`
+  (`superstructure/state/`) build a YAML-configured `ESMF_State` for testing
+  client code that calls `ESMF_MethodExecute` on a State. The mock records
+  each call's attributes and field values and the call order, can fail on
+  demand with a configured `userRc`, and can supply attributes and field
+  values for the client to read back. See `docs/mapl3/configurable-callback.md`.
+- The members of a service bundle (a `MAPL_STATEITEM_SERVICE` import or export)
+  now carry the short name of the subscriber's item, as a `NamedAlias` of the
+  subscribed field. Before, a member had no name of its own (ESMF's generated
+  name), so a service provider could not tell the subscribed fields apart except
+  through their `standard_name`. The data is shared with the subscriber's item,
+  as before. `FieldClassAspect%add_to_bundle` has a new optional `name` argument.
 
 ### Changed
 
+- `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
+  `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
+  `get_standard_deviation` and `get_relative_deviation` as deferred
+  bindings; `AdvancedMeter`'s existing implementations are unchanged and
+  now satisfy them. **Possibly breaking** for any out-of-tree type that
+  extends `AbstractMeter` directly (not `AdvancedMeter`/`DistributedMeter`):
+  it must now implement these six methods to compile. Five reporting
+  columns (`MinCycleColumn`, `MaxCycleColumn`, `MeanCycleColumn`,
+  `NumCyclesColumn`, `StdDevColumn`) no longer `select type` to
+  `AdvancedMeter` to call these getters, removing a silently-swallowed
+  `class default` error path in two of them. No behavior change for any
+  in-tree caller.
+- Geometry and vertical-grid construction moved from the factories to the
+  specs: `GeomSpec` now provides `make_geom`, `make_file_metadata`,
+  `make_gridded_dims` and `make_variable_attributes`, and
+  `VerticalGridSpec` provides `make_grid`. `GeomFactory` and
+  `VerticalGridFactory` only build specs from HConfig or file metadata.
+  Building a geom or vertical grid no longer requires its factory to be
+  registered.
+
+- Update CI to use Baselibs 8.34.0 by default
+
+- pFUnit tests now need pFUnit 4.22.0 or newer (GEOS-ESM/MAPL#5535). A failure passed up the call stack by `_VERIFY`/`_RC` or a failing `_RETURN` is reported as one exception with a traceback (pFUnit `propagate`), so a test asserts only the original error and no longer needs one `@assertExceptionRaised('status=1')` per call level. Non-test behaviour is unchanged.
+
+- The members of a field bundle in a checkpointed state (`MAPL_StateGet` into a
+  bundle, used by the netCDF and in-memory checkpoints) are named
+  `<bundle>_<member name>` instead of `<bundle>_<index>`, so a checkpoint no
+  longer depends on the order in which the members were added. A member with no
+  name of its own (ESMF's generated name, for example the members of a vector)
+  keeps `<bundle>_<index>`, and so does a member whose name is already used in
+  the bundle (`<bundle>_<name>_<index>`). **BREAKING for regression data**: the
+  variables of service bundles (`TRADV`, `MTR`, ...), `TRI`-like bundles and
+  named aerosol bundles (`DU_AERO_DP`, ...) have new names in checkpoint files, so
+  baselines that contain them must be regenerated. Their values do not change.
+- Items marked `restart_skip` are no longer written to netCDF checkpoints (`RestartHandler%write`); the in-memory checkpoint is unchanged. A checkpoint file whose items are all `restart_skip` is no longer written. This changes the checkpoint files, so the checkpoint regression baselines were regenerated (variables dropped from files; some files absent)
 - Internal refactor of connection resolution in the graph layer
   (`superstructure/generic/GraphBuilder_ConnectionResolution_smod.F90`,
   GEOS-ESM/MAPL#5505): folded the three duplicated per-connection dispatch
@@ -205,13 +253,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wrap it in a `MAPL_FieldPredicate` extension). The alternative, an internal
   procedure predicate that uses its host's variables, crashes under ifx.
 - Updated `components.yaml`
-  - ESMA_cmake v4.51.0
+  - ESMA_env v5.28.0
+    - Update to GEOSpyD 26.7.2 Python 3.14
+    - Update to Baselibs 8.34.0
+      - GFE v1.31.0
+          - fArgParse v1.12.0
+          - pFUnit v4.22.0
+          - yaFyaml v1.7.3
+          - pFlogger v1.19.1
+  - ESMA_cmake v4.54.0
     - Make ESMA_cmake reentrant
     - Fix issue with quad precision detection test
     - Fixes for Flang and NVIDIA compilers
+    - Add `USE_EXTERNAL_MAPL` option to allow use of MAPL installation in GEOSgcm, etc.
+    - Fixes for NVHPC ng compiler
+    - Add OS detection
 
 ### Fixed
 
+- Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
+  factors with `/=` joined by `.and.` (so two different stretched grids
+  could compare equal and identical ones unequal), and
+  `get_mapl_geom_from_spec`, which used a vector position as the key into
+  the id-keyed `mapl_geoms` map; two lookups for the same spec now return
+  the same `MaplGeom`.
+- `FieldBundleGet` (`FieldBundleGet.F90`) now returns the `GeomManager` geom for the bundle's grid (new `get_unowned_geom` in `infrastructure/geom/UnownedGeom.F90`, with `GeomManager%has_mapl_geom`) instead of creating a new `ESMF_Geom` on each call. The new geom never compared equal to the cached one, so bundle-to-field couplers (e.g. ExtData imports) reallocated their output field every step, changing the import's data address and leaking a geom per step. The bundle's own geom is not returned because ESMF destroys it when the bundle empties (#5541).
+- The graph freeze check (`GraphBuilder_Freeze_smod.F90`) no longer reports a DEFERRED characteristic on an export that no connection pairs with an import, such as an ExtData export no component imports; each one printed a "still DEFERRED at freeze" FAIL traceback. A new `StateItemNode%has_subscribers()` flag records the pairing; it is set before the pair's outcome, so an export whose pair is still waiting is still reported. Imports are checked as before (#5541).
+- netCDF checkpoints written by `RestartHandler%write` now have a written `time`
+  variable (value 0). Before, `time` was defined
+  in the file but never written, so it held the netCDF fill value
+  (`9.96921e+36`). The checkpoint regression baselines were regenerated.
 - `VirtualConnectionPt%matches` (`VirtualConnectionPt.F90`) now frees the regex it
   compiles. Without `regfree`, every wildcard match (e.g. the cap's Root-to-History
   `MatchConnection` from `connect_all`) leaked the compiled pattern and glibc's DFA tables;
@@ -491,6 +562,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
 
 ### Removed
+
+- Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
+  `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
+  `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`
+  (superseded by the spec methods above).
 
 - Removed obsolete `BUILD_SHARED_MAPL` CMake option and unused
   `MAPL_LIBRARY_TYPE` variable from root `CMakeLists.txt` and `INSTALL.md`, as

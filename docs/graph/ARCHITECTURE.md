@@ -135,6 +135,10 @@ pass (`OuterMetaComponent` `begin/end_connection_pass`,
 is not compared. At freeze, `run_graph_freeze_hook` calls
 `StateItemDescriptor%check_resolved` on every owned `StateItemNode` and
 reports any `DEFERRED`/`INVALID` entry through `report_if_failed`.
+An export is skipped unless `StateItemNode%has_subscribers()`: the flag is set
+when a connection, callback, wildcard import, inout borrower or expression
+first pairs an import with the export, before the pair's outcome is known, so
+an export whose pair is still waiting is checked. Imports are always checked.
 A `DEFERRED` value is filled in two ways: `resolve_deferred` offers the
 component's default geom (`CharacteristicDefaults`) at GEOM_B (the descriptor offers
 it to every `DEFERRED`, `UNCHECKED` and `SPECIFIED` entry; each override stays
