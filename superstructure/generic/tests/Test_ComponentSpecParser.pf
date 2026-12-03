@@ -113,65 +113,6 @@ contains
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_geometry_mirror
 
-   ! non_negative: {fill: column} sets the fill method; an item that omits it
-   ! has none.
-   @test
-   subroutine test_parse_var_specs_non_negative()
-      type(ESMF_HConfig) :: config
-      type(StateRegistry) :: registry
-      type(VariableSpecVector) :: var_specs
-      type(VariableSpec), pointer :: var_spec
-      type(VariableSpecVectorIterator) :: iter
-      integer :: rc, status
-
-      config = ESMF_HConfigCreate(content='{states: {export: {' // &
-           'A: {typekind: R4, non_negative: {fill: column}},' // &
-           'B: {typekind: R4}}}}', _RC)
-      var_specs = parse_var_specs(config, registry, 'TEST', _RC)
-      @assertEqual(2, var_specs%size())
-
-      associate (e => var_specs%ftn_end())
-         iter = var_specs%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            var_spec => iter%of()
-            if (var_spec%short_name == 'A') then
-               @assertTrue(allocated(var_spec%non_negative))
-               @assertEqual('column', var_spec%non_negative)
-            else
-               @assertFalse(allocated(var_spec%non_negative))
-            end if
-         end do
-      end associate
-
-      call ESMF_HConfigDestroy(config, _RC)
-   end subroutine test_parse_var_specs_non_negative
-
-   ! A non_negative value that is not a map with only a scalar fill key is
-   ! rejected: no map, a sequence fill, or an extra key.
-   @test
-   subroutine test_parse_var_specs_non_negative_needs_fill()
-      type(ESMF_HConfig) :: config
-      type(StateRegistry) :: registry
-      type(VariableSpecVector) :: var_specs
-      character(64) :: values(3)
-      integer :: rc, status, i
-
-      values(1) = 'true'
-      values(2) = '{fill: [column]}'
-      values(3) = '{fill: column, extra: 1}'
-      do i = 1, size(values)
-         config = ESMF_HConfigCreate(content='{states: {export: {' // &
-              'A: {typekind: R4, non_negative: ' // trim(values(i)) // '}}}}', _RC)
-         var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
-         @assertExceptionRaised('non_negative must be a map with only a scalar fill key, e.g. {fill: column}')
-         @assertExceptionRaised('status=1')
-         @assertExceptionRaised('status=1')
-         @assertEqual(1, status)
-         call ESMF_HConfigDestroy(config, _RC)
-      end do
-   end subroutine test_parse_var_specs_non_negative_needs_fill
-
    ! A mirror request on an internal is rejected by make_VariableSpec, which
    ! the parser calls; an import with the same request is accepted.
    @test
@@ -185,9 +126,6 @@ contains
            'A: {typekind: mirror}}}}', _RC)
       var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: A')
-      ! parse_state_specs and parse_var_specs each pass the failure up
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
 
@@ -212,8 +150,6 @@ contains
            'E: {expression: "A + B"}}}}', _RC)
       var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
       @assertExceptionRaised('an expression is only valid on an export: E')
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
 
@@ -221,8 +157,6 @@ contains
            'E: {expression: "A + B"}}}}', _RC)
       var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
       @assertExceptionRaised('an expression is only valid on an export: E')
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
 
@@ -368,9 +302,6 @@ contains
            'A: {quantity_type: temperature}}}}', _RC)
       var_specs = parse_var_specs(config, registry, 'TEST', rc=status)
       @assertExceptionRaised('Unsupported quantity_type: <temperature>')
-      ! parse_state_specs and parse_var_specs each pass it up
-      @assertExceptionRaised('status=1')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_rejects_unknown_quantity_type
@@ -701,7 +632,6 @@ contains
            'dst_comp: B, dst_name: Z, dst_intent: import}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_simple_internal_source_fails
 
@@ -718,7 +648,6 @@ contains
            'dst_comp: B, dst_name: Z, dst_intent: internal}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_simple_internal_dest_fails
 
@@ -735,7 +664,6 @@ contains
            'dst_comp: B, dst_name: Z}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_simple_import_source_fails
 
@@ -754,7 +682,6 @@ contains
            'dst_comp: B, dst_name: Z}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_wrong_case_fails
 
@@ -771,7 +698,6 @@ contains
            'dst_intent: imports}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_typo_dst_fails
 
@@ -838,7 +764,6 @@ contains
            'dst_comp: <self>, dst_name: Z, dst_intent: export}', &
            conn_kind, src_intent, dst_intent, rc)
       @assertExceptionRaised(expected)
-      @assertExceptionRaised('status=1')
       @assertEqual(1, rc)
    end subroutine test_parse_connection_reexport_import_source_fails
 

@@ -73,9 +73,6 @@ target_sources(MAPL.generic PRIVATE
   transforms/HorizontalBundleRegridTransform.F90
   transforms/VerticalFlipTransform.F90
   transforms/VerticalColumnRegridTransform.F90
-  transforms/SnapshotTransform.F90
-  transforms/WeightedDeltaBackTransform.F90
-  transforms/ConservativeColumnFillTransform.F90
   ExtensionResolution.F90
   GraphOwnsUserStates.F90
   ExtensionMaterialization.F90
@@ -102,7 +99,6 @@ target_sources(MAPL.generic PRIVATE
   characteristics/StandardNameCharacteristic.F90
   characteristics/LongNameCharacteristic.F90
   characteristics/RestartModeCharacteristic.F90
-  characteristics/NonNegativeCharacteristic.F90
   characteristics/ExpressionCharacteristic.F90
   characteristics/ItemShapeCharacteristic.F90
 
@@ -118,8 +114,6 @@ target_sources(MAPL.generic PRIVATE
   containers/CallbackMethodAttachmentMap.F90
   callback/CallbackStateBinding.F90
   callback/CallbackMethodBinding.F90
-  callback/CallbackContractViolation.F90
-  callback/CallbackContractReport.F90
 )
 
 target_include_directories(MAPL.generic PRIVATE

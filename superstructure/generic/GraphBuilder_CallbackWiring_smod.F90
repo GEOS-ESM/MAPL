@@ -235,6 +235,7 @@ contains
       type(NodeRevision) :: revision
       type(StateItemNode) :: node
       type(NodeId) :: member_id
+      class(GraphNode), pointer :: member
       integer :: i
 
       graph => this%get_component_graph()
@@ -245,6 +246,13 @@ contains
       do i = 1, size(matches)
          member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
          call payload%add_state_member(matches(i)%qualified_name, member_id, _RC)
+         member => graph%get_node(member_id)
+         if (associated(member)) then
+            select type (member)
+            class is (StateItemNode)
+               call member%set_has_subscribers()
+            end select
+         end if
       end do
 
       collection_id = graph%next_node_id(_RC)
