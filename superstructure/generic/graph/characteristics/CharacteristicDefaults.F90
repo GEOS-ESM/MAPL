@@ -15,6 +15,7 @@
 !------------------------------------------------------------------------------
 module mapl_CharacteristicDefaults_mod
    use ESMF, only: ESMF_Geom
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_GeomId_mod, only: GeomId
    use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc
@@ -35,6 +36,7 @@ module mapl_CharacteristicDefaults_mod
       type(VerticalStaggerLoc), allocatable :: vert_stagger_value
       type(QuantityType), allocatable :: quantity_type_value
       type(MixingRatioBasis), allocatable :: basis_value
+      type(EsmfRegridderParam), allocatable :: regridder_param_value
    contains
       procedure :: has_geom => defaults_has_geom
       procedure :: get_geom => defaults_get_geom
@@ -51,6 +53,9 @@ module mapl_CharacteristicDefaults_mod
       procedure :: get_quantity_type => defaults_get_quantity_type
       procedure :: get_basis => defaults_get_basis
       procedure :: set_quantity_type => defaults_set_quantity_type
+      procedure :: has_regridder_param => defaults_has_regridder_param
+      procedure :: get_regridder_param => defaults_get_regridder_param
+      procedure :: set_regridder_param => defaults_set_regridder_param
    end type CharacteristicDefaults
 
    interface CharacteristicDefaults
@@ -177,5 +182,26 @@ contains
       allocate(this%quantity_type_value, source=quantity_type_)
       allocate(this%basis_value, source=basis)
    end subroutine defaults_set_quantity_type
+
+   logical function defaults_has_regridder_param(this) result(has)
+      class(CharacteristicDefaults), intent(in) :: this
+
+      has = allocated(this%regridder_param_value)
+   end function defaults_has_regridder_param
+
+   function defaults_get_regridder_param(this) result(regridder_param)
+      class(CharacteristicDefaults), intent(in) :: this
+      type(EsmfRegridderParam) :: regridder_param
+
+      if (allocated(this%regridder_param_value)) regridder_param = this%regridder_param_value
+   end function defaults_get_regridder_param
+
+   subroutine defaults_set_regridder_param(this, regridder_param)
+      class(CharacteristicDefaults), intent(inout) :: this
+      type(EsmfRegridderParam), intent(in) :: regridder_param
+
+      if (allocated(this%regridder_param_value)) deallocate(this%regridder_param_value)
+      allocate(this%regridder_param_value, source=regridder_param)
+   end subroutine defaults_set_regridder_param
 
 end module mapl_CharacteristicDefaults_mod

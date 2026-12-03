@@ -755,8 +755,10 @@ value, writes only its own Info key, and has no Transform.
   `make_QuantityTypeAspect` still ignores the value. Nothing makes an
   undeclared quantity type DEFERRED yet: the factory still gives SPECIFIED
   `QUANTITY_UNKNOWN`, so the harvest only reaches a hand-built DEFERRED
-  entry. The harvest keeps the geometry gate (a non-geometry DEFERRED kind is
-  not harvested until the item's geom exists).
+  entry. The harvest visits a node that still has an unresolved or
+  incomplete kind, or whose characteristic reports `wants_harvest`, and it
+  carries on when the item records no geom yet (empty defaults). So a
+  QuantityType can be harvested from a Field or bundle that has no geom.
 - Reading back: `MAPL_FieldGet` returns a mirror metadata object for an
   absent quantity-type or normalization key but asserts that the conservation
   key exists, so a test of "not written" seeds the key first.
@@ -883,7 +885,12 @@ value, writes only its own Info key, and has no Transform.
   `StateItemDescriptor%get_incomplete_kinds` and `check_materializable`
   (`incomplete_characteristic:<KIND>`) and the harvest loop.
 - `harvest(handle, defaults)` (default no-op) fills the characteristic
-  from a realized field; `VerticalStagger` and `QuantityType` override.
+  from a realized field; `VerticalStagger`, `QuantityType` and `Geometry`
+  (the regrid method a provider recorded) override.
+- `wants_harvest()` (default `.false.`) makes the harvest visit a node whose
+  kinds are all resolved and complete, so a settled entry can still take a
+  recorded value. `Geometry` returns true while a compared entry holds no
+  regridder param.
 - `descriptor%get_expression` returns the expression string;
   `add_expression_result_defaults` adds the creation defaults for an
   expression result.

@@ -104,6 +104,7 @@ module mapl_StateItemDescriptor_mod
       procedure :: get_unresolved_kinds => descriptor_get_unresolved_kinds
       procedure :: get_incomplete_kinds => descriptor_get_incomplete_kinds
       procedure :: harvest => descriptor_harvest
+      procedure :: wants_harvest => descriptor_wants_harvest
       procedure :: check_resolved => descriptor_check_resolved
       procedure :: resolve_deferred => descriptor_resolve_deferred
       procedure :: drop_unsupplied => descriptor_drop_unsupplied
@@ -547,6 +548,28 @@ contains
          end do
       end associate
    end function descriptor_get_incomplete_kinds
+
+   ! True when any characteristic wants a harvest even though none is
+   ! unresolved or incomplete.
+   logical function descriptor_wants_harvest(this) result(wants)
+      class(StateItemDescriptor), target, intent(in) :: this
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      wants = .false.
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            if (c%wants_harvest()) then
+               wants = .true.
+               return
+            end if
+         end do
+      end associate
+   end function descriptor_wants_harvest
 
    ! Lets each characteristic add to defaults what the component recorded on
    ! its realized item (handle).

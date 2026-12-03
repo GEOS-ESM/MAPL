@@ -68,13 +68,16 @@ module Test_GraphBuilderMaterializeGate
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, complete_created_field
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: GEOMETRY_CHARACTERISTIC_KIND
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_SERVICE
-   use mapl_field_bundle_api, only: MAPL_FieldBundlesAreAliased, MAPL_FieldBundleGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundlesAreAliased, MAPL_FieldBundleGet, MAPL_FieldBundleSet
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag, MAPL_FIELDBUNDLETYPE_BRACKET
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
    use mapl_UnitsConverterTransform_mod, only: UnitsConverterTransform
@@ -101,6 +104,8 @@ module Test_GraphBuilderMaterializeGate
 
    integer, parameter :: ALIAS_PROPAGATED = 1, ALIAS_QUALIFIED = 2, &
         ALIAS_EXPRESSION = 3, ALIAS_RENAMED = 4
+
+   integer, parameter :: PROVIDER_BUNDLE = 1, PROVIDER_FIELD = 2
 
    integer, parameter :: BUNDLE_VECTOR = 1, BUNDLE_SERVICE = 2, &
         BUNDLE_BRACKET = 3, BUNDLE_NESTED = 4, BUNDLE_PROPAGATED = 5, &
@@ -2900,6 +2905,228 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_populate_state_unconnected_vector_stays_memberless
+
+   ! Provider read-back, GRAPH mode with the switch on: the component's user
+   ! phase records a geom and/or a regrid method on the item the graph put in
+   ! its export state, and harvest reads back what was recorded. The arguments
+   ! of check_provider say what the item declares, what the user phase does
+   ! and what the geometry entry must hold afterwards.
+
+   ! No declared geom: the geom and the method recorded on the memberless
+   ! bundle make the geometry SPECIFIED, holding the method.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_geom_and_param_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_bundle_geom_note', PROVIDER_BUNDLE, &
+           declare_geom=.false., populate=.true., record_geom=.true., &
+           record_note=.true., expect_geom=.true., expect_param=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_geom_and_param_from_memberless_bundle
+
+   ! The geometry is SPECIFIED already (declared geom): the method recorded
+   ! afterwards is still read back.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_param_for_specified_geometry(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_bundle_declared_note', PROVIDER_BUNDLE, &
+           declare_geom=.true., populate=.true., record_geom=.false., &
+           record_note=.true., expect_geom=.true., expect_param=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_param_for_specified_geometry
+
+   ! A method recorded with no geom is held, while the geometry stays
+   ! DEFERRED: the geom may still arrive later.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_param_without_geom_keeps_geometry_deferred(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_bundle_note_only', PROVIDER_BUNDLE, &
+           declare_geom=.false., populate=.true., record_geom=.false., &
+           record_note=.true., expect_geom=.false., expect_param=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_param_without_geom_keeps_geometry_deferred
+
+   ! An export the component never realized (not in its state) has nothing
+   ! to read: harvest succeeds and changes nothing.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_unrealized_export_changes_nothing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_unrealized', PROVIDER_BUNDLE, &
+           declare_geom=.false., populate=.false., record_geom=.false., &
+           record_note=.false., expect_geom=.false., expect_param=.false.)
+      call check_provider('prov_unrealized_declared', PROVIDER_BUNDLE, &
+           declare_geom=.true., populate=.false., record_geom=.false., &
+           record_note=.false., expect_geom=.true., expect_param=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_unrealized_export_changes_nothing
+
+   ! The item is in the user state but the component recorded nothing: no
+   ! geom and no param appear.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_nothing_recorded_changes_nothing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_nothing', PROVIDER_BUNDLE, &
+           declare_geom=.false., populate=.true., record_geom=.false., &
+           record_note=.false., expect_geom=.false., expect_param=.false.)
+      call check_provider('prov_nothing_declared', PROVIDER_BUNDLE, &
+           declare_geom=.true., populate=.true., record_geom=.false., &
+           record_note=.false., expect_geom=.true., expect_param=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_nothing_recorded_changes_nothing
+
+   ! The same read-back for a Field export whose item declares its geom.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_param_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_field_declared_note', PROVIDER_FIELD, &
+           declare_geom=.true., populate=.true., record_geom=.false., &
+           record_note=.true., expect_geom=.true., expect_param=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_param_from_field_export
+
+   ! A Field export with no declared geom: the geom and the method recorded
+   ! on the Field are read back together.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_geom_and_param_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider('prov_field_geom_note', PROVIDER_FIELD, &
+           declare_geom=.false., populate=.true., record_geom=.true., &
+           record_note=.true., expect_geom=.true., expect_param=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_geom_and_param_from_field_export
+
+   subroutine check_provider(name, provider_kind, declare_geom, populate, &
+        record_geom, record_note, expect_geom, expect_param)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: declare_geom, populate, record_geom, record_note
+      logical, intent(in) :: expect_geom, expect_param
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(NodeId), pointer :: export_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      type(ESMF_Info), allocatable :: info
+      type(EsmfRegridderParam) :: param, held
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 341, rc=status)
+      @assertEqual(0, status)
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      ! No geom_id (make_var assigns one): without a declared geom the
+      ! geometry stays DEFERRED.
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      if (declare_geom) var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      if (populate) then
+         call gb%populate_state(meta, states, status, own_only=.true.)
+         @assertEqual(0, status)
+         info = param%make_info(rc=status)
+         @assertEqual(0, status)
+         if (provider_kind == PROVIDER_BUNDLE) then
+            call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
+            @assertEqual(0, status)
+            if (record_geom) then
+               call MAPL_FieldBundleSet(bundle, geom=geom, rc=status)
+               @assertEqual(0, status)
+            end if
+            if (record_note) then
+               call MAPL_FieldBundleSet(bundle, regridder_param_info=info, rc=status)
+               @assertEqual(0, status)
+            end if
+         else
+            call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+            @assertEqual(0, status)
+            if (record_geom) then
+               call MAPL_FieldSet(field, geom=geom, rc=status)
+               @assertEqual(0, status)
+            end if
+            if (record_note) then
+               call MAPL_FieldSet(field, regridder_param_info=info, rc=status)
+               @assertEqual(0, status)
+            end if
+         end if
+         call ESMF_InfoDestroy(info, rc=status)
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'E'))
+      @assertTrue(associated(export_id))
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+         return
+      end select
+      call descriptor%get_characteristic(GEOMETRY_CHARACTERISTIC_KIND, characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (GeometryCharacteristic)
+         @assertTrue(expect_geom .eqv. characteristic%has_geom())
+         @assertTrue(expect_geom .eqv. (characteristic%get_status() == CHARACTERISTIC_STATUS_SPECIFIED))
+         @assertTrue(expect_param .eqv. characteristic%has_regridder_param())
+         if (expect_param) then
+            call characteristic%get_regridder_param(held, rc=status)
+            @assertEqual(0, status)
+            @assertTrue(held == param)
+         end if
+      class default
+         @assertTrue(.false.)
+      end select
+   end subroutine check_provider
 
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle

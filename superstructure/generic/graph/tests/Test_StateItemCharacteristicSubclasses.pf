@@ -73,6 +73,11 @@ module Test_StateItemCharacteristicSubclasses
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use StateItemTestSupport_mod, only: make_latlon_geom
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
+   use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_FieldEmptyCreate, &
+        ESMF_FieldBundleCreate, ESMF_Info, ESMF_InfoDestroy
+   use mapl_field_api, only: MAPL_FieldSet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_GraphStateItem_mod, only: GraphStateItem
    use ESMF, only: ESMF_REGRIDMETHOD_PATCH
    use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
    use mapl_BracketTimeInterpolationTransform_mod, only: BracketTimeInterpolationTransform
@@ -1745,6 +1750,150 @@ contains
       @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_both_params_incompatible
+
+   ! The regrid method a provider recorded on its Field is read back when
+   ! the entry declares none, and is used by the regrid.
+   @test
+   subroutine test_geometry_harvest_reads_param_from_field()
+      type(GeometryCharacteristic) :: provider, entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: param
+      integer :: status
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call set_param_on_field(field, param)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1')
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_regridder_param())
+      @assertTrue(defaults%get_regridder_param() == param)
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%has_regridder_param())
+      @assertFalse(entry%wants_harvest())
+
+      ! A Field with no note leaves the defaults without a param.
+      defaults = CharacteristicDefaults()
+      field = ESMF_FieldEmptyCreate(name='g', rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      provider = GeometryCharacteristic(geom_id='1')
+      call provider%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_regridder_param())
+   end subroutine test_geometry_harvest_reads_param_from_field
+
+   @test
+   subroutine test_geometry_harvest_reads_param_from_bundle()
+      type(GeometryCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: param
+      type(ESMF_Info), allocatable :: info
+      integer :: status
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      info = param%make_info(rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, regridder_param_info=info, rc=status)
+      @assertEqual(0, status)
+      call ESMF_InfoDestroy(info, rc=status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1')
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_regridder_param())
+      @assertTrue(defaults%get_regridder_param() == param)
+   end subroutine test_geometry_harvest_reads_param_from_bundle
+
+   ! A param the entry declares is not replaced by the provider's note.
+   @test
+   subroutine test_geometry_declared_param_not_overwritten_by_harvest()
+      type(GeometryCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, from_field
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: declared, noted, kept
+      integer :: status
+
+      declared = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_PATCH)
+      noted = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call set_param_on_field(field, noted)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1', regridder_param=declared)
+      @assertFalse(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_regridder_param())
+
+      ! Even defaults that carry a param (another entry's harvest) are ignored.
+      call from_field%set_regridder_param(noted)
+      call entry%resolve_deferred(from_field, rc=status)
+      @assertEqual(0, status)
+      call entry%get_regridder_param(kept, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(kept == declared)
+   end subroutine test_geometry_declared_param_not_overwritten_by_harvest
+
+   ! A read-back param on both sides is incompatible at build_transform,
+   ! as for two declared ones.
+   @test
+   subroutine test_geometry_read_back_param_on_both_sides_incompatible()
+      type(GeometryCharacteristic) :: src, dst
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Geom) :: src_geom, dst_geom
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      src_geom = make_latlon_geom(12, 13, status)
+      @assertEqual(0, status)
+      dst_geom = make_latlon_geom(6, 7, status)
+      @assertEqual(0, status)
+      call defaults%set_regridder_param( &
+           EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE))
+      src = GeometryCharacteristic(geom_id='1', geom=src_geom)
+      dst = GeometryCharacteristic(geom_id='2', geom=dst_geom, &
+           regridder_param=EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_PATCH))
+
+      call src%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      call src%build_transform(dst, transformer, rc=status)
+
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+   end subroutine test_geometry_read_back_param_on_both_sides_incompatible
+
+   subroutine set_param_on_field(field, param)
+      type(ESMF_Field), intent(inout) :: field
+      type(EsmfRegridderParam), intent(in) :: param
+
+      type(ESMF_Info), allocatable :: info
+      integer :: status
+
+      info = param%make_info(rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, regridder_param_info=info, rc=status)
+      @assertEqual(0, status)
+      call ESMF_InfoDestroy(info, rc=status)
+   end subroutine set_param_on_field
 
    ! A FIELD tip gets the Field regrid, a VECTOR or BRACKET tip the bundle
    ! regrid. Every other item shape is unsupported and builds nothing.

@@ -17,6 +17,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Geometry_smod
    use mapl_MultiState_mod, only: MultiState
    use mapl_geom_api, only: MAPL_GeomGetId
    use mapl_field_api, only: MAPL_FieldGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleGet
    use esmf, only: ESMF_State, ESMF_StateGet, ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_FieldStatus_Flag, ESMF_FieldGet, ESMF_FieldIsCreated, ESMF_FieldBundleIsCreated, ESMF_FieldBundleGet, &
         operator(==), ESMF_FIELDSTATUS_GRIDSET, ESMF_FIELDSTATUS_COMPLETE
@@ -133,8 +134,8 @@ contains
 
    ! Fills still-DEFERRED characteristics, and settled ones still missing a
    ! creation value, from what the component's own phase put on the item's
-   ! field or bundle (a component with no default geom supplies it there).
-   ! Walks the subtree.
+   ! field or bundle (a component with no default geom supplies it there),
+   ! and reads back the regrid method a provider recorded. Walks the subtree.
    module subroutine graphbuilder_harvest_deferred(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
@@ -176,7 +177,8 @@ contains
 
          descriptor => node%get_descriptor()
          if (size(descriptor%get_unresolved_kinds()) == 0 .and. &
-              size(descriptor%get_incomplete_kinds()) == 0) then
+              size(descriptor%get_incomplete_kinds()) == 0 .and. &
+              .not. descriptor%wants_harvest()) then
             _RETURN(_SUCCESS)
          end if
          call fill_deferred_from_handle(states, node, descriptor, _RC)
@@ -193,9 +195,26 @@ contains
            field_status == ESMF_FIELDSTATUS_COMPLETE
    end function status_has_geom
 
+   ! The member count, and for a memberless bundle the geom its Info records
+   ! (unallocated when none).
+   subroutine get_bundle_geom_if_recorded(bundle, field_count, geom, rc)
+      type(ESMF_FieldBundle), intent(in) :: bundle
+      integer, intent(out) :: field_count
+      type(ESMF_Geom), allocatable, intent(out) :: geom
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
+      if (field_count == 0) call MAPL_FieldBundleGet(bundle, geom=geom, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine get_bundle_geom_if_recorded
+
    ! Reads the geom off the component's field or bundle of that name (the
    ! handle's, if already bound), lets each characteristic harvest its own
-   ! recorded value, and offers both to the node's characteristics.
+   ! recorded value, and offers both to the node's characteristics. Without
+   ! a geom, only a node that wants a harvest goes on, with no geom offered.
    ! Read-only: the handle is not bound here. An item the component has not
    ! realized yet is left alone: a later pass finds it.
    subroutine fill_deferred_from_handle(states, node, descriptor, rc)
@@ -213,13 +232,14 @@ contains
       type(ESMF_FieldStatus_Flag) :: field_status
       type(ESMF_Geom), allocatable :: geom
       type(ESMF_Geom) :: bundle_geom
+      type(ESMF_Geom), allocatable :: memberless_geom
       type(CharacteristicDefaults) :: defaults
       type(GeomId) :: geom_id
       logical :: has_id
       integer :: field_count
       character(:), allocatable :: name
       type(GraphStateItem) :: realized
-      logical :: payload_has_geom
+      logical :: payload_has_geom, have_geom
 
       _RETURN_UNLESS(node%has_short_name())
       name = node%get_short_name()
@@ -240,15 +260,16 @@ contains
       end if
 
       ! Likewise a bundle only created at advertise. Members are the reliable
-      ! source of a bundle's geom (ESMF has no status query for it); a
-      ! memberless bundle's geom, if any, came from the descriptor, which
-      ! therefore already has it.
+      ! source of a bundle's geom (ESMF has no status query for it). A
+      ! memberless bundle has a geom only if its Info records one, which a
+      ! provider that fills the bundle itself (ExtData) sets.
       if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
          bundle = handle%get_field_bundle(_RC)
-         call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
-         payload_has_geom = field_count > 0
+         call get_bundle_geom_if_recorded(bundle, field_count, memberless_geom, _RC)
+         payload_has_geom = field_count > 0 .or. allocated(memberless_geom)
       end if
 
+      have_geom = payload_has_geom
       if (.not. payload_has_geom) then
          call states%get_state(state, node%get_state_intent(), _RC)
          call ESMF_StateGet(state, itemName=name, itemType=item_kind, _RC)
@@ -256,34 +277,44 @@ contains
             call ESMF_StateGet(state, itemName=name, field=field, _RC)
             _RETURN_UNLESS(ESMF_FieldIsCreated(field))
             call ESMF_FieldGet(field, status=field_status, _RC)
-            _RETURN_UNLESS(status_has_geom(field_status))
+            have_geom = status_has_geom(field_status)
          else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
             call ESMF_StateGet(state, itemName=name, fieldbundle=bundle, _RC)
             _RETURN_UNLESS(ESMF_FieldBundleIsCreated(bundle))
-            call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
-            _RETURN_UNLESS(field_count > 0)
+            call get_bundle_geom_if_recorded(bundle, field_count, memberless_geom, _RC)
+            have_geom = field_count > 0 .or. allocated(memberless_geom)
          else
             _RETURN(_SUCCESS)
          end if
+         ! With no geom there may still be a note to read back (the regrid
+         ! method), so a characteristic that wants one keeps the node.
+         _RETURN_UNLESS(have_geom .or. descriptor%wants_harvest())
       end if
 
       ! A bundle's geom is read from ESMF: ESMF_FieldBundleGet returns it
       ! only when the bundle Info records one, and members are the source
       ! here (see above). The node keeps this geom and derived fields share
       ! it, so the bundle's own wrapper, freed when it empties, is replaced.
-      if (item_kind == ESMF_STATEITEM_FIELD) then
-         call MAPL_FieldGet(field, geom=geom, _RC)
+      if (.not. have_geom) then
+         defaults = CharacteristicDefaults()
       else
-         call ESMF_FieldBundleGet(bundle, geom=bundle_geom, _RC)
-         allocate(geom)
-         call get_unowned_geom(bundle_geom, geom, _RC)
-      end if
+         if (item_kind == ESMF_STATEITEM_FIELD) then
+            call MAPL_FieldGet(field, geom=geom, _RC)
+         else if (allocated(memberless_geom)) then
+            allocate(geom)
+            call get_unowned_geom(memberless_geom, geom, _RC)
+         else
+            call ESMF_FieldBundleGet(bundle, geom=bundle_geom, _RC)
+            allocate(geom)
+            call get_unowned_geom(bundle_geom, geom, _RC)
+         end if
 
-      geom_id = MAPL_GeomGetId(geom, isPresent=has_id)
-      if (has_id) then
-         defaults = CharacteristicDefaults(geom=geom, geom_id=geom_id)
-      else
-         defaults = CharacteristicDefaults(geom=geom)
+         geom_id = MAPL_GeomGetId(geom, isPresent=has_id)
+         if (has_id) then
+            defaults = CharacteristicDefaults(geom=geom, geom_id=geom_id)
+         else
+            defaults = CharacteristicDefaults(geom=geom)
+         end if
       end if
       if (item_kind == ESMF_STATEITEM_FIELD) then
          call realized%set(field, _RC)

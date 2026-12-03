@@ -121,6 +121,7 @@ module mapl_StateItemCharacteristic_mod
       procedure :: match_warning => char_match_warning
       procedure :: is_complete => char_is_complete
       procedure :: harvest => char_harvest
+      procedure :: wants_harvest => char_wants_harvest
    end type StateItemCharacteristic
 
    ! A pure subtype-shape split - no additional deferred
@@ -394,6 +395,15 @@ contains
       complete = .true.
       _UNUSED_DUMMY(this)
    end function char_is_complete
+
+   ! True when a settled, complete entry may still take a value the component
+   ! recorded on its realized item, so harvest must visit the node anyway.
+   logical function char_wants_harvest(this) result(wants)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      wants = .false.
+      _UNUSED_DUMMY(this)
+   end function char_wants_harvest
 
    ! Adds to defaults the value a component recorded on its realized item
    ! (handle). Kinds the component never records there do nothing.
