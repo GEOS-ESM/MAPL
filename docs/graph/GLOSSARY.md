@@ -70,5 +70,6 @@ deprecated yet.
 | Tip | The characteristic map after an extension-chain step; the extension node's descriptor. |
 | `covered_kinds(tip, goal)` | Kinds one repair step settles (default: its own kind; only kinds in both maps). |
 | Incomplete kind | A characteristic whose `is_complete()` is false; reported as `incomplete_characteristic:<KIND>` by `check_materializable`. |
-| `harvest` | `StateItemCharacteristic%harvest(handle, defaults)`: fill a characteristic from a realized field (`VerticalStagger`, `QuantityType`). |
+| `harvest` | `StateItemCharacteristic%harvest(handle, defaults)`: fill a characteristic from a realized field (`VerticalStagger`, `QuantityType`, and the values a provider records on its export: `Geometry`'s regridder param, `UngriddedDims`). Legacy: `StateItemAspect%update_from_payload`. |
+| `wants_harvest` | `StateItemCharacteristic%wants_harvest()` (default false; `StateItemDescriptor%wants_harvest()` is true when any characteristic's is): a settled, complete entry may still take a value the component recorded, so `graphbuilder_harvest_deferred` visits the node although nothing is unresolved or incomplete. `Geometry` is true while a compared entry holds no regridder param, `UngriddedDims` while a `SPECIFIED` entry holds no dims. No legacy term. |
 | Characteristic status `UNCHECKED` | "Always match, user beware." |

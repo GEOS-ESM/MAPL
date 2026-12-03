@@ -48,6 +48,14 @@ the shared-helper rows of §1.1 and §1.2 (`ItemClassPredicates.F90`,
 Re-verified on 2026-12-02 against `beef4e1ee`: the `HierarchyGraph`,
 `HierarchyRegistry` and `ComponentGraph` rows of §1.1 and the forward-network,
 `add_dependency` and freeze text of §2.2.
+Re-verified on 2026-12-02 against `40d3b86bf`: the provider read-back text
+(`wants_harvest`, the Geometry and UngriddedDims rows, the DEFERRED-fill and
+harvest paragraphs of §1.1, the ordering paragraph of §2.4), the scenario
+list and count of §1.2, and the limitations of §3 (against
+`GeometryCharacteristic.F90`, `UngriddedDimsCharacteristic.F90`,
+`StateItemCharacteristic.F90`, `StateItemDescriptor.F90`,
+`GraphBuilder_Geometry_smod.F90`, `ExtensionResolution.F90`,
+`EsmfRegridder.F90` and `Test_Scenarios.pf`).
 
 ## 1. Module map (`superstructure/generic/`)
 
@@ -131,15 +139,22 @@ A `DEFERRED` value is filled in two ways: `resolve_deferred` offers the
 component's default geom (`CharacteristicDefaults`) at GEOM_B (the descriptor offers
 it to every `DEFERRED`, `UNCHECKED` and `SPECIFIED` entry; each override stays
 status-guarded except `VerticalOrientationCharacteristic`, whose `SPECIFIED` entry
-learns that the component grid is Basic), and
+learns that the component grid is Basic, and the two read-back kinds below,
+which take a recorded value into a `SPECIFIED` entry that holds none), and
 `graphbuilder_harvest_deferred` (at the start of the connect hook) reads
-the geom, vertical stagger and quantity type/basis the component's own phase
+the geom, vertical stagger, quantity type/basis, regridder param and
+ungridded dims the component's own phase
 set on the item's exported or internal field/bundle, read-only (the item's
 handle is not bound); imports are skipped. A bundle's geom is not kept as
 ESMF returns it (the bundle's own wrapper, which ESMF frees when the bundle
 goes empty): `get_unowned_geom` replaces it by the factory geom
 (`UnownedGeom.F90`). An item with neither stays `DEFERRED`
 and freeze reports it.
+`fill_deferred_from_handle` reads the geom of a memberless bundle from the
+geom its Info records (`MAPL_FieldBundleGet` `geom=`; ExtData sets it on the
+bundle it fills). With no geom found it returns, unless a characteristic
+`wants_harvest`: then it goes on with empty defaults, so the other kinds (for
+example QuantityType) are harvested from a geom-less Field or bundle too.
 A `DEFERRED` characteristic that nothing supplied is converted to
 `UNCHECKED` by `StateItemDescriptor%fallback_unsupplied_deferred` when
 `is_deferred_fatal()` is false (`QuantityType` only, see below). The
@@ -211,9 +226,16 @@ tuple) and a BRACKET's `bracket_size` as plain descriptor attributes, like
 `StateItemCharacteristic%is_complete()` (default `.true.`) feeds
 `StateItemDescriptor%get_incomplete_kinds` and `check_materializable`
 (failure reason `incomplete_characteristic:<KIND>`). `harvest(handle,
-defaults)` (default no-op; `VerticalStagger` and `QuantityType`
-override) fills characteristics from a realized field; the harvest loop
-also visits nodes with incomplete kinds. `descriptor%get_expression`
+defaults)` (default no-op; `VerticalStagger`, `QuantityType`, `Geometry` and
+`UngriddedDims` override) fills characteristics from a realized field; the
+harvest loop also visits nodes with incomplete kinds, and nodes where
+`StateItemDescriptor%wants_harvest()` is true. `StateItemCharacteristic%wants_harvest()`
+(default `.false.`) says that a settled, complete entry may still take a
+value the component recorded on its realized item; the descriptor's version
+is true when any characteristic's is. `Geometry` returns true while a
+compared entry holds no regridder param, `UngriddedDims` while a `SPECIFIED`
+entry holds no dims. `GraphBuilder` names no kind: it asks the descriptor.
+`descriptor%get_expression`
 returns the expression string; `add_expression_result_defaults` adds the
 creation defaults (GEOM `horizontal_dims_spec`) for an expression result.
 
@@ -236,12 +258,13 @@ factories (so far units, typekind, ungridded dims, geometry, vertical grid, vert
 | `PhysicalUnits` | `PHYSICAL_UNITS_CHARACTERISTIC_KIND` | Real: `UnitsConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
 | `TypeKind` | `TYPE_KIND_…` | Real: `TypeKindConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization) |
 | `ItemShape` | `ITEM_SHAPE_…` | Every shape. Real for `BRACKET`→`FIELD` only (`BracketTimeInterpolationTransform`); `VECTORBRACKET`→`VECTOR` unsupported; pairs the shape matrix rejects (including `VECTORBRACKET`→`VECTORBRACKET`) are incompatible. Owns `get_extension_order` |
-| `Geometry` | `GEOMETRY_…` | Real for a pair that both hold an `ESMF_Geom`, with the param from `select_regridder_param` (the side that declares one, else the default). An id-only pair (component-level geometry wiring) is unsupported; both sides declaring a regridder param is incompatible, checked first (shared by both item paths). Overrides `build_transform_for_item` to dispatch on the tip's `ITEM_SHAPE` item class: FIELD gets `HorizontalRegridTransform`; VECTOR and BRACKET get `HorizontalBundleRegridTransform`; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported. A tip with no `ITEM_SHAPE` entry (component-level wiring) is not restricted. `get_signature` appends the regridder param's `to_string()`, so imports asking for different methods do not share a chain |
+| `Geometry` | `GEOMETRY_…` | Real for a pair that both hold an `ESMF_Geom`, with the param from `select_regridder_param` (the side that declares one, else the default). An id-only pair (component-level geometry wiring) is unsupported; both sides declaring a regridder param is incompatible, checked first (shared by both item paths). Overrides `build_transform_for_item` to dispatch on the tip's `ITEM_SHAPE` item class: FIELD gets `HorizontalRegridTransform`; VECTOR and BRACKET get `HorizontalBundleRegridTransform`; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported. A tip with no `ITEM_SHAPE` entry (component-level wiring) is not restricted. `get_signature` appends the regridder param's `to_string()`, so imports asking for different methods do not share a chain; the chain reuse key (`chain_key`) is the export node plus the import-side signatures only, so a note on the export does not split chains. Read-back: `harvest` reads `regridder_param_info` from the realized Field or FieldBundle (a provider such as ExtData records it) into `CharacteristicDefaults`, and `wants_harvest` is true while a compared entry holds no param, so a `SPECIFIED` geometry is visited too. `resolve_deferred` takes the harvested param whenever a compared entry holds none (the provider's note wins, as in legacy); an entry that already holds a param keeps it, and two sides each holding a param stay incompatible at `build_transform`. ExtData writes a note for every rule (default BILINEAR with a mask), so an ExtData export always holds a param, and a consumer that declares its own (every History import) is incompatible with it. The note carries a mask built for R4 (`make_EsmfRegridderParam` rebuilds an R4 mask from it); the chain puts GEOMETRY before TYPE_KIND for FIELD and BRACKET, so the regrid runs on the export's R4 data. R8 data given an R4-masked param regrids unmasked without error (`EsmfRegridder%regrid_field` finds no R8 mask), as in legacy |
 | `VerticalGrid` | `VERTICAL_GRID_…` | Real: `VerticalColumnRegridTransform`, for a Field or, member by member, a VECTOR bundle (`vcoord_build_transform`, `vcoord_build_transform_for_item`). `needs_extension_for` follows the legacy `VerticalGridAspect%typesafe_matches` rule when both sides hold a grid (no mismatch iff the same id or `export_grid%matches(import_grid)`; a `BasicVerticalGrid` matches any grid with the same level count); two real referenced NodeIds are compared as ids first, and a side holding no grid falls back to the grid id token, then the dimension set. `build_transform` (one shared dimension): both grids hold level values for it (`VerticalGrid%has_column_coordinate`, true only for `FixedLevelsVerticalGrid` and its own dimension) gives the regrid; two Basic grids of different level counts are incompatible; a model grid, or a side with no grid, is unsupported (the graph cannot bind a model grid's PLE/ZLE field as a Transform input). A Basic grid names no physical dimension, so against a fixed or model grid of another level count there is no common dimension and `build_transform` fails (status 1, the value of `BUILD_TRANSFORM_UNSUPPORTED`), which `ExtensionResolution` reports unsupported. `build_transform_for_item` makes an item class other than FIELD and VECTOR (a BRACKET becomes a Field before the vertical step; FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE and WILDCARD are unsupported), and a non-`CENTER` stagger unsupported at connect, when the pair holds both grids; the stagger and holds-both guards apply to a VECTOR as to a Field; a tip with no `ITEM_SHAPE` entry is not restricted. `covered_kinds` adds `VERTICAL_ORIENTATION`. Other overlaps `_FAIL` with distinct messages (no overlap, or more than one) |
 | `VerticalStagger` | `VERTICAL_STAGGER_…` | Unsupported — mismatch is detected, repair is a stub: no Transform moves data between level centers and edges (`stagger_build_transform`). A stagger-only mismatch stays unsupported, and a vertical-grid step needs `CENTER` on the tip |
 | `VerticalOrientation` | `VERTICAL_ORIENTATION_…` | Real: `VerticalFlipTransform` for a Field or, member by member, a VECTOR bundle (`orientation_build_transform`); `orientation_build_transform_for_item` makes an item class other than FIELD and VECTOR unsupported, and a tip with no `ITEM_SHAPE` entry is not restricted. When the vertical grids also mismatch, the vertical-grid step covers the orientation and no flip step is built. A Basic grid has no direction (`VerticalGrid%carries_direction()` is false for `BasicVerticalGrid`, which stores DOWN only as a placeholder), so an entry on a Basic grid is directionless (private `directionless` flag, `is_directionless()`): `needs_extension_for` is false when either side is directionless, no flip step is built, and the data are copied in the export's level order. `match_warning` logs a connect-time warning only when a Basic side has an explicit alignment opposite to the partner's real direction; a Basic side with no alignment holds `UNSPECIFIED` and never warns. An explicit `vertical_alignment` on a Basic item is still stored and written to the Field but never flips. `descriptor_resolve_deferred` also reaches `SPECIFIED` entries, so an explicit alignment learns that the component grid is Basic (`resolve_deferred`); an entry built from the item's own grid (private `grid_known` flag) is not overwritten. A grid with no direction (a single level) leaves the entry `SPECIFIED` holding `UNSPECIFIED`; `write_info` writes nothing for it, so the Field keeps `with_grid` (`orientation_write_info`). An `INVALID` direction still fails `write_info`. `UNSPECIFIED` against an explicit up or down still compares unequal. `FixedLevelsVerticalGrid%derive_direction` sets a fixed-levels grid's direction from its levels and `physical_dimension` (exact, case-sensitive): `height` and `altitude` increasing = UP, decreasing = DOWN; `pressure`, `depth`, `layer`, any other name or an unset dimension: increasing = DOWN, decreasing = UP; one level is `UNSPECIFIED`; non-monotonic levels fail. `MirrorVerticalGrid` is DOWN (the default in `VerticalGrid.F90`) and `BasicVerticalGrid` stores that DOWN but carries no direction (see above); `ModelVerticalGrid` is DOWN unless its YAML `direction:` is set. So by default a fixed height grid (UP) and a model height grid (DOWN) differ in direction |
 | `HorizontalDimsSpec` | `HORIZONTAL_DIMS_SPEC_…` | Incompatible — GEOM vs NONE is detected in both directions and can never connect |
 | `Attributes`, `UngriddedDims`, `Conservation`, `Normalization` | `…_CHARACTERISTIC_KIND` | Incompatible — legacy rejects every mismatch of two non-mirror values, so a detected mismatch can never connect |
+| `UngriddedDims` (read-back) | `UNGRIDDED_DIMS_…` | Overrides `harvest`, `wants_harvest` and `resolve_deferred`. A `SPECIFIED` entry that holds no dims takes the dims a provider recorded on its Field or FieldBundle Info (read as non-mirror, non-empty; `CharacteristicDefaults` has/get/set `ungridded_dims`). Declared dims are kept, and a `MIRRORED` entry takes nothing. Empty counts as undeclared, so legacy's `update_from_payload` conflict (declared one value, provider another; the payload wins) is not reproduced: the declared value wins. TypeKind has no such read-back: it is never `DEFERRED`, and ExtData declares R4 and records R4 |
 | `QuantityType` | `QUANTITY_TYPE_CHARACTERISTIC_KIND` | Incompatible for a quantity-type mismatch; unsupported when only the basis differs (both real bases; `BASIS_NONE` is a basis wildcard, `QUANTITY_UNKNOWN` is not a wildcard): a conversion is possible but not built. Factory status by intent: declared -> `SPECIFIED`; undeclared (or declared `QUANTITY_UNKNOWN`) -> `DEFERRED` on EXPORT/INTERNAL, `UNCHECKED` on IMPORT. `is_deferred_fatal` is `quantity_type_required()` (`ValidationPolicy.F90`, key `field_dictionary: require_quantity_type`, no legacy counterpart; strict validation alone does not set it). An unsupplied one falls back to `UNCHECKED` with one summary warning |
 | `Expression` | `EXPRESSION_CHARACTERISTIC_KIND` | Never compared; the declared expression string (`ValueCharacteristic`, no Info key); `build_transform` is the unsupported stub. Only EXPRESSION items carry it. The `UngriddedDims`, `Attributes`, `QuantityType`, `Conservation`, `Normalization` and `RestartMode` factories also give an EXPRESSION item an entry (via `has_field_metadata` / `carries_field_description`), so an EXPRESSION export with ungridded dims against a FIELD import is a connection conflict |
 | `StandardName` | `STANDARD_NAME_…` | By validation mode (`ValidationPolicy.F90`, design A25): strict, incompatible; permissive (default), a match with a connection warning (`match_warning`), the export's name wins. FIELD and BRACKET carry it |
@@ -450,9 +473,25 @@ bracket. The Field vertical scenarios `vertical_regridding`,
 the VECTOR scenarios `vector_1` (`chain: [geometry, vertical]`),
 `vector_vertical_regrid` (`chain: [vertical]`) and `vector_orientation_flip`
 (`chain: [orientation]`); `vertical_regridding_2` and `vertical_regridding_3`
-(model grids) are not (`scenario_table()`, 47 entries). The scenario checker's `step_kind`
+(model grids) are not (`scenario_table()`, 54 entries). The scenario checker's `step_kind`
 names a step that changes both the vertical grid and the orientation
 `vertical`.
+
+Regrid scenarios built on the Field and bracket cases: `bracket_regrid_r8`
+(`chain: [geometry, item_shape, typekind]`), `regrid_units` and
+`regrid_units_r8` (`[geometry, units]` and `[geometry, units, typekind]`) and
+`regrid_vertical` (`[geometry, vertical]`). A `graph:` connection's
+`conservative` key reads the regridder param of the chain's horizontal regrid
+step (`regrid`, `bracket_regrid` assert `false`). The scenarios shaped like
+ExtData use `tests/gridcomps/ProtoExtDataBracketGridComp.F90`, a provider
+that declares a BRACKET export with no geometry and records, in its own
+`GENERIC::INIT_REALIZE_PROVIDED` phase, the geom, typekind, stagger,
+`regridder_param_info` and (per setservices entry) ungridded dims or a vertical grid
+on the bundle, as ExtData's `PrimaryExport%complete_export_spec` does:
+`extdata_bracket_conserve` (CONSERVE read back; `graph_ready`) and
+`extdata_bracket_ungridded` (extra dimension read back; `graph_ready`).
+`extdata_bracket_3d` (a vertical grid and stagger recorded by the provider)
+is not `graph_ready` and runs under `MAPL.generic.scenarios.pending` (§3).
 
 ### 1.3 Specification-to-source correspondence
 
@@ -691,7 +730,9 @@ the switch (the `legacy_only` test in `check`).
 `MAPL_SCENARIO_GRAPH_OWNS_USER_STATES` turns the switch on in
 `Test_Scenarios` for every scenario, and a `scenario_table()` entry can set
 `graph_owns_user_states` for one scenario (`scenario_reexport_twice`,
-`regrid`, `regrid_r8`, `vector_regrid`, `bracket_regrid`, `invalidate`,
+`regrid`, `regrid_r8`, `regrid_units`, `regrid_units_r8`, `regrid_vertical`,
+`vector_regrid`, `bracket_regrid`, `bracket_regrid_r8`,
+`extdata_bracket_conserve`, `extdata_bracket_ungridded`, `invalidate`,
 `vertical_regridding`, `vertical_orientation_flip`, `vector_1`,
 `vector_vertical_regrid`, `vector_orientation_flip`,
 `expression_per_consumer_r8` (graph mode only), and the `graph-scenarios` `plain_field`,
@@ -709,6 +750,18 @@ upward. Legacy registry calls and graph hooks both run unconditionally;
 `graph_mode()` only gates whether the graph result feeds the real
 `ESMF_State` (see `docs/generic/ARCHITECTURE.md` §2.3).
 
+Provider read-back ordering. A provider that learns a value at realize time
+(ExtData, for the regrid method and the ungridded dims of a file variable)
+records it on its export in `GENERIC::INIT_REALIZE_PROVIDED`. At advertise
+the graph wrote only the non-structural keys (`own_only` populate). The
+STRUCTURAL write of the descriptor onto a created export happens in the full
+`populate_state` at accept_transfer (`describe_created_field`), after the
+connect hook's `graphbuilder_harvest_deferred`. The harvest therefore has to
+run first, and does: otherwise that write would overwrite the provider's
+recorded value with the declared one. A Field export stays `GRIDSET`
+(created) and is completed later from its Info, so it carries the harvested
+dims too.
+
 ### 2.5 `GraphBuilder.F90` and submodules: `public ::` rule
 
 Any plain (non-`module` interface) helper declared in `GraphBuilder.F90`
@@ -719,10 +772,10 @@ accepts a missing one; gfortran fails at link with `Undefined symbols`.
 
 | Item class | Graph-mode path |
 |---|---|
-| FIELD, FIELDBUNDLE, STATE | Ordinary resolution + characteristic extension chain |
+| FIELD, FIELDBUNDLE, STATE | Ordinary resolution + characteristic extension chain. A geometry mismatch on a FIELDBUNDLE or STATE builds no step (§3, not planned) |
 | VECTOR, BRACKET (geometry mismatch) | The extension chain holds a `HorizontalBundleRegridTransform` link of the item's class (BRACKET→FIELD adds time interpolation after it). `materialize_extension_chain` completes a VECTOR or BRACKET link as an `ALLOCATED` memberless `FieldBundle` of that type; the Transforms create the members at compute. A link declared any other non-FIELD class is refused with `unsupported_item_class:<class>` (`materialize_extension_chain`). `check_materializable` admits FIELD, VECTOR and BRACKET on both sides (`is_graph_creatable_class`; a BRACKET import is admitted unconditionally, not only for a chain input); SERVICE and every other class give `unsupported_item_class:<class>`. A VECTOR or BRACKET export the graph consumes (exact match, or the input of a chain) is not aliased from legacy when none is there: the graph's advertise-created bundle is completed in place with its members by `try_materialize_field_extension` (`with_members`); a legacy bundle in the owner's user export state is aliased instead when the switch is off (§2.7). A VECTOR with a vertical-grid or orientation mismatch gets a vertical Transform link of the item's class (`VerticalColumnRegridTransform` or `VerticalFlipTransform`, bundle branch), a memberless bundle filled at compute like the horizontal link; a BRACKET's vertical link is a Field link, because the time interpolation makes it a Field first. A chain link takes its declared class from its `ITEM_SHAPE` entry (`StateItemDescriptor%take_declared_item_type_from_shape`; an EXPRESSION shape gives FIELD) |
 | BRACKET → FIELD | `ItemShapeCharacteristic` + `BracketTimeInterpolationTransform` |
-| VECTORBRACKET | Not handled: legacy only (matrix: VECTOR unsupported, others incompatible). `to_itemtype` in the compiled parser does not parse `'vector_bracket'`. |
+| VECTORBRACKET | Not handled: legacy only (matrix: VECTOR unsupported, others incompatible). `to_itemtype` in the compiled parser does not parse `'vector_bracket'`. Horizontal regrid and time interpolation are planned (§3) |
 | EXPRESSION | Placeholder export; names check in `graphbuilder_run_expression_hook`; one `ExpressionTransform` (N:1) evaluation per consumer, built in `resolve_one_pair` |
 | WILDCARD | `resolve_wildcard_destination` (fan-in of every matching FIELD producer as composite members; other shapes are skipped) |
 | SERVICE | Resolved like any other item by `resolve_one`. `is_ordinary_resolvable_import` only keeps an unresolved SERVICE import from being propagated to an ancestor. `try_alias_export_field` aliases a SERVICE export's `FieldBundle` from the owner's user export state like any bundle, with no SERVICE special case (§2.7). The graph creates no SERVICE bundle (`check_materializable` refuses it), so with the user-state switch on a SERVICE connection is reported `unsupported_item_class:SERVICE`. Being retired in favor of callbacks |
@@ -786,12 +839,36 @@ because the state holds the node's own created Field.
   BRACKET geometry mismatch builds a `HorizontalBundleRegridTransform` chain
   whose links are memberless bundles filled at compute; units and typekind
   steps on a VECTOR are built too. VECTORBRACKET and plain FIELDBUNDLE
-  have no bundle Transform.
+  have no bundle Transform. Status of each unsupported case (owner
+  decisions, 2026-12-02):
+  - **Not planned:** FIELDBUNDLE (a plain bundle gets no transforms, as
+    legacy `StateClassAspect`); SERVICE and STATE (replaced by callbacks);
+    an id-only geometry pair (no geom to regrid between). They stay
+    reported unsupported by design.
+  - **Planned:** VECTORBRACKET horizontal regrid and time interpolation (the
+    owner expects use cases). `VECTORBRACKET`→`VECTOR` stays `UNSUPPORTED` in
+    `ItemShapeCharacteristic` until then.
+  - **Unchanged:** WILDCARD (fan-in is resolved by `resolve_wildcard_destination`; a
+    geometry step is not built).
+- A regrid with a dynamic mask (CONSERVE, and the mask a read-back ExtData
+  note carries) of a field that has ungridded dimensions goes through
+  `EsmfRegridder` `regrid_ungridded`, whose `get_slice` takes a rank-3
+  pointer. A vertical field with one more dimension (rank 4) therefore
+  fails there (status 13), in legacy as well; it is not a graph issue
+  (found with `extdata_bracket_3d` before the proto was split).
+- A provider's recorded vertical grid and vertical stagger are not read
+  back when the export lives in a component with no vertical grid: at
+  GEOM_B the undeclared vertical-grid entry is dropped and the stagger entry
+  becomes NONE, before the provider's own phase records them. Scenario
+  `extdata_bracket_3d` (not `graph_ready`) shows it: `no registered extension
+  provider for mismatched characteristic B:I_ED:VERTICAL_STAGGER`. Geometry's
+  regrid method and UngriddedDims are read back (§1.1).
 - The graph creates no SERVICE bundle: a SERVICE export is filled only by
   aliasing the bundle legacy put in the user export state (§2.7), and
   `check_materializable` reports an unaliased one
   `unsupported_item_class:SERVICE`. So the `service_*` scenarios do not set
-  the user-state switch (plan task C2-service-exports).
+  the user-state switch (plan task C2-service-exports). SERVICE is not
+  planned for the graph: callbacks replace it.
 - A VECTOR or BRACKET export is created by the graph (§1.1, §2.6), but a
   user that reads the members of a chain-tip import bundle at init sees
   none until the first compute: chain links are memberless. A BRACKET
@@ -854,7 +931,8 @@ because the state holds the node's own created Field.
   than FIELD and VECTOR, VerticalStagger, VerticalOrientation for an item
   class other than FIELD and VECTOR, a QuantityType
   basis-only mismatch, VECTORBRACKET→VECTOR, and Geometry for an id-only
-  pair or a FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE or WILDCARD item.
+  pair or a FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE or WILDCARD item
+  (which of these are planned: first bullet).
 - A mirrored (propagated) import is not inserted into the real
   `ESMF_State` under a child-qualified name (archived task 6.7 of
   `hierarchy-wide-component-graph`; needs a new branch in
