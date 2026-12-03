@@ -72,7 +72,8 @@ module mapl_esmf_info_keys_mod
    ! name is framework bookkeeping, not a shared user-visible attribute).
    character(len=*), parameter :: KEY_CALLBACK_INTERFACE = '/interface'
    ! The owning Handler component's name, for conformance reports, and
-   ! whether the State has already passed its conformance check.
+   ! whether the State has already passed its conformance check, which is a
+   ! parent key holding one flag per Invoker interface.
    character(len=*), parameter :: KEY_CALLBACK_HANDLER = '/handler'
    character(len=*), parameter :: KEY_CALLBACK_CHECKED = '/checked'
 

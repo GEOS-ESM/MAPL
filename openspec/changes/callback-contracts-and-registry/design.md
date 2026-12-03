@@ -763,10 +763,10 @@ the Invoker's units):
   remembered. `CallbackMemberHandle%check_conformance` and
   `CallbackCollectionIterator%check_all` request it explicitly; `check_all`
   checks every member once, does not advance, and fails once with all
-  reports. The Handler's name and a checked flag are stored in the callback
-  State's Info (`/MAPL/callback/handler`, `/MAPL/callback/checked`), so a
-  State is checked at most once, against the interface of the first
-  Invoker to execute or check it.
+  reports. The Handler's name and one checked flag per Invoker interface id
+  are stored in the callback State's Info (`/MAPL/callback/handler`,
+  `/MAPL/callback/checked/<interface id>`), so a State is checked at most
+  once per interface.
 - **Later design, not built:** a grid or units difference becomes legal by
   giving the Invoker its own copy (on its grid, in its units), filled and
   drained by per-method networks whose last transform writes into the

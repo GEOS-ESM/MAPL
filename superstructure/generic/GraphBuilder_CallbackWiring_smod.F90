@@ -655,8 +655,6 @@ contains
       type(NodeId), pointer :: member_id
       class(GraphNode), pointer :: member_node
       type(StateItemDescriptor), pointer :: member_descriptor
-      type(StateItemDescriptor) :: caller_descriptor
-      type(VariableSpec) :: probe
       type(StateItemCharacteristicMap) :: member_map, caller_map
       type(StateItemCharacteristicKind), allocatable :: mismatched(:), adopted(:), unresolved(:)
       character(:), allocatable :: conflict
@@ -702,53 +700,59 @@ contains
             _FAIL('GraphBuilder: callback compatibility - member is not a StateItemNode: ' // argument_name)
          end select
 
-         probe%state_intent = ESMF_STATEINTENT_IMPORT
-         probe%short_name = argument_name
-         probe%itemType = member_descriptor%get_declared_item_type()
-         if (caller_has_geom) then
-            probe%geom = caller_geom
-            if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id
-         else
-            probe%mirror_geom = .true.
-         end if
-         if (allocated(probe%units)) deallocate(probe%units)
-         if (arg_spec%has_units()) then
-            unit_text = arg_spec%get_units()
-            if (len(unit_text) > 0) then
-               if (unit_text(1:1) /= '$') probe%units = unit_text
+         ! Per-argument state: nothing carries over from the previous argument.
+         block
+            type(VariableSpec) :: probe
+            type(StateItemDescriptor) :: caller_descriptor
+
+            probe%state_intent = ESMF_STATEINTENT_IMPORT
+            probe%short_name = argument_name
+            probe%itemType = member_descriptor%get_declared_item_type()
+            if (caller_has_geom) then
+               probe%geom = caller_geom
+               if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id
+            else
+               probe%mirror_geom = .true.
             end if
-         end if
+            if (allocated(probe%units)) deallocate(probe%units)
+            if (arg_spec%has_units()) then
+               unit_text = arg_spec%get_units()
+               if (len(unit_text) > 0) then
+                  if (unit_text(1:1) /= '$') probe%units = unit_text
+               end if
+            end if
 
-         call probe%make_compatibility_characteristics(caller_descriptor, _RC)
-         member_map = member_descriptor%get_characteristics()
-         caller_map = caller_descriptor%get_characteristics()
+            call probe%make_compatibility_characteristics(caller_descriptor, _RC)
+            member_map = member_descriptor%get_characteristics()
+            caller_map = caller_descriptor%get_characteristics()
 
-         waiting = .false.
-         call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
-              mismatched, adopted, conflict, rc=status, waiting=waiting)
-         _VERIFY(status)
+            waiting = .false.
+            call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
+                 mismatched, adopted, conflict, rc=status, waiting=waiting)
+            _VERIFY(status)
 
-         prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
-              "' differs from Invoker '" // caller_component_name // "'"
-         if (size(mismatched) > 0) then
-            kinds = ''
-            do i = 1, size(mismatched)
-               if (i > 1) kinds = kinds // ', '
-               kinds = kinds // mismatched(i)%to_string()
-            end do
-            _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
-         end if
-         _ASSERT(conflict == '', prefix // ': ' // conflict)
-         if (waiting) then
-            kinds = ''
-            unresolved = member_descriptor%get_unresolved_kinds()
-            do i = 1, size(unresolved)
-               if (caller_map%count(unresolved(i)) == 0) cycle
-               if (len(kinds) > 0) kinds = kinds // ', '
-               kinds = kinds // unresolved(i)%to_string()
-            end do
-            _FAIL(prefix // ': still unresolved (DEFERRED) in ' // kinds // '; the member must be resolved before callbacks bind')
-         end if
+            prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
+                 "' differs from Invoker '" // caller_component_name // "'"
+            if (size(mismatched) > 0) then
+               kinds = ''
+               do i = 1, size(mismatched)
+                  if (i > 1) kinds = kinds // ', '
+                  kinds = kinds // mismatched(i)%to_string()
+               end do
+               _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
+            end if
+            _ASSERT(conflict == '', prefix // ': ' // conflict)
+            if (waiting) then
+               kinds = ''
+               unresolved = member_descriptor%get_unresolved_kinds()
+               do i = 1, size(unresolved)
+                  if (caller_map%count(unresolved(i)) == 0) cycle
+                  if (len(kinds) > 0) kinds = kinds // ', '
+                  kinds = kinds // unresolved(i)%to_string()
+               end do
+               _FAIL(prefix // ': still unresolved (DEFERRED) in ' // kinds // '; the member must be resolved before callbacks bind')
+            end if
+         end block
       end do
 
       _RETURN(_SUCCESS)

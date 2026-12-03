@@ -95,6 +95,9 @@ with `StateRegistry%declares_callback`, which is true when any spec in the
 family at the virtual point carries the flag. Only the primary
 `StateItemSpec` of a variable that declares a `callback_interface` carries
 it; extensions made later do not. All other connections are unchanged.
+When the graph is not populating the user States (the default registry
+mode), nothing wires such a declaration, so advertising each one logs a
+warning on the component's logger, from the root process only.
 
 In practice: a Handler need not be named like the import it feeds; a
 callback import can be declared in YAML (a FIELD item; give it
@@ -329,16 +332,18 @@ no check when the import declares none) with
 with the report (interface, version, Handler, State and one line per
 violation) before the method runs, and the failure is not remembered, so
 the next `%execute()` or request fails again. A conforming State is marked
-checked and is not checked again. `%check_conformance(rc)` on the handle
-requests the check explicitly, and `%check_all(rc)` on the iterator does it
-for every member of the collection (each at most once, whatever the
-iterator's position, without advancing it); it fails once with the reports
-of all non-conforming members, a blank line apart. The check is lazy so a
+checked for that Invoker's interface and is not checked again against it.
+`%check_conformance(rc)` on the handle requests the check explicitly, and
+`%check_all(rc)` on the iterator does it for every member of the collection
+(each at most once, whatever the iterator's position, without advancing it);
+it fails once with the reports of all non-conforming members, a blank line
+apart. The check is lazy so a
 Handler can set its attribute values in its own user initialization, after
 the State is realized. The Handler's name and the checked flag live in the
-callback State's Info (`/MAPL/callback/handler`, `/MAPL/callback/checked`).
-A State is checked at most once, against the interface of the first
-Invoker that executes on it or checks it.
+callback State's Info (`/MAPL/callback/handler`, and one flag per Invoker
+interface id under `/MAPL/callback/checked/`). A State is checked at most
+once per interface, so a second Invoker whose interface differs is checked
+too.
 
 ## Open items
 

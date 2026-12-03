@@ -239,6 +239,7 @@ contains
       if (allocated(source%short_name)) allocate(this%short_name, source=source%short_name)
       this%state_intent = source%state_intent
       this%is_inout_borrower_ = source%is_inout_borrower_
+      this%has_subscribers_ = source%has_subscribers_
       this%callback_interface_id = source%callback_interface_id
 
       associate (e => source%callback_method_bindings%ftn_end())

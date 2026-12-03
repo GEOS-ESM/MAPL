@@ -45,6 +45,9 @@ module Test_GraphBuilder_CallbackExecution
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
+   use pflogger, only: logging, Logger, AbstractHandler, WARNING
+   use PFL_LogRecord, only: LogRecord
+   use PFL_KeywordEnforcer, only: KeywordEnforcer
    use esmf
    use pfunit
    implicit none(type, external)
@@ -60,8 +63,86 @@ module Test_GraphBuilder_CallbackExecution
    ! receives, standing in for a Handler computing an output.
    logical :: g_cb_get_called = .false.
    logical :: g_cb_put_called = .false.
+   ! The interface the last prepare_* fixture's Invoker declared, the key of
+   ! the checked marker on the Handler's State.
+   type(CallbackInterfaceId) :: g_interface_id
+
+   ! Collects the messages logged while it is attached to a logger.
+   type, extends(AbstractHandler) :: CaptureHandler
+      integer :: num_messages = 0
+      character(:), allocatable :: last_message
+   contains
+      procedure :: emit_message => capture_emit
+      procedure :: close => capture_close
+      procedure :: flush => capture_flush
+      procedure :: free => capture_free
+      procedure :: equal => capture_equal
+   end type CaptureHandler
+
+   ! The logger a test attached g_capture to, for the @after to detach it
+   ! (and restore its level) even when the test stopped early.
+   type(CaptureHandler), target, save :: g_capture
+   character(:), allocatable :: g_capture_logger_name
+   integer :: g_capture_saved_level = 0
 
 contains
+
+   subroutine capture_emit(this, record, unusable, rc)
+      class(CaptureHandler), intent(inout) :: this
+      type(LogRecord), intent(in) :: record
+      class(KeywordEnforcer), optional, intent(in) :: unusable
+      integer, optional, intent(out) :: rc
+
+      this%num_messages = this%num_messages + 1
+      this%last_message = record%get_message()
+      if (present(rc)) rc = 0
+   end subroutine capture_emit
+
+   subroutine capture_close(this)
+      class(CaptureHandler), intent(inout) :: this
+   end subroutine capture_close
+
+   subroutine capture_flush(this)
+      class(CaptureHandler), intent(in) :: this
+   end subroutine capture_flush
+
+   subroutine capture_free(this, rc)
+      class(CaptureHandler), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      if (present(rc)) rc = 0
+   end subroutine capture_free
+
+   logical function capture_equal(a, b)
+      class(CaptureHandler), intent(in) :: a
+      class(AbstractHandler), intent(in) :: b
+
+      capture_equal = same_type_as(a, b)
+   end function capture_equal
+
+   ! Captures what the component named name logs at WARNING and above.
+   subroutine capture_warnings_of(name)
+      character(*), intent(in) :: name
+
+      class(Logger), pointer :: lgr
+
+      lgr => logging%get_logger(name)
+      g_capture%num_messages = 0
+      g_capture_logger_name = name
+      g_capture_saved_level = lgr%get_level()
+      call lgr%set_level(WARNING)
+      call lgr%add_handler(g_capture)
+   end subroutine capture_warnings_of
+
+   subroutine release_captured_logger()
+      class(Logger), pointer :: lgr
+
+      if (.not. allocated(g_capture_logger_name)) return
+      lgr => logging%get_logger(g_capture_logger_name)
+      call lgr%remove_handler(g_capture)
+      call lgr%set_level(g_capture_saved_level)
+      deallocate(g_capture_logger_name)
+   end subroutine release_captured_logger
 
    subroutine cb_get_method(state, rc)
       type(ESMF_State) :: state
@@ -115,6 +196,23 @@ contains
       call MAPL_InfoSetShared(state, key=service_name // '/mode', value=value, rc=status)
       @assertEqual(0, status)
    end subroutine set_mode
+
+   ! A second Invoker's interface for the same Handler State: the "quantity"
+   ! argument alone, plus the required "mode" attribute when with_mode_attribute.
+   function register_other_invoker_interface(service_name, with_mode_attribute) result(interface_id)
+      character(*), intent(in) :: service_name
+      logical, intent(in) :: with_mode_attribute
+      type(CallbackInterfaceId) :: interface_id
+
+      type(CallbackInterface) :: iface
+      integer :: status
+
+      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      if (with_mode_attribute) call declare_mode_attribute(iface)
+      call register_callback_interface(service_name, iface, interface_id, status)
+      @assertEqual(0, status)
+   end function register_other_invoker_interface
 
    ! The failure message of a "mode" check: one report per State.
    function mode_report(service_name, handler_name, state_name, violation) result(message)
@@ -327,6 +425,7 @@ contains
 
       iter = begin_callback_collection(invoker_meta, 'cb', status)
       @assertEqual(0, status)
+      g_interface_id = interface_id
 
       _RETURN(_SUCCESS)
    end subroutine prepare_execution_iterator
@@ -526,6 +625,7 @@ contains
 
       iter = begin_callback_collection(invoker_meta, 'cb', status)
       @assertEqual(0, status)
+      g_interface_id = interface_id
 
       _RETURN(_SUCCESS)
    end subroutine prepare_two_handler_iterator
@@ -954,7 +1054,7 @@ contains
       @assertExceptionRaised(expected)
       @assertFalse(g_cb_get_called)
 
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
 
@@ -1015,7 +1115,7 @@ contains
       @assertEqual(0, status)
       call set_mode(cb_state, 'svc-lazy-once', 'fast')
 
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
 
@@ -1026,7 +1126,7 @@ contains
       call handle%execute('get', status)
       @assertEqual(0, status)
       @assertTrue(g_cb_get_called)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertTrue(is_checked)
 
@@ -1040,6 +1140,107 @@ contains
       _UNUSED_DUMMY(parent_meta)
       _UNUSED_DUMMY(invoker_meta)
    end subroutine test_conforming_state_checked_once
+
+   ! A State checked for one Invoker's interface is still checked for a
+   ! second Invoker's: here the State meets the first interface and lacks the
+   ! "mode" the second requires. The failure is not remembered, and the first
+   ! Invoker's mark is untouched.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_second_invoker_with_unmet_interface_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      type(CallbackInterfaceId) :: other_id
+      type(CallbackContractViolation) :: violation(1)
+      character(:), allocatable :: expected
+      logical :: is_checked
+      integer :: status
+
+      call prepare_execution_iterator('svc-two-a', 640, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status)
+      @assertEqual(0, status)
+      other_id = register_other_invoker_interface('svc-two-b', with_mode_attribute=.true.)
+
+      call iter%advance()
+      handle = iter%current(status)
+      @assertEqual(0, status)
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
+      @assertEqual(0, status)
+      @assertTrue(is_checked)
+
+      handle%interface_id = other_id
+      violation(1) = missing_attribute_violation('svc-two-b/mode', '')
+      expected = mode_report('svc-two-b', HANDLER_NAME, 'cb', violation)
+      call handle%check_conformance(status)
+      @assertExceptionRaised(expected)
+      call handle%check_conformance(status)
+      @assertExceptionRaised(expected)
+
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, other_id%to_string(), rc=status)
+      @assertEqual(0, status)
+      @assertFalse(is_checked)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
+      @assertEqual(0, status)
+      @assertTrue(is_checked)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(parent_meta)
+      _UNUSED_DUMMY(invoker_meta)
+   end subroutine test_second_invoker_with_unmet_interface_fails
+
+   ! Each interface is checked once: after both Invokers' checks passed, a
+   ! value that would now fail the first interface stops neither of them.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_each_invoker_interface_checked_once(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      type(CallbackInterfaceId) :: first_id, other_id
+      logical :: is_checked
+      integer :: status
+
+      call prepare_execution_iterator('svc-two-once-a', 641, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, with_mode_attribute=.true.)
+      @assertEqual(0, status)
+      first_id = g_interface_id
+      other_id = register_other_invoker_interface('svc-two-once-b', with_mode_attribute=.false.)
+      call set_mode(cb_state, 'svc-two-once-a', 'fast')
+
+      call iter%advance()
+      handle = iter%current(status)
+      @assertEqual(0, status)
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+
+      handle%interface_id = other_id
+      call handle%check_conformance(status)
+      @assertEqual(0, status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, other_id%to_string(), rc=status)
+      @assertEqual(0, status)
+      @assertTrue(is_checked)
+
+      call set_mode(cb_state, 'svc-two-once-a', 'bogus')
+      handle%interface_id = first_id
+      g_cb_get_called = .false.
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_get_called)
+      handle%interface_id = other_id
+      call handle%check_conformance(status)
+      @assertEqual(0, status)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(parent_meta)
+      _UNUSED_DUMMY(invoker_meta)
+   end subroutine test_each_invoker_interface_checked_once
 
    ! 11. Explicit request on a two-Handler collection where HANDLER2 does
    ! not conform: it fails with that Handler's report, HANDLER is still
@@ -1068,10 +1269,10 @@ contains
       call iter%check_all(status)
       @assertExceptionRaised(expected)
 
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertTrue(is_checked)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
 
@@ -1106,10 +1307,10 @@ contains
 
       call iter%check_all(status)
       @assertEqual(0, status)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertTrue(is_checked)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertTrue(is_checked)
 
@@ -1166,7 +1367,7 @@ contains
       call handle%execute('get', status)
       @assertEqual(0, status)
       @assertTrue(g_cb_get_called)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
 
@@ -1272,10 +1473,10 @@ contains
       call iter%check_all(status)
       @assertExceptionRaised(expected)
 
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
-      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, rc=status)
+      is_checked = MAPL_InfoIsCallbackChecked(cb_state2, g_interface_id%to_string(), rc=status)
       @assertEqual(0, status)
       @assertFalse(is_checked)
 
@@ -1306,6 +1507,71 @@ contains
       _UNUSED_DUMMY(invoker_meta)
    end subroutine test_check_all_on_empty_collection_is_noop
 
+   ! Nothing wires a callback import while the graph does not populate the
+   ! user States: advertising it warns once, however often it is advertised.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_advertise_warns_once_when_graph_not_populating(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: cb_import
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call capture_warnings_of('unwired_cb')
+      call make_outer_meta('unwired_cb', gc, meta, rc=status)
+      @assertEqual(0, status)
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
+      cb_import%callback_interface_id = register_other_invoker_interface('svc-unwired', .false.)
+      spec => meta%get_component_spec()
+      call spec%add_var_spec(cb_import)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+
+      @assertEqual(1, g_capture%num_messages)
+      @assertTrue(index(g_capture%last_message, "callback declaration 'cb' is not wired") > 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_advertise_warns_once_when_graph_not_populating
+
+   ! Same declaration with the graph filling the user States: it is wired,
+   ! so no warning. An ordinary import never warns.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_advertise_does_not_warn_when_graph_populating(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: cb_import, plain_import
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call capture_warnings_of('wired_cb')
+      call make_outer_meta('wired_cb', gc, meta, rc=status)
+      @assertEqual(0, status)
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
+      cb_import%callback_interface_id = register_other_invoker_interface('svc-wired', .false.)
+      spec => meta%get_component_spec()
+      call spec%add_var_spec(cb_import)
+      plain_import = make_var(ESMF_STATEINTENT_IMPORT, 'plain')
+      call spec%add_var_spec(plain_import)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+
+      @assertEqual(0, g_capture%num_messages)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_advertise_does_not_warn_when_graph_populating
+
    @before
    subroutine reset_execution_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
@@ -1325,6 +1591,7 @@ contains
       call set_graph_owns_user_states(.false.)
       call set_materialize_extensions(.false.)
       call reset_callback_registry_for_testing()
+      call release_captured_logger()
       _UNUSED_DUMMY(this)
    end subroutine restore_execution_gates
 

@@ -675,9 +675,12 @@ contains
       _RETURN(_SUCCESS)
    end subroutine info_state_set_callback_handler
 
-   ! False until MAPL_InfoSetCallbackChecked has been called on the State.
-   function info_state_is_callback_checked(state, rc) result(is_checked)
+   ! False until MAPL_InfoSetCallbackChecked has been called on the State for
+   ! the same interface_key. Keyed so that an Invoker with another interface is
+   ! still checked against it.
+   function info_state_is_callback_checked(state, interface_key, rc) result(is_checked)
       type(ESMF_State), intent(in) :: state
+      character(*), intent(in) :: interface_key
       integer, optional, intent(out) :: rc
       logical :: is_checked
 
@@ -688,17 +691,18 @@ contains
       is_checked = .false.
       call ESMF_InfoGetFromHost(state, state_info, _RC)
       is_present = ESMF_InfoIsPresent(state_info, &
-           key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, _RC)
+           key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED // '/' // interface_key, _RC)
       if (is_present) then
-         call MAPL_InfoGet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, &
+         call MAPL_InfoGet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED // '/' // interface_key, &
               value=is_checked, _RC)
       end if
 
       _RETURN(_SUCCESS)
    end function info_state_is_callback_checked
 
-   subroutine info_state_set_callback_checked(state, is_checked, rc)
+   subroutine info_state_set_callback_checked(state, interface_key, is_checked, rc)
       type(ESMF_State), intent(in) :: state
+      character(*), intent(in) :: interface_key
       logical, intent(in) :: is_checked
       integer, optional, intent(out) :: rc
 
@@ -706,7 +710,7 @@ contains
       type(ESMF_Info) :: state_info
 
       call ESMF_InfoGetFromHost(state, state_info, _RC)
-      call MAPL_InfoSet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED, &
+      call MAPL_InfoSet(state_info, key=INFO_CALLBACK_NAMESPACE // KEY_CALLBACK_CHECKED // '/' // interface_key, &
            value=is_checked, _RC)
 
       _RETURN(_SUCCESS)

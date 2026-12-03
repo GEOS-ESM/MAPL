@@ -80,6 +80,7 @@ contains
       call descriptor%set_fill_value(1.5_ESMF_KIND_R4)
       call descriptor%set_bracket_size(7)
       call descriptor%set_vector_component_names('uwind', 'vwind')
+      call node%set_has_subscribers()
 
       method_id = graph%next_node_id(rc=status)
       @assertEqual(0, status)
@@ -211,6 +212,7 @@ contains
          @assertEqual('long_short_name', stored%get_short_name())
          @assertTrue(stored%get_state_intent() == ESMF_STATEINTENT_EXPORT)
          @assertTrue(stored%is_inout_borrower())
+         @assertTrue(stored%has_subscribers())
          @assertFalse(stored%get_callback_interface_id() /= interface_id)
          @assertTrue(stored%get_revision() == expected)
 

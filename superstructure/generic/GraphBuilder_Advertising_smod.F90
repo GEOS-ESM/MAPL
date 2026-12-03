@@ -6,10 +6,13 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
    use esmf, only: operator(==), operator(/=)
    use mapl_CompositeStateMaterialization_mod, only: materialize_composite
    use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
+   use mapl_comms_mod, only: am_i_root
    use mapl_ExtensionMaterialization_mod, only: create_field_extension, &
         create_bundle_extension
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
+   use pflogger, only: Logger
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -37,12 +40,48 @@ contains
          do while (iter /= e)
             call iter%next()
             var_spec => iter%of()
+            call warn_if_callback_unwired(this, graph, var_spec)
             call advertise_one(graph, var_spec, _RC)
          end do
       end associate
 
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_advertise
+
+   ! Legacy connections leave a callback declaration to the graph, so while
+   ! the graph does not populate the user States nothing wires it. Warned once
+   ! per declaration: an already-advertised one is skipped. A template
+   ! declaration is never indexed under its own name, only through its
+   ! expansions, so the first expansion stands in for it.
+   subroutine warn_if_callback_unwired(this, graph, var_spec)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(VariableSpec), intent(in) :: var_spec
+
+      type(NodeId), pointer :: existing
+      class(Logger), pointer :: lgr
+      character(:), allocatable :: template_member_name, template_pattern, key
+      type(StringVector) :: matched_items
+
+      if (.not. var_spec%callback_interface_id%is_valid()) return
+      if (graph_populates_user_states()) return
+      key = item_key(var_spec%state_intent, var_spec%short_name)
+      if (var_spec%get_template_member(template_member_name, template_pattern)) then
+         matched_items = matching_internal_item_names(graph, template_pattern)
+         if (matched_items%size() > 0) then
+            key = item_key(var_spec%state_intent, var_spec%short_name // '_' // matched_items%of(1))
+         end if
+      end if
+      existing => graph%get_resource_index(key)
+      if (associated(existing)) return
+      ! Every process wires the same, so the root's warning stands for all.
+      if (.not. am_i_root()) return
+
+      lgr => this%get_logger()
+      ! Pre-concatenated: pflogger would treat '%' in the text as a format.
+      call lgr%warning("callback declaration '" // var_spec%short_name // "' is not wired: the graph is not " // &
+           "populating user States, and the legacy connections leave callbacks to the graph")
+   end subroutine warn_if_callback_unwired
 
    ! A member declared with both an alias pattern and the template flag
    ! set (declare_member's template: true) is not itself advertised: it

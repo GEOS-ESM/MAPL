@@ -46,8 +46,11 @@ contains
    ! With plain_member the member is a Field of its own, in the grid
    ! tracer_geom_id (another ESMF geom); with also deferred_geometry it has
    ! no geometry at all, so its geometry is still DEFERRED at connect.
+   ! With second_tracer_units the interface has a second argument "quantity2"
+   ! (after "quantity" in declaration order), an alias of tracer TR2 in those
+   ! units and the Invoker's grid; second_interface_units is its declared unit.
    subroutine build_compat_fixture(label, interface_units, tracer_units, tracer_geom_id, &
-        parent_meta, rc, plain_member, deferred_geometry)
+        parent_meta, rc, plain_member, deferred_geometry, second_tracer_units, second_interface_units)
       character(*), intent(in) :: label
       character(*), optional, intent(in) :: interface_units
       character(*), intent(in) :: tracer_units
@@ -56,6 +59,8 @@ contains
       integer, optional, intent(out) :: rc
       logical, optional, intent(in) :: plain_member
       logical, optional, intent(in) :: deferred_geometry
+      character(*), optional, intent(in) :: second_tracer_units
+      character(*), optional, intent(in) :: second_interface_units
 
       integer :: status
       type(ESMF_GridComp) :: parent_gc, src_gc, invoker_gc
@@ -68,6 +73,7 @@ contains
       type(ESMF_Geom) :: member_geom
       type(GeomId) :: no_geom_id
       type(VariableSpec) :: tracer, quantity_member, cb_export, cb_import
+      type(VariableSpec) :: tracer_2, quantity_2_member
       type(CallbackInterface) :: iface
       type(CallbackInterfaceId) :: interface_id
       type(MatchConnection) :: conn
@@ -77,6 +83,10 @@ contains
 
       call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
       @assertEqual(0, status)
+      if (present(second_tracer_units)) then
+         call iface%declare_argument('quantity2', MAPL_VARIANT_FIELD, dims='xy', units=second_interface_units, rc=status)
+         @assertEqual(0, status)
+      end if
       plain = .false.
       if (present(plain_member)) plain = plain_member
       deferred = .false.
@@ -137,6 +147,18 @@ contains
       cb_export%callback_interface_id = interface_id
       call cb_export%declare_member('quantity', quantity_member, rc=status)
       @assertEqual(0, status)
+      if (present(second_tracer_units)) then
+         tracer_2 = make_var(ESMF_STATEINTENT_INTERNAL, 'TR2', units=second_tracer_units)
+         tracer_2%itemType = MAPL_STATEITEM_FIELD
+         tracer_2%geom_id = mapl_new_GeomId(INVOKER_GEOM_ID)
+         call src_spec%add_var_spec(tracer_2)
+
+         quantity_2_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity2')
+         quantity_2_member%itemType = MAPL_STATEITEM_FIELD
+         quantity_2_member%callback_member_alias = 'TR2'
+         call cb_export%declare_member('quantity2', quantity_2_member, rc=status)
+         @assertEqual(0, status)
+      end if
       call src_spec%add_var_spec(cb_export)
 
       cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
@@ -356,6 +378,63 @@ contains
       @assertFalse(reuse_entry_registered(parent_meta), message='an unresolved member left a registered collection')
       _UNUSED_DUMMY(this)
    end subroutine test_member_with_deferred_geometry_fails_naming_kind
+
+   ! Each argument is compared on its own: the first declares a unit its
+   ! member meets, the second declares none and its member is in other units,
+   ! so nothing of the first may be compared against the second.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_argument_without_unit_after_one_with_unit_binds(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('unit-then-none', interface_units='kg', tracer_units='kg', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status, &
+           second_tracer_units='km')
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertTrue(reuse_entry_registered(parent_meta), message='a later argument was compared against an earlier one')
+      _UNUSED_DUMMY(this)
+   end subroutine test_argument_without_unit_after_one_with_unit_binds
+
+   ! The first argument declares no unit and its member is in km; the second
+   ! declares m and its member is in km: only the second differs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_second_argument_in_other_units_fails_naming_it(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('none-then-unit', tracer_units='km', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status, &
+           second_tracer_units='km', second_interface_units='m')
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity2' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in PHYSICAL_UNITS; " // &
+           "a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised for the second argument')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      _UNUSED_DUMMY(this)
+   end subroutine test_second_argument_in_other_units_fails_naming_it
 
    @before
    subroutine reset_registry_before(this)

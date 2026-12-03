@@ -207,9 +207,10 @@ contains
       _RETURN(_SUCCESS)
    end subroutine callback_member_handle_check_conformance
 
-   ! report is empty when the member conforms, was already checked, or the
-   ! Invoker's import declares no interface. A conforming State is marked
-   ! checked; a failing one is not, so every later request fails again.
+   ! report is empty when the member conforms, was already checked against
+   ! this Invoker's interface, or the Invoker's import declares no interface.
+   ! A conforming State is marked checked for that interface only; a failing
+   ! one is not, so every later request fails again.
    subroutine member_conformance_report(handle, report, rc)
       class(CallbackMemberHandle), intent(in) :: handle
       character(:), allocatable, intent(out) :: report
@@ -227,7 +228,7 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      is_checked = MAPL_InfoIsCallbackChecked(handle%member_state, _RC)
+      is_checked = MAPL_InfoIsCallbackChecked(handle%member_state, handle%interface_id%to_string(), _RC)
       if (is_checked) then
          _RETURN(_SUCCESS)
       end if
@@ -248,7 +249,7 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      call MAPL_InfoSetCallbackChecked(handle%member_state, .true., _RC)
+      call MAPL_InfoSetCallbackChecked(handle%member_state, handle%interface_id%to_string(), .true., _RC)
 
       _RETURN(_SUCCESS)
    end subroutine member_conformance_report
