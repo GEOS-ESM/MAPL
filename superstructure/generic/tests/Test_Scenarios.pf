@@ -30,6 +30,10 @@ module Test_Scenarios
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_Transform_mod, only: Transform
+   use mapl_HorizontalRegridTransform_mod, only: HorizontalRegridTransform
+   use mapl_HorizontalBundleRegridTransform_mod, only: HorizontalBundleRegridTransform
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_PortSpecMap_mod, only: PortSpecMap
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_FieldGet_mod, only: FieldGet
@@ -202,6 +206,16 @@ contains
            ScenarioEntry('vector_regrid',           'cap.yaml',         .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('bracket_regrid',          'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('bracket_regrid_r8',       'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('extdata_bracket_conserve', 'cap.yaml',        .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_units',            'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_units_r8',         'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_vertical',         'parent.yaml',      .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('vertical_regridding',     'parent.yaml',      .true., &
                 graph_owns_user_states=.true.), &
@@ -615,13 +629,18 @@ contains
    !     connections:
    !       - {export: comp_src/T, import: comp_dst/T, chain: [units, typekind]}
    !       - {export: comp_src/T, import: comp_dst/T, wired: false}
+   !       - {export: comp_src/T, import: comp_dst/T, chain: [geometry], conservative: false}
    ! `chain` lists the extension steps in order from export to import; an empty
    ! list means a direct edge. A step kind (units, typekind, geometry,
    ! vertical, orientation, item_shape) is the one aspect that differs
    ! between the items either side of its transform. Paths are relative
    ! to the root component, and each connection is one the root declared
-   ! (chains live in the root's graph). Registry mode has no graph, so it is skipped; the
-   ! checks run once per scenario and mode, under the 'item type' parameter.
+   ! (chains live in the root's graph). Registry mode has no graph, so it is
+   ! skipped; the checks run once per scenario and mode, under the
+   ! 'item type' parameter.
+   ! `conservative` (optional, true or false) is checked on each geometry
+   ! step of the chain: its regrid transform must (or must not) hold a
+   ! conservative regrid method. The chain must have such a step.
    subroutine check_graph(this, rc)
       class(Scenario), intent(inout) :: this
       integer, intent(out) :: rc
@@ -676,6 +695,7 @@ contains
          type(ESMF_HConfig) :: chain, step
          character(len=16) :: kind
          logical :: wired, ok, is_expression
+         logical :: check_method, expect_conservative, method_seen
          integer, parameter :: MAX_CHAIN = 16
 
          rc = 0
@@ -721,6 +741,13 @@ contains
             end do
          end if
 
+         check_method = ESMF_HConfigIsDefined(connection, keyString='conservative')
+         expect_conservative = .false.
+         if (check_method) then
+            expect_conservative = ESMF_HConfigAsLogical(connection, keyString='conservative', _RC)
+         end if
+         method_seen = .false.
+
          allocate(found(0))
          if (is_expression) then
             call check_expression_connection(connection, export_id, &
@@ -748,6 +775,10 @@ contains
                if (.not. ok) exit
                kind = step_kind(prev, cur, _RC)
                found = [kind, found]
+               if (check_method .and. trim(kind) == 'geometry') then
+                  method_seen = .true.
+                  @assertTrue(expect_conservative .eqv. regrid_is_conservative(transform_id), msg // ' :: regrid method')
+               end if
                cur = prev
                @assert_that(msg // ' :: chain longer than MAX_CHAIN (cycle?)', size(found) <= MAX_CHAIN, is(true()))
                if (size(found) > MAX_CHAIN) exit
@@ -755,6 +786,9 @@ contains
             @assert_that(msg // ' :: chain reaches the export', cur == export_id, is(true()))
          end if
 
+         if (check_method) then
+            @assertTrue(method_seen, msg // ' :: chain has a regrid step to check')
+         end if
          @assertEqual(size(expected), size(found), msg // ' :: chain length')
          if (size(expected) == size(found)) then
             do k = 1, size(expected)
@@ -953,6 +987,34 @@ contains
          call iter%next()
          pred = iter%of()
       end function sole_predecessor
+
+      ! The regrid method the horizontal regrid step holds; false for any
+      ! other transform.
+      logical function regrid_is_conservative(id) result(conservative)
+         type(NodeId), intent(in) :: id
+
+         class(GraphNode), pointer :: node
+         class(Transform), pointer :: transformer
+         type(EsmfRegridderParam) :: param
+
+         conservative = .false.
+         node => root_graph%get_node(id)
+         select type (node)
+         class is (TransformGraphNode)
+            transformer => node%get_transformer()
+         class default
+            return
+         end select
+         if (.not. associated(transformer)) return
+         select type (transformer)
+         type is (HorizontalBundleRegridTransform)
+            param = transformer%get_regridder_param()
+            conservative = param%is_conservative()
+         type is (HorizontalRegridTransform)
+            param = transformer%get_regridder_param()
+            conservative = param%is_conservative()
+         end select
+      end function regrid_is_conservative
 
       logical function is_transform(id)
          type(NodeId), intent(in) :: id
