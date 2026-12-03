@@ -100,6 +100,53 @@ contains
    end subroutine test_get_keeps_types
 
    @test
+   subroutine test_get_integer_boundaries()
+      character(len=11), parameter :: NUMBERS(4) = [character(len=11) :: &
+           '-2147483648', '2147483647', '-2147483649', '2147483648']
+      integer(kind=INT64), parameter :: EXPECTED(4) = &
+           [-2147483648_INT64, 2147483647_INT64, -2147483649_INT64, 2147483648_INT64]
+      type(ESMF_HConfig) :: hconfig
+      type(StringAttributeMap), target :: attributes
+      type(Attribute), pointer :: attr
+      class(*), pointer :: value, values(:)
+      integer :: status, i
+
+      do i = 1, size(NUMBERS)
+         hconfig = ESMF_HConfigCreate(content='{provenance: {scalar: ' // trim(NUMBERS(i)) // &
+              ', list: [' // trim(NUMBERS(i)) // ', 0]}}', _RC)
+         attributes = get_provenance(hconfig, _RC)
+
+         attr => attributes%at('scalar')
+         value => attr%get_value()
+         select type (value)
+         type is (integer(INT32))
+            @assertTrue(i <= 2, 'in-range scalar should be int32')
+            @assertTrue(int(value, INT64) == EXPECTED(i))
+         type is (integer(INT64))
+            @assertTrue(i > 2, 'out-of-range scalar should be int64')
+            @assertTrue(value == EXPECTED(i))
+         class default
+            @assertTrue(.false., 'scalar should be an integer')
+         end select
+
+         attr => attributes%at('list')
+         values => attr%get_values()
+         select type (values)
+         type is (integer(INT32))
+            @assertTrue(i <= 2, 'in-range list should be int32')
+            @assertTrue(all(int(values, INT64) == [EXPECTED(i), 0_INT64]))
+         type is (integer(INT64))
+            @assertTrue(i > 2, 'out-of-range list should be int64')
+            @assertTrue(all(values == [EXPECTED(i), 0_INT64]))
+         class default
+            @assertTrue(.false., 'list should contain integers')
+         end select
+
+         call ESMF_HConfigDestroy(hconfig, _RC)
+      end do
+   end subroutine test_get_integer_boundaries
+
+   @test
    subroutine test_get_nested_value_fails()
       type(ESMF_HConfig) :: hconfig
       type(StringAttributeMap) :: attributes

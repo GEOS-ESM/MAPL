@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on the MAPL application driver.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `1a5a5acf` (2026-11-06).
+**Verified against:** `MAPL` @ `5e20eb08` plus provenance review fixes (2026-12-03).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -102,6 +102,8 @@ The clock stop time is `currTime + segment_duration`, not `clock: stop`.
 `provenance` is set in `mapl.yaml`, not here; `MAPL_Initialize` copies its
 flattened form into the `cap_driver.yaml` hconfig, so it reaches every component
 (see [../../mapl/ARCHITECTURE.md](../../mapl/ARCHITECTURE.md)).
+`MAPL_CapCreate` rejects the key in `cap_gridcomp.yaml` before merging, even
+when no job-wide provenance is configured.
 
 ## 6. Dependencies
 

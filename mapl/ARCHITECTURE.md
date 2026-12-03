@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `mapl/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `1a5a5acf` (2026-11-06).
+**Verified against:** `MAPL` @ `5e20eb08` plus provenance review fixes (2026-12-03).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -27,7 +27,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 | `GEOS.F90` | program `geos` (executable `GEOS.x`) | Calls the framework and driver in order. |
 | `cap_driver.yaml` | data | Driver configuration (below). |
 | `mapl.yaml` | data | Top-level application configuration example: `app.config`, `esmf`, `pflogger`, `app_petcount`, `servers`, `provenance`. |
-| `tests/` | | pFUnit tests of `MaplServerUtilities`. |
+| `tests/` | | pFUnit tests of `MaplServerUtilities` and cap-driver provenance validation. |
 
 ## Program flow (`GEOS.F90`)
 1. `MAPL_Initialize(configFileNameFromArgNum=1, app_config=config)`: initializes the framework and returns the hconfig named by the top-level
@@ -76,6 +76,7 @@ A top-level external `setServices` wraps the module procedure so ESMF can find i
 - `MAPL_CapCreate`: reads the gridded-component config named by `cap_gridcomp_config`, merges the driver-level keys into it (`merge_hconfig`), builds `CapOptions`
   (`name` default `CAP`; `checkpointing`), makes the clock and creates the cap with `ESMF_GridCompCreate` plus `mapl_GenericSetServices`, wrapped in a `MAPL_GriddedComponentDriver`.
   If model PETs are a subset of the PETs, the gridded component is created with its own VM on the model PET list (`make_driver`, `get_model_pets`).
+  The gridded-component config may not define `provenance`; it must inherit the job-wide map from the driver config.
 - `MAPL_CapRun`: on model PETs only. `MAPL_DriverInitializePhases` with `MAPL_GENERIC_INIT_PHASE_SEQUENCE`; `integrate`; `driver%finalize`; `update_restart`.
 - `integrate`: while current time < stop time, runs `MAPL_GENERIC_RUN_USER` (only at times listed in `run_times` when that key is defined), then advances the clock, then writes a checkpoint.
   A final checkpoint follows the loop.
@@ -94,7 +95,7 @@ Components get everything through `use MAPL`. `GEOS.F90` also uses `mapl_CapDriv
 
 ## Build and tests
 - `tests/CMakeLists.txt` defines pFUnit test `MAPL.mapl.server_utilities` from `Test_MaplServerUtilities.pf` (`MAX_PES 2`, label `ESSENTIAL`), 17 `@test` procedures.
-  Only the server-utilities helpers are tested there.
+  `MAPL.mapl.cap_driver` tests that a cap-gridcomp config cannot define `provenance`, with or without an inherited map (`MAX_PES 1`, label `ESSENTIAL`).
 
 ## Known traps
 - Server names double as ESMF gridded-component names and as directory-service port names (`PfioServerGridComp.F90`, `run`).

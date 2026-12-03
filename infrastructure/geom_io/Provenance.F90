@@ -28,6 +28,8 @@ module mapl_Provenance_mod
    character(*), parameter :: TAG_NULL = 'tag:yaml.org,2002:null'
    integer, parameter :: MAX_VALUE_LENGTH = 256
    integer, parameter :: MAX_LIST_SIZE = 256
+   integer(kind=INT64), parameter :: MAX_INT32 = int(huge(1_INT32), INT64)
+   integer(kind=INT64), parameter :: MIN_INT32 = -MAX_INT32 - 1_INT64
 
 contains
 
@@ -219,7 +221,7 @@ contains
          do i = 1, n
             int_values(i) = ESMF_HConfigAsI8(list, index=i, _RC)
          end do
-         if (all(int_values >= -huge(1_INT32) .and. int_values <= huge(1_INT32))) then
+         if (all(int_values >= MIN_INT32 .and. int_values <= MAX_INT32)) then
             attr = Attribute(int(int_values, kind=INT32))
          else
             attr = Attribute(int_values)
@@ -290,7 +292,7 @@ contains
             call attributes%insert(key, Attribute(trim(string_value)))
          case (TAG_INT)
             int_value = ESMF_HConfigAsI8MapVal(iter, _RC)
-            if (int_value >= -huge(1_INT32) .and. int_value <= huge(1_INT32)) then
+            if (int_value >= MIN_INT32 .and. int_value <= MAX_INT32) then
                call attributes%insert(key, Attribute(int(int_value, kind=INT32)))
             else
                call attributes%insert(key, Attribute(int_value))

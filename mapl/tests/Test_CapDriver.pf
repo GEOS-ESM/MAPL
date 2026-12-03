@@ -1,0 +1,45 @@
+#include "MAPL_TestErr.h"
+
+module Test_CapDriver
+   use mapl_CapDriver_mod, only: MAPL_CapCreate
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use esmf
+   use pfunit
+   implicit none(type,external)
+
+contains
+
+   @test
+   subroutine test_cap_config_may_not_define_provenance()
+      character(*), parameter :: FILENAME = 'provenance_cap_gridcomp.yaml'
+      type(ESMF_HConfig) :: config
+      type(GriddedComponentDriver) :: driver
+      integer :: status, unit, i
+
+      do i = 1, 2
+         open(newunit=unit, file=FILENAME, status='replace', action='write', iostat=status)
+         @assertEqual(0, status)
+         write(unit, '(a)', iostat=status) 'provenance: {experiment: cap_override}'
+         @assertEqual(0, status)
+         close(unit, iostat=status)
+         @assertEqual(0, status)
+
+         if (i == 1) then
+            config = ESMF_HConfigCreate(content='{cap_gridcomp_config: ' // FILENAME // &
+                 ', provenance: {experiment: job_wide}}', _RC)
+         else
+            config = ESMF_HConfigCreate(content='{cap_gridcomp_config: ' // FILENAME // '}', _RC)
+         end if
+         call MAPL_CapCreate(driver, config=config, rc=status)
+         @assertExceptionRaised("'provenance' must be set in the top-level config only, not in " // FILENAME)
+         @assertFalse(status == ESMF_SUCCESS)
+         call ESMF_HConfigDestroy(config, _RC)
+
+         open(newunit=unit, file=FILENAME, status='old', iostat=status)
+         @assertEqual(0, status)
+         close(unit, status='delete', iostat=status)
+         @assertEqual(0, status)
+      end do
+   end subroutine test_cap_config_may_not_define_provenance
+
+end module Test_CapDriver
