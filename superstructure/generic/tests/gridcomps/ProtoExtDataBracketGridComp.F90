@@ -11,7 +11,9 @@
 ! SIMPLE_COORD branch of ExtData does. setservices_ungridded is a 2-D
 ! variable with one more file dimension, recorded as ungridded dims. (Both
 ! at once would be a rank-4 field, which the regridder's dynamic-mask path
-! does not slice.)
+! does not slice.) setservices_derived declares two such 2-D brackets, E1_ED
+! and E2_ED (constants 1 and 2), and an EXPRESSION export E3_ED = E1_ED+E2_ED
+! declared as ExtData declares its Derived rules (units '<unknown>').
 ! Each run clears bracket_updated; only a step that "reads the file" fills
 ! the members and sets the weights and the flag.
 module ProtoExtDataBracketGridComp
@@ -19,7 +21,7 @@ module ProtoExtDataBracketGridComp
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER
    use mapl_ErrorHandling_mod
    use mapl_Generic_api, only: mapl_GridCompAddSpec, mapl_GridCompSetEntryPoint
-   use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_EXPRESSION
    use mapl_field_bundle_api, only: MAPL_FieldBundleGet, MAPL_FieldBundleSet
    use mapl_geom_api, only: mapl_get_geom_manager, mapl_GeomManager, mapl_MaplGeom
    use mapl_regridder_mgr_api, only: mapl_generate_esmf_regrid_param, &
@@ -35,6 +37,7 @@ module ProtoExtDataBracketGridComp
    public :: setservices
    public :: setservices_3d
    public :: setservices_ungridded
+   public :: setservices_derived
 
    integer, parameter :: NUM_LEVELS = 3
    integer, parameter :: UNGRIDDED_EXTENT = 2
@@ -42,6 +45,7 @@ module ProtoExtDataBracketGridComp
    integer, parameter :: VARIANT_PLAIN = 0
    integer, parameter :: VARIANT_3D = 1
    integer, parameter :: VARIANT_UNGRIDDED = 2
+   integer, parameter :: VARIANT_DERIVED = 3
    ! One component instance per process: a second instance with another
    ! variant would overwrite this.
    integer, save :: variant = VARIANT_PLAIN
@@ -49,6 +53,8 @@ module ProtoExtDataBracketGridComp
    ! Distinct finite values: the default member fill is a signalling NaN,
    ! which a debug build traps when the regrid reads it.
    real, parameter :: MEMBER_VALUE = 3.
+   real, parameter :: E1_VALUE = 1.
+   real, parameter :: E2_VALUE = 2.
 
    ! Runs since setservices; the bracket is updated on the odd ones.
    integer, save :: run_count = 0
@@ -99,6 +105,34 @@ contains
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices_ungridded
 
+   subroutine setservices_derived(gc, rc)
+      type(ESMF_GridComp) :: gc
+      integer, intent(out) :: rc
+
+      integer :: status
+
+      run_count = 0
+      variant = VARIANT_DERIVED
+      call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_INITIALIZE, init_realize_provided, &
+           phase_name='GENERIC::INIT_REALIZE_PROVIDED', _RC)
+      call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_RUN, run, phase_name="run", _RC)
+
+      call mapl_GridCompAddSpec(gc, short_name='E1_ED', &
+           state_intent=ESMF_STATEINTENT_EXPORT, &
+           itemtype=MAPL_STATEITEM_BRACKET, &
+           bracket_size=2, fill_value=0.0, _RC)
+      call mapl_GridCompAddSpec(gc, short_name='E2_ED', &
+           state_intent=ESMF_STATEINTENT_EXPORT, &
+           itemtype=MAPL_STATEITEM_BRACKET, &
+           bracket_size=2, fill_value=0.0, _RC)
+      call mapl_GridCompAddSpec(gc, short_name='E3_ED', &
+           state_intent=ESMF_STATEINTENT_EXPORT, &
+           itemtype=MAPL_STATEITEM_EXPRESSION, &
+           expression='E1_ED+E2_ED', units='<unknown>', _RC)
+
+      _RETURN(ESMF_SUCCESS)
+   end subroutine setservices_derived
+
    subroutine init_realize_provided(gc, importState, exportState, clock, rc)
       type(ESMF_GridComp) :: gc
       type(ESMF_State) :: importState
@@ -128,6 +162,18 @@ contains
            mapl_regrid_method_string_to_int('CONSERVE'), ESMF_TYPEKIND_R4, _RC)
       regridder_param_info = regridder_param%make_info(_RC)
 
+      if (variant == VARIANT_DERIVED) then
+         call ESMF_StateGet(exportState, itemName='E1_ED', fieldBundle=bundle, _RC)
+         call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
+              regridder_param_info=regridder_param_info, _RC)
+         call ESMF_StateGet(exportState, itemName='E2_ED', fieldBundle=bundle, _RC)
+         call MAPL_FieldBundleSet(bundle, geom=geom, units='<unknown>', &
+              typekind=ESMF_TYPEKIND_R4, vert_staggerloc=VERTICAL_STAGGER_NONE, &
+              regridder_param_info=regridder_param_info, _RC)
+         _RETURN(ESMF_SUCCESS)
+      end if
+
       call ESMF_StateGet(exportState, itemName='E_ED', fieldBundle=bundle, _RC)
       if (variant == VARIANT_3D) then
          vgrid_manager => mapl_get_vertical_grid_manager()
@@ -153,11 +199,10 @@ contains
       _UNUSED_DUMMY(clock)
    end subroutine init_realize_provided
 
-   subroutine run(gc, importState, exportState, clock, rc)
-      type(ESMF_GridComp) :: gc
-      type(ESMF_State) :: importState
+   subroutine update_bracket(exportState, name, value, rc)
       type(ESMF_State) :: exportState
-      type(ESMF_Clock) :: clock
+      character(len=*), intent(in) :: name
+      real, intent(in) :: value
       integer, intent(out) :: rc
 
       integer :: status
@@ -166,18 +211,36 @@ contains
       type(ESMF_Field), allocatable :: members(:)
       real(ESMF_KIND_R4), pointer :: fptr(:)
 
-      call ESMF_StateGet(exportState, itemName='E_ED', fieldBundle=bundle, _RC)
-
-      run_count = run_count + 1
+      call ESMF_StateGet(exportState, itemName=name, fieldBundle=bundle, _RC)
       call MAPL_FieldBundleSet(bundle, bracket_updated=.false., _RC)
       if (mod(run_count, 2) == 1) then
          call MAPL_FieldBundleGet(bundle, fieldList=members, _RC)
          do i = 1, size(members)
             call assign_fptr(members(i), fptr, _RC)
-            fptr = MEMBER_VALUE
+            fptr = value
          end do
          call MAPL_FieldBundleSet(bundle, interpolation_weights=[0., 0.5, 0.5], &
               bracket_updated=.true., _RC)
+      end if
+
+      _RETURN(ESMF_SUCCESS)
+   end subroutine update_bracket
+
+   subroutine run(gc, importState, exportState, clock, rc)
+      type(ESMF_GridComp) :: gc
+      type(ESMF_State) :: importState
+      type(ESMF_State) :: exportState
+      type(ESMF_Clock) :: clock
+      integer, intent(out) :: rc
+
+      integer :: status
+
+      run_count = run_count + 1
+      if (variant == VARIANT_DERIVED) then
+         call update_bracket(exportState, 'E1_ED', E1_VALUE, _RC)
+         call update_bracket(exportState, 'E2_ED', E2_VALUE, _RC)
+      else
+         call update_bracket(exportState, 'E_ED', MEMBER_VALUE, _RC)
       end if
 
       _RETURN(ESMF_SUCCESS)
@@ -232,3 +295,18 @@ subroutine setServices_ungridded(gc, rc)
 
    _RETURN(ESMF_SUCCESS)
 end subroutine setServices_ungridded
+
+subroutine setServices_derived(gc, rc)
+   use esmf, only: ESMF_GridComp
+   use esmf, only: ESMF_SUCCESS
+   use mapl_ErrorHandling_mod
+   use ProtoExtDataBracketGridComp, only: inner_setservices_derived => setservices_derived
+   type(ESMF_GridComp) :: gc
+   integer, intent(out) :: rc
+
+   integer :: status
+
+   call inner_setservices_derived(gc, _RC)
+
+   _RETURN(ESMF_SUCCESS)
+end subroutine setServices_derived
