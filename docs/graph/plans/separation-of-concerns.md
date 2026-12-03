@@ -103,14 +103,17 @@ Preferences stated in discussion, not obvious from the rest of the plan:
   new rows. The table is the checklist for switching legacy off.
 - Per-task doc updates are limited (owner, 2026-11-04): Status (see the
   header), design.md decisions the task makes, delta specs for changed
-  requirements, and docs the task owns. `ARCHITECTURE.md`, `GLOSSARY.md`
-  and `rules-review.md` are not updated per task; the meta session
+  requirements, and docs the task owns. The skill reference files
+  (`.opencode/skills/graph-architecture/references/` and
+  `.opencode/skills/generic-layer-architecture/references/`),
+  `GLOSSARY.md` and `rules-review.md` are not updated per task; the meta session
   batches them every few landings (from the commits since the last
   batch), or runs a small doc task. A task brief names the docs to update.
 - No `CHANGELOG.md` entries per task: one entry when the graph work is
   complete, pointing at the documentation. Owner (2026-11-11): add it at
   the merge into `develop`, short (a summary of the change plus references
-  to the in-source documentation: `docs/graph/ARCHITECTURE.md`,
+  to the in-source documentation: the skill `graph-architecture`
+  (`.opencode/skills/graph-architecture/`),
   `superstructure/generic/AGENTS.md`), nothing verbose. Merge checklist
   item.
 - Fix-as-needed beats speculative completeness (e.g. `MAPL_StateSet` is
@@ -139,9 +142,12 @@ Preferences stated in discussion, not obvious from the rest of the plan:
 
 ## Context every task prompt should include
 
-- Read root `AGENTS.md`, `docs/graph/ARCHITECTURE.md`,
-  `docs/generic/ARCHITECTURE.md` (after A0 lands: also
-  `docs/graph/CONVENTIONS.md`).
+- Root `AGENTS.md` is auto-loaded. Load the skill `graph-architecture`
+  (graph tasks) and/or `generic-layer-architecture` (legacy-layer tasks)
+  with the `skill` tool, and read `docs/graph/CONVENTIONS.md` before
+  editing source. `docs/graph/ARCHITECTURE.md` and
+  `docs/generic/ARCHITECTURE.md` are stubs that map old section numbers
+  to the skills' reference files.
 - Graph layer: `superstructure/generic/graph/` + `superstructure/generic/GraphBuilder*.F90`.
   Legacy layer: `superstructure/generic/registry/`, `specs/*Aspect.F90`,
   `transforms/`.
