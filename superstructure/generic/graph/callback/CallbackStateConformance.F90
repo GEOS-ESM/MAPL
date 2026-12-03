@@ -4,10 +4,10 @@
 ! CallbackStateConformance: checks one realized callback State (an
 ! ESMF_State and the Info of its members) against its CallbackInterface
 ! and returns every violation found, in a fixed order: arguments
-! (presence, kind), weights (presence, geometry), attributes (presence,
-! type, allowed values), unknown keys under the interface namespace, and
-! last the rules, so a rule whose attribute failed its own checks is
-! never evaluated.
+! (presence, kind, field rank), weights (presence, geometry), attributes
+! (presence, type, allowed values), unknown keys under the interface
+! namespace, and last the rules, so a rule whose attribute failed its own
+! checks is never evaluated.
 !
 ! The interface name is an argument: CallbackInterface does not store
 ! its own name (the registry keys it), and the caller formats the report
@@ -28,6 +28,9 @@ module mapl_CallbackStateConformance_mod
    use esmf, only: ESMF_STATEITEM_STATE, ESMF_STATEITEM_ROUTEHANDLE
    use esmf, only: ESMF_STATEITEM_NOTFOUND
    use esmf, only: ESMF_Field, ESMF_FieldGet, ESMF_Geom
+   use mapl_field_api, only: MAPL_FieldGet
+   use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, VERTICAL_STAGGER_CENTER, &
+        VERTICAL_STAGGER_EDGE, VERTICAL_STAGGER_NONE, operator(==)
    use esmf, only: ESMF_MAXSTR
    use esmf, only: operator(==)
    use gFTL2_StringVector, only: StringVector
@@ -62,7 +65,7 @@ module mapl_CallbackStateConformance_mod
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_INTEGER, CALLBACK_VALUE_REAL
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_LOGICAL, CALLBACK_VALUE_STRING
    use mapl_CallbackContractViolation_mod, only: CallbackContractViolation, &
-        missing_argument_violation, kind_mismatch_violation, &
+        missing_argument_violation, kind_mismatch_violation, rank_mismatch_violation, &
         missing_attribute_violation, attribute_type_violation, &
         attribute_value_not_allowed_violation, rule_not_met_violation, &
         unknown_key_violation, weight_missing_violation, weight_geometry_violation
@@ -238,6 +241,9 @@ contains
          expected = spec%get_expected_kind()
          if (kind_matches(expected, item_type)) then
             call conforming_arguments%push_back(name)
+            if (item_type == ESMF_STATEITEM_FIELD .and. spec%has_dims()) then
+               call check_field_rank(state, name, spec%get_dims(), violations, _RC)
+            end if
          else
             call append(violations, kind_mismatch_violation(name, found_kind_name(item_type), &
                  expected%to_string()))
@@ -246,6 +252,64 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_arguments
+
+   ! The ungridded count is needed because rank alone cannot tell xy from
+   ! z when the geometry is one-dimensional, nor xyz from xy plus another
+   ! ungridded dim. Which ungridded dim is the vertical comes from the
+   ! recorded stagger; a field without one (not built by MAPL) gets the
+   ! benefit of the doubt rather than a false failure. Other ungridded dims
+   ! are rejected because an interface cannot declare them.
+   subroutine check_field_rank(state, name, dims, violations, rc)
+      type(ESMF_State), intent(in) :: state
+      character(*), intent(in) :: name
+      character(*), intent(in) :: dims
+      type(CallbackContractViolation), allocatable, intent(inout) :: violations(:)
+      integer, optional, intent(out) :: rc
+
+      type(ESMF_Field) :: field
+      type(VerticalStaggerLoc) :: stagger
+      integer :: found_rank, geom_rank, ungridded, expected_rank, expected_ungridded, status
+      logical :: has_vertical, no_vertical, conforms
+      character(:), allocatable :: detail
+
+      call ESMF_StateGet(state, itemName=name, field=field, _RC)
+      call ESMF_FieldGet(field, rank=found_rank, geomDimCount=geom_rank, ungriddedDimCount=ungridded, _RC)
+      call MAPL_FieldGet(field, vert_staggerloc=stagger, _RC)
+      has_vertical = stagger == VERTICAL_STAGGER_CENTER .or. stagger == VERTICAL_STAGGER_EDGE
+      no_vertical = stagger == VERTICAL_STAGGER_NONE
+
+      select case (dims)
+      case ('xyz')
+         expected_rank = geom_rank + 1
+         expected_ungridded = 1
+      case ('xy')
+         expected_rank = geom_rank
+         expected_ungridded = 0
+      case default
+         expected_rank = 1
+         expected_ungridded = 1
+      end select
+
+      conforms = found_rank == expected_rank .and. ungridded == expected_ungridded
+      if (conforms .and. expected_ungridded == 1) conforms = .not. no_vertical
+
+      if (.not. conforms) then
+         detail = ''
+         if (ungridded == 0) then
+            if (found_rank == geom_rank) detail = "(dims 'xy')"
+         else if (has_vertical .and. ungridded == 1 .and. found_rank == geom_rank + 1) then
+            detail = "(dims 'xyz')"
+         else if (has_vertical .and. ungridded == 1 .and. found_rank == 1) then
+            detail = "(dims 'z')"
+         else
+            detail = 'with ' // integer_text(int(ungridded, INT64)) // ' ungridded dim(s)'
+            if (no_vertical) detail = detail // ' and no vertical dimension'
+         end if
+         call append(violations, rank_mismatch_violation(name, found_rank, detail, expected_rank, dims))
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine check_field_rank
 
    ! A required weight that is absent was already reported as a missing
    ! argument; only an optional weight gets the weight-missing violation.

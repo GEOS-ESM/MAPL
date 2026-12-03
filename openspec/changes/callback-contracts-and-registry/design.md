@@ -211,6 +211,17 @@ State exports, and today's specs describe a rejection as a report.
   sets them in its own user initialization, which may run after an
   Invoker's. A per-State "checked" flag (in the callback State's Info,
   under `/MAPL/callback/`) keeps it to one run.
+- *Rank at the realized level.* Declared dims are checked on the
+  realized field too, since a declaration can be right while the field
+  is not. With g the geometry's dimension count: `xyz` is rank g + 1
+  with exactly one ungridded dim, which must be the vertical; `xy` is
+  rank g with none; `z` is rank 1 with one. The ungridded count is what
+  separates xy from z when g is 1 (mesh, location stream); the recorded
+  vertical stagger separates the vertical from another ungridded dim. A
+  field with no recorded stagger gets the benefit of the doubt (rank and
+  count only). A field with any other ungridded dim does not conform,
+  because an interface cannot declare ungridded dims; revisit if that
+  changes.
 
 **10. Message format.** One failure per callback State, header
 `callback contract violation: interface '<name>' (version <v>), Handler

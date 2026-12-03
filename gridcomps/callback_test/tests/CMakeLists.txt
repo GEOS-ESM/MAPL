@@ -46,6 +46,7 @@ set(lifecycle_files
   cap_robin_no_ddv.yaml
   cap_extra_key.yaml
   cap_nh_with_ddv.yaml
+  cap_ddv_3d.yaml
   cap_coarse_owner.yaml
   cap_fine_owner.yaml
   owner_nh.yaml
@@ -57,6 +58,7 @@ set(lifecycle_files
   owner_robin_no_ddv.yaml
   owner_extra_key.yaml
   owner_nh_with_ddv.yaml
+  owner_ddv_3d.yaml
   owner_coarse.yaml
   owner_fine.yaml
   )

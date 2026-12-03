@@ -31,8 +31,8 @@ is checked only against its own interface.
 For each Handler callback State bound to an interface, the framework
 SHALL check, against the realized ESMF State and the Info of its
 members: every required argument is present as a member; every present
-member has the declared item kind and gridded dimensions; every
-required attribute is present on its host (the Info of the member bound
+member has the declared item kind and, for a field, the declared
+dims (see below); every required attribute is present on its host (the Info of the member bound
 to the attribute's declared host argument for scope `member`, the
 callback State's Info for scope `state`) under
 `<interface>/<attribute>`; every present attribute's stored value type
@@ -45,6 +45,18 @@ every rule whose attribute has the rule's value, every argument it
 requires is present; for every argument `w` with `weight_for: a`, if `a`
 is present then `w` is present, and `w`'s geometry equals `a`'s.
 
+A field member's declared dims are checked from its rank and ungridded
+dim count, where g is the dimension count of its geometry (2 for a
+lat-lon grid, 1 for a mesh or location stream): `xyz` is rank g + 1 with
+exactly one ungridded dim, which must be the vertical; `xy` is rank g
+with no ungridded dim; `z` is rank 1 with one ungridded dim, which must
+be the vertical. The vertical is told from another ungridded dim by the
+field's recorded vertical stagger; a field with no recorded stagger
+(one MAPL did not build) is given the benefit of the doubt, so only its
+rank and ungridded count are checked. An interface cannot declare
+ungridded dims, so a field with any other ungridded dim does not
+conform.
+
 #### Scenario: Required argument missing (F1)
 - **WHEN** a `toy_scaling` Handler has no member `quantity`
 - **THEN** wiring fails with a missing-argument error naming
@@ -54,6 +66,13 @@ is present then `w` is present, and `w`'s geometry equals `a`'s.
 - **WHEN** `quantity` is bound to a bundle
 - **THEN** wiring fails with a kind-mismatch error naming `quantity`,
   the found kind and the expected kind
+
+#### Scenario: Field rank does not match the declared dims
+- **WHEN** `mixed_quantity` (declared `xyz`) is bound to a 2-D field, or
+  an `xy` argument to a 2-D field with one ungridded dim and no vertical
+- **THEN** wiring fails with a rank-mismatch error naming the argument,
+  the rank found (and its dims or ungridded count, as far as known) and
+  the rank and dims expected
 
 #### Scenario: Required attribute missing (F3, MF6)
 - **WHEN** `toy_scaling/operation` is absent from the callback State's

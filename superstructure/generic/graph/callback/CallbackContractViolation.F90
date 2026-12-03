@@ -28,6 +28,7 @@ module mapl_CallbackContractViolation_mod
    public :: unreadable_argument_violation
    public :: kind_mismatch_violation
    public :: dims_mismatch_violation
+   public :: rank_mismatch_violation
    public :: missing_attribute_violation
    public :: attribute_type_violation
    public :: attribute_value_not_allowed_violation
@@ -113,8 +114,8 @@ contains
 
    ! Declaration-level dims check (CallbackArgumentSpec%get_dims, 'xyz',
    ! 'xy' or 'z'), compared against the matched export's declared member;
-   ! the realized-State checker (CallbackStateConformance.F90) does not check
-   ! dims at all, only the declaration-level check does.
+   ! the realized-State checker (CallbackStateConformance.F90) checks the
+   ! realized member's rank instead (rank_mismatch_violation).
    function dims_mismatch_violation(argument_name, found_dims, expected_dims) result(violation)
       character(*), intent(in) :: argument_name
       character(*), intent(in) :: found_dims
@@ -134,6 +135,38 @@ contains
            "argument '" // argument_name // "' has dims '" // found_dims // &
            "', expected '" // expected_dims // "'")
    end function dims_mismatch_violation
+
+   ! Realized-State check: the member's rank against the rank its
+   ! argument's declared dims imply. found_detail says what the found
+   ! field is, as far as it is known: "(dims 'xy')", "with 1 ungridded
+   ! dim(s)", or '' when nothing more can be said.
+   function rank_mismatch_violation(argument_name, found_rank, found_detail, expected_rank, expected_dims) &
+        result(violation)
+      character(*), intent(in) :: argument_name
+      integer, intent(in) :: found_rank
+      character(*), intent(in) :: found_detail
+      integer, intent(in) :: expected_rank
+      character(*), intent(in) :: expected_dims
+      type(CallbackContractViolation) :: violation
+
+      character(:), allocatable :: found_text
+
+      found_text = 'rank ' // int_text(found_rank)
+      if (len(found_detail) > 0) found_text = found_text // ' ' // found_detail
+      violation = new_violation('rank_mismatch:' // argument_name, &
+           "argument '" // argument_name // "' has " // found_text // ', expected rank ' // &
+           int_text(expected_rank) // " (dims '" // expected_dims // "')")
+   end function rank_mismatch_violation
+
+   function int_text(value) result(text)
+      integer, intent(in) :: value
+      character(:), allocatable :: text
+
+      character(16) :: buffer
+
+      write(buffer, '(i0)') value
+      text = trim(buffer)
+   end function int_text
 
    ! Spec scenarios F3, MF6 "Required attribute missing". host is the
    ! member name the attribute is hosted on, or '' for a per-State

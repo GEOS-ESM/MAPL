@@ -504,7 +504,19 @@
     - MF9: `test_unused_argument_is_rejected_by_the_invoker` (the
       Invoker's own message; the framework accepts) and
       `Test_TurbulentMixingStep.pf`.
-    - Not done: the realized-State rank check.
+    - Realized-State rank check: `check_field_rank` in
+      `CallbackStateConformance.F90` compares a FIELD member's rank and
+      ungridded-dim count (and its recorded vertical stagger) with its
+      argument's dims (xyz = geom dims + 1 with one ungridded vertical,
+      xy = geom dims with none, z = rank 1 with one ungridded vertical);
+      `Test_CallbackStateConformance.pf` (`test_rank_*`, including a
+      mesh, a location stream and a 2-D field with an ungridded dim that
+      is not a vertical). The rules are in the conformance spec and
+      design.md decision 9. End to end:
+      `test_member_aliasing_a_3d_item_fails_before_mixing` (a member
+      left at the default dims `xy` that aliases a 3-D item). A member
+      that declares the wrong dims never reaches this check: connect
+      fails first (`test_resolve_callback_import_declared_dims_mismatch_*`).
 
 ## 10. Docs
 

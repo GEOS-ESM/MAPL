@@ -13,12 +13,17 @@ module Test_CallbackStateConformance
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELD
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetShared
    use StateItemTestSupport_mod, only: make_latlon_geom, make_test_member
+   use mapl_field_api, only: MAPL_FieldCreate
+   use mapl_UngriddedDims_mod, only: UngriddedDims
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER
    use gFTL2_StringVector, only: StringVector
    use pflogger, only: logging, Logger, AbstractHandler, INFO
    use PFL_LogRecord, only: LogRecord
    use PFL_KeywordEnforcer, only: KeywordEnforcer
    use ESMF, only: ESMF_State, ESMF_StateCreate, ESMF_StateAdd, ESMF_Field, ESMF_FieldBundle
-   use ESMF, only: ESMF_Geom, ESMF_KIND_R4, ESMF_KIND_R8
+   use ESMF, only: ESMF_Geom, ESMF_KIND_R4, ESMF_KIND_R8, ESMF_TYPEKIND_R4
+   use ESMF, only: ESMF_LocStream, ESMF_LocStreamCreate, ESMF_FieldCreate
+   use ESMF, only: ESMF_Mesh, ESMF_MeshCreate, ESMF_MESHELEMTYPE_QUAD, ESMF_MESHLOC_ELEMENT
    use funit
    implicit none
 
@@ -143,15 +148,31 @@ contains
       @assertEqual(0, status)
    end function new_state
 
-   subroutine add_field(state, name, geom)
+   ! dims 'xy' (default): 2-D on geom; 'xyz': 2 levels added; 'z': the 2
+   ! levels only, no horizontal dimension.
+   subroutine add_field(state, name, geom, dims)
       type(ESMF_State), intent(inout) :: state
       character(*), intent(in) :: name
       type(ESMF_Geom), intent(in) :: geom
+      character(*), optional, intent(in) :: dims
 
       type(ESMF_Field) :: field
+      character(:), allocatable :: dims_
       integer :: status
 
-      field = make_test_member(geom, name, 1.0, status)
+      dims_ = 'xy'
+      if (present(dims)) dims_ = dims
+
+      select case (dims_)
+      case ('xyz')
+         field = MAPL_FieldCreate(geom, ESMF_TYPEKIND_R4, num_levels=2, name=name, &
+              vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      case ('z')
+         field = MAPL_FieldCreate(geom, ESMF_TYPEKIND_R4, num_levels=2, name=name, &
+              gridToFieldMap=[0, 0], vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      case default
+         field = make_test_member(geom, name, 1.0, status)
+      end select
       @assertEqual(0, status)
       call ESMF_StateAdd(state, [field], rc=status)
       @assertEqual(0, status)
@@ -216,8 +237,8 @@ contains
 
       geom = geom_a()
       state = new_state()
-      call add_field(state, 'mixed_quantity', geom)
-      call add_field(state, 'air_mass', geom)
+      call add_field(state, 'mixed_quantity', geom, dims='xyz')
+      call add_field(state, 'air_mass', geom, dims='xyz')
       call set_member_string(state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat')
    end function mixing_state
 
@@ -254,6 +275,203 @@ contains
 
       joined = NEW_LINE('a') // '  ' // text
    end function line
+
+   ! Rank: the realized member's rank must match the declared dims
+   ! (xyz = horizontal + vertical, xy = horizontal, z = vertical only), or
+   ! the Handler's solver fails later on a pointer rank error.
+   @test
+   subroutine test_rank_xyz_argument_bound_to_2d_field()
+      type(ESMF_State) :: state
+      type(ESMF_Geom) :: geom
+
+      geom = geom_a()
+      state = new_state()
+      call add_field(state, 'mixed_quantity', geom)
+      call add_field(state, 'air_mass', geom, dims='xyz')
+      call set_member_string(state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat')
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 2 (dims 'xy'), expected rank 3 (dims 'xyz')"), &
+           report_mixing(state, turbulent_mixing('neumann_homogeneous')))
+   end subroutine test_rank_xyz_argument_bound_to_2d_field
+
+   @test
+   subroutine test_rank_xy_argument_bound_to_3d_and_z_fields()
+      type(ESMF_State) :: state
+      type(ESMF_Geom) :: geom
+
+      geom = geom_a()
+      state = new_state()
+      call add_field(state, 'quantity', geom, dims='xyz')
+      call set_state_string(state, 'toy_scaling/operation', 'scale')
+      @assertEqual(HEADER_TOY // line("argument 'quantity' has rank 3 (dims 'xyz'), expected rank 2 (dims 'xy')"), &
+           report_toy(state))
+
+      state = new_state()
+      call add_field(state, 'quantity', geom, dims='z')
+      call set_state_string(state, 'toy_scaling/operation', 'scale')
+      @assertEqual(HEADER_TOY // line("argument 'quantity' has rank 1 (dims 'z'), expected rank 2 (dims 'xy')"), &
+           report_toy(state))
+   end subroutine test_rank_xy_argument_bound_to_3d_and_z_fields
+
+   @test
+   subroutine test_rank_z_argument()
+      type(CallbackInterface) :: iface
+      type(ESMF_State) :: state
+      type(ESMF_Geom) :: geom
+      integer :: status
+
+      iface = make_CallbackInterface(1, 'a profile', rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('mixed_quantity', MAPL_STATEITEM_FIELD, dims='z', rc=status)
+      @assertEqual(0, status)
+
+      geom = geom_a()
+      state = new_state()
+      call add_field(state, 'mixed_quantity', geom, dims='z')
+      @assertEqual(HEADER_TM, report_mixing(state, iface))
+
+      state = new_state()
+      call add_field(state, 'mixed_quantity', geom, dims='xyz')
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 3 (dims 'xyz'), expected rank 1 (dims 'z')"), &
+           report_mixing(state, iface))
+   end subroutine test_rank_z_argument
+
+   ! An ungridded dim beyond the vertical: the rank is wrong and the field
+   ! is described by its ungridded count, not by a dims it does not have.
+   @test
+   subroutine test_rank_with_extra_ungridded_dim()
+      type(ESMF_State) :: state
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: field
+      integer :: status
+
+      geom = geom_a()
+      state = new_state()
+      field = MAPL_FieldCreate(geom, ESMF_TYPEKIND_R4, num_levels=2, name='quantity', &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, ungridded_dims=UngriddedDims([3]), rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateAdd(state, [field], rc=status)
+      @assertEqual(0, status)
+      call set_state_string(state, 'toy_scaling/operation', 'scale')
+      @assertEqual(HEADER_TOY // line("argument 'quantity' has rank 4 with 2 ungridded dim(s), " // &
+           "expected rank 2 (dims 'xy')"), report_toy(state))
+   end subroutine test_rank_with_extra_ungridded_dim
+
+   ! A 2-D field with one ungridded dim has the rank of an xyz field but no
+   ! vertical dimension: it must not be accepted as xyz.
+   @test
+   subroutine test_rank_ungridded_dim_is_not_a_vertical()
+      type(ESMF_State) :: state
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: field
+      integer :: status
+
+      geom = geom_a()
+      state = new_state()
+      field = MAPL_FieldCreate(geom, ESMF_TYPEKIND_R4, name='mixed_quantity', &
+           ungridded_dims=UngriddedDims([3]), rc=status)
+      @assertEqual(0, status)
+      call ESMF_StateAdd(state, [field], rc=status)
+      @assertEqual(0, status)
+      call add_field(state, 'air_mass', geom, dims='xyz')
+      call set_member_string(state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat')
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 3 with 1 ungridded dim(s) " // &
+           "and no vertical dimension, expected rank 3 (dims 'xyz')"), &
+           report_mixing(state, turbulent_mixing('neumann_homogeneous')))
+   end subroutine test_rank_ungridded_dim_is_not_a_vertical
+
+   ! A location stream has one horizontal dimension, so the rank alone
+   ! cannot say xy from z (both 1) or xyz from "xy plus an ungridded dim"
+   ! (both 2); the ungridded count and the recorded vertical do.
+   @test
+   subroutine test_rank_on_a_one_dimensional_geometry()
+      type(CallbackInterface) :: iface_xy, iface_xyz
+      type(ESMF_State) :: state
+      type(ESMF_LocStream) :: locstream
+      type(ESMF_Field) :: flat, with_levels
+      integer :: status
+
+      iface_xy = make_CallbackInterface(1, 'one horizontal dim', rc=status)
+      @assertEqual(0, status)
+      call iface_xy%declare_argument('mixed_quantity', MAPL_STATEITEM_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      iface_xyz = make_CallbackInterface(1, 'one horizontal dim and levels', rc=status)
+      @assertEqual(0, status)
+      call iface_xyz%declare_argument('mixed_quantity', MAPL_STATEITEM_FIELD, dims='xyz', rc=status)
+      @assertEqual(0, status)
+
+      locstream = ESMF_LocStreamCreate(minIndex=1, maxIndex=4, rc=status)
+      @assertEqual(0, status)
+      flat = ESMF_FieldCreate(locstream, typekind=ESMF_TYPEKIND_R4, name='mixed_quantity', rc=status)
+      @assertEqual(0, status)
+      with_levels = ESMF_FieldCreate(locstream, typekind=ESMF_TYPEKIND_R4, name='mixed_quantity', &
+           ungriddedLBound=[1], ungriddedUBound=[2], rc=status)
+      @assertEqual(0, status)
+
+      state = new_state()
+      call ESMF_StateAdd(state, [flat], rc=status)
+      @assertEqual(0, status)
+      @assertEqual(HEADER_TM, report_mixing(state, iface_xy))
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 1 (dims 'xy'), expected rank 2 (dims 'xyz')"), &
+           report_mixing(state, iface_xyz))
+
+      state = new_state()
+      call ESMF_StateAdd(state, [with_levels], rc=status)
+      @assertEqual(0, status)
+      ! No vertical stagger is recorded on a field MAPL did not build, so
+      ! the one ungridded dim is taken as the vertical.
+      @assertEqual(HEADER_TM, report_mixing(state, iface_xyz))
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 2 with 1 ungridded dim(s), " // &
+           "expected rank 1 (dims 'xy')"), report_mixing(state, iface_xy))
+   end subroutine test_rank_on_a_one_dimensional_geometry
+
+   ! A mesh field has one geometry dimension too (the element or node
+   ! index), so the same rules apply as on a location stream.
+   @test
+   subroutine test_rank_on_a_mesh()
+      type(CallbackInterface) :: iface_xy, iface_xyz
+      type(ESMF_State) :: state
+      type(ESMF_Mesh) :: mesh
+      type(ESMF_Field) :: flat, with_levels
+      integer :: status
+
+      iface_xy = make_CallbackInterface(1, 'one horizontal dim', rc=status)
+      @assertEqual(0, status)
+      call iface_xy%declare_argument('mixed_quantity', MAPL_STATEITEM_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      iface_xyz = make_CallbackInterface(1, 'one horizontal dim and levels', rc=status)
+      @assertEqual(0, status)
+      call iface_xyz%declare_argument('mixed_quantity', MAPL_STATEITEM_FIELD, dims='xyz', rc=status)
+      @assertEqual(0, status)
+
+      ! One quadrilateral element on four nodes.
+      mesh = ESMF_MeshCreate(parametricDim=2, spatialDim=2, &
+           nodeIds=[1, 2, 3, 4], &
+           nodeCoords=[0.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8, &
+                       1.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8], &
+           nodeOwners=[0, 0, 0, 0], &
+           elementIds=[1], elementTypes=[ESMF_MESHELEMTYPE_QUAD], elementConn=[1, 2, 3, 4], rc=status)
+      @assertEqual(0, status)
+      flat = ESMF_FieldCreate(mesh, typekind=ESMF_TYPEKIND_R4, meshloc=ESMF_MESHLOC_ELEMENT, &
+           name='mixed_quantity', rc=status)
+      @assertEqual(0, status)
+      with_levels = ESMF_FieldCreate(mesh, typekind=ESMF_TYPEKIND_R4, meshloc=ESMF_MESHLOC_ELEMENT, &
+           name='mixed_quantity', ungriddedLBound=[1], ungriddedUBound=[2], rc=status)
+      @assertEqual(0, status)
+
+      state = new_state()
+      call ESMF_StateAdd(state, [flat], rc=status)
+      @assertEqual(0, status)
+      @assertEqual(HEADER_TM, report_mixing(state, iface_xy))
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 1 (dims 'xy'), expected rank 2 (dims 'xyz')"), &
+           report_mixing(state, iface_xyz))
+
+      state = new_state()
+      call ESMF_StateAdd(state, [with_levels], rc=status)
+      @assertEqual(0, status)
+      @assertEqual(HEADER_TM, report_mixing(state, iface_xyz))
+      @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has rank 2 with 1 ungridded dim(s), " // &
+           "expected rank 1 (dims 'xy')"), report_mixing(state, iface_xy))
+   end subroutine test_rank_on_a_mesh
 
    @test
    subroutine test_conforming_toy_scaling()
@@ -335,8 +553,8 @@ contains
 
       geom = geom_a()
       state = new_state()
-      call add_field(state, 'mixed_quantity', geom)
-      call add_field(state, 'air_mass', geom)
+      call add_field(state, 'mixed_quantity', geom, dims='xyz')
+      call add_field(state, 'air_mass', geom, dims='xyz')
       @assertEqual(HEADER_TM // line("'turbulent_mixing/mix_like' is missing on member 'mixed_quantity'"), &
            report_mixing(state, turbulent_mixing('neumann_homogeneous')))
    end subroutine test_MF6_required_member_attribute_missing
@@ -480,7 +698,7 @@ contains
       type(ESMF_State) :: state
 
       state = new_state()
-      call add_field(state, 'mixed_quantity', geom_a())
+      call add_field(state, 'mixed_quantity', geom_a(), dims='xyz')
       call set_member_string(state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat')
       @assertEqual(HEADER_TM // line("argument 'air_mass' (the weight of 'mixed_quantity') is missing"), &
            report_mixing(state, turbulent_mixing('neumann_homogeneous')))
@@ -504,7 +722,7 @@ contains
       @assertEqual(0, status)
 
       state = new_state()
-      call add_field(state, 'mixed_quantity', geom_a())
+      call add_field(state, 'mixed_quantity', geom_a(), dims='xyz')
       @assertEqual(HEADER_TM // line("'air_mass' is missing as the weight of 'mixed_quantity'"), &
            report_mixing(state, iface))
 
@@ -518,8 +736,8 @@ contains
       type(ESMF_State) :: state
 
       state = new_state()
-      call add_field(state, 'mixed_quantity', geom_a())
-      call add_field(state, 'air_mass', geom_b())
+      call add_field(state, 'mixed_quantity', geom_a(), dims='xyz')
+      call add_field(state, 'air_mass', geom_b(), dims='xyz')
       call set_member_string(state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat')
       @assertEqual(HEADER_TM // line("'air_mass' is on a different geometry than 'mixed_quantity'"), &
            report_mixing(state, turbulent_mixing('neumann_homogeneous')))
@@ -638,7 +856,7 @@ contains
       bundle = make_named_bundle('mixed_quantity')
       call ESMF_StateAdd(state, [bundle], rc=status)
       @assertEqual(0, status)
-      call add_field(state, 'air_mass', geom_a())
+      call add_field(state, 'air_mass', geom_a(), dims='xyz')
       @assertEqual(HEADER_TM // line("argument 'mixed_quantity' has kind 'FIELDBUNDLE', expected 'FIELD'"), &
            report_mixing(state, turbulent_mixing('neumann_homogeneous')))
    end subroutine test_wrong_kind_host_skips_its_attributes
