@@ -31,6 +31,17 @@
 ! -robin_coefficient * (bottom layer after the step) for owner B:
 ! -6 * 0.2 = -1.2 after step 1 and -6 * 2/15 = -0.8 after step 2.
 !
+! The boundary-mode, non-uniform-mass and failure tests below use the same
+! column without a source, so one step gives (the second layer is the bottom):
+!   neumann_homogeneous, heat:   [2, 1],       realized flux 0
+!   neumann, moisture (kappa 1/2, flux 1): A = [[3/2,-1/2],[-1/2,3/2]],
+!       rhs [3, 0+1], so 1/2 [[3/2,1/2],[1/2,3/2]] [3,1] = [5/2, 3/2], flux 1
+!   robin, heat, ddv 5:          [1.6, 0.2],   realized flux -6 * 0.2
+!   dirichlet, heat, value 2:    bottom 2, 2 c1 - 2 = 3, so [5/2, 2], flux
+!       (5/2 - 3) + (2 - 0) = 3/2
+! With the air mass [1, 3] and neumann_homogeneous the operator is
+! A = [[2,-1],[-1/3,4/3]] and phi_new = 3/7 [4, 1] = [12/7, 3/7].
+!
 ! Callbacks are wired by the graph alone: the legacy connection layer skips
 ! every connection whose destination or source declares a callback
 ! interface. So an Invoker can have several owners (each Handler sits in
@@ -55,6 +66,11 @@ module Test_TurbulentMixingLifecycle
 
    real(ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
    character(*), parameter :: GEOS_INTERFACES_FILE = 'callback_interfaces_geos.yaml'
+   ! The check walks the arguments in name order and stops at the first
+   ! difference, so air_mass is the one reported.
+   character(*), parameter :: CROSS_GRID_PATTERN = &
+        "callback argument 'air_mass' of Handler 'OWNER_X/MIXING_CB' differs from Invoker 'INVOKER' in GEOMETRY; .*" // &
+        "cross-grid/units callbacks are not supported yet"
 
    ! One GCM taken through the initialize phases, ready to run.
    type :: Gcm
@@ -139,6 +155,28 @@ contains
       call set_graph_mode(GRAPH_MODE_REGISTRY)
       call reset_callback_registry_for_testing()
    end subroutine stop_gcm
+
+   ! Total of m_k c_k over the two layers of one column.
+   function column_total(air_mass, column) result(total)
+      real(ESMF_KIND_R8), intent(in) :: air_mass(2)
+      real(ESMF_KIND_R8), intent(in) :: column(2)
+      real(ESMF_KIND_R8) :: total
+
+      total = sum(air_mass * column)
+   end function column_total
+
+   ! Budget identity of one mix: sum m (c_after - c_before) - dt F_realized,
+   ! zero when the flux that entered the column accounts for the change.
+   function budget_residual(air_mass, before, after, record) result(residual)
+      real(ESMF_KIND_R8), intent(in) :: air_mass(2)
+      real(ESMF_KIND_R8), intent(in) :: before(2)
+      real(ESMF_KIND_R8), intent(in) :: after(2)
+      type(MixingRecord), intent(in) :: record
+      real(ESMF_KIND_R8) :: residual
+
+      residual = column_total(air_mass, after) - column_total(air_mass, before) &
+           - record%dt * record%first_column_flux
+   end function budget_residual
 
    ! One time step: the user run phase of the whole GCM, then the clock.
    subroutine run_one_step(g, status)
@@ -230,6 +268,22 @@ contains
       do while (catchMatch('status=[0-9]+'))
       end do
    end subroutine drop_propagated_failures
+
+   ! A failure raised while the GCM connects is reported once per frame it
+   ! propagated through, each with the same text. Drops every exception
+   ! that matches the pattern; found says whether there was one.
+   subroutine drop_all_matching(pattern, found)
+      character(*), intent(in) :: pattern
+      logical, optional, intent(out) :: found
+
+      logical :: any_found
+
+      any_found = .false.
+      do while (catchMatch(pattern))
+         any_found = .true.
+      end do
+      if (present(found)) found = any_found
+   end subroutine drop_all_matching
 
    ! Index of the first log record from invoker_name for the handler with
    ! exactly this member name (callback_member_key) and from the given step;
@@ -638,5 +692,297 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_reexported_handlers_merge_under_one_name
+
+   ! Four owners on the Invoker's grid, one per bottom boundary, mixed by
+   ! one Invoker (heat, moisture, heat, heat; the mass is 1 and the step 1 s):
+   ! each closes its budget, sum m dc = dt F_realized, and a second number
+   ! that does not come from the Invoker's own sum is compared: nothing for
+   ! neumann_homogeneous, the flux constant for neumann, -rho v_d c_L for robin,
+   ! the pinned value for dirichlet.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_four_bottom_boundaries_close_their_budgets(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8), parameter :: MASS(2) = [1.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8]
+      real(ESMF_KIND_R8), parameter :: BEFORE(2) = [3.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8]
+      real(ESMF_KIND_R8) :: nh(2), neumann(2), robin(2), dirichlet(2)
+      logical :: same(4)
+      integer :: status, step_status, read_status(4), i
+
+      step_status = -1
+      read_status = -1
+      same = .false.
+      call start_gcm('lifecycle/cap_four_modes.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_NH', 'TRNH', nh, same(1), read_status(1))
+         call read_tracer(g, 'OWNER_N', 'TRN', neumann, same(2), read_status(2))
+         call read_tracer(g, 'OWNER_R', 'TRR', robin, same(3), read_status(3))
+         call read_tracer(g, 'OWNER_D', 'TRD', dirichlet, same(4), read_status(4))
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual([0, 0, 0, 0], read_status, 'reading a tracer failed')
+      @assertTrue(all(same), 'the columns differ')
+      @assertEqual(4, size(records))
+
+      ! The hand-solved columns.
+      @assertEqual([2.0_ESMF_KIND_R8, 1.0_ESMF_KIND_R8], nh, tolerance=TOL)
+      @assertEqual([2.5_ESMF_KIND_R8, 1.5_ESMF_KIND_R8], neumann, tolerance=TOL)
+      @assertEqual([1.6_ESMF_KIND_R8, 0.2_ESMF_KIND_R8], robin, tolerance=TOL)
+      @assertEqual([2.5_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], dirichlet, tolerance=TOL)
+
+      ! Budget closure and the independent number, per owner.
+      i = find_record(records, 'INVOKER', 'OWNER_NH/MIXING_CB', 0)
+      @assertTrue(i > 0, 'neumann_homogeneous owner was not mixed')
+      @assertEqual(0.0_ESMF_KIND_R8, budget_residual(MASS, BEFORE, nh, records(i)), tolerance=TOL)
+      @assertEqual(0.0_ESMF_KIND_R8, records(i)%first_column_flux, tolerance=TOL)
+
+      i = find_record(records, 'INVOKER', 'OWNER_N/MIXING_CB', 0)
+      @assertTrue(i > 0, 'neumann owner was not mixed')
+      @assertEqual(0.0_ESMF_KIND_R8, budget_residual(MASS, BEFORE, neumann, records(i)), tolerance=TOL)
+      @assertEqual(1.0_ESMF_KIND_R8, records(i)%first_column_flux, tolerance=TOL)
+
+      i = find_record(records, 'INVOKER', 'OWNER_R/MIXING_CB', 0)
+      @assertTrue(i > 0, 'robin owner was not mixed')
+      @assertEqual(0.0_ESMF_KIND_R8, budget_residual(MASS, BEFORE, robin, records(i)), tolerance=TOL)
+      @assertEqual(-6.0_ESMF_KIND_R8 * robin(2), records(i)%first_column_flux, tolerance=TOL)
+
+      i = find_record(records, 'INVOKER', 'OWNER_D/MIXING_CB', 0)
+      @assertTrue(i > 0, 'dirichlet owner was not mixed')
+      @assertEqual(0.0_ESMF_KIND_R8, budget_residual(MASS, BEFORE, dirichlet, records(i)), tolerance=TOL)
+      @assertEqual(2.0_ESMF_KIND_R8, dirichlet(2), tolerance=TOL)
+      @assertEqual(1.5_ESMF_KIND_R8, records(i)%first_column_flux, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_four_bottom_boundaries_close_their_budgets
+
+   ! An owner whose air mass differs by layer ([1, 3]) with neumann_homogeneous
+   ! and no source: the mass-weighted total is unchanged and the column is the
+   ! exact solution of the mass-weighted operator.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_nonuniform_air_mass_conserves_the_weighted_total(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8), parameter :: MASS(2) = [1.0_ESMF_KIND_R8, 3.0_ESMF_KIND_R8]
+      real(ESMF_KIND_R8) :: e_step1(2)
+      logical :: same1
+      integer :: status, step_status, read_status
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_nonuniform_mass.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_E', 'TRE', e_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertTrue(same1, 'the columns differ')
+
+      @assertEqual([12.0_ESMF_KIND_R8/7, 3.0_ESMF_KIND_R8/7], e_step1, tolerance=TOL)
+      @assertEqual(3.0_ESMF_KIND_R8, column_total(MASS, e_step1), tolerance=TOL)
+      @assertEqual(1, size(records))
+      @assertEqual(0.0_ESMF_KIND_R8, records(1)%first_column_flux, tolerance=TOL)
+      @assertEqual(0.0_ESMF_KIND_R8, budget_residual(MASS, [3.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8], e_step1, records(1)), &
+           tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_nonuniform_air_mass_conserves_the_weighted_total
+
+   ! The Invoker alone rejects an unused argument: robin's dry_deposition_velocity
+   ! bound on a neumann_homogeneous owner passes the interface (no rule forbids
+   ! it), and the Invoker's own message, not a conformance report, fails the
+   ! run before any mixing.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unused_argument_is_rejected_by_the_invoker(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: x_step1(2)
+      logical :: reported, same1
+      integer :: status, step_status, read_status
+
+      step_status = 0
+      read_status = -1
+      reported = .false.
+      call start_gcm('lifecycle/cap_nh_with_ddv.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         reported = catchMatch("dry_deposition_velocity is bound but bottom_boundary is 'neumann_homogeneous', not robin")
+         call drop_propagated_failures()
+         call read_tracer(g, 'OWNER_X', 'TRX', x_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(reported, 'the Invoker must name the unused argument')
+      @assertTrue(step_status /= 0, 'the run must fail')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+
+      @assertEqual([3.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8], x_step1, tolerance=TOL)
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unused_argument_is_rejected_by_the_invoker
+
+   ! A robin owner without the dry_deposition_velocity the rule requires fails
+   ! the first run with the conformance report; nothing is mixed.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_robin_owner_without_velocity_fails_before_mixing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: x_step1(2)
+      logical :: reported, same1
+      integer :: status, step_status, read_status
+
+      step_status = 0
+      read_status = -1
+      reported = .false.
+      call start_gcm('lifecycle/cap_robin_no_ddv.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         reported = catchMatch("requires argument 'dry_deposition_velocity', which is missing")
+         call drop_propagated_failures()
+         call read_tracer(g, 'OWNER_X', 'TRX', x_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(reported, 'the conformance report must name the rule and the argument')
+      @assertTrue(step_status /= 0, 'the run must fail')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertEqual([3.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8], x_step1, tolerance=TOL)
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_robin_owner_without_velocity_fails_before_mixing
+
+   ! A member key the interface does not declare (bottom_bondary) fails the
+   ! first run, naming the key and the legal names; nothing is mixed.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unknown_member_key_fails_before_mixing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: x_step1(2)
+      logical :: reported, same1
+      integer :: status, step_status, read_status
+
+      step_status = 0
+      read_status = -1
+      reported = .false.
+      call start_gcm('lifecycle/cap_extra_key.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         reported = catchMatch("'turbulent_mixing/bottom_bondary' is not a declared attribute or call scalar; " // &
+              "legal names: bottom_boundary, mix_like")
+         call drop_propagated_failures()
+         call read_tracer(g, 'OWNER_X', 'TRX', x_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(reported, 'the conformance report must name the key and the legal names')
+      @assertTrue(step_status /= 0, 'the run must fail')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertEqual([3.0_ESMF_KIND_R8, 0.0_ESMF_KIND_R8], x_step1, tolerance=TOL)
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unknown_member_key_fails_before_mixing
+
+   ! An owner that binds no air_mass, the weight of mixed_quantity: the
+   ! report names air_mass and its weighted argument, and the GCM does not
+   ! get past connect.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_owner_without_air_mass_fails_before_mixing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      logical :: reported
+      integer :: status
+
+      call start_gcm('lifecycle/cap_no_air_mass.yaml', g, status)
+      call drop_all_matching("argument 'air_mass' [(]the weight of 'mixed_quantity'[)] is missing", reported)
+      call drop_propagated_failures()
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertTrue(status /= 0, 'connect must fail')
+      @assertTrue(reported, 'the conformance report must name air_mass as the weight')
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_owner_without_air_mass_fails_before_mixing
+
+   ! An owner on a coarser grid than the Invoker's: connect fails, naming the
+   ! argument, the Handler, the Invoker and the geometry, and saying that
+   ! cross-grid callbacks are not supported yet. Nothing runs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_coarser_owner_fails_at_connect(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      logical :: reported
+      integer :: status
+
+      call start_gcm('lifecycle/cap_coarse_owner.yaml', g, status)
+      call drop_all_matching(CROSS_GRID_PATTERN, reported)
+      call drop_all_matching('could not bind callback member')
+      call drop_propagated_failures()
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertTrue(status /= 0, 'connect must fail')
+      @assertTrue(reported, 'the failure must name the argument, the Invoker, the geometry and the missing support')
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_coarser_owner_fails_at_connect
+
+   ! The same for an owner on a finer grid.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_finer_owner_fails_at_connect(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      logical :: reported
+      integer :: status
+
+      call start_gcm('lifecycle/cap_fine_owner.yaml', g, status)
+      call drop_all_matching(CROSS_GRID_PATTERN, reported)
+      call drop_all_matching('could not bind callback member')
+      call drop_propagated_failures()
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertTrue(status /= 0, 'connect must fail')
+      @assertTrue(reported, 'the failure must name the argument, the Invoker, the geometry and the missing support')
+      @assertEqual(0, size(records))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_finer_owner_fails_at_connect
 
 end module Test_TurbulentMixingLifecycle

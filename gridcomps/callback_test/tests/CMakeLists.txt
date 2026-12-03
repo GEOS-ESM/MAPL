@@ -40,6 +40,25 @@ set(lifecycle_files
   owner_b.yaml
   owner_c.yaml
   invoker.yaml
+  cap_four_modes.yaml
+  cap_nonuniform_mass.yaml
+  cap_no_air_mass.yaml
+  cap_robin_no_ddv.yaml
+  cap_extra_key.yaml
+  cap_nh_with_ddv.yaml
+  cap_coarse_owner.yaml
+  cap_fine_owner.yaml
+  owner_nh.yaml
+  owner_neumann.yaml
+  owner_robin.yaml
+  owner_dirichlet.yaml
+  owner_e.yaml
+  owner_no_air_mass.yaml
+  owner_robin_no_ddv.yaml
+  owner_extra_key.yaml
+  owner_nh_with_ddv.yaml
+  owner_coarse.yaml
+  owner_fine.yaml
   )
 foreach (lifecycle_file ${lifecycle_files})
   configure_file(

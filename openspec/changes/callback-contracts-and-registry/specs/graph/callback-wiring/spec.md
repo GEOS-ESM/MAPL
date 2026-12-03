@@ -175,9 +175,11 @@ snapshot and no delta.
   a plain area average would give `ΔO = 2`, a gain of 80a
 
 #### Scenario: Same grid, no delta (M1) *(deferred)*
+(The same-grid part is tested through the lifecycle; only the cross-grid
+parts below wait for 6.5.)
 - **WHEN** a `turbulent_mixing` owner shares the Invoker's grid
-- **THEN** the transform report shows no regrid and no snapshot, and
-  the owner field equals the Invoker's result
+- **THEN** the Invoker mixes the owner's own Field in place and the
+  owner field equals the Invoker's result
 
 #### Scenario: Coarser non-nested owner closes its budget (M3) *(deferred)*
 - **WHEN** an owner on a non-nested 6°×7.5° grid with non-uniform mass

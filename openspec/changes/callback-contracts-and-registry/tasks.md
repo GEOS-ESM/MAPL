@@ -463,6 +463,48 @@
   so callback States exist only in test code.
 - [x] 9.3 Mock tracer owners on the three owner geometries.
 - [ ] 9.4 Test matrix M1, M3-M9 and MF1-MF9 (M2 is 6.3).
+  - **Status:** same-grid slice done (commit trailer `Plan-Task:
+    CB-9.4-minimal`); the cross-grid halves wait for 6.5. Per label, the
+    test that covers it (all lifecycle tests are in
+    `Test_TurbulentMixingLifecycle.pf`):
+    - M1: `test_invoker_mixes_owner_in_place`,
+      `test_four_bottom_boundaries_close_their_budgets` (a heat and a
+      moisture owner; the owner's own Field is mixed in place and the
+      values are hand-checked). Not asserted: that no transform node or
+      snapshot is inserted. Not covered: `realized_surface_upward_flux`
+      bound by the owner (the shipped interface has no such argument).
+    - M2: task 6.3.
+    - M3, M4: connect fails for a coarser or finer owner,
+      `test_coarser_owner_fails_at_connect`,
+      `test_finer_owner_fails_at_connect`. Deferred to 6.5: the budget
+      closure and the column fill on those grids.
+    - M5-M8 (neumann_homogeneous, neumann, robin, dirichlet), same grid:
+      `test_four_bottom_boundaries_close_their_budgets` (the budget
+      identity plus F = 0, F = 1 for moisture, F = -rho v_d c*_L). For
+      dirichlet the budget identity is tautological (the Invoker computes
+      the flux from that sum); its independent checks are the hand-solved
+      column, the pinned value c*_L = 2 and the flux 3/2.
+      The coarser half is the connect failure above; its budget closure
+      waits for 6.5.
+    - M9 (positivity of the robin M-matrix): solver level only, in
+      `Test_ImplicitColumnDiffusion.pf`; no lifecycle test.
+    - Extra: `test_nonuniform_air_mass_conserves_the_weighted_total` (air
+      mass [1, 3], mass-weighted total unchanged, exact column).
+    - MF1: `test_owner_without_air_mass_fails_before_mixing` (fails at
+      connect, not at the first run) and `Test_CallbackStateConformance.pf`.
+      MF1b, MF4: `Test_CallbackStateConformance.pf`.
+      MF2: `test_weight_of_unknown_argument`; MF3:
+      `test_weight_not_extensive`, `test_weight_optional_but_weighted_required`
+      (all in `Test_CallbackRegistrationLoader.pf`).
+    - MF5, MF6: `test_owner_with_disallowed_value_fails_before_mixing`,
+      `test_owner_with_missing_attribute_fails_before_mixing`.
+    - MF7: `test_robin_owner_without_velocity_fails_before_mixing`.
+    - MF8: `test_unknown_member_key_fails_before_mixing` (the legal names
+      come out alphabetical: bottom_boundary, mix_like).
+    - MF9: `test_unused_argument_is_rejected_by_the_invoker` (the
+      Invoker's own message; the framework accepts) and
+      `Test_TurbulentMixingStep.pf`.
+    - Not done: the realized-State rank check; 5.1c.
 
 ## 10. Docs
 

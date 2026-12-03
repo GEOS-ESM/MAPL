@@ -12,13 +12,16 @@
 ! "tracer_owner" holds what only Fortran
 ! can do at run time: the tracer's name, the callback attributes this owner
 ! sets (mix_like, and bottom_boundary when it differs from the interface
-! default), the initial column profile, a constant source this owner adds
+! default), the initial column profile, the air mass (one number for every
+! layer, or one per layer), a constant source this owner adds
 ! to its own tracer on every Run (the part the owner computes itself;
 ! mixing is the callback's), a constant dry_deposition_velocity, and
 ! whether it attaches the get and put methods.
 !
 ! An attribute left out of the YAML is not set, so a non-conforming owner
-! is one with its mix_like missing or not allowed.
+! is one with its mix_like missing or not allowed. extra_attribute_name
+! and extra_attribute_value set one more string key in the member's
+! interface namespace, for an owner whose key the interface does not declare.
 !
 ! Counters of the attached methods are module-level for the test to read;
 ! the module sits in a shared library the test links, so the dlopen the
@@ -123,11 +126,22 @@ contains
 
       type(ESMF_Field) :: field
       real(ESMF_KIND_R8), pointer :: air_mass(:,:,:)
-      integer :: status
+      real(ESMF_KIND_R8), allocatable :: per_layer(:)
+      logical :: is_sequence
+      integer :: k, status
 
       call ESMF_StateGet(internal_state, AIR_MASS_NAME, field, _RC)
       call ESMF_FieldGet(field, farrayPtr=air_mass, _RC)
-      air_mass = ESMF_HConfigAsR8(owner_cfg, keyString='air_mass', _RC)
+      is_sequence = ESMF_HConfigIsSequence(owner_cfg, keyString='air_mass', _RC)
+      if (is_sequence) then
+         per_layer = ESMF_HConfigAsR8Seq(owner_cfg, keyString='air_mass', _RC)
+         _ASSERT(size(per_layer) == size(air_mass, 3), 'MockTracerOwner: air_mass list length is not the layer count')
+         do k = 1, size(per_layer)
+            air_mass(:,:,k) = per_layer(k)
+         end do
+      else
+         air_mass = ESMF_HConfigAsR8(owner_cfg, keyString='air_mass', _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine fill_air_mass
@@ -141,7 +155,7 @@ contains
       type(ESMF_Field) :: field
       real(ESMF_KIND_R8), pointer :: tracer(:,:,:), deposition_velocity(:,:)
       real(ESMF_KIND_R8), allocatable :: profile(:)
-      character(:), allocatable :: tracer_name, value
+      character(:), allocatable :: tracer_name, value, extra_name
       logical :: is_present, attach
       integer :: k, status
 
@@ -172,6 +186,13 @@ contains
          call set_member_attribute(cb_state, TURBULENT_MIXING_ATTRIBUTE_BOTTOM_BOUNDARY, value, _RC)
       end if
 
+      is_present = ESMF_HConfigIsDefined(tracer_cfg, keyString='extra_attribute_name', _RC)
+      if (is_present) then
+         extra_name = ESMF_HConfigAsString(tracer_cfg, keyString='extra_attribute_name', _RC)
+         value = ESMF_HConfigAsString(tracer_cfg, keyString='extra_attribute_value', _RC)
+         call set_member_attribute(cb_state, extra_name, value, _RC)
+      end if
+
       is_present = ESMF_HConfigIsDefined(tracer_cfg, keyString='attach_methods', _RC)
       if (is_present) then
          attach = ESMF_HConfigAsLogical(tracer_cfg, keyString='attach_methods', _RC)
@@ -184,8 +205,9 @@ contains
       _RETURN(_SUCCESS)
    end subroutine initialize_tracer
 
-   ! Both attributes are member-scoped on mixed_quantity, so they live in
-   ! that member's Info under "<interface>/<attribute>".
+   ! The interface's attributes are member-scoped on mixed_quantity, so they
+   ! live in that member's Info under "<interface>/<attribute>"; a key the
+   ! interface does not declare goes in the same place.
    subroutine set_member_attribute(cb_state, attribute, value, rc)
       type(ESMF_State), intent(inout) :: cb_state
       character(*), intent(in) :: attribute

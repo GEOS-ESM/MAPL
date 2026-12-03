@@ -1,0 +1,24 @@
+# Neumann_homogeneous owner with a different air mass in each layer, no source.
+mapl:
+  states:
+    internal:
+      TRE: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: TRE, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: TRE
+  air_mass: [1.0, 3.0]
+  mix_like: heat
+  bottom_boundary: neumann_homogeneous
+  initial: [3.0, 0.0]
+  attach_methods: true
