@@ -1,352 +1,747 @@
 # Callbacks
 
-Source: `superstructure/generic/graph/{CallbackInterface,CallbackArgumentSpec,CallbackMethodSpec,AccessSpec,CallbackInterfaceRegistry,CallbackStateBinding,CallbackMethodBinding}.F90`,
-containers `CallbackArgumentSpecMap`/`AccessSpecMap`/`CallbackMethodSpecMap`/
-`CallbackInterfaceIdInterfaceMap`/`CallbackServiceNameIdMap`/
-`CallbackMethodAttachmentMap`. Wiring lives in
-`superstructure/generic/GraphBuilder_CallbackWiring_smod.F90`.
+A callback lets one component (the **Invoker**) call a procedure that
+another component (the **Handler**) attached to a State the Handler
+exports, and lets the Invoker work on the Fields in that State, under a
+written contract that MAPL checks.
 
-## No special node type
+This file describes the callback code in
+`superstructure/generic/graph/callback/`, the callback parts of
+`superstructure/generic/GraphBuilder*.F90`, and the test tools in
+`gridcomps/callback_test/`. For how to write the registration file and what
+its error messages mean, see the
+[user guide page](../user_guide/docs/callback_registration_file.md).
+`GLOSSARY.md` maps legacy terms to graph terms.
 
-A callback State is an ordinary `StateItemNode` holding a `STATE`-kind
-`GraphStateItem` — real ESMF State with attached methods via
-`ESMF_MethodAdd`/`ESMF_MethodExecute`. No special `GraphNode` subclass.
+## Overview
 
-## Concepts and where they live
+### Words used here
+
+- **Handler**: a component that owns a *callback State* and attaches
+  procedures to it. (The component that serves the request.)
+- **Invoker**: a component that calls those procedures on a callback State it
+  does not own. (The component that makes the request.)
+- **Callback State**: an ordinary `ESMF_State` the Handler exports. Its
+  *members* are state items (a Field, a FieldBundle or a State, as the
+  argument's `kind` says), one for each *argument* of the contract that the
+  Handler provides; an optional argument may be absent. (Handler declarations
+  in YAML support Field members only today.) Its Info holds attribute
+  values. The Handler attaches its procedures to it by name
+  (`ESMF_MethodAdd`, wrapped by `StateAddMethod`), for example `get` and
+  `put`.
+- **Contract** (also *callback interface*): the written description of what a
+  callback State must hold and what the Invoker may call. It has a name and a
+  version, for example `turbulent_mixing` version 1. Contracts are not
+  written in Fortran. They are read from one YAML file, the *registration
+  file*, at program start.
+- **Collection**: the State the Invoker gets for one callback import. It
+  holds the callback States of every Handler the import was connected to.
+- **The graph**: MAPL3's internal record of every import, export and
+  internal item, and of what feeds what. A Handler's callback State is one
+  more item in it; nothing about callbacks is a special kind of graph node.
+
+### One example: `turbulent_mixing`
+
+GEOS wants one component (turbulence) to mix tracers that many other
+components own (dust, sea salt, ...). The owners do not know how to mix and
+the mixer does not know what tracers exist. The contract `turbulent_mixing`,
+shipped in `callback_interfaces_geos.yaml`, says:
+
+| Part | What it declares |
+|---|---|
+| arguments | `mixed_quantity` (3-D field, required), `air_mass` (3-D, required, the mass weight of `mixed_quantity`), `dry_deposition_velocity` (2-D, optional) |
+| methods | `get` (runs before the Invoker mixes; `mixed_quantity`, `air_mass` and `dry_deposition_velocity` are `out` of the Handler), `put` (runs after; `mixed_quantity` is `in` to the Handler) |
+| attributes | `mix_like` (required: `heat`, `moisture` or `momentum`) and `bottom_boundary` (default `neumann_homogeneous`; also `neumann`, `robin`, `dirichlet`), both set on the `mixed_quantity` member |
+| rule | when `bottom_boundary` is `robin`, `dry_deposition_velocity` is required |
+
+**Who declares what.**
+
+- *Registration file* (`callback_interfaces.yaml` in the run directory): the
+  contract above, once per experiment.
+- *Handler* (a dust component, say): an export named, for example,
+  `MIXING_CB` that says `callback_interface: turbulent_mixing`, with
+  `members:` that alias its own internal tracer and air-mass items. In its
+  own initialize it sets `mix_like` (and `bottom_boundary` if it is not the
+  default) on the `mixed_quantity` member's Info, and attaches `get` and
+  `put`.
+- *Invoker* (the mixer): an import, also declared `callback_interface:
+  turbulent_mixing`.
+- *Their parent*: an ordinary connection from the Handler to the Invoker's
+  import. `all_unsatisfied: true` collects every Handler of the source
+  component that fits the contract.
+
+**What the Invoker calls.** In its run method the Invoker asks for an
+iterator over its import (`begin_callback_collection`), optionally asks that
+every Handler be checked (`check_all`), then loops: `advance`, `current`
+(a handle on one Handler), `execute('get')`, read the attributes and Fields
+from the handle's State and mix the tracer **in place**, `execute('put')`.
+`execute` only runs the procedure the Handler attached. It moves no data,
+because the Invoker and the Handler share the same Field storage.
+
+**What MAPL checks, and when.**
+
+1. At program start the registration file is loaded and validated.
+2. At the connect phase of initialization, each Handler's *declared* members
+   are checked against the contract (are the required members there, is each
+   the right kind and dims). Then each member's grid is compared with the
+   Invoker's, and, where the contract states a concrete unit for the argument,
+   the member's units with that unit.
+3. Before the first `execute` on a Handler's State (or at `check_all`), the
+   *realized* State is checked: attribute values, allowed values, unknown
+   keys, rules, weights, Field rank. This is lazy because a Handler sets its
+   attribute values in its own initialize, after the State exists.
+
+**What happens on a grid mismatch.** Suppose the Handler component `OWNER_X`
+runs on a coarser grid than the mixer, `INVOKER`. At step 2, the connect phase fails. The error
+log has one line:
+
+```
+callback argument 'air_mass' of Handler 'OWNER_X/MIXING_CB' differs from Invoker 'INVOKER' in GEOMETRY; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)
+```
+
+and the phase fails with one message per failed import:
+
+```
+GraphBuilder: callback import INVOKER:MIXING_CB: could not bind callback member 'MIXING_CB' (the error logged just before this names the cause)
+```
+
+(The check walks arguments in name order and stops at the first difference,
+which is why `air_mass` is named and not `mixed_quantity`.) Nothing runs.
+Regridding between the two grids is not built; see
+[the same-grid limit](#the-same-grid-limit).
+
+The tests that run this whole example from YAML are in
+`gridcomps/callback_test/tests/Test_TurbulentMixingLifecycle.pf`, with the
+component YAMLs in `gridcomps/callback_test/tests/lifecycle/`.
+
+### What works today, and where
+
+Callbacks run only in **graph mode with the graph filling the user States**.
+In every run today that is switched on by test code alone
+(`set_graph_mode`, `set_graph_owns_user_states`); no Cap or GEOS run path
+turns it on, so in a normal run callback States do not exist. In the default
+mode, advertising a callback declaration logs a warning that nothing wires
+it. The registration file itself is loaded in every MAPL program at
+initialization, graph mode or not. Only a program driven by the Cap
+(`mapl_cap_create`) also reports it and freezes the registry; a program
+without the Cap, such as a unit test, can still register interfaces in code
+after loading.
+
+## Source map
+
+Source: `superstructure/generic/graph/callback/` (`CallbackInterface`,
+`CallbackArgumentSpec`, `CallbackMethodSpec`, `CallbackArgumentOptions`,
+`CallbackAttributeSpec`, `CallbackCallScalarSpec`, `CallbackRule`,
+`CallbackInterfaceRegistry`, `CallbackRegistrationLoader`,
+`CallbackStateConformance`, `CallbackContractViolation`,
+`CallbackContractReport`, `CallbackAttributeAccess`, `CallbackStateBinding`,
+`CallbackMethodBinding`, `CallbackValueType`, `TurbulentMixingConstants`, and the shipped
+`callback_interfaces_geos.yaml`), plus `graph/AccessSpec.F90`,
+`graph/EsmfStateMethodInvoker.F90` and the gFTL containers in
+`graph/containers/` (`CallbackArgumentSpecMap`, `CallbackMethodSpecMap`,
+`CallbackAttributeSpecMap`, `CallbackCallScalarSpecMap`, `CallbackRuleVector`,
+`CallbackInterfaceIdInterfaceMap`, `CallbackServiceNameIdMap`,
+`CallbackArgumentOptionsMap`, `AccessSpecMap`, `CallbackMethodAttachmentMap`,
+`CallbackMethodBindingMap`). Wiring and
+execution live in `superstructure/generic/GraphBuilder_CallbackWiring_smod.F90`,
+`GraphBuilder_CallbackRealization_smod.F90` and
+`GraphBuilder_CallbackExecution_smod.F90`. Test tools:
+`gridcomps/callback_test/`.
 
 | Concept | Module | Role |
 |---|---|---|
-| `CallbackInterface` | `CallbackInterface.F90` | reusable contract: argument name → `CallbackArgumentSpec`, method name → `CallbackMethodSpec`. Carries **no** service-name field — that's the registry's key, not a duplicated field. |
-| `CallbackArgumentSpec` | `CallbackArgumentSpec.F90` | one declared argument of an interface |
-| `CallbackMethodSpec` | `CallbackMethodSpec.F90` | one method's argument-access declarations: argument name → `AccessSpec`. Lets one argument shared across methods carry a different access mode per method (e.g. PassiveTracer's `tracers` is OUT in `get`, IN in `put`) |
-| `AccessSpec` | `AccessSpec.F90` | general MAPL access-mode classification (not callback-specific) — introduced for `MethodGraphNode`'s own argument declarations, reused here unchanged |
-| `CallbackInterfaceRegistry` | `CallbackInterfaceRegistry.F90` | the one shared, cross-`ComponentGraph` lookup for `CallbackInterface` values, keyed by service name / `CallbackInterfaceId` |
-| `CallbackStateBinding` | `CallbackStateBinding.F90` | one callback State's realized contract: which interface, its `StateItemNode`'s `NodeId`, argument→member `NodeId` map, method→attachment map |
-| `CallbackMethodBinding` | `CallbackMethodBinding.F90` | the method-level binding: only the invoked `MethodGraphNode`'s `NodeId`. Nothing of the Invoker's is wired into a member, so it stores no get/put endpoints and no put network |
+| `CallbackInterface` | `CallbackInterface.F90` | the contract: version, summary, arguments, methods, attributes, call scalars, rules. Carries **no** service-name field; the name is the registry's key. |
+| `CallbackArgumentSpec` | `CallbackArgumentSpec.F90` | one declared argument: kind, dims, optional, extensive, weight, units |
+| `CallbackMethodSpec` | `CallbackMethodSpec.F90` | one method's access declarations: argument name → `AccessSpec`, plus per-argument options. One argument can carry a different access per method (`mixed_quantity` is `out` in `get` and `in` in `put`). |
+| `AccessSpec` | `AccessSpec.F90` | general MAPL access-mode classification (`in`, `out`, `inout`), not callback-specific; reused here unchanged |
+| `CallbackAttributeSpec`, `CallbackCallScalarSpec`, `CallbackRule` | same-named files | one attribute, call scalar, rule of a contract |
+| `CallbackInterfaceRegistry` | `CallbackInterfaceRegistry.F90` | the one shared lookup for contracts, keyed by name or `CallbackInterfaceId` |
+| `CallbackStateBinding` | `CallbackStateBinding.F90` | one Handler State's realized contract: which interface, the State's `NodeId`, argument → member `NodeId`, method → attachment |
+| `CallbackMethodBinding` | `CallbackMethodBinding.F90` | the method-level binding: only the invoked `MethodGraphNode`'s `NodeId` |
 
-## CallbackInterfaceRegistry: singleton, hidden behind wrappers
+A `NodeId` is the graph's handle for one node. A callback State is an
+ordinary `StateItemNode` (the graph node for one state item) holding a
+`STATE`-kind payload; there is no special `GraphNode` subclass for it.
 
-A private module-level singleton (`CallbackInterfaceRegistry.F90:46`),
-never exposed directly — only four public wrapper procedures:
-`register_callback_interface`, `get_callback_interface`,
-`get_callback_interface_by_name`, `lookup_callback_interface_id`.
-Rationale: callback interfaces must be shared across every
-`ComponentGraph` in a hierarchy; threading a pointer down from a root
-owner is awkward, so a keyed/wrapped singleton is used instead (same
-"narrower wrapper procedures hiding a singleton" idiom as
-`HierarchyRegistry` — see `hierarchy-and-component-graph.md`).
-`register_callback_interface` rejects a duplicate service name,
-leaving the original registration unchanged.
+## The contract
 
-## In place: the Invoker works on the server's own State
+A `CallbackInterface` is built by `declare_argument`, `declare_method`,
+`set_method_argument_access`, `declare_attribute`, `declare_call_scalar` and
+`declare_rule`. The registration-file loader calls these, so a file gets the
+same checks as code. Nothing in production code builds a contract by hand.
 
-This version supports one case, the known GEOS use: the callback's
-members are on the Invoker's grid and in the Invoker's units, and the
-Invoker works on them **in place**.
+**Header.** An integer `version` of at least 1, a one-line `summary`, and an
+optional `description`. The version is recorded and reported; nothing
+compares versions.
 
-- The Invoker gets the server's own composite `ESMF_State` (an
-  `ESMF_NamedAlias` of it) from `%current()%get_state()` and reads and
-  writes its members directly. A member owns its storage: an `alias:`
-  member is the owner's INTERNAL Field itself, and a plain member is a
-  Field the framework creates for that member alone, with its own Info.
-  Two servers therefore never share a member's Field or attributes.
-- Nothing of the Invoker's is wired into a member. The forward network has
-  no edge whose target is a member, and no per-method put network exists.
-  The one callback edge is `collection -> import`
-  (`resolve_callback_destination`), which lets the import count as
-  satisfied.
-- `%execute(method)` runs only the procedure the server attached to its
-  State. Data moves because the Invoker and the server touch the same
-  storage, not because anything is pulled or copied.
-- A grid or units difference between a member and the Invoker is a fatal,
-  named error at connect (see the compatibility check below).
-  Cross-grid and cross-units callbacks are not supported yet.
+**Arguments.** Each has a name and:
 
-*Removed:* `provides:`/`receives:` on the Invoker's import, the
-Invoker-side copy, provider maps, per-method put networks, the pull of get
-arguments and the advance of put arguments, and `wire_callback_argument`.
-`provides:`/`receives:` are now a parse-time error. The transforms
-(`SnapshotTransform`, `WeightedDeltaBackTransform`,
-`ConservativeColumnFillTransform`) remain, stand-alone and unwired, for the
-later cross-grid design: an Invoker-side copy on its own grid, filled and
-drained by per-method networks whose last transform writes into the
-owner's Field.
+- `kind`: `field` (default), `bundle` or `state`. A `members:` YAML entry can
+  only answer a `field` argument.
+- `dims`: `xyz` (horizontal and vertical), `xy` (horizontal only) or `z`
+  (vertical only). Required for a field. At realize time a field's rank must
+  match (see Conformance).
+- `optional`: default false. An optional argument the Handler leaves out is
+  skipped everywhere.
+- `extensive`: default false; true means a per-area quantity such as a mass.
+- `weight_for`: names another argument that this one is the mass weight of.
+  The weight must be extensive; the weighted argument must not be; the weight
+  must be required whenever the weighted argument is.
+- `units`: a concrete unit (`kg kg-1`), or `$<name>` for a placeholder that a
+  Handler binds with `units: {<name>: '<unit>'}` on its member; every
+  placeholder must be bound before the State is realized. Two arguments that
+  name the same placeholder are linked.
 
-## Handler / Invoker
+**Methods.** Each method maps argument names to an access (`in`, `out` or
+`inout`) and, optionally, options. The only option is `put_flavour` (`value`
+or `delta`). It is stored and returned, but nothing reads it yet: in the
+same-grid model the Invoker writes the member in place. Method names are the
+interface's own (`get` and `put` are the convention, not built in). The
+registration file requires at least one method per contract.
 
-- **Handler**: owns a callback State and its attached implementation.
-- **Invoker**: calls an attached method on a callback State it does
-  not own.
+**Attributes.** Named values stored in Info under `<interface>/<attribute>`:
 
-These terms are kept deliberately (see `open-questions.md`) because
-"service provider" framing breaks on real examples: in one case (DYN
-invoking Advection) the invoker does not own/provide the data; in
-another (Aerosol) the same component both handles callbacks *and*
-provides the science.
+- `type`: `integer`, `real`, `logical`, `string`, or `list of <type>`. Real
+  accepts 4-byte or 8-byte storage; integer and real are distinct and are
+  read without conversion.
+- `scope`: `member` (default; stored on the Info of the member of the
+  argument named by `host_argument`) or `state` (stored on the callback
+  State's own Info). A member-scoped attribute must name a host argument that
+  is declared, required, and not itself a weight. A state-scoped one must not.
+- `required` (default false; a required attribute cannot have a default),
+  `default`, and `allowed` (strings and integers only; a default must lie in
+  it).
+
+**Call scalars.** Named scalars written into the callback State's own Info
+just before a call: a `type` (no lists) and `written_by` (`invoker` or
+`handler`). The writer is a convention for callers; the setter
+`MAPL_CallbackSetScalar` checks the name and type but not who calls it.
+
+**Rules.** "When attribute `a` has value `v`, arguments `x, ...` are
+required." A rule names a declared attribute, a value legal for it, and only
+declared *optional* arguments. A rule cannot test a list attribute.
+
+**Names.** No name in a contract may contain `/`, because `/` separates the
+interface namespace from the attribute name in Info.
+
+## The registration file and the registry
+
+`CallbackRegistrationLoader` reads `./callback_interfaces.yaml`, relative to
+the current working directory, with ESMF HConfig. There is no setting that
+names another path. The loader runs from `MaplFramework%initialize`, so every
+MAPL program, a unit-test executable included, loads it. Format, an example
+and the errors are in the user guide page.
+
+- **All or nothing.** Every entry is built and validated before any is
+  registered. Loading stops at the first bad entry and registers nothing from
+  the file. An error names the file, the interface, the key and, where a name
+  was wrong, the legal names.
+- **Missing file.** Not an error. The registry is marked "no file". The error
+  comes only when something looks up an interface and the registry is empty
+  because no file was found: `no callback_interfaces.yaml found in <cwd>`. A
+  file that was found, even an empty one, gets the generic "not registered"
+  message instead.
+- **Duplicates.** A repeated top-level interface name, or a repeated argument,
+  method, attribute or call-scalar name inside one entry, is a load error.
+  A repeated *scalar* key inside one entry (a second `version:`) is not
+  detected: HConfig's by-key lookup silently returns the first one. The
+  shipped file headers say so.
+- **Freeze.** `mapl_cap_create` calls `freeze_callback_registry` and then
+  `report_callback_registry` before `make_driver`, which is the call that
+  runs the root `SetServices`. After the freeze every registration fails with
+  `CallbackInterfaceRegistry: registry is frozen, cannot register interface
+  <name>`. Without a Cap (a unit test) code may still register.
+- **Startup report.** One log record per line, from the `MAPL` logger at info
+  level: the file path, its CRC-32 and the number of interfaces, then one line
+  per interface in sorted name order with version and summary.
+- **Shipped files.** `callback_interfaces_geos.yaml` (ships `turbulent_mixing`
+  only) is installed to `etc/`; a run directory copies or links it as
+  `callback_interfaces.yaml`. The test file `callback_interfaces_test.yaml`
+  (`toy_scaling`) is not installed and is copied into the test working
+  directory by CMake. Hand-written name constants exist for both
+  (`TurbulentMixingConstants`, `ToyScalingConstants`); names stay run-time
+  strings checked against the registry, and no code is generated from the
+  file.
+
+### The registry is a hidden singleton
+
+A private module-level singleton in `CallbackInterfaceRegistry.F90`, reached
+only through wrapper procedures: `register_callback_interface`,
+`get_callback_interface`, `get_callback_interface_by_name`,
+`get_callback_interface_name`, `lookup_callback_interface_id`,
+`freeze_callback_registry`, `list_callback_interface_names`, the
+`mark_callback_registry_*`/`is_callback_registry_no_file` pair,
+`make_callback_registry_report`, and the test-only
+`reset_callback_registry_for_testing`. Contracts must be shared by every
+`ComponentGraph` in a hierarchy, and threading a pointer down from a root
+owner is awkward, so a keyed, wrapped singleton is used (the same idiom as
+`HierarchyRegistry`; see `hierarchy-and-component-graph.md`).
+`register_callback_interface` rejects a duplicate name, leaving the first
+registration unchanged, a name containing `/`, and any registration after the
+freeze.
+
+## Declaring a Handler and an Invoker
+
+**Handler (YAML).** An export with `callback_interface: <name>` is a callback
+State. `members:` maps each member name to an optional map of `alias:` (make
+the member the Handler's own INTERNAL Field of that name; no copy), `units:`,
+`dims:`, `vertical_dim_spec:` and `vertical_grid:`. An entry with no `alias:`
+is a Field the framework creates for that member alone. Both kinds own their
+storage: two Handlers never share a member's Field or Info. A member whose
+name is an interface argument must answer a `field` argument. A key outside
+that list is rejected at parse time. Nested composite members and
+`template: true` (one callback State per matching internal item) have no YAML
+form: a component must build a `VariableSpec` directly in Fortran, call
+`%declare_member` on it, and submit it with `MAPL_GridCompAddVarSpec`. What is
+missing is a dedicated high-level callback declaration API (task 5.2c). The
+graph builds the State and inserts its members when the
+graph populates the user States, and records the interface name and the
+Handler's name in the State's Info.
+
+**Invoker.** An import declared `callback_interface: <name>`. In YAML it is a
+FIELD item and must say `vertical_dim_spec: NONE`, because nothing else fills
+its stagger. In Fortran it is a STATE item:
+`make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name=..., itemtype=MAPL_STATEITEM_STATE, callback_interface='...')`.
+`provides:` and `receives:` on an import are a parse-time error: an Invoker
+works on the members of the State it is handed.
+
+An unregistered `callback_interface:` name fails with the registry's message
+(`service name '<name>' not registered; registered: <sorted names>`).
+
+## Conformance
+
+Two stages, because a Handler cannot set attribute values until the State
+exists.
+
+**1. At connect (declaration level).** `export_conforms_to_interface`
+(`GraphBuilder_CallbackWiring_smod.F90`) checks a matched export's *declared*
+members: every required argument is present, each present member has the
+declared kind, and a field has the declared `dims` (read from the member's
+own horizontal spec and vertical info; a mirrored or unset spec is skipped
+and a member with neither a horizontal nor a vertical dimension is reported
+as having none). All violations are returned, not just the first. A
+**declared** Handler (its export says `callback_interface:`) that fails is a
+wiring error with the full report. An **undeclared** export that merely
+matches by shape and fails is skipped and reported as an
+unsupported-characteristic warning, as before.
+
+**2. Before the first `execute` (realized level).**
+`check_callback_state_conformance` runs on the realized `ESMF_State` and its
+members' Info, with no graph dependency. It collects violations in a fixed
+order: arguments (presence, kind, Field rank), weights (presence, geometry),
+attributes (presence, type, allowed values), unknown keys under
+`<interface>/`, and last the rules, so a rule whose attribute already failed
+is never evaluated or reported. Details:
+
+- Structural: extra members, extra attributes and keys under another
+  interface's namespace are ignored. One procedure may serve several
+  interfaces.
+- A weight must be on the same geometry as the argument it weights. A missing
+  required weight is reported as a missing argument ("the weight of ..."); an
+  optional weight that is absent while the argument it weights is present is
+  a weight error.
+- Rank: with `g` the geometry's dimension count (2 for lat-lon, 1 for a mesh
+  or location stream), `xyz` is rank `g + 1` with one ungridded dimension that
+  is the vertical; `xy` is rank `g` with none; `z` is rank 1 with one. A
+  field with no recorded vertical stagger gets the benefit of the doubt (only
+  rank and ungridded count are checked). A field with any other ungridded
+  dimension does not conform.
+- Defaults: an absent optional attribute reads as its declared default, and
+  the framework logs once per State and attribute, at info level on
+  `mapl.generic`: `callback State '<state>' of Handler '<handler>': '<key>' is
+  not set; using its default <value>`. A rule-required argument is never
+  defaulted.
+- The framework does not look at what the procedures do or whether the
+  Invoker reads every bound argument. An Invoker that rejects a bound but
+  unused argument must do it in its own code (the test Invoker does).
+
+**Report wording.** One failure per callback State:
+
+```
+callback contract violation: interface '<name>' (version <v>), Handler '<component>', callback State '<state>':
+  <one indented line per violation>
+```
+
+The violation lines are quoted in the user guide page.
+
+**When, and how often.** `CallbackMemberHandle%execute` runs the check before
+the first method on that State (skipped if the import declares no interface).
+A State that fails is not remembered, so the next `execute` or request fails
+again. A State that passes is marked checked for that Invoker's interface and
+is not checked again against it. `%check_conformance(rc)` on the handle
+requests the check explicitly. `%check_all(rc)` on the iterator does it for
+every member, each at most once, without moving the iterator, and fails once
+with all the reports, a blank line apart. The Handler's name and the checked
+flags live in the callback State's Info (`/MAPL/callback/handler`, and one
+flag per Invoker interface id under `/MAPL/callback/checked/`). A State is
+checked at most once per interface, so a second Invoker whose interface
+differs is checked too.
+
+**Reading and writing attributes.** The Handler stores a member-scoped
+attribute with `MAPL_InfoSetShared(cb_state, '<member>', '<interface>/<name>',
+value)`; there is no `MAPL_CallbackSetAttribute`. The Invoker reads with
+`MAPL_CallbackGetAttribute(state, name, value, member=...)`, which takes the
+interface from the name recorded in the State, rejects an undeclared name
+(listing the legal ones), and returns the default for an absent optional
+attribute. A string `value` must be a fixed-length character variable long
+enough for the result.
 
 ## Graph-only wiring
 
-Callbacks are wired by the graph alone (design.md decision 25). The legacy
-connection layer (`SimpleConnection`, `MatchConnection`,
-`ReexportConnection`, and through them `StateClassAspect%connect_to_export`)
-does nothing, at activate or connect, for a connection whose destination
-import or source export declares a `callback_interface`. It finds such items
-with `StateRegistry%declares_callback`, which is true when any spec in the
-family at the virtual point carries the flag. Only the primary
-`StateItemSpec` of a variable that declares a `callback_interface` carries
-it; extensions made later do not. All other connections are unchanged.
-When the graph is not populating the user States (the default registry
-mode), nothing wires such a declaration, so advertising each one logs a
-warning on the component's logger, from the root process only.
+Callbacks are wired by the graph alone. The legacy connection layer
+(`SimpleConnection`, `MatchConnection`, `ReexportConnection`, and through
+them `StateClassAspect%connect_to_export`) does nothing, at activate or
+connect, for a connection whose destination import or source export declares
+a `callback_interface`. It finds such items with
+`StateRegistry%declares_callback`, which is true when any spec in the family
+at the virtual point carries the flag. Only the primary `StateItemSpec` of a
+variable that declares a `callback_interface` carries it; extensions made
+later do not. All other connections are unchanged. When the graph is not
+populating the user States, nothing wires such a declaration, so advertising
+each one logs a warning on the component's logger, from the root process
+only.
 
-In practice: a Handler need not be named like the import it feeds; a
-callback import can be declared in YAML (a FIELD item; give it
-`vertical_dim_spec: NONE`, since nothing else fills its stagger) or in
-Fortran as a STATE item; and one import can be fed by any number of
-connections. `all_unsatisfied: true` on a callback import collects every
-Handler of `src_comp` that matches the interface.
+In practice: a Handler need not be named like the import it feeds; a callback
+import can be declared in YAML or Fortran; and one import can be fed by any
+number of connections. `all_unsatisfied: true` on a callback import collects
+every Handler of `src_comp` that matches the interface.
 
-## Wildcard aggregation
+## Matching Handlers to an import
 
-A wildcard callback connection (one Invoker destination, N Handler
-sources matched by **regex** against the flattened qualified-export
-namespace — not glob; adopting existing legacy-application precedent)
-is resolved entirely inside `GraphBuilder`
-(`GraphBuilder_CallbackWiring_smod.F90`), not in the graph core: match
-at wiring time (once sibling/descendant advertisement is complete),
-validate each match against the named `CallbackInterface`, build the
-destination collection State + `NamedAlias` members, register as a
-normal `StateItemNode`, and bind each match as a member of the collection.
-The only graph edge is `collection -> import`; no edge goes into a member.
-The **collection** (not each
-individual match) is what gets exposed as a public port, if visibility
-further up the hierarchy is needed.
+A callback connection has one destination (the Invoker's import) and any
+number of sources. Resolution is entirely inside `GraphBuilder`
+(`GraphBuilder_CallbackWiring_smod.F90`, `resolve_callback_import` in
+`GraphBuilder.F90`), not in the graph core. Matching happens at connect, once
+the sibling and descendant exports are advertised: match, validate each match
+against the import's contract, build the collection State with one
+`ESMF_NamedAlias` member per match, register it as an ordinary
+`StateItemNode`, and bind each match. The only graph edge is
+`collection -> import`, which lets the import count as satisfied; no edge
+goes into a member. The collection is what is exposed as a public port if the
+import must be visible further up the hierarchy.
 
-A literal `src_name` (no regex metacharacters) aggregates too, by a
-different rule, **through re-export, not a subtree search**: "same-named
-Handlers merge through re-export" (design.md decision 21) — a bare
-connection name means an export of `src_comp` itself, as in legacy, with
-re-export staying the sole control over what a parent makes visible at
-each level. For a literal `src_name` on a callback-interface import, the
-candidates are exactly the exports *of `src_comp` itself* under that
-name:
+**Regex `src_name`.** The pattern is a **regex** (not a glob, following
+existing legacy-application precedent) matched against the flattened
+qualified-export names of the source component's subtree.
+
+**Literal `src_name`** (no regex metacharacters) matches by a different rule,
+**through re-export, not a subtree search**: same-named Handlers merge
+through re-export. A bare name means an export of `src_comp` itself, as in
+legacy, and re-export stays the sole control over what a parent makes visible
+at each level. The candidates are exactly:
+
 - one of `src_comp`'s own direct exports (not a descendant's) whose
-  *declared callback name* (`VariableSpec%get_callback_declared_name()`
-  — its own `short_name`, unless a template expansion sets
-  `callback_declared_name` to a different name all its instances share)
-  equals `src_name`, in addition to the exact-qualified-name match (so an
-  undeclared Handler at `src_comp` itself, matched by shape alone, is
-  still a candidate);
-- any export, at any depth, whose real `NodeId` is registered under a
-  port named `src_name` in `src_comp`'s own export-port table — i.e.
-  every source a `ReexportConnection` has merged under that name.
-  `reexport_one` (`GraphBuilder_ConnectionResolution_smod.F90`) normally
-  fails when a re-export's destination name is already taken by a
-  different node ("Re-export destination already exists"); when both the
-  already-taken export and the new source are callback exports that
-  declare the *same* `callback_interface_id`, it adds the new source as a
-  second export port under that name instead of failing. A name merged
-  this way and then re-exported one level further carries every source
-  along (`reexport_one` collects every node registered under the source
-  name, not just the first).
+  *declared callback name* (`VariableSpec%get_callback_declared_name()`, its
+  own `short_name` unless a template expansion gives it a shared name) equals
+  `src_name`, in addition to the exact-qualified-name match (so an undeclared
+  Handler at `src_comp` itself, matched by shape alone, is still a
+  candidate);
+- any export, at any depth, whose `NodeId` is registered under a port named
+  `src_name` in `src_comp`'s own export-port table, that is, every source a
+  `ReexportConnection` merged under that name. `reexport_one`
+  (`GraphBuilder_ImportExportPropagation_smod.F90`) normally fails when a
+  re-export's destination name is already taken by a different node
+  ("Re-export destination already exists"); when both the taken export and the
+  new source are callback exports declaring the *same* `callback_interface`,
+  `reexport_add_or_merge` adds the new source as a second port under that
+  name instead. A merged name re-exported one level further carries every
+  source along.
 
-There is no search of `src_comp`'s descendants by bare name: a
-descendant's export reaches a plain `src_name` only via an explicit
-re-export. An undeclared look-alike below `src_comp` is reachable only
-by an explicit path or a regex. A **plain (unqualified)** `src_name`
-with zero matches *and* zero rejected candidates — no Handler of
-`src_comp` itself under that plain name, whether its own export or
-merged in by re-export; a Handler that exists somewhere below
-`src_comp` but was never re-exported is indistinguishable, from
-`src_comp`'s own export-port table, from one that does not exist at
-all — resolves to an empty collection (the Invoker loops zero times
-over it), rather than staying an unresolved import. If a candidate
-existed and was rejected (wrong interface, or declared but
-non-conforming), **or if `src_name` is an explicit `/`-qualified
-path** (even one with zero matches and zero rejected candidates), the
-import stays unresolved, the same way a regex `src_name`'s zero-match
-case always stays unresolved (bubbling either up to the parent is a
-plausible fix) — an explicit path that resolves to nothing is a typo
-or a stale reference, not "no Handler". Implemented in
-`resolve_callback_import` (`GraphBuilder.F90`); the resolved-vs-unresolved
-exception is one shared predicate, `callback_zero_match_is_empty`, used
-by both
-`check_one`/`connection_pt_pair_resolves`
-(`GraphBuilder_ConnectionResolution_smod.F90`).
+There is no search of `src_comp`'s descendants by bare name. An undeclared
+look-alike below `src_comp` is reachable only by an explicit path or a regex.
+A **plain (unqualified)** `src_name` with zero matches *and* zero rejected
+candidates resolves to an empty collection (the Invoker loops zero times),
+not to an unresolved import. If a candidate existed and was rejected (wrong
+interface, or declared but non-conforming), or if `src_name` is an explicit
+`/`-qualified path, the import stays unresolved, as a regex with zero matches
+always does. The single predicate `callback_zero_match_is_empty`
+(`GraphBuilder_ConnectionResolution_smod.F90`) holds the rule; its caller is
+`source_satisfies_import`, which decides whether an import counts as already
+satisfied. This re-export design is the owner's current choice, tentative until there
+is real-world use.
 
-## Production binding and the compatibility check
+## Binding at connect and the compatibility check
 
 `resolve_callback_destination` (`GraphBuilder_ConnectionDestinations_smod.F90`,
-CONNECT phase, same pass as ordinary connection resolution) is the
-production call site. Once per match against the Invoker's wildcard
-collection, `build_callback_bindings_for_match`
-(`GraphBuilder_CallbackWiring_smod.F90`) runs three steps:
+connect phase, in the same pass as ordinary connection resolution) is the
+production call site. For each match it calls
+`build_callback_bindings_for_match` (`GraphBuilder_CallbackWiring_smod.F90`):
 
 1. `build_callback_state_binding` binds each interface argument to the
    matched State's member `NodeId` and attaches an `EsmfStateMethodInvoker`
-   to every method. An optional argument the server State omits is
-   skipped; a required one missing is an error.
+   to every method. An optional argument the server omits is skipped; a
+   required one missing is an error.
 2. `check_callback_members_compatible` compares every bound member with the
    Invoker (below).
 3. `build_callback_method_binding` registers one `MethodGraphNode` per
-   interface method, declaring and binding each present argument so the
-   method node can run on its own, and returns a `CallbackMethodBinding`
-   holding the method node's id. No edge is added to the graph.
+   interface method, declaring and binding each present argument so the node
+   can run on its own, and returns a `CallbackMethodBinding` holding the
+   node's id. No edge is added to the graph.
+
+The bindings are stored in a `CallbackMethodBindingMap` field
+(`callback_method_bindings`) on the collection's own `StateItemNode`, keyed
+by `callback_method_binding_key(member_key, method_name)`, a compound string
+in the same style as `item_key()` in `GraphBuilder.F90`.
 
 **Compatibility check.** For each bound member,
 `check_callback_members_compatible` builds a probe `VariableSpec` that
-carries only the Invoker component's geometry and, when the interface
-argument declares a concrete unit (not a `$` placeholder),
-that unit (`VariableSpec%make_compatibility_characteristics`), and runs
-`resolve_characteristics` against the member's descriptor. A kind present
-on one side only is not compared, so an interface that declares no unit
-compares only geometry, and the code names no characteristic kind. A
-difference fails CONNECT with a message naming the argument, the Handler,
-the Invoker and the differing kinds, ending "cross-grid/units callbacks
-are not supported yet". A DEFERRED kind that the Invoker side also carries
-(geometry; units when the interface declares one) is fatal, naming the
-kind, and so is a conflict. Units compare as strings, so equivalent
-spellings (`1` and `kg kg-1`) mismatch. If the Invoker component has no
-geometry yet, no geometry is compared (logged at debug level).
+carries only the Invoker component's geometry and, when the argument
+declares a concrete unit (not a `$` placeholder), that unit
+(`VariableSpec%make_compatibility_characteristics`), and runs
+`resolve_characteristics` against the member's descriptor. A kind present on
+one side only is not compared, so an interface that declares no unit compares
+only geometry, and the code names no characteristic kind itself. A
+difference fails connect with a message naming the argument, the Handler, the
+Invoker and the differing kinds (`GEOMETRY`, `PHYSICAL_UNITS`), ending
+"cross-grid/units callbacks are not supported yet". A member characteristic
+still `DEFERRED` that the Invoker side also carries is fatal and the message
+names the kind (`still unresolved (DEFERRED) in GEOMETRY; the member must be
+resolved before callbacks bind`), and so is a conflict. Units compare as
+strings, so equivalent spellings (`1` and `kg kg-1`) mismatch. If the Invoker
+component has no geometry yet, no geometry is compared (logged at debug
+level). The loop stops at the first argument, in name order, that fails.
 
-**Unattached methods.** A method the interface declares but the server did
-not attach is a no-op in `EsmfStateMethodInvoker`. It logs one warning per
-State and method, because a typo in a method label is otherwise silent. A
-"must attach" flag is a later option.
+**Failure is fatal in every graph mode.** `resolve_callback_destination`
+registers the collection's `CALLBACK_COLLECTION:` reuse entry and its forward
+edge only after every binding succeeded, so a failed binding leaves no
+resolved-looking import. `graphbuilder_resolve_connections`, given
+`callback_failures`, records each failed callback import and continues;
+`run_connect_hook` returns them and `initialize_accept_transfer` fails the
+phase with one message per import:
+`GraphBuilder: callback import <component>:<import>: <report>`. Each step of
+`resolve_callback_destination` (match, materialize, per-member binding) sets
+its own report naming the step and the matched member; a deeper step's own
+message is only in the error log. Only declared Handlers and binding failures
+are fatal. Activation-time detection (`check_unsatisfied_imports`) is
+advisory and only warns; connect is where the failure is fatal. The other
+connect-hook steps still only log warnings. A collection node registered
+before a failed binding stays in the graph unreferenced, because
+`ComponentGraph` has no node removal; members already added to a shared
+collection stay, so a retry after a hard failure reports a duplicate-key
+error.
 
-**Many Invokers per server.** Each Invoker has its own collection node,
-method bindings and method nodes, all executing on the same server State,
-so Invokers run one after another: each invoke updates the tracer and a
-later invoke sees it. Concurrent components would need a fence; not now.
+## Realizing the collection
 
-A callback wiring failure is fatal in every graph mode. `resolve_callback_destination`
-registers the collection's `CALLBACK_COLLECTION:` reuse entry and its
-forward edge only after every binding succeeded, so a failed binding
-leaves no resolved-looking import. `graphbuilder_resolve_connections`,
-given `callback_failures`, records each failed callback import (component,
-item, and the contract-violation report) and continues; `run_connect_hook`
-returns them and `initialize_accept_transfer` fails the phase with one
-message per import, as it does for expression problems. Each step of
-`resolve_callback_destination` (match, materialize, per-member binding)
-sets its own report naming the step and the matched member; a deeper
-step's own message is only in the error log. Only declared Handlers and
-binding failures are fatal: an undeclared non-conforming candidate is still
-skipped and reported as an unsupported-characteristic warning. Detection at
-activate time (`check_unsatisfied_imports`) is advisory and only warns;
-CONNECT is where the failure is fatal. The other connect-hook steps still
-only log warnings.
-
-The resulting bindings are stored in a `CallbackMethodBindingMap`
-(`graph/containers/CallbackMethodBindingMap.F90`) field,
-`callback_method_bindings`, on the collection's own `StateItemNode`
-(not on each member), keyed by
-`callback_method_binding_key(member_qualified_name, method_name)` —
-compound string key, same keying style as `GraphBuilder.F90`'s
-`item_key()`. `CallbackMemberHandle%execute` looks a matched member's
-bound methods up there.
-
-**Realization.** A member always owns its storage. `realize_callback_member`
-(`GraphBuilder_CallbackRealization_smod.F90`) makes a plain member's Field
-with `materialize_field_extension`. An alias member is the owner's INTERNAL
-item, which must already be materialized: realization fails with a message
-naming the member if it is not (INTERNAL items are allocated before the
-composite that aliases them). It looks for no predecessor in the forward
-network, so
-realization order between a server and its Invoker does not matter.
+`realize_callback_member` (`GraphBuilder_CallbackRealization_smod.F90`)
+gives a member its storage. A plain member's Field is made with
+`materialize_field_extension`. An alias member is the owner's INTERNAL item,
+which must already be materialized: realization fails with a message naming
+the member if it is not (INTERNAL items are allocated before the composite
+that aliases them). It looks for no predecessor in the forward network, so
+the order in which a server and its Invoker are realized does not matter.
 `fill_callback_collection` inserts `MAPL_NamedAlias(member_state)` of the
-server's composite State, which shares storage with it, so what the server
-inserts later is seen.
+server's composite State, which shares storage with it, so whatever the
+server inserts later is seen.
 
 **Several connections, one collection.** An import has one collection, built
 by the first connection that resolves and extended by each later one
-(`extend_callback_collection`); `resolve_callback_destination` keeps one
-reuse entry per connection source (`CALLBACK_COLLECTION:<import>|<src_comp>|<pattern>`),
-so a repeated resolve adds nothing. A member name already in the collection
-fails ("collection already holds a Handler named ..."): the same Handler
-reached by two connection shapes that produce one key (for example a `<self>`
-connection naming `CHEM/DU/cb` and a `CHEM/DU` connection naming `cb`) is
-rejected, not merged. Connections to one import should reach each Handler
-one way.
+(`extend_callback_collection`); `resolve_callback_destination` keeps one reuse
+entry per connection source
+(`CALLBACK_COLLECTION:<import>|<src_comp>|<pattern>`), so a repeated resolve
+adds nothing. A member name already in the collection fails (`GraphBuilder:
+callback collection already holds a Handler named ...`): the same Handler
+reached by two connection shapes that produce one key (for example a
+`<self>` connection naming `CHEM/DU/cb` and a `CHEM/DU` connection naming
+`cb`) is rejected, not merged. Connections to one import should reach each
+Handler one way.
 
-**Nested collection members.** `fill_callback_collection` nests each member
-by component path (`add_member_at_path`): the collection holds substate
-`OWNER_A`, which holds the server State `MIXING_CB`, and
-`ESMF_StateGet(collection, 'OWNER_A/MIXING_CB', ...)` finds it. A member
-with no path stays flat. An empty path segment fails with a message
-(`add_member_at_path`), and so does a member name that is the leading path
-of another ('DU' next to 'DU/cb'; `check_callback_member_paths`). The graph-side names (iterator, handle,
-method binding keys) are `callback_member_key`: `<src_comp>/<qualified
+**Nested members.** `fill_callback_collection` nests each member by component
+path (`add_member_at_path`): the collection holds substate `OWNER_A`, which
+holds the server State `MIXING_CB`, and
+`ESMF_StateGet(collection, 'OWNER_A/MIXING_CB', ...)` finds it. A member with
+no path stays flat. An empty path segment fails with a message, and so does a
+member name that is the leading path of another (`DU` next to `DU/cb`;
+`check_callback_member_paths`). The graph-side names (iterator, handle,
+method-binding keys) are `callback_member_key`: `<src_comp>/<qualified
 name>`, unprefixed for `<self>`.
 
-## Invoker-side execution: iterating a collection and invoking a method
+## Execution: the Invoker side
+
+The Invoker works **in place** on the server's own State.
+
+- It gets the server's composite `ESMF_State` (an `ESMF_NamedAlias` of it)
+  from `%current()%get_state()` and reads and writes the members directly.
+  Writing a member writes the owner's storage; the next Invoker sees it.
+- Nothing of the Invoker's is wired into a member. The forward network has no
+  edge whose target is a member, and there is no per-method put network.
+- `%execute(method)` runs only the procedure the server attached to its
+  State. Data moves because the Invoker and the server touch the same
+  storage, not because anything is pulled or copied.
 
 `begin_callback_collection(this, import_short_name, rc)`
-(`GraphBuilder_CallbackExecution_smod.F90`) is the Invoker's entry point:
-given its own `OuterMetaComponent` and the short name of a callback
-IMPORT, it returns a `CallbackCollectionIterator` over that import's
-matched Handler members, reusing the resource-index/reuse-entry lookup
-chain `resolve_callback_destination` already built for it at CONNECT
-(`'CALLBACK_COLLECTION:' // <import NodeId>%to_string()`).
-An IMPORT with no resource index yet, or no reuse entry (never matched
-by a connection), yields a zero-member iterator rather than an error —
-an unresolved callback import is reported elsewhere, not here.
+(`GraphBuilder_CallbackExecution_smod.F90`) is the entry point: given the
+Invoker's own `OuterMetaComponent` and the short name of a callback IMPORT,
+it returns a `CallbackCollectionIterator` over that import's matched
+members. It reuses the lookup chain `resolve_callback_destination` already
+built at connect (`'CALLBACK_COLLECTION:' // <import NodeId>%to_string()`). An
+import with no resource index yet, or no reuse entry (never matched by a
+connection), yields a zero-member iterator rather than an error; an
+unresolved callback import is reported elsewhere.
 
-The iterator is advance-first, like a Fortran `do` loop: a freshly built
-iterator sits "before first". Call `%advance()` once before trusting
-`%done()` or calling `%current()`; `%current()` before any `%advance()`,
-or once `%done()` is true, is a caller-ordering bug and fails loudly
-(`_ASSERT`) rather than indexing past the collected member-name list.
-Member names are collected once at construction into a `StringVector`
-(the same collect-first idiom `GraphBuilder_CallbackRealization_smod.F90`
-uses for its own `StateItemMemberMap` walk): the iterator must stay
+The iterator is advance-first, like a Fortran `do` loop: a fresh iterator
+sits "before first". Call `%advance()` once before trusting `%done()` or
+calling `%current()`. `%current()` before any advance, or once `%done()` is
+true, is a caller-ordering bug and fails loudly (`CallbackCollectionIterator:
+current() called before advance() or after done()`). Member names are
+collected once at construction into a `StringVector`, so the iterator stays
 valid across the caller's whole loop, including intervening `%execute()`
-calls, so it cannot hold a live `StateItemMemberMap` iterator into a map
-later code could in principle touch again.
+calls.
 
-One iterator "member" is one matched Handler, not one interface
-argument: `StateItemMemberMap`'s keys are `callback_member_key`, the
-matched export's qualified name with the source component's name in
-front (`OWNER_A/MIXING_CB` for a Handler of component `OWNER_A`; the
-qualified name alone when the connection's source is `<self>`, e.g.
-`HANDLER/cb`/`HANDLER2/cb` for a regex that matches two children), not an
-argument name like `quantity`.
+One iterator "member" is one matched Handler, not one interface argument.
+Its key is `callback_member_key`: `OWNER_A/MIXING_CB` for a Handler export
+`MIXING_CB` of component `OWNER_A`; the qualified name alone when the
+connection's source is `<self>` (`HANDLER/cb` and `HANDLER2/cb` for a regex
+matching two children).
 
-`%current(rc)` returns a `CallbackMemberHandle`: the server's own composite
-`ESMF_State` (`%get_state(rc)`, the State the Invoker reads and writes in
-place), the member's qualified name (`%get_member_qualified_name()`), the
-Invoker import's callback interface id (`%get_interface_id()`), and enough
-of the collection node's own `CallbackMethodBindingMap` to invoke one
-bound method by name. `%execute(method, rc)` builds the same
-`callback_method_binding_key(member_qualified_name, method)` already
-bound at CONNECT (`resolve_callback_destination`), looks it up on the
-collection node, fails loudly on an unknown method (before anything
-runs), and otherwise calls `invoke_callback_method`, which runs the method
-node once. The method body works on the server's State, so there is no
-get or put direction to move: an Invoker that writes a member in place
-has written the owner's storage, and the next Invoker sees it.
+`%current(rc)` returns a `CallbackMemberHandle` with:
 
-Before the first method runs, `%execute()` checks the member's State
-against the Invoker import's interface (looked up by `%get_interface_id()`;
-no check when the import declares none) with
-`check_callback_state_conformance`. A State that does not conform fails
-with the report (interface, version, Handler, State and one line per
-violation) before the method runs, and the failure is not remembered, so
-the next `%execute()` or request fails again. A conforming State is marked
-checked for that Invoker's interface and is not checked again against it.
-`%check_conformance(rc)` on the handle requests the check explicitly, and
-`%check_all(rc)` on the iterator does it for every member of the collection
-(each at most once, whatever the iterator's position, without advancing it);
-it fails once with the reports of all non-conforming members, a blank line
-apart. The check is lazy so a
-Handler can set its attribute values in its own user initialization, after
-the State is realized. The Handler's name and the checked flag live in the
-callback State's Info (`/MAPL/callback/handler`, and one flag per Invoker
-interface id under `/MAPL/callback/checked/`). A State is checked at most
-once per interface, so a second Invoker whose interface differs is checked
-too.
+- `%get_state(rc)`: the server's own composite State, which the Invoker reads
+  and writes in place;
+- `%get_member_qualified_name()` and `%get_interface_id()`;
+- `%execute(method, rc)`: builds the `callback_method_binding_key` already
+  bound at connect, looks it up on the collection node, fails loudly on an
+  unknown method before anything runs (`CallbackMemberHandle: execute() -
+  unknown method "<m>" for member: <key>`), runs the lazy conformance check
+  (above), and then calls `invoke_callback_method`, which runs the method
+  node once;
+- `%check_conformance(rc)`.
+
+**Unattached methods.** A method the interface declares but the server did
+not attach is a no-op in `EsmfStateMethodInvoker` (a server with nothing to
+do in `get` attaches nothing). It logs one warning, naming the method and the
+State, once per State and method, because a typo in a method label is
+otherwise silent. The record of what has been warned about is a process-wide
+set with no reset, so which warnings a test sees depends on test order. A "must attach" flag is a later
+option.
+
+**Many Invokers per server.** Each Invoker has its own collection node,
+method bindings and method nodes, all executing on the same server State, so
+Invokers run one after another: each invoke updates the tracer and a later
+one sees it. Concurrent components would need a fence; not now.
+
+**The Invoker coding rule.** Every `select case` on an attribute value ends
+in an error default. The framework cannot enforce it, but a typo or a new
+allowed value must never fall through silently. The test Invoker follows it
+(`TurbulentMixingStep.F90`).
+
+## The same-grid limit
+
+This version supports one case, the known GEOS use: every member is on the
+Invoker's grid and, where the contract states a concrete unit for the
+argument, in exactly that unit (the Invoker contributes only its geometry to
+the comparison). The compatibility check above makes that a rule, not an assumption: a
+member on another grid or in other units is a fatal error at connect, with
+the message quoted in the overview. Nothing regrids or converts silently: the
+known use needs neither, and a silent conversion hides a configuration
+error. `provides:`/`receives:` are rejected at parse time.
+
+The later design for cross-grid and cross-units callbacks is to give the
+Invoker its own copy on its own grid, filled and drained by per-method
+networks whose last transform writes into the owner's Field. The data model
+leaves room for it (members own their storage, no edge goes into a member),
+and the same `resolve_characteristics` call would decide whether a copy is
+needed. The transforms for it exist and are tested stand-alone, but nothing
+wires them: `SnapshotTransform`, `WeightedDeltaBackTransform` (a mass-weighted
+delta applied to the owner's Field) and `ConservativeColumnFillTransform`
+(refills negative columns from `max(c, 0)` with a fill diagnostic, enabled by
+the `non_negative: {fill: column}` item key).
+
+## Handler / Invoker as terms
+
+Both terms are kept deliberately (see `open-questions.md`) because a
+"service provider" framing breaks on real examples: in one case (a dynamics
+component invoking advection) the invoker does not own or provide the data;
+in another (aerosol) the same component both handles callbacks *and*
+provides the science.
+
+## Test tools
+
+All in `gridcomps/callback_test/` (library `callback_test_gridcomp`), with
+tests in `gridcomps/callback_test/tests/`.
+
+- **Configurable Handler** (`ConfigurableCallbackHandler.F90`,
+  `build_configurable_handler`): not an `ESMF_GridComp`. Tests call it
+  directly to build a real callback `ESMF_State` that conforms by
+  construction, from a small HConfig section with the keys `interface`,
+  `geometry` (required; `esmf_geom`, and `vertical_grid` for `xyz`
+  arguments), `supply` (per argument, exactly one of `constant`, `profile` or
+  `function`; the function is an arithmetic expression of `lon`, `lat` and,
+  for `xyz`, `level`), `state_attributes`, `member_attributes`,
+  `non_negative` (returned as descriptors, since it writes no Info) and
+  `record`. `record` only builds placeholder export fields named
+  `mapl_mock_<method>_<argument>` in a separate State; no value is recorded
+  yet, because that needs an Invoker. A `z` argument and non-`field`
+  arguments are rejected. The Info prefix `mapl_mock/` is reserved for it.
+  An unknown top-level key is an error.
+- **`MockTracerOwner`** (`MockTracerOwner.F90`): a real Handler component.
+  Its YAML declares the INTERNAL tracer and air mass and the export callback
+  State; its `tracer_owner:` section gives the tracer name, `air_mass`,
+  `mix_like`, `bottom_boundary`, the `initial` profile, a constant `source`
+  added each run, `dry_deposition_velocity`, `attach_methods`,
+  `callback_state` and `extra_attribute_name`/`extra_attribute_value` (a key
+  the contract does not declare, for a failing test). A key left out is not
+  set, so a non-conforming owner is one with `mix_like` missing or not
+  allowed.
+- **`TurbulentMixingTestInvoker`** (`TurbulentMixingTestInvoker.F90`): a real
+  Invoker component. Its `Run` takes the iterator over `MIXING_CB`, calls
+  `check_all` on the first step, and for each Handler runs `get`, mixes the
+  tracer in place with `run_turbulent_mixing_step` (`TurbulentMixingStep.F90`,
+  which dispatches on `mix_like` and `bottom_boundary` and rejects a bound
+  `dry_deposition_velocity` that the boundary does not use), and runs `put`.
+  Every mix is logged in a module-level array the tests read. The
+  coefficients and surface values in the step are test constants, not a
+  production contract.
+- **Lifecycle tests** (`Test_TurbulentMixingLifecycle.pf`): a GCM built from
+  YAML runs the whole initialize and run sequence with graph mode on, for one
+  or two Invokers, two owners into one Invoker, the four bottom boundaries
+  with hand-checked columns, a Handler named differently from the import, a
+  YAML import, two owners merged by a re-export, the conformance failures (and
+  that nothing was mixed), and the coarser/finer-owner connect failures.
+
+## What is not built yet
+
+- **Cross-grid and cross-units callbacks** (an Invoker-side copy with
+  regrid, delta-back and column fill wired in; `put_flavour` consumed). The
+  budget closure and column fill on other grids wait with it. See the
+  same-grid limit.
+- **A match-count option on a callback import** (`>= 0` default, `>= 1`,
+  `== 1`), for an empty template or plain-name match.
+- **A dedicated high-level Fortran API for declaring a Handler's callback-State members**
+  (task 5.2c), as ordinary state items have one. Today YAML declares them
+  (Field members only); the only Fortran route is to build a `VariableSpec`,
+  call `%declare_member` and submit it with `MAPL_GridCompAddVarSpec`.
+- **A configurable Invoker test tool** (collection by regex, schedule,
+  record) and **expectations on the configurable Handler** (call order,
+  counts, bounds, budget identity).
+- **The `toy_scaling` first slice** with small real Handler and Invoker
+  components, the pairings across two grids, and end-to-end failing setups.
+  `toy_scaling` exists as a registered contract and in unit tests only.
+- **A way to run callbacks outside tests.** No Cap or GEOS path turns on graph
+  mode with the graph filling the user States, so callback States exist only
+  in test code. The registration file is loaded in every MAPL program; only
+  a Cap-driven program also reports it and freezes the registry.
 
 ## Open items
 
-See `open-questions.md`: Handler/Invoker term choice (low-stakes), and
-distinguishing ESMF placement (`StateIntent`) from callback-role
-semantics without overloading `StateIntent` itself.
+Design questions: see `open-questions.md` (Handler/Invoker term choice,
+low-stakes; distinguishing ESMF placement (`StateIntent`) from callback-role
+semantics without overloading `StateIntent`). Smaller known gaps:
+
+- The re-export and plain-name matching rules are tentative until real use.
+  An ordinary (non-callback) connection to a name that re-export merged under
+  several sources is not itself a merge target; today's resolution picks one
+  node.
+- A YAML `members:` entry cannot set `typekind`, and a plain member is always
+  R4, so every member in the test fixtures is an alias of an INTERNAL item. A
+  plain member in an interface that wants R8 cannot be declared from YAML.
+- A rule's numeric trigger value has no canonical text form for comparison
+  (only logical values are normalized); matching rules on numeric attributes
+  is not exercised.
+- Only `turbulent_mixing` ships in the GEOS file; `implicit_flux_solve`,
+  `convective_transport` and `tracer_advection` do not exist yet.
+- Copying a populated gFTL map through a function result or an assignment
+  can crash nondeterministically under gfortran. Several graph routines that
+  hand back such a map (for example a descriptor's characteristics and the
+  `StateItemNode` payload accessors) still do this.
+- The unattached-method warning is logged once per State and method from a
+  process-wide set that cannot be reset, so a test cannot reliably count it.

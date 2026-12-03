@@ -443,7 +443,10 @@ F1-F12.
   driver.
 
 **CB10-Docs.** `docs/graph/callbacks.md` and the user-guide section.
-- **Status:** not started
+- **Status:** 10.1 and 10.2 done (`docs/graph/callbacks.md`,
+  `docs/user_guide/docs/callback_registration_file.md`); 10.3
+  (`docs/graph/ARCHITECTURE.md` callback rows) deferred until the branches
+  converge.
 
 **GEOS-SetupScripts (tracking only).** GEOS setup scripts copy the
 installed GEOS registration file into the run directory as

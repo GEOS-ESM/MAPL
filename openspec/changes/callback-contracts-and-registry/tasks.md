@@ -458,7 +458,8 @@
   `MAPL_CallbackSetAttribute` (an owner builds the Info key
   `<interface>/<attribute>` and calls `MAPL_InfoSetShared`); the
   unattached-method warning (`EsmfStateMethodInvoker`) is logged once per
-  process, so a test cannot count it; a YAML callback import must give
+  State and method from a process-wide set with no reset, so counting it
+  in a test depends on test order; a YAML callback import must give
   `vertical_dim_spec`; no Cap/GEOS.x path turns graph-owns-user-states on,
   so callback States exist only in test code.
 - [x] 9.3 Mock tracer owners on the three owner geometries.
@@ -533,8 +534,20 @@
 
 ## 10. Docs
 
-- [ ] 10.1 `docs/graph/callbacks.md`: contracts, registration file,
+- [x] 10.1 `docs/graph/callbacks.md`: contracts, registration file,
   conformance, execution, transforms, test tools.
-- [ ] 10.2 User guide section on the registration file (location,
+  - **Status:** done (commit trailer `Plan-Task: CB-10-Docs`; docs only).
+    Rewritten as one document with an opening overview and the worked
+    `turbulent_mixing` example; covers the contract, the registration file
+    and registry, conformance (both stages), wiring and the compatibility
+    check, execution, the same-grid limit, the test tools and what is not
+    built.
+- [x] 10.2 User guide section on the registration file (location,
   format, report, duplicate-key behavior, Invoker coding rule).
+  - **Status:** done (commit trailer `Plan-Task: CB-10-Docs`; docs only).
+    `docs/user_guide/docs/callback_registration_file.md`, linked from
+    `docs/user_guide/README.md` as section 3.12.
 - [ ] 10.3 `docs/graph/ARCHITECTURE.md` callback rows (meta batch).
+  Deferred: on the main line that file is a stub and the architecture
+  lives in skills this branch does not have; do it when the branches
+  converge.
