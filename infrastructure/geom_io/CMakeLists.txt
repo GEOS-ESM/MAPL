@@ -3,6 +3,7 @@ esma_set_this (OVERRIDE MAPL.GeomIO)
 set(srcs
   API.F90 # package
   SharedIO.F90
+  Provenance.F90
   GeomPFIO.F90
   GridPFIO.F90
   GeomCategorizer.F90
