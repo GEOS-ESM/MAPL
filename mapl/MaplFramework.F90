@@ -566,7 +566,7 @@ contains
        integer :: server_comm, model_server_comm
        integer :: num_model_ssis
        integer :: n_servers
-       logical :: is_local, has_subclass, has_nwriter
+       logical :: is_local, has_subclass, has_nwriter, has_nparallel
        integer :: ssi_0, ssi_1, i_server, i_all
        integer, allocatable :: ssis_per_server(:)
        integer, allocatable :: model_pets(:), server_pets(:)
@@ -619,6 +619,10 @@ contains
          if (has_nwriter) srv_resources%nwriter_per_node = &
               ESMF_HConfigAsI4(server_hconfigs(i_all), keystring='nwriter_per_node', _RC)
          srv_resources%max_forward_size_mb = get_max_forward_size_mb(server_hconfigs(i_all), _RC)
+         srv_resources%nparallel_writers_per_node = -1
+         has_nparallel = ESMF_HConfigIsDefined(server_hconfigs(i_all), keystring='nparallel_writers_per_node', _RC)
+         if (has_nparallel) srv_resources%nparallel_writers_per_node = &
+              ESMF_HConfigAsI4(server_hconfigs(i_all), keystring='nparallel_writers_per_node', _RC)
 
          servers(i_server) = make_server_gridcomp(trim(server_names(i_all)), server_hconfigs(i_all), &
               server_pets, srv_resources, _RC)

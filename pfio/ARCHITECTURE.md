@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `pfio/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `8ce294e60` plus the parallel front-end write of large collections (2026-12-01).
+**Verified against:** `MAPL` @ `88beb7424` plus the writer groups of `MultiLayerServer` (2026-12-04).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -40,10 +40,15 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 - `MultiCommServer`, `MultiLayerServer`: front end receives, back end writes (compiled; not named in the framework code below).
 - `MultiLayerServer` forwards each collection to one back-end writer, which builds the whole collection in memory. A collection
   whose data for one write exceeds `max_forward_size_mb` (constructor argument and `servers:` key, default
-  `DEFAULT_MAX_FORWARD_SIZE_MB` = 4096) is instead written by all front-end ranks together (`write_collection_parallel`), using
-  `NetCDF4_FileFormatter` in collective mode (`create_par`/`open` with `collective=.true.`). The route is fixed per collection id
-  at its first write. Each variable gets as many collective `put_var` calls as the largest number of clients on any front rank;
-  ranks with fewer clients pass zero counts.
+  `DEFAULT_MAX_FORWARD_SIZE_MB` = 4096) goes instead to a writer group (`write_group_collection`): the last
+  `nparallel_writers_per_node` writer slots of every node (constructor argument and `servers:` key, must be less than
+  `nwriter_per_node`) form that many groups of one writer per node, with communicator `group_comm`. Each front rank sends its
+  clients' blocks to the member on its own node; the members write with `NetCDF4_FileFormatter` in collective mode
+  (`create_par`/`open` with `collective=.true.`), each variable getting as many collective `put_var` calls as the largest block
+  count of any member, padded with zero counts. The back-end captain (back-end rank 0, which takes a small-writer slot, see
+  `set_writer_layout`) hands out single writers and groups and keeps one writer of a file at a time. The route is fixed per
+  collection id at its first write. With no groups a large collection goes to one writer with a warning. The test-only
+  constructor argument `nvirtual_nodes` makes a one-node server act as several nodes.
 - The framework (`mapl/MaplFramework.F90`, `add_local_server`; `mapl/PfioServerGridComp.F90`, `run`) creates only `MpiServer` and
   `MultiLayerServer`, chosen by the `subclass` key of a `servers:` entry; any other value fails with "Unknown server subclass".
   See [../mapl/ARCHITECTURE.md](../mapl/ARCHITECTURE.md).
@@ -77,7 +82,11 @@ Client operations are type-bound procedures of `ClientThread`: `collective_stage
 - `tests/CMakeLists.txt` (only when `PFUNIT_FOUND`, `EXCLUDE_FROM_ALL`): pFUnit target `MAPL.pfio.tests` (`Test_*.pf`, with mocks `MockClient*.F90`,
   `MockServer*.F90`, `MockSocket.F90`; `MAX_PES 8`; label `ESSENTIAL`). Executable `pfio_ctest_io.x` runs through the ctest tests
   `pFIO_tests_mpi`, `pFIO_tests_simple`, `pFIO_tests_hybrid`, `pFIO_tests_mpi_2comm`, `pFIO_tests_mpi_2layer`, and, when netCDF has
-  parallel I/O, `pFIO_tests_mpi_2layer_par` (`-ps 0`, so every collection is written in parallel); all labelled `PERFORMANCE`
+  parallel I/O, `pFIO_tests_mpi_2layer_par` and `pFIO_tests_mpi_2layer_par2` (`-ps 0`, so every collection is written by a writer
+  group; `-nvn 2` makes the one-node server act as 2 nodes; `-npw` 1 and 2 groups), and `pFIO_tests_mpi_2layer_2node` and
+  `pFIO_tests_mpi_2layer_2node_par2` (the same on two real nodes through `run_pfio_ctest_io_2node.sh`, which builds a Hydra
+  machinefile from the Slurm allocation; skipped, exit code 77, outside an allocation of at least 2 nodes; also labelled
+  `MULTINODE`); all labelled `PERFORMANCE`
   (12 to 24 processes each). `pfio_ctest_io.x` compares values when the output is not byte-identical to its input.
 - `CMakeLists.txt` also checks `NC_HAS_PARALLEL4` and `NC_HAS_PAR_FILTERS` (defines `NF_HAS_PARALLEL4`, `NF_HAS_PAR_FILTERS`).
 
@@ -98,3 +107,7 @@ Client operations are type-bound procedures of `ClientThread`: `collective_stage
 
 ## Observations (noted, not fixed)
 - The MAPL2 option strings (`--npes_model`, `--npes_output_server`, `--oserver_type`) occur in `pfio/pfio.md` only; `pfio/README.md` has only generic wording. The `.png` figures are not checked.
+- `MultiLayerServer` hangs if a front-end rank has no client: `DirectoryService` gives each server rank a contiguous block of
+  clients, so with fewer clients than front-end ranks some get none and never join the collectives of a write (checked on 2
+  nodes with 6 clients and 10 front-end ranks). Configurations need at least as many clients as front-end ranks. The
+  `pfio_ctest_io.x` client count must be 6·M² (6, 24, ...).

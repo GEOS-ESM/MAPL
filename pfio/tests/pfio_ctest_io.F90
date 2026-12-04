@@ -27,6 +27,8 @@ module ctest_io_CLI
       integer :: N_og ! nuber of  osever group
       integer :: N_writer ! number of writer
       integer :: max_forward_size_mb
+      integer :: N_parallel_writer ! writer slots per node used by writer groups
+      integer :: N_virtual_nodes   ! nodes a one-node oserver pretends to span
 
       logical :: debug
       character(len=:),allocatable :: server_type ! 'mpi' or 'openmp'
@@ -55,6 +57,8 @@ contains
 
       options%N_writer = 0
       options%max_forward_size_mb = DEFAULT_MAX_FORWARD_SIZE_MB
+      options%N_parallel_writer = -1
+      options%N_virtual_nodes = 1
       i_arg = 0
       do
          if (i_arg > n_args) exit
@@ -90,6 +94,14 @@ contains
             buffer = get_next_argument()
             _ASSERT(buffer /= '-', "no extrea - ")
             read(buffer,*) options%max_forward_size_mb
+         case ('-npw', '--n_parallel_writer')
+            buffer = get_next_argument()
+            _ASSERT(buffer /= '-', "no extrea - ")
+            read(buffer,*) options%N_parallel_writer
+         case ('-nvn', '--n_virtual_nodes')
+            buffer = get_next_argument()
+            _ASSERT(buffer /= '-', "no extrea - ")
+            read(buffer,*) options%N_virtual_nodes
          case ('-v', '--var')
             buffer = get_next_argument()
             _ASSERT(buffer(1:1) /= '-', "no extrea - ")
@@ -631,7 +643,8 @@ program main
                options%n_writer))
       else if (trim(options%server_type) == 'multilayer') then
          allocate(oserver, source = MultiLayerServer(my_ocomm, 'oserver', &
-               options%n_writer, max_forward_size_mb=options%max_forward_size_mb))
+               options%n_writer, max_forward_size_mb=options%max_forward_size_mb, &
+               nparallel_writers_per_node=options%N_parallel_writer, nvirtual_nodes=options%N_virtual_nodes))
       endif
 
       call directory_service%publish(PortInfo('oserver',oserver), oserver, rc=status)

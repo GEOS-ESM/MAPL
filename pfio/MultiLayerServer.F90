@@ -54,13 +54,16 @@ module pFIO_MultiLayerServerMod
    public :: MultiLayerServer
    public :: DEFAULT_MAX_FORWARD_SIZE_MB
 
-   ! A collection whose data for one write exceeds this is written by the front ends
-   ! in parallel instead of being forwarded to one back-end writer.
+   ! A collection whose data for one write exceeds this is written by a writer group
+   ! (one writer per node) in parallel instead of by one back-end writer.
    integer, parameter :: DEFAULT_MAX_FORWARD_SIZE_MB = 4096
 
    integer, parameter :: ROUTE_UNDECIDED = 0
    integer, parameter :: ROUTE_FORWARD   = 1
-   integer, parameter :: ROUTE_PARALLEL  = 2
+   integer, parameter :: ROUTE_GROUP     = 2
+
+   integer, parameter :: JOB_SINGLE = 1
+   integer, parameter :: JOB_GROUP  = 2
 
    type :: vector_array
       integer :: request
@@ -82,14 +85,27 @@ module pFIO_MultiLayerServerMod
       type(SimpleCommSplitter) :: splitter
       integer(kind=INT64) :: max_forward_bytes
       ! Indexed by collection id. Fixed at the first write so that one file is
-      ! never written by both a back-end writer and the front ends.
+      ! never written by both a single writer and a writer group.
       integer, allocatable :: route(:)
+      ! Writer layout: slots 0..nwriter_per_node-nparallel-1 of every node write small
+      ! collections (back-end rank 0, the captain, is slot 0 of its node and does not write);
+      ! the last nparallel slots of every node form the writer groups, one member per node.
+      integer :: nwriter_per_node
+      integer :: nnodes
+      integer :: nparallel
+      integer :: my_node
+      integer :: my_group
+      integer :: group_comm
+      integer, allocatable :: back_node(:)        ! (0:nwriter-1)
+      integer, allocatable :: back_slot(:)        ! (0:nwriter-1)
+      integer, allocatable :: front_node(:)       ! (1:nfront)
+      integer, allocatable :: group_member(:,:)   ! (0:nparallel-1, 0:nnodes-1), back-end rank
    contains
       procedure :: start
       procedure :: start_back
       procedure :: get_communicator
       procedure :: receive_output_data
-      procedure :: write_collection_parallel
+      procedure :: set_writer_layout
       procedure :: create_remote_win
       procedure :: put_dataToFile
       procedure :: clean_up
@@ -104,13 +120,19 @@ module pFIO_MultiLayerServerMod
 
 contains
 
-   function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, max_forward_size_mb, rc) result(s)
+   ! nparallel_writers_per_node: writer slots per node used by writer groups; absent or
+   ! negative picks 1 when that leaves a small-collection writer, else 0.
+   ! nvirtual_nodes: lets a server on one node act as that many nodes (tests).
+   function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, max_forward_size_mb, &
+        nparallel_writers_per_node, nvirtual_nodes, rc) result(s)
       type (MultiLayerServer) :: s
       integer, intent(in) :: server_comm
       character(*), intent(in) :: port_name
       integer, intent (in) :: nwriter_per_node
       logical, optional, intent(in) :: with_profiler
       integer, optional, intent(in) :: max_forward_size_mb
+      integer, optional, intent(in) :: nparallel_writers_per_node
+      integer, optional, intent(in) :: nvirtual_nodes
       integer, optional, intent(out) :: rc
 
       integer :: s_rank, s_size
@@ -122,6 +144,13 @@ contains
       integer :: nwriter
       integer, allocatable :: node_sizes(:)
       integer :: max_mb
+      integer :: nnodes, nvnodes
+      logical :: virtual_layout
+
+      _ASSERT(nwriter_per_node >= 1, 'nwriter_per_node must be at least 1')
+      nvnodes = 1
+      if (present(nvirtual_nodes)) nvnodes = nvirtual_nodes
+      _ASSERT(nvnodes >= 1, 'nvirtual_nodes must be at least 1')
 
       max_mb = DEFAULT_MAX_FORWARD_SIZE_MB
       if (present(max_forward_size_mb)) max_mb = max_forward_size_mb
@@ -136,17 +165,23 @@ contains
       node_sizes = s%splitter%get_node_sizes()
 
       ! if oserver size is smaller than one-node, than it means oserver and model coexist in one node
-      if (s_size < node_sizes(1)) then
-         call s%splitter%add_group(npes = s_size - nwriter_per_node, name="o_server_front", isolate_nodes=.false.)
-         call s%splitter%add_group(npes = nwriter_per_node,          name="o_server_back",  isolate_nodes=.false.)
+      _ASSERT(nvnodes == 1 .or. size(node_sizes) == 1, 'nvirtual_nodes is only for a server on one node')
+      if (s_size < node_sizes(1) .or. nvnodes > 1) then
+         virtual_layout = .true.
+         nnodes = nvnodes
+         _ASSERT(s_size > nwriter_per_node*nnodes, 'the server needs front-end ranks besides its writers')
+         call s%splitter%add_group(npes = s_size - nwriter_per_node*nnodes, name="o_server_front", isolate_nodes=.false.)
+         call s%splitter%add_group(npes = nwriter_per_node*nnodes,          name="o_server_back",  isolate_nodes=.false.)
       else
+         virtual_layout = .false.
+         nnodes = size(node_sizes)
          call s%splitter%add_group(npes_per_node = node_sizes(1)-nwriter_per_node, name="o_server_front", isolate_nodes=.false.)
          call s%splitter%add_group(npes_per_node = nwriter_per_node,               name="o_server_back",  isolate_nodes=.false.)
       endif
 
       s_comm = s%splitter%split(_RC)
 
-      nwriter = nwriter_per_node*size(node_sizes)
+      nwriter = nwriter_per_node*nnodes
       s%front_comm = MPI_COMM_NULL
       s%back_comm  = MPI_COMM_NULL
       s%nwriter    = nwriter
@@ -209,9 +244,133 @@ contains
          call s%init(s%back_comm, s_name, _RC)
       endif
 
-      if (s_rank == 0) print*, "MultiServer Start: nfront, nwriter", s%nfront, s%nwriter-1
+      call s%set_writer_layout(nwriter_per_node, nnodes, virtual_layout, nparallel_writers_per_node, _RC)
+
+      if (s_rank == 0) print*, "MultiServer Start: nfront, nwriter, writer groups", s%nfront, s%nwriter-1, s%nparallel
       _RETURN(_SUCCESS)
    end function new_MultiLayerServer
+
+   ! Every server rank learns the node and slot of every writer, the node of every front
+   ! rank, and the members of every writer group. Writer-group members get group_comm.
+   subroutine set_writer_layout(this, nwriter_per_node, nnodes, virtual_layout, nparallel_writers_per_node, rc)
+      class (MultiLayerServer), intent(inout) :: this
+      integer, intent(in) :: nwriter_per_node
+      integer, intent(in) :: nnodes
+      logical, intent(in) :: virtual_layout
+      integer, optional, intent(in) :: nparallel_writers_per_node
+      integer, optional, intent(out) :: rc
+
+      integer :: status, ierror, s_size, local_rank, my_node, b, f, n, g, color, nsmall
+      integer, allocatable :: node_of(:), per_node(:)
+      logical :: explicit
+
+      this%nwriter_per_node = nwriter_per_node
+      this%nnodes = nnodes
+      _ASSERT(this%nfront > 0, 'the server needs front-end ranks')
+
+      if (virtual_layout) then
+         if (this%front_comm /= MPI_COMM_NULL) then
+            call MPI_Comm_rank(this%front_comm, local_rank, ierror)
+            _VERIFY(ierror)
+            my_node = (local_rank*nnodes)/this%nfront
+         else
+            call MPI_Comm_rank(this%back_comm, local_rank, ierror)
+            _VERIFY(ierror)
+            my_node = local_rank/nwriter_per_node
+         end if
+      else
+         my_node = get_node_index(this%server_comm, _RC)
+      end if
+      this%my_node = my_node
+
+      call MPI_Comm_size(this%server_comm, s_size, ierror)
+      _VERIFY(ierror)
+      allocate(node_of(0:s_size-1))
+      call MPI_Allgather(my_node, 1, MPI_INTEGER, node_of, 1, MPI_INTEGER, this%server_comm, ierror)
+      _VERIFY(ierror)
+
+      allocate(this%back_node(0:this%nwriter-1), this%back_slot(0:this%nwriter-1))
+      allocate(per_node(0:nnodes-1), source=0)
+      do b = 0, this%nwriter-1
+         n = node_of(this%back_ranks(b+1))
+         _ASSERT(0 <= n .and. n < nnodes, 'a back-end writer is on an unexpected node')
+         this%back_node(b) = n
+         this%back_slot(b) = per_node(n)
+         per_node(n) = per_node(n) + 1
+      end do
+      _ASSERT(all(per_node == nwriter_per_node), 'every server node needs nwriter_per_node back-end writers')
+      allocate(this%front_node(this%nfront))
+      do f = 1, this%nfront
+         this%front_node(f) = node_of(this%front_ranks(f))
+      end do
+      _ASSERT(all(this%front_node >= 0 .and. this%front_node < nnodes), 'a front-end rank is on a node without writers')
+
+      explicit = .false.
+      if (present(nparallel_writers_per_node)) explicit = nparallel_writers_per_node >= 0
+      if (explicit) then
+         this%nparallel = nparallel_writers_per_node
+         _ASSERT(this%nparallel < nwriter_per_node, 'nparallel_writers_per_node must be less than nwriter_per_node')
+         ! The captain takes one small-collection slot and does not write.
+         nsmall = (nwriter_per_node - this%nparallel)*nnodes - 1
+         _ASSERT(this%nparallel == 0 .or. nsmall >= 1, 'nparallel_writers_per_node leaves no writer for small collections')
+      else
+         this%nparallel = 0
+         if ((nwriter_per_node - 1)*nnodes - 1 >= 1) this%nparallel = 1
+      end if
+
+      allocate(this%group_member(0:this%nparallel-1, 0:nnodes-1), source=-1)
+      do b = 0, this%nwriter-1
+         g = this%back_slot(b) - (nwriter_per_node - this%nparallel)
+         if (g >= 0) this%group_member(g, this%back_node(b)) = b
+      end do
+
+      this%my_group = -1
+      this%group_comm = MPI_COMM_NULL
+      if (this%back_comm /= MPI_COMM_NULL) then
+         call MPI_Comm_rank(this%back_comm, local_rank, ierror)
+         _VERIFY(ierror)
+         g = this%back_slot(local_rank) - (nwriter_per_node - this%nparallel)
+         color = MPI_UNDEFINED
+         if (g >= 0) then
+            color = g
+            this%my_group = g
+         end if
+         ! Ordered by node so that the member on node 0 is the group root.
+         call MPI_Comm_split(this%back_comm, color, this%back_node(local_rank), this%group_comm, ierror)
+         _VERIFY(ierror)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine set_writer_layout
+
+   ! Index of the shared-memory node of the calling rank, counted in rank order of comm.
+   integer function get_node_index(comm, rc) result(node)
+      integer, intent(in) :: comm
+      integer, optional, intent(out) :: rc
+
+      integer :: node_comm, root_comm, node_rank, color, ierror
+
+      node = 0
+      call MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, node_comm, ierror)
+      _VERIFY(ierror)
+      call MPI_Comm_rank(node_comm, node_rank, ierror)
+      _VERIFY(ierror)
+      color = MPI_UNDEFINED
+      if (node_rank == 0) color = 0
+      call MPI_Comm_split(comm, color, 0, root_comm, ierror)
+      _VERIFY(ierror)
+      if (node_rank == 0) then
+         call MPI_Comm_rank(root_comm, node, ierror)
+         _VERIFY(ierror)
+         call MPI_Comm_free(root_comm, ierror)
+         _VERIFY(ierror)
+      end if
+      call MPI_Bcast(node, 1, MPI_INTEGER, 0, node_comm, ierror)
+      _VERIFY(ierror)
+      call MPI_Comm_free(node_comm, ierror)
+      _VERIFY(ierror)
+      _RETURN(_SUCCESS)
+   end function get_node_index
 
    subroutine start(this, rc)
       class (MultiLayerServer), target, intent(inout) :: this
@@ -224,6 +383,10 @@ contains
 
       if ( this%back_comm /= MPI_COMM_NULL) then
          call this%start_back(_RC)
+      endif
+      if (this%group_comm /= MPI_COMM_NULL) then
+         call MPI_Comm_free(this%group_comm, status)
+         _VERIFY(status)
       endif
       call this%splitter%free_sub_comm()
       _RETURN(_SUCCESS)
@@ -343,7 +506,8 @@ contains
      integer :: collection_counter, collection_total, collection_id, ierror
      integer :: MPI_STAT(MPI_STATUS_SIZE)
      integer :: msg_size, words, local_size, back_local_rank
-     integer, allocatable :: buffer(:)
+     integer, allocatable :: buffer(:), msg_buffer(:)
+     integer :: job(2), assigned
      type (IntegerVector) :: collection_ids
      type (ForwardDataAndMessage), allocatable :: f_d_ms(:)
      type (HistoryCollection), pointer :: hist_collection
@@ -391,10 +555,6 @@ contains
            msg => iter%get()
            select type (q=>msg)
            class is (AbstractCollectiveDataMessage)
-              if (this%route(q%collection_id) == ROUTE_PARALLEL) then
-                 call iter%next()
-                 cycle
-              end if
               if (associated(ioserver_profiler)) call ioserver_profiler%start("collection_"//i_to_string(q%collection_id))
               handle => thread_ptr%get_RequestHandle(q%request_id)
               call handle%wait()
@@ -415,13 +575,16 @@ contains
 
      if (associated(ioserver_profiler)) call ioserver_profiler%stop("receive_data")
      if (associated(ioserver_profiler)) call ioserver_profiler%start("forward_data")
-     ! serializes and send data_and_message to writer
+     ! serializes and send data_and_message to a single writer, or to the member of a
+     ! writer group on this node
      do collection_counter = 1, collection_total
-        if (this%route(collection_ids%at(collection_counter)) == ROUTE_PARALLEL) cycle
-        ! root asks for idle writer and sends axtra file metadata
+        job(2) = JOB_SINGLE
+        if (this%route(collection_ids%at(collection_counter)) == ROUTE_GROUP) job(2) = JOB_GROUP
+        ! root asks for an idle writer or group and sends extra file metadata
         if (this%I_am_front_root) then
            collection_id = collection_ids%at(collection_counter)
-           call Mpi_Send(collection_id, 1, MPI_INTEGER, this%back_ranks(1), this%back_ranks(1), this%server_comm, ierror)
+           job(1) = collection_id
+           call Mpi_Send(job, 2, MPI_INTEGER, this%back_ranks(1), this%back_ranks(1), this%server_comm, ierror)
            _VERIFY(ierror)
            msg =>f_d_ms(collection_counter)%msg_vec%at(1) ! just pick first one. All messages should have the same filename
            select type (q=>msg)
@@ -436,6 +599,9 @@ contains
            ! here thread_ptr can point to any thread
            hist_collection => thread_ptr%hist_collections%at(collection_id)
            call hist_collection%fmd%serialize(buffer)
+           if (job(2) == JOB_GROUP) then
+              call serialize_collection_messages(collection_id, msg_buffer, _RC)
+           end if
         endif
 
         call Mpi_Bcast( collection_id, 1, MPI_INTEGER, 0, this%front_comm, ierror)
@@ -444,10 +610,13 @@ contains
 
         if (this%I_am_front_root) then
 
-           call Mpi_Recv(back_local_rank, 1, MPI_INTEGER, this%back_ranks(1), &
+           ! a back-end rank for a single job, a group number for a group job
+           call Mpi_Recv(assigned, 1, MPI_INTEGER, this%back_ranks(1), &
                 this%front_ranks(1), this%server_comm, MPI_STAT, ierror)
            _VERIFY(ierror)
 
+           back_local_rank = assigned
+           if (job(2) == JOB_GROUP) back_local_rank = this%group_member(assigned, 0)
            msg_size= size(buffer)
            call Mpi_send(msg_size,1, MPI_INTEGER, this%back_ranks(back_local_rank+1), &
                this%back_ranks(back_local_rank+1), this%server_comm, ierror)
@@ -455,10 +624,21 @@ contains
            call Mpi_send(buffer,msg_size, MPI_INTEGER, this%back_ranks(back_local_rank+1), &
                this%back_ranks(back_local_rank+1), this%server_comm, ierror)
            _VERIFY(ierror)
+           if (job(2) == JOB_GROUP) then
+              msg_size= size(msg_buffer)
+              call Mpi_send(msg_size,1, MPI_INTEGER, this%back_ranks(back_local_rank+1), &
+                  this%back_ranks(back_local_rank+1), this%server_comm, ierror)
+              _VERIFY(ierror)
+              call Mpi_send(msg_buffer,msg_size, MPI_INTEGER, this%back_ranks(back_local_rank+1), &
+                  this%back_ranks(back_local_rank+1), this%server_comm, ierror)
+              _VERIFY(ierror)
+           end if
         endif
 
-        call Mpi_Bcast( back_local_rank, 1, MPI_INTEGER, 0, this%front_comm, ierror)
+        call Mpi_Bcast( assigned, 1, MPI_INTEGER, 0, this%front_comm, ierror)
         _VERIFY(ierror)
+        back_local_rank = assigned
+        if (job(2) == JOB_GROUP) back_local_rank = this%group_member(assigned, this%my_node)
         if (allocated(this%buffers(back_local_rank+1)%buffer)) then
            call MPI_Wait(this%buffers(back_local_rank+1)%request, MPI_STAT, ierror)
            _VERIFY(ierror)
@@ -476,15 +656,35 @@ contains
      if (associated(ioserver_profiler)) call ioserver_profiler%stop("forward_data")
      deallocate(f_d_ms)
 
-     ! Done after forwarding so that the back-end writers work at the same time.
-     do collection_counter = 1, collection_total
-        collection_id = collection_ids%at(collection_counter)
-        if (this%route(collection_id) /= ROUTE_PARALLEL) cycle
-        call this%write_collection_parallel(collection_id, _RC)
-     enddo
-
      _RETURN(_SUCCESS)
    contains
+
+     ! The messages of one collection from the first client, in backlog order. Every
+     ! member of a writer group writes the variables in this order.
+     subroutine serialize_collection_messages(id, msg_buffer, rc)
+        integer, intent(in) :: id
+        integer, allocatable, intent(inout) :: msg_buffer(:)
+        integer, optional, intent(out) :: rc
+
+        class (ServerThread), pointer :: first_thread
+        type (MessageVectorIterator) :: m_iter
+        class (AbstractMessage), pointer :: m
+        type (MessageVector) :: messages
+
+        first_thread => this%threads%at(1)
+        m_iter = first_thread%request_backlog%begin()
+        do while (m_iter /= first_thread%request_backlog%end())
+           m => m_iter%get()
+           select type (q => m)
+           type is (CollectiveStageDataMessage)
+              if (q%collection_id == id) call messages%push_back(q)
+           end select
+           call m_iter%next()
+        end do
+        ! serialize_message_vector does not set rc on success.
+        call serialize_message_vector(messages, msg_buffer)
+        _RETURN(_SUCCESS)
+     end subroutine serialize_collection_messages
 
      ! Every front rank sees the same collections and sizes, so all reach the same decision.
      subroutine decide_routes(rc)
@@ -506,14 +706,22 @@ contains
 
            size_mb = int(collection_bytes(n) / (1024_INT64 * 1024_INT64))
            max_mb  = int(this%max_forward_bytes / (1024_INT64 * 1024_INT64))
+           lgr => logging%get_logger('MAPL.pfio')
+           if (this%nparallel == 0) then
+              this%route(id) = ROUTE_FORWARD
+              if (this%I_am_front_root) then
+                 call lgr%warning(" Collection %i0 writes %i0 MB at a time, more than max_forward_size_mb = %i0," // &
+                      " but the server has no writer groups; one writer writes it", id, size_mb, max_mb)
+              end if
+              cycle
+           end if
            msg_text = 'collection '//i_to_string(id)//' ('//i_to_string(size_mb)// &
                 ' MB) exceeds max_forward_size_mb, but netCDF has no parallel I/O'
            _ASSERT(pfio_netcdf_has_parallel(), msg_text)
-           this%route(id) = ROUTE_PARALLEL
+           this%route(id) = ROUTE_GROUP
            if (this%I_am_front_root) then
-              lgr => logging%get_logger('MAPL.pfio')
               call lgr%info(" Collection %i0 writes %i0 MB at a time, more than max_forward_size_mb = %i0;" // &
-                   " the front ends write it in parallel", id, size_mb, max_mb)
+                   " a writer group writes it in parallel", id, size_mb, max_mb)
            end if
         enddo
         _RETURN(_SUCCESS)
@@ -521,126 +729,220 @@ contains
 
    end subroutine receive_output_data
 
-   ! All front-end ranks write one collection together. For each variable every rank
-   ! makes the same number of collective put calls (the largest number of clients on
-   ! any front rank); ranks with fewer clients pad with zero-count calls.
-   subroutine write_collection_parallel(this, collection_id, rc)
+   ! One member of a writer group writes one collection together with the other members
+   ! (one per node). It receives the blocks of the clients of the front ranks on its node.
+   ! For each variable every member makes the same number of collective put calls (the
+   ! largest number of blocks on any member); members with fewer blocks pad with
+   ! zero-count calls.
+   subroutine write_group_collection(this, file_done, rc)
       class (MultiLayerServer), target, intent(inout) :: this
-      integer, intent(in) :: collection_id
+      character(len=*), intent(out) :: file_done
       integer, optional, intent(out) :: rc
 
-      integer :: status, ierror, nthreads, max_threads, t
-      class (ServerThread), pointer :: first_thread, thread_ptr
-      type (MessageVectorIterator) :: iter
-      class (AbstractMessage), pointer :: msg, client_msg
-      class (AbstractRequestHandle), pointer :: handle
-      type (HistoryCollection), pointer :: hist_collection
+      integer :: status, ierror, group_rank, group_size, my_server_rank, msg_size
+      integer :: sizes(2), nlocal, nvar, nblock, i, j, k, v, b, f
+      integer :: MPI_STAT(MPI_STATUS_SIZE)
+      integer, allocatable :: fmd_buffer(:), msg_buffer(:), local_fronts(:)
+      integer, allocatable :: nblocks(:), max_blocks(:), first(:), fill(:), blk_front(:), blk_msg(:)
+      integer(kind=INT64), allocatable :: blk_offset(:)
+      integer(kind=INT64) :: offset, nwords
+      type (MessageVector) :: variables
+      type (FileMetadata) :: fmd
+      type (ForwardDataAndMessage), allocatable, target :: f_d_ms(:)
+      type (StringInteger64Map) :: var_index
+      class (AbstractMessage), pointer :: msg, block_msg
       type (NetCDF4_FileFormatter) :: formatter
       character(len=:), allocatable :: file_name
       logical :: f_exist
       real(kind=REAL64) :: t0, time, file_size, speed
+      type (c_ptr) :: address
       class(Logger), pointer :: lgr
 
-      if (associated(ioserver_profiler)) call ioserver_profiler%start("parallel_write")
       t0 = MPI_Wtime()
-
-      nthreads = this%threads%size()
-      _ASSERT(nthreads > 0, 'a parallel write needs at least one client on every front-end rank')
-      call MPI_Allreduce(nthreads, max_threads, 1, MPI_INTEGER, MPI_MAX, this%front_comm, ierror)
+      my_server_rank = this%back_ranks(this%rank+1)
+      call MPI_Comm_rank(this%group_comm, group_rank, ierror)
+      _VERIFY(ierror)
+      call MPI_Comm_size(this%group_comm, group_size, ierror)
       _VERIFY(ierror)
 
-      first_thread => this%threads%at(1)
-      hist_collection => first_thread%get_hist_collection(collection_id)
+      ! 1) file metadata and the ordered variable messages, from the front root to the group root
+      if (group_rank == 0) then
+         call MPI_Recv(sizes(1), 1, MPI_INTEGER, this%front_ranks(1), my_server_rank, this%server_comm, MPI_STAT, ierror)
+         _VERIFY(ierror)
+         allocate(fmd_buffer(sizes(1)))
+         call MPI_Recv(fmd_buffer, sizes(1), MPI_INTEGER, this%front_ranks(1), my_server_rank, this%server_comm, &
+              MPI_STAT, ierror)
+         _VERIFY(ierror)
+         call MPI_Recv(sizes(2), 1, MPI_INTEGER, this%front_ranks(1), my_server_rank, this%server_comm, MPI_STAT, ierror)
+         _VERIFY(ierror)
+         allocate(msg_buffer(sizes(2)))
+         call MPI_Recv(msg_buffer, sizes(2), MPI_INTEGER, this%front_ranks(1), my_server_rank, this%server_comm, &
+              MPI_STAT, ierror)
+         _VERIFY(ierror)
+      end if
+      call MPI_Bcast(sizes, 2, MPI_INTEGER, 0, this%group_comm, ierror)
+      _VERIFY(ierror)
+      if (group_rank /= 0) allocate(fmd_buffer(sizes(1)), msg_buffer(sizes(2)))
+      call MPI_Bcast(fmd_buffer, sizes(1), MPI_INTEGER, 0, this%group_comm, ierror)
+      _VERIFY(ierror)
+      call MPI_Bcast(msg_buffer, sizes(2), MPI_INTEGER, 0, this%group_comm, ierror)
+      _VERIFY(ierror)
+      call FileMetadata_deserialize(fmd_buffer, fmd, _RC)
+      call deserialize_message_vector(msg_buffer, variables, _RC)
+      deallocate(fmd_buffer, msg_buffer)
 
-      iter = first_thread%request_backlog%begin()
-      do while (iter /= first_thread%request_backlog%end())
-         msg => iter%get()
+      nvar = variables%size()
+      _ASSERT(nvar > 0, 'a writer group got a collection without variables')
+      do v = 1, nvar
+         msg => variables%at(v)
          select type (q => msg)
          type is (CollectiveStageDataMessage)
-            if (q%collection_id == collection_id) then
-               file_name = trim(q%file_name)
-               exit
-            end if
+            call var_index%insert(i_to_string(q%request_id), int(v, INT64))
+            if (v == 1) file_name = trim(q%file_name)
+         class default
+            _FAIL('a writer group got a message that is not collective stage data')
          end select
-         call iter%next()
       end do
-      _ASSERT(allocated(file_name), 'no data for collection '//i_to_string(collection_id))
 
-      ! One rank checks, so all ranks agree even if the file system is slow to show a new file.
+      ! 2) the blocks from the front ranks on this node
+      local_fronts = pack([(f, f = 1, this%nfront)], this%front_node == this%my_node)
+      nlocal = size(local_fronts)
+      do i = 1, nlocal
+         f = local_fronts(i)
+         call MPI_Recv(msg_size, 1, MPI_INTEGER, this%front_ranks(f), my_server_rank, this%server_comm, MPI_STAT, ierror)
+         _VERIFY(ierror)
+         if (allocated(this%buffers(f)%buffer)) deallocate(this%buffers(f)%buffer)
+         allocate(this%buffers(f)%buffer(msg_size))
+         call MPI_Irecv(this%buffers(f)%buffer(1), msg_size, MPI_INTEGER, this%front_ranks(f), my_server_rank, &
+              this%server_comm, this%buffers(f)%request, ierror)
+         _VERIFY(ierror)
+      end do
+
+      allocate(f_d_ms(nlocal))
+      allocate(nblocks(nvar), source=0)
+      file_size = 0.
+      do i = 1, nlocal
+         f = local_fronts(i)
+         call MPI_Wait(this%buffers(f)%request, MPI_STAT, ierror)
+         _VERIFY(ierror)
+         f_d_ms(i) = ForwardDataAndMessage()
+         call f_d_ms(i)%deserialize(this%buffers(f)%buffer, _RC)
+         deallocate(this%buffers(f)%buffer)
+         if (allocated(f_d_ms(i)%idata)) file_size = file_size + size(f_d_ms(i)%idata)
+         do j = 1, f_d_ms(i)%msg_vec%size()
+            call get_block(f_d_ms(i)%msg_vec%at(j), v, nwords, _RC)
+            nblocks(v) = nblocks(v) + 1
+         end do
+      end do
+
+      ! 3) index the blocks of each variable
+      allocate(first(nvar+1))
+      first(1) = 1
+      do v = 1, nvar
+         first(v+1) = first(v) + nblocks(v)
+      end do
+      nblock = first(nvar+1) - 1
+      allocate(blk_front(nblock), blk_msg(nblock), blk_offset(nblock))
+      fill = first(1:nvar)
+      do i = 1, nlocal
+         offset = 0
+         do j = 1, f_d_ms(i)%msg_vec%size()
+            call get_block(f_d_ms(i)%msg_vec%at(j), v, nwords, _RC)
+            k = fill(v)
+            blk_front(k) = i
+            blk_msg(k) = j
+            blk_offset(k) = offset
+            fill(v) = k + 1
+            offset = offset + nwords
+         end do
+      end do
+
+      allocate(max_blocks(nvar))
+      call MPI_Allreduce(nblocks, max_blocks, nvar, MPI_INTEGER, MPI_MAX, this%group_comm, ierror)
+      _VERIFY(ierror)
+
+      ! 4) write; one rank checks the file, so all agree even if the file system is slow to show it
       f_exist = .false.
-      if (this%I_am_front_root) inquire(file=file_name, exist=f_exist)
-      call MPI_Bcast(f_exist, 1, MPI_LOGICAL, 0, this%front_comm, ierror)
+      if (group_rank == 0) inquire(file=file_name, exist=f_exist)
+      call MPI_Bcast(f_exist, 1, MPI_LOGICAL, 0, this%group_comm, ierror)
       _VERIFY(ierror)
       if (f_exist) then
-         call formatter%open(file_name, pFIO_WRITE, comm=this%front_comm, collective=.true., _RC)
+         call formatter%open(file_name, pFIO_WRITE, comm=this%group_comm, collective=.true., _RC)
       else
-         call formatter%create_par(file_name, mode=pFIO_NOCLOBBER, comm=this%front_comm, collective=.true., _RC)
-         call formatter%write(hist_collection%fmd, _RC)
+         call formatter%create_par(file_name, mode=pFIO_NOCLOBBER, comm=this%group_comm, collective=.true., _RC)
+         call formatter%write(fmd, _RC)
       end if
 
-      file_size = 0.
-      iter = first_thread%request_backlog%begin()
-      do while (iter /= first_thread%request_backlog%end())
-         msg => iter%get()
+      do v = 1, nvar
+         msg => variables%at(v)
          select type (q => msg)
          type is (CollectiveStageDataMessage)
-            if (q%collection_id == collection_id) then
-               do t = 1, max_threads
-                  if (t > nthreads) then
-                     call put_slab(formatter, q, c_null_ptr, pad=.true., _RC)
-                     cycle
-                  end if
-                  thread_ptr => this%threads%at(t)
-                  client_msg => find_message(thread_ptr, q%request_id)
-                  _ASSERT(associated(client_msg), 'variable '//q%var_name//' missing from a client')
-                  handle => thread_ptr%get_RequestHandle(q%request_id)
-                  call handle%wait()
-                  select type (p => client_msg)
-                  type is (CollectiveStageDataMessage)
-                     call put_slab(formatter, p, handle%data_reference%base_address, _RC)
-                     file_size = file_size + real(word_size(p%type_kind), REAL64) * product(real(p%count, REAL64))
-                  end select
-               enddo
-            end if
+            do k = 1, max_blocks(v)
+               if (k > nblocks(v)) then
+                  call put_slab(formatter, q, c_null_ptr, pad=.true., _RC)
+                  cycle
+               end if
+               b = first(v) + k - 1
+               i = blk_front(b)
+               block_msg => f_d_ms(i)%msg_vec%at(blk_msg(b))
+               address = c_null_ptr
+               if (allocated(f_d_ms(i)%idata)) then
+                  if (blk_offset(b) < size(f_d_ms(i)%idata, kind=INT64)) address = c_loc(f_d_ms(i)%idata(blk_offset(b)+1))
+               end if
+               select type (p => block_msg)
+               type is (CollectiveStageDataMessage)
+                  call put_slab(formatter, p, address, _RC)
+               end select
+            end do
          end select
-         call iter%next()
       end do
 
       call formatter%close(_RC)
 
-      call MPI_Allreduce(MPI_IN_PLACE, file_size, 1, MPI_DOUBLE_PRECISION, MPI_SUM, this%front_comm, ierror)
+      do i = 1, nlocal
+         call f_d_ms(i)%destroy(_RC)
+      end do
+
+      call MPI_Allreduce(MPI_IN_PLACE, file_size, 1, MPI_DOUBLE_PRECISION, MPI_SUM, this%group_comm, ierror)
       _VERIFY(ierror)
-      if (this%I_am_front_root) then
+      file_done = ' '
+      if (group_rank == 0) then
+         file_done = file_name
          time = MPI_Wtime() - t0
          file_size = file_size*4./1024./1024. ! 4-byte words to MB
          speed = file_size/max(time, tiny(time))
          lgr => logging%get_logger('MAPL.pfio')
-         call lgr%info(" Parallel writing time: %f9.3 s, speed: %f9.3 MB/s, size: %f9.3 MB," // &
-              " by %i0 front-end ranks, file: %a", time, speed, file_size, this%nfront, file_name)
+         call lgr%info(" Group writing time: %f9.3 s, speed: %f9.3 MB/s, size: %f9.3 MB," // &
+              " by writer group %i0 of %i0 nodes, file: %a", time, speed, file_size, this%my_group, group_size, file_name)
       end if
 
-      if (associated(ioserver_profiler)) call ioserver_profiler%stop("parallel_write")
       _RETURN(_SUCCESS)
-   end subroutine write_collection_parallel
+   contains
 
-   function find_message(thread, request_id) result(found)
-      class (ServerThread), pointer, intent(in) :: thread
-      integer, intent(in) :: request_id
-      class (AbstractMessage), pointer :: found
+      ! The variable index of a block and its length in 4-byte words.
+      subroutine get_block(block, var, words, rc)
+         class (AbstractMessage), pointer, intent(in) :: block
+         integer, intent(out) :: var
+         integer(kind=INT64), intent(out) :: words
+         integer, optional, intent(out) :: rc
 
-      type (MessageVectorIterator) :: iter
+         character(len=:), allocatable :: key
 
-      iter = thread%request_backlog%begin()
-      do while (iter /= thread%request_backlog%end())
-         found => iter%get()
-         select type (q => found)
+         var = 0
+         words = 0
+         select type (q => block)
          type is (CollectiveStageDataMessage)
-            if (q%request_id == request_id) return
+            key = i_to_string(q%request_id)
+            _ASSERT(var_index%count(key) > 0, 'variable '//q%var_name//' is not in the collection of the first client')
+            var = int(var_index%at(key))
+            words = word_size(q%type_kind) * product(int(q%count, INT64))
+         class default
+            _FAIL('a writer group got a message that is not collective stage data')
          end select
-         call iter%next()
-      end do
-      found => null()
-   end function find_message
+         _RETURN(_SUCCESS)
+      end subroutine get_block
+
+   end subroutine write_group_collection
 
    ! Writes one client's block at its place in the file; with pad, a zero-count call.
    subroutine put_slab(formatter, message, address, unusable, pad, rc)
@@ -696,7 +998,8 @@ contains
       _UNUSED_DUMMY(unusable)
    end subroutine put_slab
 
-   ! Back-end root is a captain that dispatches collections to idle writer ranks.
+   ! Back-end root is a captain that dispatches small collections to idle single writers
+   ! and large ones to idle writer groups.
    subroutine start_back(this, rc)
      class (MultiLayerServer),target, intent(inout) :: this
      integer, optional, intent(out) :: rc
@@ -720,174 +1023,191 @@ contains
 
      subroutine start_back_captain(rc)
        integer, optional, intent(out) :: rc
-       integer :: collection_id
-       integer :: nwriter_per_node
-       integer, allocatable :: idleRank(:,:)   ! idle processors
-       integer, allocatable :: num_idlePEs(:) ! how many idle processors in each node of backend server
-       integer :: local_rank, node_rank, nth_writer
-       integer :: terminate, ierr
+       integer :: request(2)
+       integer :: terminate, ierr, status
        integer :: MPI_STAT(MPI_STATUS_SIZE)
        character(len=FNAME_LEN)         :: FileName
+       logical, allocatable :: busy(:)
 
-       nwriter_per_node = this%nwriter/this%Node_Num
-       allocate(num_idlePEs(0:this%Node_Num-1))
-       allocate(idleRank(0:this%Node_Num-1, 0:nwriter_per_node-1), source=-1)
-
-        ! all local ranks are idle at the beginning
-       do local_rank = 1, this%nwriter-1
-          node_rank = this%node_ranks(local_rank)
-          nth_writer = mod(local_rank, nwriter_per_node)
-          idleRank(node_rank, nth_writer) = local_rank
-       enddo
-
-       num_idlePEs = count(idleRank /=-1, dim = 2)
+       allocate(busy(0:this%nwriter-1), source=.false.)
+       busy(0) = .true. ! the captain itself does not write
 
        do while (.true.)
-         ! 1) captain node of back_comm is waiting command from front_comm
-         call MPI_recv( collection_id, 1, MPI_INTEGER, &
+         ! 1) captain node of back_comm is waiting command from front_comm: collection id and job type
+         call MPI_recv( request, 2, MPI_INTEGER, &
               this%front_ranks(1), this%back_ranks(1), this%server_comm, &
               MPI_STAT, ierr)
          _VERIFY(ierr)
-         if (collection_id == -1) exit
+         if (request(1) == -1) exit
 
          call MPI_recv( FileName, FNAME_LEN , MPI_CHARACTER, &
               this%front_ranks(1), this%back_ranks(1), this%server_comm, &
               MPI_STAT, ierr)
          _VERIFY(ierr)
-         ! 2) get an idle processor and notify front root
-         call dispatch_work(collection_id, idleRank, num_idlePEs, FileName, rc=status)
-         _VERIFY(status)
+         ! 2) get an idle writer or group and notify front root
+         call dispatch_work(request(1), request(2), FileName, busy, _RC)
        enddo ! while .true.
 
        ! terminate writers ( or soldiers) first
-       call terminate_back_writers(idleRank, rc=status)
-       _VERIFY(status)
+       call terminate_back_writers(busy, _RC)
        ! at the end , send done message to root of oserver
        ! this serves the syncronization with oserver
        terminate = -1
        call MPI_send(terminate, 1, MPI_INTEGER, 0, 0, this%server_comm, ierr)
        _VERIFY(ierr)
-       deallocate(num_idlePEs, idleRank)
        _RETURN(_SUCCESS)
      end subroutine start_back_captain
 
-     subroutine dispatch_work(collection_id, idleRank, num_idlePEs, FileName, rc)
+     subroutine dispatch_work(collection_id, job_type, FileName, busy, rc)
        integer, intent(in) :: collection_id
-       integer, intent(inout) :: idleRank(0:,0:)
-       integer, intent(inout) :: num_idlePEs(0:)
+       integer, intent(in) :: job_type
        character(*), intent(in) :: FileName
+       logical, intent(inout) :: busy(0:)
        integer, optional, intent(out) :: rc
 
-       integer :: MPI_STAT(MPI_STATUS_SIZE)
-       integer :: local_rank, idle_writer, nth_writer, node_rank
-       integer :: i, ierr, nwriter_per_node
-       logical :: flag
-       character(len=FNAME_LEN) :: FileDone
+       integer :: job(2), assigned, n, b, ierr, status
        type (StringSetIterator) :: iter
-       logical :: found
 
-       ! 2.1)  try to retrieve idle writers
-       !       keep looping (waiting) until there are idle processors
-       nwriter_per_node = size(idleRank,2)
-       found = .false.
-       do while (.not. found)
-          ! non block probe writers
-          do local_rank = 1, this%nwriter-1
-             flag = .false.
-             call MPI_Iprobe( local_rank, stag, this%back_comm, flag, MPI_STAT, ierr)
-             _VERIFY(ierr)
-             if (flag) then
-               call MPI_recv(idle_writer, 1, MPI_INTEGER, &
-                             local_rank, stag, this%back_comm, &
-                             MPI_STAT, ierr)
-               _VERIFY(ierr)
-               _ASSERT(local_rank == idle_writer, "local_rank and idle_writer should match")
-               node_rank = this%node_ranks(local_rank)
-               num_idlePEs(node_rank) = num_idlePEs(node_rank) + 1
-               nth_writer = mod(local_rank, nwriter_per_node)
-               idleRank(node_rank, nth_writer) = local_rank
-
-               call MPI_recv(FileDone, FNAME_LEN, MPI_CHARACTER, &
-                             local_rank, stag+1, this%back_comm, &
-                             MPI_STAT, ierr)
-               _VERIFY(ierr)
-
-               iter = FilesBeingWritten%find(FileDone)
-               _ASSERT( iter /= FilesBeingWritten%end(), "FileDone should be in the set")
-               iter = FilesBeingWritten%erase(iter)
-             endif
-          enddo
-          ! if there is no idle processor, get back to probe
-          if (all(num_idlePEs == 0)) cycle
-          ! if this file is still being written, get back to probe
+       ! keep probing until an idle writer (or group) is found and the file is not being written
+       assigned = -1
+       do while (assigned < 0)
+          call collect_idle_reports(busy, _RC)
           iter = FilesBeingWritten%find(FileName)
           if (iter /= FilesBeingWritten%end()) cycle
+          if (job_type == JOB_GROUP) then
+             assigned = idle_group(busy)
+             if (assigned >= 0) busy(this%group_member(assigned,:)) = .true.
+          else
+             assigned = idle_small_writer(busy)
+             if (assigned >= 0) busy(assigned) = .true.
+          end if
+       enddo
+       call FilesBeingWritten%insert(FileName)
 
-          ! get the node with the most idle processors
-          node_rank = maxloc(num_idlePEs, dim=1) - 1
-          do i = 0, nwriter_per_node -1
-            if (idleRank(node_rank,i) /= -1) then
-               idle_writer = idleRank(node_rank,i)
-               idleRank(node_rank,i) = -1 ! set to -1 when it becomes busy
-               num_idlePEs(node_rank) = num_idlePEs(node_rank)-1
-               exit
-            end if
-          enddo
-          _ASSERT(1<= idle_writer .and. idle_writer <= this%nwriter-1, "wrong local rank of writer")
-          call FilesBeingWritten%insert(FileName)
-          found = .true. ! exit the loop after get one idle processor and the file is done
-       enddo ! while,  get one idle writer
-
-       ! 2.2) tell front comm which idel_worker is ready
-       call MPI_send(idle_writer, 1, MPI_INTEGER, this%front_ranks(1), &
+       ! tell front root which writer (or group) is ready
+       call MPI_send(assigned, 1, MPI_INTEGER, this%front_ranks(1), &
                      this%front_ranks(1), this%server_comm, ierr)
        _VERIFY(ierr)
 
-       ! 2.3) forward the collection_id to the idle_writer
-       call MPI_send(collection_id, 1, MPI_INTEGER, idle_writer, idle_writer,this%back_comm, ierr)
-       _VERIFY(ierr)
+       ! forward the job to the writer, or to every member of the group
+       job = [collection_id, job_type]
+       if (job_type == JOB_GROUP) then
+          do n = 0, this%nnodes-1
+             b = this%group_member(assigned, n)
+             call MPI_send(job, 2, MPI_INTEGER, b, b, this%back_comm, ierr)
+             _VERIFY(ierr)
+          enddo
+       else
+          call MPI_send(job, 2, MPI_INTEGER, assigned, assigned, this%back_comm, ierr)
+          _VERIFY(ierr)
+       end if
        _RETURN(_SUCCESS)
      end subroutine dispatch_work
 
-     subroutine terminate_back_writers(idleRank, rc)
-       integer, intent(in) :: idleRank(0:,0:)
+     logical function is_small_writer(b)
+       integer, intent(in) :: b
+       is_small_writer = this%back_slot(b) < this%nwriter_per_node - this%nparallel
+     end function is_small_writer
+
+     ! An idle single writer on the node with the most idle single writers, or -1.
+     integer function idle_small_writer(busy) result(writer)
+       logical, intent(in) :: busy(0:)
+       integer, allocatable :: idle_per_node(:)
+       integer :: b, node
+
+       allocate(idle_per_node(0:this%nnodes-1), source=0)
+       do b = 1, this%nwriter-1
+          if (is_small_writer(b) .and. .not. busy(b)) idle_per_node(this%back_node(b)) = idle_per_node(this%back_node(b)) + 1
+       enddo
+       writer = -1
+       if (all(idle_per_node == 0)) return
+       node = maxloc(idle_per_node, dim=1) - 1
+       do b = 1, this%nwriter-1
+          if (is_small_writer(b) .and. .not. busy(b) .and. this%back_node(b) == node) then
+             writer = b
+             return
+          end if
+       enddo
+     end function idle_small_writer
+
+     ! A writer group whose members are all idle, or -1.
+     integer function idle_group(busy) result(group)
+       logical, intent(in) :: busy(0:)
+       integer :: g
+
+       group = -1
+       do g = 0, this%nparallel-1
+          if (.not. any(busy(this%group_member(g,:)))) then
+             group = g
+             return
+          end if
+       enddo
+     end function idle_group
+
+     subroutine collect_idle_reports(busy, rc)
+       logical, intent(inout) :: busy(0:)
        integer, optional, intent(out) :: rc
        integer :: MPI_STAT(MPI_STATUS_SIZE)
-       integer :: node_rank, local_rank, nth_writer
-       integer :: ierr, no_job, nwriter_per_node, idle_writer
+       integer :: b, ierr, status
+       logical :: flag
+
+       do b = 1, this%nwriter-1
+          flag = .false.
+          call MPI_Iprobe(b, stag, this%back_comm, flag, MPI_STAT, ierr)
+          _VERIFY(ierr)
+          if (flag) then
+             call receive_idle_report(b, busy, _RC)
+          end if
+       enddo
+       _RETURN(_SUCCESS)
+     end subroutine collect_idle_reports
+
+     ! A writer reports its rank and the file it finished; a group member other than the
+     ! group root reports a blank file name, as the root reports the file for the group.
+     subroutine receive_idle_report(b, busy, rc)
+       integer, intent(in) :: b
+       logical, intent(inout) :: busy(0:)
+       integer, optional, intent(out) :: rc
+       integer :: MPI_STAT(MPI_STATUS_SIZE)
+       integer :: idle_writer, ierr
        character(len=FNAME_LEN) :: FileDone
+       type (StringSetIterator) :: iter
 
-       no_job = -1
-       nwriter_per_node = size(idleRank, 2)
-       do local_rank = 1, this%nwriter -1
-          node_rank = this%node_ranks(local_rank)
-          nth_writer = mod(local_rank, nwriter_per_node)
+       call MPI_recv(idle_writer, 1, MPI_INTEGER, b, stag, this%back_comm, MPI_STAT, ierr)
+       _VERIFY(ierr)
+       _ASSERT(b == idle_writer, "local_rank and idle_writer should match")
+       call MPI_recv(FileDone, FNAME_LEN, MPI_CHARACTER, b, stag+1, this%back_comm, MPI_STAT, ierr)
+       _VERIFY(ierr)
+       busy(b) = .false.
+       if (len_trim(FileDone) > 0) then
+          iter = FilesBeingWritten%find(FileDone)
+          _ASSERT( iter /= FilesBeingWritten%end(), "FileDone should be in the set")
+          iter = FilesBeingWritten%erase(iter)
+       end if
+       _RETURN(_SUCCESS)
+     end subroutine receive_idle_report
 
-          if (idleRank(node_rank, nth_writer) >=1) then
-             ! send no_job directly to terminate
-             call MPI_send(no_job, 1, MPI_INTEGER, local_rank, local_rank, this%back_comm, ierr)
-             _VERIFY(ierr)
-          else
-             ! For busy worker, wait to receive idle_writer and the send no_job
-             call MPI_recv( idle_writer, 1, MPI_INTEGER, &
-                            local_rank, stag, this%back_comm, &
-                            MPI_STAT, ierr)
-             _VERIFY(ierr)
-             call MPI_recv( FileDone, FNAME_LEN, MPI_CHARACTER, &
-                            local_rank, stag+1, this%back_comm, &
-                            MPI_STAT, ierr)
-             _VERIFY(ierr)
-             _ASSERT(local_rank == idle_writer, "local_rank and idle_writer should match")
-             call MPI_send(no_job, 1, MPI_INTEGER, local_rank, local_rank, this%back_comm, ierr)
-             _VERIFY(ierr)
-          endif
+     subroutine terminate_back_writers(busy, rc)
+       logical, intent(inout) :: busy(0:)
+       integer, optional, intent(out) :: rc
+       integer :: b, ierr, status
+       integer :: no_job(2)
+
+       no_job = [-1, JOB_SINGLE]
+       do b = 1, this%nwriter -1
+          ! For a busy writer, wait for it to report idle, then send no_job
+          if (busy(b)) then
+             call receive_idle_report(b, busy, _RC)
+          end if
+          call MPI_send(no_job, 2, MPI_INTEGER, b, b, this%back_comm, ierr)
+          _VERIFY(ierr)
        enddo
        _RETURN(_SUCCESS)
      end subroutine terminate_back_writers
 
      subroutine start_back_writers(rc)
        integer, optional, intent(out) :: rc
-       integer :: collection_id
+       integer :: collection_id, job(2)
        integer :: i, j
        integer :: msg_size, back_local_rank, status
 
@@ -924,12 +1244,19 @@ contains
        file_timer = AdvancedMeter(MpiTimerGauge())
        do while (.true.)
 
-         ! 1) get collection id from captain
-         call MPI_recv( collection_id, 1, MPI_INTEGER, &
+         ! 1) get collection id and job type from captain
+         call MPI_recv( job, 2, MPI_INTEGER, &
                0, back_local_rank, this%back_comm, &
                MPI_STAT, ierr)
          _VERIFY(ierr)
+         collection_id = job(1)
          if (collection_id == -1 ) exit ! exit when get terminate signal
+
+         if (job(2) == JOB_GROUP) then
+            call write_group_collection(this, FileDone, _RC)
+            call report_idle(FileDone, _RC)
+            cycle
+         end if
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! sync with create_remote_win from front_com
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -1133,25 +1460,31 @@ contains
          call file_timer%reset()
 
 
-         !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-         ! telling captain it is idle by sending its own rank
-         !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-         call MPI_send(back_local_rank, 1, MPI_INTEGER, 0, stag, this%back_comm , ierr)
-         _VERIFY(ierr)
          FileDone = Filename
-         call MPI_send(FileDone, FNAME_LEN, MPI_CHARACTER, 0, stag+1, this%back_comm , ierr)
-         _VERIFY(ierr)
+         call report_idle(FileDone, _RC)
        enddo
        _RETURN(_SUCCESS)
      end subroutine start_back_writers
+
+     ! telling captain it is idle by sending its own rank, then the file it finished
+     subroutine report_idle(FileDone, rc)
+       character(len=FNAME_LEN), intent(in) :: FileDone
+       integer, optional, intent(out) :: rc
+       integer :: ierr
+
+       call MPI_send(this%rank, 1, MPI_INTEGER, 0, stag, this%back_comm , ierr)
+       _VERIFY(ierr)
+       call MPI_send(FileDone, FNAME_LEN, MPI_CHARACTER, 0, stag+1, this%back_comm , ierr)
+       _VERIFY(ierr)
+       _RETURN(_SUCCESS)
+     end subroutine report_idle
 
    end subroutine start_back
 
    subroutine terminate_backend_server(this, rc)
       class (MultiLayerServer), intent(inout) :: this
       integer, optional, intent(out) :: rc
-      integer :: terminate
+      integer :: terminate, request(2)
       integer :: ierr, i
       integer :: MPI_STAT(MPI_STATUS_SIZE)
 
@@ -1167,7 +1500,8 @@ contains
       ! The front root rank sends termination signal to the back root
       ! The back root send terminate back for synchronization
       if (this%I_am_front_root) then
-         call MPI_send(terminate, 1, MPI_INTEGER, this%back_ranks(1), &
+         request = [terminate, JOB_SINGLE]
+         call MPI_send(request, 2, MPI_INTEGER, this%back_ranks(1), &
               this%back_ranks(1),  this%server_comm, ierr)
          _VERIFY(ierr)
          call MPI_recv(terminate, 1, MPI_INTEGER, this%back_ranks(1), &
@@ -1178,3 +1512,4 @@ contains
    end subroutine terminate_backend_server
 
 end module pFIO_MultiLayerServerMod
+

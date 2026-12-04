@@ -108,15 +108,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- pFIO `MultiLayerServer` no longer forwards a collection whose data for one
+- pFIO `MultiLayerServer` no longer sends a collection whose data for one
   write exceeds `max_forward_size_mb` (new optional key of a `servers:` entry,
   default 4096, that is 4 GB) to a single back-end writer, where it could run
-  the node out of memory. All the front-end ranks write such a collection
-  together with collective parallel netCDF-4 I/O; that write is synchronous.
-  It needs netCDF with parallel I/O, and a compressed variable fails if netCDF
-  lacks parallel compression. `NetCDF4_FileFormatter%create_par` and `%open`
-  gained an optional `collective` argument. New tests:
-  `pFIO_tests_mpi_2layer_par` and `Test_NetCDF4_FileFormatter_par.pf`.
+  the node out of memory. Such a collection goes to a writer group: one
+  back-end writer on every server node. Each front-end rank sends its clients'
+  data to the group member on its own node, and the members write the file
+  together with collective parallel netCDF-4 I/O, so the front end returns to
+  the clients without waiting. The last `nparallel_writers_per_node` writer
+  slots of every node (new optional key; default 1 if that leaves a writer for
+  small collections, else 0) form that many groups, so as many large files can
+  be written at once; it must be less than `nwriter_per_node`. With no groups,
+  a large collection still goes to one writer, with a warning. Groups need
+  netCDF with parallel I/O, and a compressed variable fails if netCDF lacks
+  parallel compression. `NetCDF4_FileFormatter%create_par` and `%open` gained
+  an optional `collective` argument. New tests: `pFIO_tests_mpi_2layer_par`,
+  `pFIO_tests_mpi_2layer_par2` (`pfio_ctest_io.x` options `-npw` and `-nvn`,
+  the latter making a one-node server act as several nodes),
+  `pFIO_tests_mpi_2layer_2node` and `pFIO_tests_mpi_2layer_2node_par2` (two
+  real nodes, label `MULTINODE`, skipped outside a Slurm allocation of at least
+  2 nodes) and `Test_NetCDF4_FileFormatter_par.pf`. Every front-end rank needs
+  at least one client, or the server hangs.
 - Renamed the pFIO `MultiGroupServer` to `MultiLayerServer` (module
   `pFIO_MultiLayerServerMod`, file `pfio/MultiLayerServer.F90`), reflecting the
   layered path from compute ranks to the server front end and on to the

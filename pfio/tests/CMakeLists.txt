@@ -112,14 +112,39 @@ set (pfio_tests
   pFIO_tests_mpi_2layer
   )
 
-# Every collection is written in parallel by the front ends (-ps 0). With 7 server
-# ranks, 4 are front ends serving 1 or 2 of the 6 clients, so zero-count padding is used.
+# Every collection is written by a writer group (-ps 0). The oserver acts as 2 nodes
+# (-nvn 2) with 3 writers per node (-nw 3).
+#   _par:  10 server ranks, 4 front ends, 1 group (-npw 1) of 2 members, each fed by
+#          2 front ends serving 1 or 2 of the 6 clients, so zero-count padding is used.
+#   _par2: 7 server ranks, 1 front end on node 0, 2 groups (-npw 2) write both
+#          collections at once; the member on node 1 gets no data and only pads.
 if (NETCDF_HAS_PARALLEL4)
   add_test(NAME pFIO_tests_mpi_2layer_par
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 19 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 7 -s multilayer -nw 3 -ps 0
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 22 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 10 -s multilayer -nw 3 -npw 1 -nvn 2 -ps 0
     )
-  list (APPEND pfio_tests pFIO_tests_mpi_2layer_par)
-  set_tests_properties(pFIO_tests_mpi_2layer_par PROPERTIES PROCESSORS 19 RESOURCE_LOCK pfio_ctest_io)
+  add_test(NAME pFIO_tests_mpi_2layer_par2
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 19 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 7 -s multilayer -nw 3 -npw 2 -nvn 2 -ps 0
+    )
+  list (APPEND pfio_tests pFIO_tests_mpi_2layer_par pFIO_tests_mpi_2layer_par2)
+  set_tests_properties(pFIO_tests_mpi_2layer_par PROPERTIES PROCESSORS 22 RESOURCE_LOCK pfio_ctest_io)
+  set_tests_properties(pFIO_tests_mpi_2layer_par2 PROPERTIES PROCESSORS 19 RESOURCE_LOCK pfio_ctest_io)
+
+  # Two real nodes; skipped outside a Slurm allocation of at least 2 nodes. The oserver has
+  # the same number of ranks on each node, and every front end needs a client (the test
+  # program takes 6*M^2 clients).
+  #   _2node:      24 clients, 16 server ranks: 10 front ends, 1 group (-npw 1).
+  #   _2node_par2: 6 clients, 8 server ranks: 2 front ends, 2 groups (-npw 2).
+  set (TESTO_2NODE ${CMAKE_CURRENT_SOURCE_DIR}/run_pfio_ctest_io_2node.sh ${MPIEXEC_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO})
+  add_test(NAME pFIO_tests_mpi_2layer_2node
+    COMMAND ${TESTO_2NODE} 24 6 16 -ngo 1 -ngi 1 -v T,U -s multilayer -nw 3 -npw 1 -ps 0
+    )
+  add_test(NAME pFIO_tests_mpi_2layer_2node_par2
+    COMMAND ${TESTO_2NODE} 6 6 8 -ngo 1 -ngi 1 -v T,U -s multilayer -nw 3 -npw 2 -ps 0
+    )
+  set (pfio_2node_tests pFIO_tests_mpi_2layer_2node pFIO_tests_mpi_2layer_2node_par2)
+  set_tests_properties(${pfio_2node_tests} PROPERTIES LABELS "PERFORMANCE;MULTINODE" SKIP_RETURN_CODE 77 RESOURCE_LOCK pfio_ctest_io)
+  set_tests_properties(pFIO_tests_mpi_2layer_2node PROPERTIES PROCESSORS 46)
+  set_tests_properties(pFIO_tests_mpi_2layer_2node_par2 PROPERTIES PROCESSORS 20)
 endif ()
 
 foreach (test ${pfio_tests})

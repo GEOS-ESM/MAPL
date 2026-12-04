@@ -50,7 +50,8 @@ contains
       case ('MultiLayerServer')
          allocate(server, source=MultiLayerServer(resources%server_comm, trim(server_name), &
               nwriter_per_node=resources%nwriter_per_node, &
-              max_forward_size_mb=resources%max_forward_size_mb))
+              max_forward_size_mb=resources%max_forward_size_mb, &
+              nparallel_writers_per_node=resources%nparallel_writers_per_node))
       case default
          _FAIL('Unknown server subclass: ' // trim(resources%subclass))
       end select

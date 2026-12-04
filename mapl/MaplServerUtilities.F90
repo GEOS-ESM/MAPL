@@ -24,6 +24,7 @@ module mapl_MaplServerUtilities_mod
       integer :: server_comm
       integer :: nwriter_per_node
       integer :: max_forward_size_mb
+      integer :: nparallel_writers_per_node ! negative: let MultiLayerServer choose
       character(:), allocatable :: subclass
    end type ServerResources
 
