@@ -551,3 +551,15 @@
   Deferred: on the main line that file is a stub and the architecture
   lives in skills this branch does not have; do it when the branches
   converge.
+
+## 11. GraphModeSwitch
+
+- [x] 11.1 Production switch for graph mode: the framework key
+  `mapl: graph_mode: registry|both|graph` (default `registry`).
+  - **Status:** done (commit trailer `Plan-Task: CB-GraphModeSwitch-A`).
+    One process-wide switch read in `MaplFramework%initialize` sets graph
+    mode, graph ownership of the user States and extension
+    materialization together (`graph/GraphModeConfig.F90`). `both` logs one
+    warning line; an invalid value fails initialization naming the key; no
+    environment variable. The unwired-callback warning names the key. A
+    per-hierarchy mode is a later step, after the branches merge.

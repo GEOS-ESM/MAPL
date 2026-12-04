@@ -25,8 +25,9 @@
 ! vocabulary ("registry"/"graph"/"both"), with no to-string mapping to keep
 ! in sync.
 !
-! Unless set_graph_mode() is called (test code only), every run behaves as
-! GRAPH_MODE_REGISTRY.
+! Production selects the mode once, through the framework key `mapl:
+! graph_mode:` (mapl_GraphModeConfig_mod); tests call set_graph_mode()
+! directly. Without either, every run is in registry mode.
 module mapl_GraphMode_mod
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -47,9 +48,8 @@ module mapl_GraphMode_mod
 
 contains
 
-   ! Test-only setter (no production code calls it). Only the three named
-   ! values above are accepted; anything else is a caller defect, reported
-   ! rather than normalized to a default.
+   ! Only the three named values above are accepted; anything else is a
+   ! caller defect, reported rather than normalized to a default.
    subroutine set_graph_mode(mode, rc)
       character(*), intent(in) :: mode
       integer, optional, intent(out) :: rc

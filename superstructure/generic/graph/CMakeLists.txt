@@ -79,6 +79,7 @@ target_sources(MAPL.generic PRIVATE
   transforms/ConservativeColumnFillTransform.F90
   ExtensionResolution.F90
   GraphOwnsUserStates.F90
+  GraphModeConfig.F90
   ExtensionMaterialization.F90
 
   StateItemKeyPrefix.F90

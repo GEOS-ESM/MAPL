@@ -211,6 +211,7 @@ set(components_test_srcs
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
+  Test_GraphModeConfig.pf
   Test_OuterMetaComponentDriverResolver.pf
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf

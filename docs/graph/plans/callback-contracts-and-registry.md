@@ -448,6 +448,11 @@ F1-F12.
   (`docs/graph/ARCHITECTURE.md` callback rows) deferred until the branches
   converge.
 
+**CB-GraphModeSwitch.** Production graph-mode switch (tasks.md 11.1).
+- **Status:** A done (`Plan-Task: CB-GraphModeSwitch-A`): global key
+  `mapl: graph_mode: registry|both|graph`. Per-hierarchy mode: not started,
+  after the branches merge.
+
 **GEOS-SetupScripts (tracking only).** GEOS setup scripts copy the
 installed GEOS registration file into the run directory as
 `callback_interfaces.yaml`, and warn at copy time and on re-setup when

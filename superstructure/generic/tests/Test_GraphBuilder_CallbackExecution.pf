@@ -1535,6 +1535,9 @@ contains
 
       @assertEqual(1, g_capture%num_messages)
       @assertTrue(index(g_capture%last_message, "callback declaration 'cb' is not wired") > 0)
+      ! The remedy is named, so a registry run says how to get the callback.
+      @assertTrue(index(g_capture%last_message, &
+           "set 'mapl: graph_mode: graph' in the framework configuration") > 0)
 
       _UNUSED_DUMMY(this)
    end subroutine test_advertise_warns_once_when_graph_not_populating

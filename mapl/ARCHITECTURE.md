@@ -47,6 +47,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
   `configFilenameFromArgNum` with config key `esmf`; (b) ESMF already initialized: an `hconfig` argument is required. In both cases `this%hconfig` is the
   whole top-level configuration and `this%mapl_hconfig` is its `mapl:` subsection. `normalize_mapl_hconfig` copies root-level `app_petcount`, `servers` and `pflogger`
   (as `pflogger_cfg_file`) into the `mapl:` section when absent there.
+- `initialize_graph_mode` (after `initialize_callback_registry`) reads `mapl: graph_mode:` (`registry` default, `both`, `graph`) and sets graph mode, graph ownership of the user States and extension materialization together (`mapl_GraphModeConfig_mod`); `both` logs one warning line; any other value fails.
 - Default servers: `initialize_default_servers` always creates two local servers and clients, `MAPL_DEFAULT_INPUT_SERVER` (a `ClientThread`) and
   `MAPL_DEFAULT_OUTPUT_SERVER` (a `FastClientThread`), on a duplicate of the world communicator, so programs that never call `MAPL_CreateServers` can still use pFIO.
 - `create_servers`: with no `servers:` key it returns an empty array. Otherwise it replaces `model_comm` with the model-only partition (first `app_petcount` PETs), creates

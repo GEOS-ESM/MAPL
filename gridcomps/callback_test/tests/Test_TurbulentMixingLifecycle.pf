@@ -55,6 +55,7 @@ module Test_TurbulentMixingLifecycle
    use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_MaplFramework_mod, only: MaplFramework
    use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
    use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
    use mapl_TurbulentMixingTestInvoker_mod, only: MixingRecord, get_mixing_log, reset_mixing_log
@@ -97,15 +98,22 @@ module Test_TurbulentMixingLifecycle
 contains
 
    ! Registers the shipped GEOS interfaces, turns graph mode on, and runs a
-   ! GCM from cap_file through the whole initialize sequence. The time step
+   ! GCM from cap_file through the whole initialize sequence. Graph mode is
+   ! turned on by the test setters, or, with select_by_config, by the
+   ! framework reading `mapl: graph_mode: graph` as production does and no
+   ! setter called. The time step
    ! is one second so the numbers above hold; nothing else reads it. It has
    ! no assertions: a test calls stop_gcm before asserting, so a failure
    ! cannot leave the process-wide settings changed for later suites.
-   subroutine start_gcm(cap_file, g, status)
+   subroutine start_gcm(cap_file, g, status, select_by_config)
       character(*), intent(in) :: cap_file
       type(Gcm), intent(out) :: g
       integer, intent(out) :: status
+      logical, optional, intent(in) :: select_by_config
 
+      type(MaplFramework) :: framework
+      type(ESMF_HConfig) :: framework_config
+      logical :: by_config
       type(ESMF_HConfig) :: hconfig
       type(ESMF_Config) :: config
       type(ESMF_Time) :: start_time, stop_time
@@ -123,9 +131,21 @@ contains
       call reset_mixing_log()
       call reset_method_counters()
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
-      call set_graph_owns_user_states(.true.)
+      by_config = .false.
+      if (present(select_by_config)) by_config = select_by_config
+      if (by_config) then
+         framework_config = ESMF_HConfigCreate( &
+              content='{mapl: {graph_mode: graph}}', rc=status)
+         if (status /= 0) return
+         call framework%initialize_esmf(hconfig=framework_config, rc=status)
+         if (status /= 0) return
+         call framework%initialize_graph_mode(rc=status)
+         if (status /= 0) return
+      else
+         call set_graph_mode(GRAPH_MODE_GRAPH)
+         call set_materialize_extensions(.true.)
+         call set_graph_owns_user_states(.true.)
+      end if
 
       hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
       if (status /= 0) return
@@ -520,6 +540,43 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_invoker_mixes_owner_in_place
+
+   ! The same GCM as the first test, with graph mode selected the way a
+   ! production run selects it: the framework reads `mapl: graph_mode:
+   ! graph` and no test setter is called. The callback States exist and the
+   ! Invoker mixes in place, so all three settings were set together.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_config_key_selects_graph_mode_for_callbacks(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(MixingRecord), allocatable :: records(:)
+      real(ESMF_KIND_R8) :: a_step1(2)
+      logical :: same1
+      integer :: status, step_status, read_status
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_one_owner.yaml', g, status, &
+           select_by_config=.true.)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status)
+      end if
+      records = get_mixing_log()
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertTrue(same1, 'the columns differ')
+      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual(1, size(records))
+      @assertEqual(1, get_method_calls())
+      @assertEqual(1, put_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_config_key_selects_graph_mode_for_callbacks
 
    ! An owner that attached neither callback method is mixed all the same:
    ! the missing methods are skipped. The framework's once-per-process

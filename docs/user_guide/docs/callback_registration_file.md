@@ -29,9 +29,20 @@ the framework wires and checks callbacks is described in
 program driven by the Cap also logs the start-up report and freezes the
 registry (see below).
 Callbacks themselves run only when MAPL runs in its graph mode with the graph
-filling the component States. Today only test code can switch that on, so
-this page describes the interface a GEOS component will use, and the tests
-under `gridcomps/callback_test/` show a complete working example.
+filling the component States. Select that in the framework configuration
+(the file you pass to `GEOS.x`, beside the other `mapl:` keys):
+
+```yaml
+mapl:
+  graph_mode: graph
+```
+
+The values are `registry` (the default, also used when the key is absent),
+`both` and `graph`. Use `graph` for callbacks. `both` runs the graph beside
+the legacy registry for comparison only and logs one warning line at start;
+callback States do not exist in it. Any other value stops the run at start-up
+with a message that names the key. There is no environment variable. The
+tests under `gridcomps/callback_test/` show a complete working example.
 
 ## Where the file is and how it is found
 
@@ -372,4 +383,4 @@ a State that passes is checked once.
 | `CallbackCollectionIterator: current() called before advance() or after done()` | call `advance()` once before `current()`; the iterator starts before the first Handler |
 | `MAPL_CallbackGetAttribute: 'bogus' is not a declared attribute of interface 'x'; legal attribute names: alpha, beta` | misspelled attribute name |
 | `callback State 'MIXING_CB' has no method 'get' attached; nothing was run (further calls are not logged)` (warning) | the interface declares `get` and the Handler attached nothing. Fine if the Handler has nothing to do; otherwise check the method label |
-| `callback declaration 'MIXING_CB' is not wired: the graph is not populating user States, and the legacy connections leave callbacks to the graph` (warning) | the run is not in graph mode, so the callback is declared but nothing connects it |
+| `callback declaration 'MIXING_CB' is not wired: the graph is not populating user States, and the legacy connections leave callbacks to the graph; set 'mapl: graph_mode: graph' in the framework configuration` (warning) | the run is not in graph mode, so the callback is declared but nothing connects it. Set `mapl: graph_mode: graph` in the framework configuration |

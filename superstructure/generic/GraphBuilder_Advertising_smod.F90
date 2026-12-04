@@ -61,6 +61,7 @@ contains
       type(NodeId), pointer :: existing
       class(Logger), pointer :: lgr
       character(:), allocatable :: template_member_name, template_pattern, key
+      character(:), allocatable :: msg
       type(StringVector) :: matched_items
 
       if (.not. var_spec%callback_interface_id%is_valid()) return
@@ -79,8 +80,11 @@ contains
 
       lgr => this%get_logger()
       ! Pre-concatenated: pflogger would treat '%' in the text as a format.
-      call lgr%warning("callback declaration '" // var_spec%short_name // "' is not wired: the graph is not " // &
-           "populating user States, and the legacy connections leave callbacks to the graph")
+      msg = "callback declaration '" // var_spec%short_name // &
+           "' is not wired: the graph is not populating user States, " // &
+           "and the legacy connections leave callbacks to the graph; " // &
+           "set 'mapl: graph_mode: graph' in the framework configuration"
+      call lgr%warning(msg)
    end subroutine warn_if_callback_unwired
 
    ! A member declared with both an alias pattern and the template flag

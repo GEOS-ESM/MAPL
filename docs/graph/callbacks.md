@@ -117,15 +117,39 @@ component YAMLs in `gridcomps/callback_test/tests/lifecycle/`.
 ### What works today, and where
 
 Callbacks run only in **graph mode with the graph filling the user States**.
-In every run today that is switched on by test code alone
-(`set_graph_mode`, `set_graph_owns_user_states`); no Cap or GEOS run path
-turns it on, so in a normal run callback States do not exist. In the default
-mode, advertising a callback declaration logs a warning that nothing wires
-it. The registration file itself is loaded in every MAPL program at
-initialization, graph mode or not. Only a program driven by the Cap
-(`mapl_cap_create`) also reports it and freezes the registry; a program
-without the Cap, such as a unit test, can still register interfaces in code
-after loading.
+A production run selects it with one key in the framework configuration:
+
+```yaml
+mapl:
+  graph_mode: graph     # registry (default) | both | graph
+```
+
+`MaplFramework%initialize` reads the key right after it loads the
+registration file and before any component exists, so every hierarchy in the
+process has the same mode. The one value sets three process-wide settings
+together (`mapl_GraphModeConfig_mod`):
+
+| `graph_mode` | graph mode | graph fills the user States | extension Fields created |
+|---|---|---|---|
+| `registry` (default; also when the key or the `mapl:` section is absent) | registry | no | no |
+| `both` | both | no | yes |
+| `graph` | graph | yes | yes |
+
+`both` runs the graph beside the legacy registry for comparison only; it
+logs one warning line at initialization, and callback States do not exist in
+it. Any other value fails initialization with a message naming the key and
+the three allowed values. There is no environment variable. Graph mode
+without the graph filling the States stays a test setup (the scenario tests
+set the three settings one at a time).
+
+Programs without a framework configuration, such as a unit-test executable,
+stay in `registry` and may still call the test setters. In a `registry` run,
+advertising a callback declaration logs a warning that nothing wires it, and
+the warning names the key to set. The registration file itself is loaded in
+every MAPL program at initialization, graph mode or not. Only a program
+driven by the Cap (`mapl_cap_create`) also reports it and freezes the
+registry; a program without the Cap, such as a unit test, can still register
+interfaces in code after loading.
 
 ## Source map
 
@@ -716,10 +740,10 @@ tests in `gridcomps/callback_test/tests/`.
 - **The `toy_scaling` first slice** with small real Handler and Invoker
   components, the pairings across two grids, and end-to-end failing setups.
   `toy_scaling` exists as a registered contract and in unit tests only.
-- **A way to run callbacks outside tests.** No Cap or GEOS path turns on graph
-  mode with the graph filling the user States, so callback States exist only
-  in test code. The registration file is loaded in every MAPL program; only
-  a Cap-driven program also reports it and freezes the registry.
+- **A per-hierarchy graph mode.** The mode is one setting for the whole
+  process (`mapl: graph_mode:`); two hierarchies in one process cannot differ.
+- **A Cap-driven end-to-end run with callbacks.** The lifecycle test selects
+  graph mode through the framework key but builds its GCM without the Cap.
 
 ## Open items
 
