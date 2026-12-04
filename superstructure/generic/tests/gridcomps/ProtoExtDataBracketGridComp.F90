@@ -12,7 +12,8 @@
 ! variable with one more file dimension, recorded as ungridded dims. (Both
 ! at once would be a rank-4 field, which the regridder's dynamic-mask path
 ! does not slice.) Every variant marks the dims and the stagger deferred and
-! records them, as ExtData does. setservices_derived declares two such 2-D
+! records them, as ExtData does; setservices_3d also marks the vertical grid
+! and orientation deferred. setservices_derived declares two such 2-D
 ! brackets, E1_ED and E2_ED (constants 1 and 2), and an EXPRESSION export
 ! E3_ED = E1_ED+E2_ED declared as ExtData declares its Derived rules (units
 ! '<unknown>').
@@ -91,8 +92,22 @@ contains
 
       integer :: status
 
-      call setservices(gc, _RC)
+      run_count = 0
       variant = VARIANT_3D
+      call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_INITIALIZE, &
+           init_realize_provided, &
+           phase_name='GENERIC::INIT_REALIZE_PROVIDED', _RC)
+      call mapl_GridCompSetEntryPoint(gc, ESMF_METHOD_RUN, run, &
+           phase_name="run", _RC)
+
+      call mapl_GridCompAddSpec(gc, short_name='E_ED', &
+           state_intent=ESMF_STATEINTENT_EXPORT, &
+           itemtype=MAPL_STATEITEM_BRACKET, &
+           bracket_size=2, fill_value=0.0, &
+           ungridded_dims_deferred=.true., &
+           vertical_stagger_deferred=.true., &
+           vertical_grid_deferred=.true., &
+           vertical_alignment_deferred=.true., _RC)
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices_3d

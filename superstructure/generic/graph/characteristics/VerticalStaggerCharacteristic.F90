@@ -47,6 +47,7 @@ module mapl_VerticalStaggerCharacteristic_mod
    private
 
    public :: VerticalStaggerCharacteristic
+   public :: harvest_recorded_stagger
 
    type, extends(ValueCharacteristic) :: VerticalStaggerCharacteristic
       private
@@ -236,13 +237,23 @@ contains
            "; declare 'vertical_dim_spec: deferred' to take the provider's"
    end function stagger_resolution_conflict
 
-   ! A populated bundle is read from its first member: its own Info may hold
-   ! only what the graph wrote from the declaration, which would mask a
-   ! different stagger the provider recorded on the members. A memberless
-   ! bundle has only its Info, where a provider that fills a bundle itself (as
-   ! ExtData does) records it.
    subroutine stagger_harvest(this, handle, defaults, rc)
       class(VerticalStaggerCharacteristic), intent(in) :: this
+      type(GraphStateItem), intent(in) :: handle
+      type(CharacteristicDefaults), intent(inout) :: defaults
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      _RETURN_UNLESS(this%wants_harvest())
+      call harvest_recorded_stagger(handle, defaults, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine stagger_harvest
+
+   ! A populated bundle's own Info may hold only the graph's declared
+   ! value, so its first member is read; a memberless one has only Info.
+   subroutine harvest_recorded_stagger(handle, defaults, rc)
       type(GraphStateItem), intent(in) :: handle
       type(CharacteristicDefaults), intent(inout) :: defaults
       integer, optional, intent(out) :: rc
@@ -254,8 +265,6 @@ contains
       type(ESMF_FieldBundle) :: bundle
       integer :: n_members
       type(VerticalStaggerLoc) :: stagger
-
-      _RETURN_UNLESS(this%wants_harvest())
 
       item_type = handle%itemType(_RC)
       if (item_type == ESMF_STATEITEM_FIELD) then
@@ -280,7 +289,7 @@ contains
       call defaults%set_vert_stagger(stagger)
 
       _RETURN(_SUCCESS)
-   end subroutine stagger_harvest
+   end subroutine harvest_recorded_stagger
 
    logical function is_unrecorded(stagger) result(unrecorded)
       type(VerticalStaggerLoc), intent(in) :: stagger

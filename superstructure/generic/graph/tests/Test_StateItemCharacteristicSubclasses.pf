@@ -69,7 +69,9 @@ module Test_StateItemCharacteristicSubclasses
         FixedLevelsVerticalGridSpec
    use mapl_ModelVerticalGrid_mod, only: ModelVerticalGrid
    use mapl_vertical_grid_api, only: mapl_VerticalGrid, &
-        mapl_BasicVerticalGrid, mapl_BasicVerticalGridSpec
+        mapl_BasicVerticalGrid, mapl_BasicVerticalGridSpec, &
+        mapl_VerticalGridManager, mapl_get_vertical_grid_manager
+   use mapl_VerticalAlignment_mod, only: VALIGN_UP, VALIGN_DOWN
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use StateItemTestSupport_mod, only: make_latlon_geom
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
@@ -2859,5 +2861,427 @@ contains
       call set_field_dictionary_config(FieldDictionaryConfig(node))
       call ESMF_HConfigDestroy(node)
    end subroutine use_validation
+
+   ! A grid a provider records is read through the vertical grid manager,
+   ! so the tests register theirs there.
+   function registered_basic_grid(num_levels) result(vgrid)
+      integer, intent(in) :: num_levels
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=num_levels), rc=status)
+      @assertEqual(0, status)
+   end function registered_basic_grid
+
+   function registered_fixed_grid(levels) result(vgrid)
+      real, intent(in) :: levels(:)
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      type(FixedLevelsVerticalGrid) :: fixed
+      integer :: status
+
+      call fixed%initialize(FixedLevelsVerticalGridSpec('pressure', levels, &
+           'hPa'), rc=status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid(fixed, rc=status)
+      @assertEqual(0, status)
+   end function registered_fixed_grid
+
+   function recorded_defaults() result(defaults)
+      type(CharacteristicDefaults) :: defaults
+
+      call defaults%set_harvest_scope()
+   end function recorded_defaults
+
+   @test
+   subroutine test_vertical_grid_marked_fills_from_memberless_bundle()
+      type(VerticalGridCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      class(mapl_VerticalGrid), allocatable :: held
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, vgrid=recorded, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vgrid())
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(defaults))
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vgrid()
+      @assertEqual(recorded%get_id(), held%get_id())
+      @assertEqual(3, held%get_num_layers())
+      @assertFalse(entry%wants_harvest())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_grid_marked_fills_from_memberless_bundle
+
+   ! Component scope: a marked entry neither takes the component's grid nor
+   ! is dropped for the lack of one; an unmarked entry does both.
+   @test
+   subroutine test_vertical_grid_marked_ignores_component_grid()
+      type(VerticalGridCharacteristic) :: marked, plain
+      type(CharacteristicDefaults) :: with_grid, without_grid
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_basic_grid(91, 5, component_grid)
+      with_grid = CharacteristicDefaults(vgrid=component_grid)
+      call with_grid%set_component_scope()
+      call without_grid%set_component_scope()
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(marked%has_vgrid())
+      @assertFalse(marked%drop_if_unsupplied(without_grid))
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(plain%drop_if_unsupplied(without_grid))
+      call plain%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(plain%wants_harvest())
+   end subroutine test_vertical_grid_marked_ignores_component_grid
+
+   ! Harvest scope: an unmarked DEFERRED entry is the component's to settle,
+   ! so a recorded grid neither fills nor drops it.
+   @test
+   subroutine test_vertical_grid_unmarked_ignores_recorded_grid()
+      type(VerticalGridCharacteristic) :: plain
+      type(CharacteristicDefaults) :: defaults, empty
+      class(mapl_VerticalGrid), allocatable :: recorded
+      integer :: status
+
+      call make_basic_grid(92, 3, recorded)
+      defaults = CharacteristicDefaults(vgrid=recorded)
+      call defaults%set_harvest_scope()
+      empty = recorded_defaults()
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(plain%wants_harvest())
+      call plain%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(plain%drop_if_unsupplied(empty))
+   end subroutine test_vertical_grid_unmarked_ignores_recorded_grid
+
+   @test
+   subroutine test_vertical_grid_declared_differs_from_recorded()
+      type(VerticalGridCharacteristic) :: differs, same_shape
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      class(mapl_VerticalGrid), allocatable :: declared, declared_3
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call make_basic_grid(93, 5, declared)
+      differs = VerticalGridCharacteristic(vgrid=declared)
+      @assertTrue(differs%wants_harvest())
+      defaults = recorded_defaults()
+      call differs%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call differs%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           'vertical grid: item A:X declares a grid of 5 layers') == 1)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           'but its provider recorded a grid of 3 layers') > 0)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           "declare 'vertical_grid: deferred'") > 0)
+
+      ! Another Basic grid of the same level count matches (legacy rule).
+      call make_basic_grid(94, 3, declared_3)
+      same_shape = VerticalGridCharacteristic(vgrid=declared_3)
+      defaults = recorded_defaults()
+      call same_shape%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call same_shape%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', same_shape%resolution_conflict('A:X'))
+   end subroutine test_vertical_grid_declared_differs_from_recorded
+
+   ! A provider that records a NONE stagger and no grid says the item has no
+   ! vertical dimension: the marked entry goes. With nothing recorded it
+   ! waits.
+   @test
+   subroutine test_vertical_grid_marked_dropped_when_none_recorded()
+      type(VerticalGridCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, nothing
+      type(ESMF_FieldBundle) :: bundle, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+      bare = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+
+      nothing = recorded_defaults()
+      call entry%harvest(bare_handle, nothing, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(nothing, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(nothing))
+
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%drop_if_unsupplied(defaults))
+   end subroutine test_vertical_grid_marked_dropped_when_none_recorded
+
+   @test
+   subroutine test_orientation_marked_takes_recorded_basic_grid()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, vgrid=recorded, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vert_direction())
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(defaults))
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UNSPECIFIED)
+      @assertTrue(entry%is_directionless())
+      @assertFalse(entry%wants_harvest())
+   end subroutine test_orientation_marked_takes_recorded_basic_grid
+
+   ! An explicit recorded alignment is taken even on a Basic grid, which
+   ! has no direction of its own (the entry stays directionless).
+   @test
+   subroutine test_orientation_marked_takes_recorded_alignment()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, vert_alignment=VALIGN_UP, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UP)
+      @assertTrue(entry%is_directionless())
+   end subroutine test_orientation_marked_takes_recorded_alignment
+
+   ! Component scope: a marked entry does not take the component grid's
+   ! direction and is not dropped for the lack of a grid.
+   @test
+   subroutine test_orientation_marked_ignores_component_grid()
+      type(VerticalOrientationCharacteristic) :: marked
+      type(CharacteristicDefaults) :: with_grid, without_grid
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_fixed_grid(95, [10., 20., 30.], component_grid)
+      with_grid = CharacteristicDefaults(vgrid=component_grid)
+      call with_grid%set_component_scope()
+      call without_grid%set_component_scope()
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(marked%drop_if_unsupplied(without_grid))
+   end subroutine test_orientation_marked_ignores_component_grid
+
+   @test
+   subroutine test_orientation_declared_differs_from_recorded()
+      type(VerticalOrientationCharacteristic) :: entry, basic_side
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      character(:), allocatable :: expected
+      integer :: status
+
+      recorded => registered_fixed_grid([30., 20., 10.])
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, vert_alignment=VALIGN_DOWN, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP)
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UP)
+      expected = 'vertical orientation: item A:X declares upward but ' // &
+           'its provider recorded downward; declare ' // &
+           "'vertical_alignment: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+
+      ! A directionless (Basic) side orders no data, so nothing conflicts.
+      basic_side = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP, &
+           directionless=.true.)
+      defaults = recorded_defaults()
+      call basic_side%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call basic_side%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', basic_side%resolution_conflict('A:X'))
+   end subroutine test_orientation_declared_differs_from_recorded
+
+   ! The direction an entry took from its component's grid is a default.
+   @test
+   subroutine test_orientation_component_default_never_conflicts()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: component, recorded
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_fixed_grid(96, [10., 20., 30.], component_grid)
+      component = CharacteristicDefaults(vgrid=component_grid)
+      call component%set_component_scope()
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(entry%wants_harvest())
+
+      recorded = recorded_defaults()
+      call recorded%set_vert_direction(VCOORD_DIRECTION_DOWN, .false.)
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_orientation_component_default_never_conflicts
+
+   @test
+   subroutine test_orientation_declared_equal_to_recorded_passes()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      integer :: status
+
+      entry = VerticalOrientationCharacteristic(VCOORD_DIRECTION_DOWN)
+      defaults = recorded_defaults()
+      call defaults%set_vert_direction(VCOORD_DIRECTION_DOWN, .false.)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_DOWN)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_orientation_declared_equal_to_recorded_passes
+
+   @test
+   subroutine test_orientation_marked_dropped_when_none_recorded()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, nothing
+      type(ESMF_FieldBundle) :: bundle, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+      bare = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+
+      nothing = recorded_defaults()
+      call entry%harvest(bare_handle, nothing, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(nothing, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(nothing))
+
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%drop_if_unsupplied(defaults))
+   end subroutine test_orientation_marked_dropped_when_none_recorded
 
 end module Test_StateItemCharacteristicSubclasses

@@ -316,6 +316,7 @@ contains
             defaults = CharacteristicDefaults(geom=geom)
          end if
       end if
+      call defaults%set_harvest_scope()
       if (item_kind == ESMF_STATEITEM_FIELD) then
          call realized%set(field, _RC)
       else
@@ -323,6 +324,7 @@ contains
       end if
       call descriptor%harvest(realized, defaults, _RC)
       call descriptor%resolve_deferred(defaults, _RC)
+      call descriptor%drop_unsupplied(defaults, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine fill_deferred_from_handle

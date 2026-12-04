@@ -2750,8 +2750,26 @@ callbacks; id-only geometry pairs stay unsupported.
   undeclared entry is a default and never conflicts (conflicting on it broke
   the history and statistics scenarios, where the component records CENTER).
   ExtData `add_var_specs` is not marked (see the F2-3 report).
-- `F2-4` vertical grid and orientation, turning `extdata_bracket_3d` on;
-  `F2-5` docs sweep. **Status:** not started.
+- `F2-4` vertical grid and orientation, turning `extdata_bracket_3d` on.
+  **Status:** authored (gfortran and ifx ESSENTIAL, see the commit
+  message; NAG not run). `vertical_grid: deferred` and
+  `vertical_alignment: deferred` make the entries DEFERRED and waiting for
+  the provider: at GEOM_B they neither take the component's grid or
+  direction nor are dropped for the lack of one. `harvest` reads the grid
+  (Field, memberless bundle Info, or a populated bundle's first member,
+  through the vertical grid manager) and the orientation (a recorded
+  up/down alignment, else the recorded grid's direction; a Basic grid is
+  directionless); a marked entry is dropped when its provider records NONE
+  and no grid. Harvest-time defaults carry a harvest scope, so the drop and
+  the component-grid fill stay with GEOM_B for unmarked entries. A
+  declared grid that does not match the record (the legacy
+  `grids_match`: same id, or `VerticalGrid%matches`) and a declared up/down
+  direction opposite to a recorded one (neither directionless) latch
+  conflicts raised at freeze; values taken from the component are defaults
+  and never conflict. The proto's `setservices_3d` marks both; ExtData
+  `add_var_specs` and the Statistics gridcomps are not changed (no test
+  needs it; see the F2-4 report).
+- `F2-5` docs sweep. **Status:** not started.
 
 ### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
 

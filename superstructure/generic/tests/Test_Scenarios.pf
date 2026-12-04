@@ -213,7 +213,8 @@ contains
                 graph_owns_user_states=.true.), &
            ScenarioEntry('extdata_derived',         'cap.yaml',         .false., &
                 graph_owns_user_states=.true.), &
-           ScenarioEntry('extdata_bracket_3d',      'cap.yaml',         .false.), &
+           ScenarioEntry('extdata_bracket_3d', 'cap.yaml', .true., &
+                graph_owns_user_states=.true.), &
            ScenarioEntry('extdata_bracket_ungridded', 'cap.yaml',       .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('regrid_units',            'cap.yaml',         .true., &
@@ -1100,12 +1101,15 @@ contains
          rc = 0
       end function geom_differs
 
+      ! The graph's rule: the same grid, or the input grid matches the output
+      ! (a provider may record an equal Basic grid under a new id).
       logical function vgrid_differs(a, b) result(differs)
          class(mapl_VerticalGrid), pointer, intent(in) :: a, b
 
          differs = associated(a) .neqv. associated(b)
          if (.not. (associated(a) .and. associated(b))) return
          differs = a%get_id() /= b%get_id()
+         if (differs) differs = .not. a%matches(b)
       end function vgrid_differs
 
       ! Alignments compare as resolved directions, as legacy does: with_grid

@@ -34,7 +34,9 @@ module Test_GraphBuilder_ConvergenceCheck
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         TYPE_KIND_CHARACTERISTIC_KIND, UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
-        VERTICAL_STAGGER_CHARACTERISTIC_KIND
+        VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+        VERTICAL_GRID_CHARACTERISTIC_KIND, &
+        VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims
    use mapl_VerticalStaggerCharacteristic_mod, only: &
@@ -42,6 +44,13 @@ module Test_GraphBuilder_ConvergenceCheck
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE, &
         VERTICAL_STAGGER_CENTER
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
+   use mapl_VerticalGridCharacteristic_mod, only: VerticalGridCharacteristic
+   use mapl_VerticalOrientationCharacteristic_mod, only: &
+        VerticalOrientationCharacteristic
+   use mapl_VerticalCoordinateDirection_mod, only: VCOORD_DIRECTION_UP, &
+        VCOORD_DIRECTION_DOWN
+   use mapl_vertical_grid_api, only: mapl_BasicVerticalGrid, &
+        mapl_BasicVerticalGridSpec
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, &
@@ -729,6 +738,92 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_marked_vertical_stagger_unfilled_at_freeze_fails
+
+   ! The declared grid is checked against the one the provider recorded, by
+   ! the legacy match rule (a Basic grid matches on level count).
+   @test(npes=[0])
+   subroutine test_vertical_grid_conflict_at_freeze_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta
+      class(StateItemNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(VerticalGridCharacteristic) :: entry
+      type(CharacteristicDefaults) :: recorded
+      type(mapl_BasicVerticalGrid) :: declared_grid, recorded_grid
+      character(:), allocatable :: expected
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call make_two_child_fixture(parent_meta, leave_unresolved=.false., _RC)
+      src_meta => parent_meta%get_child_outer_meta('child_src', _RC)
+      node => find_child_export(parent_meta, 'child_src', 'T', _RC)
+      descriptor => node%get_descriptor()
+
+      call declared_grid%initialize(mapl_BasicVerticalGridSpec(num_levels=5))
+      call declared_grid%set_id(801)
+      call recorded_grid%initialize(mapl_BasicVerticalGridSpec(num_levels=3))
+      call recorded_grid%set_id(802)
+      entry = VerticalGridCharacteristic(vgrid=declared_grid)
+      recorded = CharacteristicDefaults(vgrid=recorded_grid)
+      call recorded%set_harvest_scope()
+      call entry%resolve_deferred(recorded, _RC)
+      call descriptor%set_characteristic(VERTICAL_GRID_CHARACTERISTIC_KIND, &
+           entry, _RC)
+
+      call gb%run_graph_freeze_hook(parent_meta)
+      expected = 'vertical grid: item ' // src_meta%get_name() // &
+           ':T declares a grid of 5 layers (id 801) but its provider ' // &
+           'recorded a grid of 3 layers (id 802); declare ' // &
+           "'vertical_grid: deferred' to take the provider's"
+      @assertExceptionRaised(expected)
+      @assertExceptionRaised( &
+           'GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_vertical_grid_conflict_at_freeze_fails
+
+   ! Nothing subscribes to an internal item, so only the conflict check
+   ! reaches it.
+   @test(npes=[0])
+   subroutine test_internal_orientation_conflict_at_freeze_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta
+      class(StateItemNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: recorded
+      character(:), allocatable :: expected
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call make_two_child_fixture(parent_meta, leave_unresolved=.false., &
+           extra_src_internal='N', _RC)
+      src_meta => parent_meta%get_child_outer_meta('child_src', _RC)
+      node => find_child_export(parent_meta, 'child_src', 'N', &
+           internal=.true., rc=status)
+      @assertEqual(0, status)
+      if (.not. associated(node)) return
+      descriptor => node%get_descriptor()
+
+      entry = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP)
+      call recorded%set_harvest_scope()
+      call recorded%set_vert_direction(VCOORD_DIRECTION_DOWN, .false.)
+      call entry%resolve_deferred(recorded, _RC)
+      call descriptor%set_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND, entry, _RC)
+
+      call gb%run_graph_freeze_hook(parent_meta)
+      expected = 'vertical orientation: item ' // src_meta%get_name() // &
+           ':N declares upward but its provider recorded downward; ' // &
+           "declare 'vertical_alignment: deferred' to take the provider's"
+      @assertExceptionRaised(expected)
+      @assertExceptionRaised( &
+           'GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_internal_orientation_conflict_at_freeze_fails
 
    function find_child_export(parent_meta, child_name, short_name, rc, &
         internal) result(node)

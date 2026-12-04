@@ -11,7 +11,9 @@ module Test_VariableSpecDeferredMarker
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
-        VERTICAL_STAGGER_CHARACTERISTIC_KIND
+        VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+        VERTICAL_GRID_CHARACTERISTIC_KIND, &
+        VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED, &
         CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
@@ -162,6 +164,77 @@ contains
       @assertEqual(0, status)
       @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
    end subroutine test_stagger_marker_waits_for_provider
+
+   ! The grid and orientation markers survive the component's GEOM_B
+   ! defaults: with its grid offered, a marked entry stays DEFERRED and an
+   ! unmarked one takes it; with none offered, a marked entry is kept and an
+   ! unmarked one dropped.
+   @test
+   subroutine test_vgrid_and_alignment_markers_wait_for_provider()
+      type(VariableSpec) :: marked, plain
+      type(StateItemDescriptor) :: marked_with, plain_with
+      type(StateItemDescriptor) :: marked_without, plain_without
+      class(StateItemCharacteristic), allocatable :: entry
+      type(CharacteristicDefaults) :: with_grid, without_grid
+      type(mapl_BasicVerticalGrid) :: component_grid
+      integer :: status
+
+      marked = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           vertical_grid_deferred=.true., &
+           vertical_alignment_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      plain = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           rc=status)
+      @assertEqual(0, status)
+      call marked%make_characteristics(marked_with, rc=status)
+      @assertEqual(0, status)
+      call marked%make_characteristics(marked_without, rc=status)
+      @assertEqual(0, status)
+      call plain%make_characteristics(plain_with, rc=status)
+      @assertEqual(0, status)
+      call plain%make_characteristics(plain_without, rc=status)
+      @assertEqual(0, status)
+
+      call component_grid%set_id(97)
+      with_grid = CharacteristicDefaults(vgrid=component_grid)
+      call with_grid%set_component_scope()
+      call without_grid%set_component_scope()
+
+      call marked_with%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      call plain_with%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      call marked_without%resolve_deferred(without_grid, rc=status)
+      @assertEqual(0, status)
+      call marked_without%drop_unsupplied(without_grid, rc=status)
+      @assertEqual(0, status)
+      call plain_without%resolve_deferred(without_grid, rc=status)
+      @assertEqual(0, status)
+      call plain_without%drop_unsupplied(without_grid, rc=status)
+      @assertEqual(0, status)
+
+      call marked_with%get_characteristic( &
+           VERTICAL_GRID_CHARACTERISTIC_KIND, entry, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      call marked_with%get_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND, entry, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      call plain_with%get_characteristic( &
+           VERTICAL_GRID_CHARACTERISTIC_KIND, entry, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+
+      @assertTrue(marked_without%has_characteristic( &
+           VERTICAL_GRID_CHARACTERISTIC_KIND))
+      @assertTrue(marked_without%has_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
+      @assertFalse(plain_without%has_characteristic( &
+           VERTICAL_GRID_CHARACTERISTIC_KIND))
+      @assertFalse(plain_without%has_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
+   end subroutine test_vgrid_and_alignment_markers_wait_for_provider
 
    ! All four markers on a plain export are accepted, and a hand-built spec
    ! with them still makes its characteristics.

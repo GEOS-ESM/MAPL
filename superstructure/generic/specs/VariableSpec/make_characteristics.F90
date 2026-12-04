@@ -369,6 +369,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_horizontal_dims_spec_characteristic
 
+   ! The deferred marker makes the entry DEFERRED, waiting for the grid its
+   ! provider records; the component's grid neither fills nor drops it.
    ! A vertical grid declared on the item is SPECIFIED. mirror_vgrid, or an
    ! EXPRESSION with no grid, is MIRRORED. Otherwise the component supplies
    ! it at GEOM_B (DEFERRED); where it has none the entry is dropped, so a
@@ -396,7 +398,10 @@ contains
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
 
-      if (allocated(spec%vertical_grid)) then
+      if (spec%vertical_grid_deferred) then
+         call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call vertical_grid_char%set_waits_for_provider()
+      else if (allocated(spec%vertical_grid)) then
          vertical_grid_char = VerticalGridCharacteristic(vgrid=spec%vertical_grid)
       else if (spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -508,6 +513,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_vertical_stagger_characteristic
 
+   ! The deferred marker makes the entry DEFERRED, waiting for the direction
+   ! its provider records; the component's grid neither fills nor drops it.
    ! vertical_alignment 'upward' or 'downward' is SPECIFIED. 'mirror' is
    ! MIRRORED (see check_intent_rules for where that is allowed). Absent or
    ! 'with_grid' follows the grid: SPECIFIED with the item grid's direction
@@ -552,7 +559,10 @@ contains
          directionless = .not. spec%vertical_grid%carries_direction()
       end if
 
-      if (is_mirror) then
+      if (spec%vertical_alignment_deferred) then
+         call orientation_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call orientation_char%set_waits_for_provider()
+      else if (is_mirror) then
          call orientation_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else if (alignment == VALIGN_UP) then
          orientation_char = VerticalOrientationCharacteristic( &

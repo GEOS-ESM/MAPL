@@ -12,6 +12,9 @@
 ! component_scope marks the GEOM_B defaults, where an absent vertical grid
 ! means the component has none. A set holding only what one realized field
 ! showed (harvest) is not component scope: an absent grid there is unknown.
+! harvest_scope marks such a set; only there does a stagger say what the
+! provider recorded, so only there may an entry waiting for its provider be
+! dropped. The vertical direction is only ever a recorded one.
 !------------------------------------------------------------------------------
 module mapl_CharacteristicDefaults_mod
    use ESMF, only: ESMF_Geom
@@ -19,6 +22,7 @@ module mapl_CharacteristicDefaults_mod
    use mapl_GeomId_mod, only: GeomId
    use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc
+   use mapl_VerticalCoordinateDirection_mod, only: VerticalCoordinateDirection
    use mapl_QuantityType_mod, only: QuantityType, MixingRatioBasis
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(/=)
    implicit none(type, external)
@@ -34,7 +38,10 @@ module mapl_CharacteristicDefaults_mod
       ! Held by value until a vertical grid registry lets nodes share one.
       class(VerticalGrid), allocatable :: vgrid_value
       logical :: component_scope_value = .false.
+      logical :: harvest_scope_value = .false.
       type(VerticalStaggerLoc), allocatable :: vert_stagger_value
+      type(VerticalCoordinateDirection), allocatable :: vert_direction_value
+      logical :: vert_directionless_value = .false.
       type(QuantityType), allocatable :: quantity_type_value
       type(MixingRatioBasis), allocatable :: basis_value
       type(EsmfRegridderParam), allocatable :: regridder_param_value
@@ -48,9 +55,14 @@ module mapl_CharacteristicDefaults_mod
       procedure :: set_vgrid => defaults_set_vgrid
       procedure :: is_component_scope => defaults_is_component_scope
       procedure :: set_component_scope => defaults_set_component_scope
+      procedure :: is_harvest_scope => defaults_is_harvest_scope
+      procedure :: set_harvest_scope => defaults_set_harvest_scope
       procedure :: has_vert_stagger => defaults_has_vert_stagger
       procedure :: get_vert_stagger => defaults_get_vert_stagger
       procedure :: set_vert_stagger => defaults_set_vert_stagger
+      procedure :: has_vert_direction => defaults_has_vert_direction
+      procedure :: get_vert_direction => defaults_get_vert_direction
+      procedure :: set_vert_direction => defaults_set_vert_direction
       procedure :: has_quantity_type => defaults_has_quantity_type
       procedure :: get_quantity_type => defaults_get_quantity_type
       procedure :: get_basis => defaults_get_basis
@@ -137,6 +149,18 @@ contains
       this%component_scope_value = .true.
    end subroutine defaults_set_component_scope
 
+   logical function defaults_is_harvest_scope(this) result(is_scope)
+      class(CharacteristicDefaults), intent(in) :: this
+
+      is_scope = this%harvest_scope_value
+   end function defaults_is_harvest_scope
+
+   subroutine defaults_set_harvest_scope(this)
+      class(CharacteristicDefaults), intent(inout) :: this
+
+      this%harvest_scope_value = .true.
+   end subroutine defaults_set_harvest_scope
+
    logical function defaults_has_vert_stagger(this) result(has)
       class(CharacteristicDefaults), intent(in) :: this
 
@@ -157,6 +181,36 @@ contains
       if (allocated(this%vert_stagger_value)) deallocate(this%vert_stagger_value)
       allocate(this%vert_stagger_value, source=vert_stagger)
    end subroutine defaults_set_vert_stagger
+
+   logical function defaults_has_vert_direction(this) result(has)
+      class(CharacteristicDefaults), intent(in) :: this
+
+      has = allocated(this%vert_direction_value)
+   end function defaults_has_vert_direction
+
+   ! directionless: the recorded grid is one that orders no data (Basic).
+   subroutine defaults_get_vert_direction(this, direction, directionless)
+      class(CharacteristicDefaults), intent(in) :: this
+      type(VerticalCoordinateDirection), intent(out) :: direction
+      logical, intent(out) :: directionless
+
+      if (allocated(this%vert_direction_value)) then
+         direction = this%vert_direction_value
+      end if
+      directionless = this%vert_directionless_value
+   end subroutine defaults_get_vert_direction
+
+   subroutine defaults_set_vert_direction(this, direction, directionless)
+      class(CharacteristicDefaults), intent(inout) :: this
+      type(VerticalCoordinateDirection), intent(in) :: direction
+      logical, intent(in) :: directionless
+
+      if (allocated(this%vert_direction_value)) then
+         deallocate(this%vert_direction_value)
+      end if
+      allocate(this%vert_direction_value, source=direction)
+      this%vert_directionless_value = directionless
+   end subroutine defaults_set_vert_direction
 
    logical function defaults_has_quantity_type(this) result(has)
       class(CharacteristicDefaults), intent(in) :: this

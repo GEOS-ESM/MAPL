@@ -73,7 +73,16 @@ module Test_GraphBuilderMaterializeGate
         CHARACTERISTIC_STATUS_DEFERRED, operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
-        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, VERTICAL_STAGGER_CHARACTERISTIC_KIND
+        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
+        VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+        VERTICAL_GRID_CHARACTERISTIC_KIND, &
+        VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
+   use mapl_VerticalGridCharacteristic_mod, only: VerticalGridCharacteristic
+   use mapl_CharacteristicStatus_mod, only: &
+        SPECIFIED => CHARACTERISTIC_STATUS_SPECIFIED
+   use mapl_vertical_grid_api, only: mapl_VerticalGrid, &
+        mapl_VerticalGridManager, mapl_get_vertical_grid_manager, &
+        mapl_BasicVerticalGridSpec
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
@@ -3641,6 +3650,170 @@ contains
       conflict = descriptor%get_resolution_conflict('comp:E')
       @assertTrue(expect_conflict .eqv. (len(conflict) > 0))
    end subroutine check_provider_stagger
+
+   ! Provider read-back of the vertical grid, in a component that has its
+   ! own vertical grid (5 layers): a marked entry must not take it at GEOM_B
+   ! and must take the 3-layer grid the provider records.
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_vgrid_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_vgrid('vgrid_bundle', PROVIDER_BUNDLE, &
+           internal=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_vgrid_from_memberless_bundle
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_vgrid_from_internal_field(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_vgrid('vgrid_internal', PROVIDER_FIELD, &
+           internal=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_vgrid_from_internal_field
+
+   subroutine check_provider_vgrid(name, provider_kind, internal)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: internal
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      class(mapl_VerticalGrid), pointer :: component_grid, recorded
+      class(mapl_VerticalGrid), allocatable :: held
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+      type(GraphBuilder) :: gb
+      type(ESMF_State) :: item_state
+      type(ESMF_StateIntent_Flag) :: item_intent
+
+      item_intent = ESMF_STATEINTENT_EXPORT
+      if (internal) item_intent = ESMF_STATEINTENT_INTERNAL
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 344, rc=status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      component_grid => manager%create_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=5), rc=status)
+      @assertEqual(0, status)
+      recorded => manager%create_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=3), rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      call meta%set_vertical_grid(component_grid, _RC)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = item_intent
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger_deferred = .true.
+      var_spec%vertical_grid_deferred = .true.
+      var_spec%vertical_alignment_deferred = .true.
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+      call gb%resolve_deferred(meta, rc=status)
+      @assertEqual(0, status)
+
+      descriptor => find_descriptor(meta, item_intent)
+      if (.not. associated(descriptor)) return
+      call descriptor%get_characteristic(VERTICAL_GRID_CHARACTERISTIC_KIND, &
+           characteristic, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(characteristic%get_status() == &
+           CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(descriptor%has_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call gb%populate_state(meta, states, status, own_only=.true.)
+      @assertEqual(0, status)
+      call states%get_state(item_state, item_intent, rc=status)
+      @assertEqual(0, status)
+      if (provider_kind == PROVIDER_BUNDLE) then
+         call ESMF_StateGet(item_state, 'E', bundle, rc=status)
+         @assertEqual(0, status)
+         call MAPL_FieldBundleSet(bundle, vgrid=recorded, &
+              vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+         @assertEqual(0, status)
+      else
+         call ESMF_StateGet(item_state, 'E', field, rc=status)
+         @assertEqual(0, status)
+         call MAPL_FieldSet(field, vgrid=recorded, &
+              vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+         @assertEqual(0, status)
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      call descriptor%get_characteristic(VERTICAL_GRID_CHARACTERISTIC_KIND, &
+           characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (VerticalGridCharacteristic)
+         @assertTrue(characteristic%get_status() == SPECIFIED)
+         held = characteristic%get_vgrid()
+         @assertEqual(recorded%get_id(), held%get_id())
+      class default
+         @assertTrue(.false.)
+      end select
+      call descriptor%get_characteristic( &
+           VERTICAL_ORIENTATION_CHARACTERISTIC_KIND, characteristic, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(characteristic%get_status() == SPECIFIED)
+      @assertEqual('', descriptor%get_resolution_conflict('comp:E'))
+   end subroutine check_provider_vgrid
+
+   function find_descriptor(meta, item_intent) result(descriptor)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      type(ESMF_StateIntent_Flag), intent(in) :: item_intent
+      type(StateItemDescriptor), pointer :: descriptor
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: node
+
+      descriptor => null()
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(item_intent, 'E'))
+      @assertTrue(associated(id))
+      if (.not. associated(id)) return
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+      end select
+   end function find_descriptor
 
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle
