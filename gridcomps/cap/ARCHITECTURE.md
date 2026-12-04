@@ -97,18 +97,18 @@ Driver (`CapDriver.F90`, public `MAPL_CapCreate`, `MAPL_CapRun`), called from
 `cap_gridcomp.yaml` (component): `root_name` (required: no default),
 `extdata_name` (default `EXTDATA`), `history_name` (default `HIST`),
 `run_extdata`, `run_history` (both default `.false.`), `mapl: children:`,
-and `provenance` (below).
+and `app_provenance` (below).
 `cap_restart.yaml`: `currTime`, optional `repeatCount`.
 The clock stop time is `currTime + segment_duration`, not `clock: stop`.
 
-`provenance` in `cap_gridcomp.yaml` is the first place job provenance is set;
+`app_provenance` in `cap_gridcomp.yaml` is the first place job provenance is set;
 `mapl.yaml` and `cap_driver.yaml` are not searched for it. Its form is
 `{file: <flat yaml>, attributes: {...}}`, at least one entry; inline
 `attributes` override pairs from `file`. The cap is a hierarchy root, so
 `init_meta` replaces the section with one flat key/value map
 (`resolve_component_provenance`, `infrastructure/geom_io/Provenance.F90`).
 Children inherit the map through hconfig inheritance. A child yaml may have
-its own `provenance` section of the same form; `add_child_by_spec` resolves it
+its own `app_provenance` section of the same form; `add_child_by_spec` resolves it
 and adds the inherited pairs it does not set, so the child's keys win for
 that child and its descendants. Checkpoints and History files write the map
 as NetCDF global attributes. Keys must match `[A-Za-z][A-Za-z0-9_]*`. A scalar

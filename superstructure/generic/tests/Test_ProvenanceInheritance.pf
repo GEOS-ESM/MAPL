@@ -97,7 +97,7 @@ contains
       type(ESMF_HConfig) :: hconfig
 
       hconfig = outer_meta%get_hconfig()
-      flat = ESMF_HConfigCreateAt(hconfig, keyString='provenance', _RC)
+      flat = ESMF_HConfigCreateAt(hconfig, keyString='app_provenance', _RC)
 
       _RETURN(_SUCCESS)
    end function provenance_of
@@ -130,7 +130,7 @@ contains
       close(unit)
 
       call make_outer_meta_with_config('em_root', &
-           '{provenance: {file: ' // filename // ', attributes: {experiment: e5303}}}', &
+           '{app_provenance: {file: ' // filename // ', attributes: {experiment: e5303}}}', &
            root_gc, root_meta, _RC)
       flat = provenance_of(root_meta, _RC)
       @assertEqual(2, ESMF_HConfigGetSize(flat, rc=status))
@@ -150,7 +150,7 @@ contains
       type(ESMF_HConfig) :: flat
       integer :: status
 
-      call make_outer_meta_with_config('em_parent', '{provenance: {attributes: {experiment: e5303}}}', &
+      call make_outer_meta_with_config('em_parent', '{app_provenance: {attributes: {experiment: e5303}}}', &
            parent_gc, parent_meta, _RC)
       call add_child_with_config(parent_meta, 'em_child', '{}', child_meta, _RC)
 
@@ -171,10 +171,10 @@ contains
       integer :: status
 
       call make_outer_meta_with_config('em_parent2', &
-           '{provenance: {attributes: {experiment: e5303, model: geos}}}', &
+           '{app_provenance: {attributes: {experiment: e5303, model: geos}}}', &
            parent_gc, parent_meta, _RC)
       call add_child_with_config(parent_meta, 'em_child2', &
-           '{provenance: {attributes: {experiment: child_exp, nx: 4}}}', child_meta, _RC)
+           '{app_provenance: {attributes: {experiment: child_exp, nx: 4}}}', child_meta, _RC)
       call add_child_with_config(parent_meta, 'em_sibling2', '{}', sibling_meta, _RC)
       call add_child_with_config(child_meta, 'em_grandchild2', '{}', grandchild_meta, _RC)
 
@@ -216,10 +216,10 @@ contains
       close(unit)
 
       call make_outer_meta_with_config('em_parent3', &
-           '{provenance: {attributes: {experiment: e5303, model: geos}}}', &
+           '{app_provenance: {attributes: {experiment: e5303, model: geos}}}', &
            parent_gc, parent_meta, _RC)
       call add_child_with_config(parent_meta, 'em_child3', &
-           '{provenance: {file: ' // filename // '}}', child_meta, _RC)
+           '{app_provenance: {file: ' // filename // '}}', child_meta, _RC)
 
       flat = provenance_of(child_meta, _RC)
       @assertEqual(3, ESMF_HConfigGetSize(flat, rc=status))
@@ -268,7 +268,7 @@ contains
       end do
       call mapl_GridCompGetInternalState(outer_gc, internal_state, _RC)
 
-      metadata_hconfig = ESMF_HConfigCreate(content='{provenance: {experiment: e5303, nx: 4}}', _RC)
+      metadata_hconfig = ESMF_HConfigCreate(content='{app_provenance: {experiment: e5303, nx: 4}}', _RC)
       provenance = get_provenance(metadata_hconfig, _RC)
       handler = RestartHandler(t0, provenance=provenance)
       call handler%write(internal_state, FILENAME, _RC)

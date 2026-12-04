@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added `provenance` to component yaml files, first set in the cap
+- Added `app_provenance` to component yaml files, first set in the cap
   gridcomp yaml (`file:` naming a flat key/value yaml and/or inline
   `attributes:`). Every component inherits the flattened map; a child's own
-  `provenance` section adds or overrides keys for that child and its
+  `app_provenance` section adds or overrides keys for that child and its
   descendants. Checkpoint and History NetCDF files write the map as
   global attributes. Keys must be CF-style names; values must be non-null
   scalars of at most 256 characters without control characters, or

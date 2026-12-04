@@ -139,7 +139,7 @@ are compiled in `MAPL.field` and not re-exported by the umbrella. The
 `mapl_bundle_to_metadata`, `mapl_esmf_to_pfio_type`,
 `mapl_ungridded_dims_from_metadata` (`SharedIO.F90`);
 `MAPL_PROVENANCE_KEY`, `mapl_get_provenance`
-(`Provenance.F90`: the `provenance` hconfig map as typed
+(`Provenance.F90`: the `app_provenance` hconfig map as typed
 NetCDF global attributes; `bundle_to_metadata(..., provenance=)`
 adds them and fails on a name the geom already set).
 

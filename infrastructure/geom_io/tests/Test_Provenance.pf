@@ -38,7 +38,7 @@ contains
       integer :: status
 
       hconfig = ESMF_HConfigCreate(content= &
-           '{provenance: {flag: true, n: 4, big: 30000000000, x: 1.5, s: hello, q: "12345"}}', _RC)
+           '{app_provenance: {flag: true, n: 4, big: 30000000000, x: 1.5, s: hello, q: "12345"}}', _RC)
       attributes = get_provenance(hconfig, _RC)
       @assert_that(int(attributes%size()), is(6))
 
@@ -112,7 +112,7 @@ contains
       integer :: status, i
 
       do i = 1, size(NUMBERS)
-         hconfig = ESMF_HConfigCreate(content='{provenance: {scalar: ' // trim(NUMBERS(i)) // &
+         hconfig = ESMF_HConfigCreate(content='{app_provenance: {scalar: ' // trim(NUMBERS(i)) // &
               ', list: [' // trim(NUMBERS(i)) // ', 0]}}', _RC)
          attributes = get_provenance(hconfig, _RC)
 
@@ -152,9 +152,9 @@ contains
       type(StringAttributeMap) :: attributes
       integer :: status
 
-      hconfig = ESMF_HConfigCreate(content='{provenance: {a: {b: 1}}}', _RC)
+      hconfig = ESMF_HConfigCreate(content='{app_provenance: {a: {b: 1}}}', _RC)
       attributes = get_provenance(hconfig, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in provenance must be a scalar or a list of numbers")
+      @assertExceptionRaised("'app_provenance' value for 'a' in app_provenance must be a scalar or a list of numbers")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_get_nested_value_fails
@@ -198,7 +198,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{file: no_such_provenance.yaml}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' file 'no_such_provenance.yaml' does not exist")
+      @assertExceptionRaised("'app_provenance' file 'no_such_provenance.yaml' does not exist")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_missing_file_fails
@@ -210,7 +210,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{attributes: {a: 1}, extra: 2}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("unknown 'provenance' entry 'extra'")
+      @assertExceptionRaised("unknown 'app_provenance' entry 'extra'")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_unknown_entry_fails
@@ -225,7 +225,7 @@ contains
       do i = 1, size(BAD)
          section = ESMF_HConfigCreate(content='{attributes: {' // trim(BAD(i)) // ': 1}}', _RC)
          flat = resolve_provenance(section, rc=status)
-         @assertExceptionRaised("'provenance' key '" // trim(NAMES(i)) // "' in attributes is not a valid attribute name")
+         @assertExceptionRaised("'app_provenance' key '" // trim(NAMES(i)) // "' in attributes is not a valid attribute name")
          call drain_propagation()
          @assertFalse(status == 0)
       end do
@@ -250,7 +250,7 @@ contains
       do i = 1, size(NULLS)
          section = ESMF_HConfigCreate(content='{attributes: {a: ' // trim(NULLS(i)) // '}}', _RC)
          flat = resolve_provenance(section, rc=status)
-         @assertExceptionRaised("'provenance' value for 'a' in attributes is null")
+         @assertExceptionRaised("'app_provenance' value for 'a' in attributes is null")
          call drain_propagation()
          @assertFalse(status == 0)
       end do
@@ -268,7 +268,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{file: ' // FILENAME // '}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' key 'bad key' in " // FILENAME // " is not a valid attribute name")
+      @assertExceptionRaised("'app_provenance' key 'bad key' in " // FILENAME // " is not a valid attribute name")
       call drain_propagation()
       @assertFalse(status == 0)
 
@@ -286,7 +286,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{attributes: {a: "' // repeat('x', 257) // '"}}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in attributes is too long")
+      @assertExceptionRaised("'app_provenance' value for 'a' in attributes is too long")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_value_length_limit
@@ -298,7 +298,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{attributes: {a: "line1\nline2"}}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in attributes has a control character")
+      @assertExceptionRaised("'app_provenance' value for 'a' in attributes has a control character")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_control_character_fails
@@ -309,9 +309,9 @@ contains
       type(StringAttributeMap) :: attributes
       integer :: status
 
-      hconfig = ESMF_HConfigCreate(content='{provenance: {"a b": 1}}', _RC)
+      hconfig = ESMF_HConfigCreate(content='{app_provenance: {"a b": 1}}', _RC)
       attributes = get_provenance(hconfig, rc=status)
-      @assertExceptionRaised("'provenance' key 'a b' in provenance is not a valid attribute name")
+      @assertExceptionRaised("'app_provenance' key 'a b' in app_provenance is not a valid attribute name")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_get_bad_key_fails
@@ -325,7 +325,7 @@ contains
       integer :: status
 
       hconfig = ESMF_HConfigCreate(content= &
-           '{provenance: {i: [1, 2, 3], big: [1, 30000000000], r: [1.5, 2.5], mixed: [1, 2.5]}}', _RC)
+           '{app_provenance: {i: [1, 2, 3], big: [1, 30000000000], r: [1.5, 2.5], mixed: [1, 2.5]}}', _RC)
       attributes = get_provenance(hconfig, _RC)
       @assert_that(int(attributes%size()), is(4))
 
@@ -378,7 +378,7 @@ contains
       do i = 1, size(LISTS)
          section = ESMF_HConfigCreate(content='{attributes: {a: ' // trim(LISTS(i)) // '}}', _RC)
          flat = resolve_provenance(section, rc=status)
-         @assertExceptionRaised("'provenance' value for 'a' in attributes must be a list of only integers or reals")
+         @assertExceptionRaised("'app_provenance' value for 'a' in attributes must be a list of only integers or reals")
          call drain_propagation()
          @assertFalse(status == 0)
       end do
@@ -391,7 +391,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{attributes: {a: []}}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in attributes is an empty list")
+      @assertExceptionRaised("'app_provenance' value for 'a' in attributes is an empty list")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_empty_list_fails
@@ -406,7 +406,7 @@ contains
 
       section = ESMF_HConfigCreate(content='{attributes: {a: [' // repeat('1, ', 256) // '1]}}', _RC)
       flat = resolve_provenance(section, rc=status)
-      @assertExceptionRaised("'provenance' value for 'a' in attributes is too long a list")
+      @assertExceptionRaised("'app_provenance' value for 'a' in attributes is too long a list")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_resolve_list_size_limit
@@ -427,7 +427,7 @@ contains
       section = ESMF_HConfigCreate(content='{file: ' // FILENAME // '}', _RC)
       flat = resolve_provenance(section, _RC)
       wrapper = ESMF_HConfigCreate(content='{}', _RC)
-      call ESMF_HConfigAdd(wrapper, content=flat, addKeyString='provenance', _RC)
+      call ESMF_HConfigAdd(wrapper, content=flat, addKeyString='app_provenance', _RC)
       attributes = get_provenance(wrapper, _RC)
       attr => attributes%at('levels')
       shp = attr%get_shape()
@@ -474,7 +474,7 @@ contains
       call metadata%add_attribute('grid_type', 'LatLon')
       call attributes%insert('grid_type', Attribute('mine'))
       call add_provenance(metadata, attributes, rc=status)
-      @assertExceptionRaised("'provenance' key 'grid_type' clashes with an existing global attribute")
+      @assertExceptionRaised("'app_provenance' key 'grid_type' clashes with an existing global attribute")
       call drain_propagation()
       @assertFalse(status == 0)
    end subroutine test_add_clash_fails

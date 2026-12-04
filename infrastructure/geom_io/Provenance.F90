@@ -1,6 +1,6 @@
 #include "MAPL.h"
 
-! Job-provenance: the flat key/value map under the `provenance`
+! Job-provenance: the flat key/value map under the `app_provenance`
 ! key of a component hconfig, written as global attributes of the NetCDF files
 ! (checkpoints and History collections) that MAPL produces.
 module mapl_Provenance_mod
@@ -19,7 +19,7 @@ module mapl_Provenance_mod
    public :: get_provenance
    public :: add_provenance
 
-   character(*), parameter :: PROVENANCE_KEY = 'provenance'
+   character(*), parameter :: PROVENANCE_KEY = 'app_provenance'
    character(*), parameter :: KEY_FILE = 'file'
    character(*), parameter :: KEY_ATTRIBUTES = 'attributes'
 

@@ -57,7 +57,7 @@ Collection (`HistoryCollectionGridComp.F90`, private state `HistoryCollection`):
   parallel-I/O writer for the bundle's metadata (`mapl_make_geom_pfio`,
   `init_with_metadata`), reads `time_spec` (`frequency`, `mode`, optional
   `start`, `stop`), `template`, `run_next_step`. The inherited
-  `provenance` map (`mapl_get_provenance`) is passed to
+  `app_provenance` map (`mapl_get_provenance`) is passed to
   `mapl_bundle_to_metadata`, so every file of the collection carries it as
   global attributes.
 - `run`: uses the next clock time if `run_next_step`, else the current time;
