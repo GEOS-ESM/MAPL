@@ -9,7 +9,7 @@ submodule (mapl_OuterMetaComponent_mod) add_child_by_spec_smod
    use mapl_Validation_mod
    use mapl_MultiState_mod
    use mapl_HConfigUtilities_mod, only: merge_hconfig
-   use mapl_Provenance_mod, only: PROVENANCE_KEY
+   use mapl_Provenance_mod, only: PROVENANCE_KEY, resolve_component_provenance
    use mapl_HierarchyResources_mod, only: HierarchyResources
    use mapl_HierarchyRegistry_mod, only: get_hierarchy_resources
    use mapl_ErrorHandling_mod
@@ -35,7 +35,7 @@ contains
       class(Logger), pointer :: lgr
       character(:), allocatable :: this_name
       type(HierarchyResources), pointer :: resources
-      logical :: parent_has_metadata, child_has_metadata
+      logical :: child_has_provenance
 
       _ASSERT(is_valid_name(child_name), 'Child name <' // child_name //'> does not conform to GEOS standards.')
       _ASSERT(this%children%count(child_name) == 0, 'duplicate child name: <'//child_name//'>.')
@@ -44,12 +44,11 @@ contains
       resources => get_hierarchy_resources(this%hierarchy_id)
       _ASSERT(resources%component_names%count(child_name) == 0, 'duplicate component name elsewhere in the hierarchy: <'//child_name//'>.')
 
-      ! provenance is hierarchy-wide; a child may not replace the inherited map.
-      parent_has_metadata = ESMF_HConfigIsDefined(this%hconfig, keyString=PROVENANCE_KEY, _RC)
-      child_has_metadata = ESMF_HConfigIsDefined(child_spec%hconfig, keyString=PROVENANCE_KEY, _RC)
-      _ASSERT(.not. (parent_has_metadata .and. child_has_metadata), 'child <'//child_name//'> may not redefine inherited key <'//PROVENANCE_KEY//'>.')
-
       total_hconfig = merge_hconfig(this%hconfig, child_spec%hconfig, _RC)
+      child_has_provenance = ESMF_HConfigIsDefined(child_spec%hconfig, keyString=PROVENANCE_KEY, _RC)
+      if (child_has_provenance) then
+         call resolve_component_provenance(total_hconfig, parent_hconfig=this%hconfig, _RC)
+      end if
       if (allocated(child_spec%user_setservices)) then
          ! Pass parent's hierarchy_id to keep child in this hierarchy.
          child_outer_gc = MAPL_GridCompCreate(child_name, child_spec%user_setservices, total_hconfig, &

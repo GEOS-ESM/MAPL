@@ -1,9 +1,9 @@
 #include "MAPL_TestErr.h"
 #include "unused_dummy.H"
 
-! Tests that the provenance key of a component hconfig is inherited
-! by its children (and may not be redefined by them), and that checkpoints
-! carry it as global attributes.
+! Tests that a component's provenance section is resolved to a flat map,
+! that children inherit the map and may add or override keys, and that
+! checkpoints carry it as global attributes.
 module Test_ProvenanceInheritance
 
    use mapl_OuterMetaComponent_mod
@@ -65,54 +65,171 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_outer_meta_with_config
 
+   subroutine add_child_with_config(parent_meta, name, content, child_meta, rc)
+      type(OuterMetaComponent), target, intent(inout) :: parent_meta
+      character(*), intent(in) :: name
+      character(*), intent(in) :: content
+      type(OuterMetaComponent), pointer, intent(out) :: child_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: child_driver
+      type(ESMF_GridComp) :: child_gc
+      type(ESMF_HConfig) :: hconfig
+
+      hconfig = ESMF_HConfigCreate(content=content, _RC)
+      child_spec = ChildSpec(hconfig=hconfig)
+      call parent_meta%add_child(name, child_spec, _RC)
+      child_driver = parent_meta%get_child(name, _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine add_child_with_config
+
+   function provenance_of(outer_meta, rc) result(flat)
+      type(ESMF_HConfig) :: flat
+      type(OuterMetaComponent), intent(inout) :: outer_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_HConfig) :: hconfig
+
+      hconfig = outer_meta%get_hconfig()
+      flat = ESMF_HConfigCreateAt(hconfig, keyString='provenance', _RC)
+
+      _RETURN(_SUCCESS)
+   end function provenance_of
+
+   ! Every PET runs these tests, so each needs its own scratch file.
+   function rank_filename(this, base) result(filename)
+      character(:), allocatable :: filename
+      class(MpiTestMethod), intent(inout) :: this
+      character(*), intent(in) :: base
+
+      character(16) :: rank
+
+      write(rank, '(i0)') this%getProcessRank()
+      filename = base // '_' // trim(rank) // '.yaml'
+   end function rank_filename
+
+   @test(npes=[0])
+   subroutine test_root_resolves_provenance(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      character(:), allocatable :: filename
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta
+      type(ESMF_HConfig) :: flat
+      integer :: status, unit
+
+      filename = rank_filename(this, 'provenance_root')
+      open(newunit=unit, file=filename, status='replace', action='write')
+      write(unit, '(a)') '{experiment: from_file, user: jdoe}'
+      close(unit)
+
+      call make_outer_meta_with_config('em_root', &
+           '{provenance: {file: ' // filename // ', attributes: {experiment: e5303}}}', &
+           root_gc, root_meta, _RC)
+      flat = provenance_of(root_meta, _RC)
+      @assertEqual(2, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('e5303', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
+      @assertEqual('jdoe', ESMF_HConfigAsString(flat, keyString='user', rc=status))
+
+      open(newunit=unit, file=filename, status='old')
+      close(unit, status='delete')
+   end subroutine test_root_resolves_provenance
+
    @test(npes=[0])
    subroutine test_child_inherits_provenance(this)
       class(MpiTestMethod), intent(inout) :: this
 
-      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(ESMF_GridComp) :: parent_gc
       type(OuterMetaComponent), pointer :: parent_meta, child_meta
-      type(GriddedComponentDriver) :: child_driver
-      type(ChildSpec) :: child_spec
-      type(ESMF_HConfig) :: child_hconfig, child_metadata
+      type(ESMF_HConfig) :: flat
       integer :: status
 
-      call make_outer_meta_with_config('em_parent', '{provenance: {experiment: e5303}}', &
+      call make_outer_meta_with_config('em_parent', '{provenance: {attributes: {experiment: e5303}}}', &
            parent_gc, parent_meta, _RC)
+      call add_child_with_config(parent_meta, 'em_child', '{}', child_meta, _RC)
 
-      child_spec = ChildSpec()
-      call parent_meta%add_child('em_child', child_spec, _RC)
-      child_driver = parent_meta%get_child('em_child', _RC)
-      child_gc = child_driver%get_gridcomp()
-      child_meta => get_outer_meta(child_gc, _RC)
-
-      child_hconfig = child_meta%get_hconfig()
-      child_metadata = ESMF_HConfigCreateAt(child_hconfig, keyString='provenance', _RC)
-      @assertEqual('e5303', ESMF_HConfigAsString(child_metadata, keyString='experiment', rc=status))
+      flat = provenance_of(child_meta, _RC)
+      @assertEqual(1, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('e5303', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
 
       _UNUSED_DUMMY(this)
    end subroutine test_child_inherits_provenance
 
    @test(npes=[0])
-   subroutine test_child_may_not_redefine_provenance(this)
+   subroutine test_child_merges_provenance(this)
       class(MpiTestMethod), intent(inout) :: this
 
       type(ESMF_GridComp) :: parent_gc
-      type(OuterMetaComponent), pointer :: parent_meta
-      type(ChildSpec) :: child_spec
-      type(ESMF_HConfig) :: child_hconfig
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta, sibling_meta, grandchild_meta
+      type(ESMF_HConfig) :: flat
       integer :: status
 
-      call make_outer_meta_with_config('em_parent2', '{provenance: {experiment: e5303}}', &
+      call make_outer_meta_with_config('em_parent2', &
+           '{provenance: {attributes: {experiment: e5303, model: geos}}}', &
            parent_gc, parent_meta, _RC)
+      call add_child_with_config(parent_meta, 'em_child2', &
+           '{provenance: {attributes: {experiment: child_exp, nx: 4}}}', child_meta, _RC)
+      call add_child_with_config(parent_meta, 'em_sibling2', '{}', sibling_meta, _RC)
+      call add_child_with_config(child_meta, 'em_grandchild2', '{}', grandchild_meta, _RC)
 
-      child_hconfig = ESMF_HConfigCreate(content='{provenance: {experiment: other}}', _RC)
-      child_spec = ChildSpec(hconfig=child_hconfig)
-      call parent_meta%add_child('em_child2', child_spec, rc=status)
-      @assertExceptionRaised('child <em_child2> may not redefine inherited key <provenance>.')
-      @assert_that(status, is(not(equal_to(0))))
+      flat = provenance_of(child_meta, _RC)
+      @assertEqual(3, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('child_exp', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
+      @assertEqual('geos', ESMF_HConfigAsString(flat, keyString='model', rc=status))
+      @assertEqual(4, ESMF_HConfigAsI4(flat, keyString='nx', rc=status))
+
+      flat = provenance_of(grandchild_meta, _RC)
+      @assertEqual(3, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('child_exp', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
+      @assertEqual('geos', ESMF_HConfigAsString(flat, keyString='model', rc=status))
+
+      flat = provenance_of(parent_meta, _RC)
+      @assertEqual(2, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('e5303', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
+
+      flat = provenance_of(sibling_meta, _RC)
+      @assertEqual(2, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('e5303', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
 
       _UNUSED_DUMMY(this)
-   end subroutine test_child_may_not_redefine_provenance
+   end subroutine test_child_merges_provenance
+
+   @test(npes=[0])
+   subroutine test_child_provenance_from_file(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      character(:), allocatable :: filename
+      type(ESMF_GridComp) :: parent_gc
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ESMF_HConfig) :: flat
+      integer :: status, unit
+
+      filename = rank_filename(this, 'provenance_child')
+      open(newunit=unit, file=filename, status='replace', action='write')
+      write(unit, '(a)') '{experiment: from_file, user: jdoe}'
+      close(unit)
+
+      call make_outer_meta_with_config('em_parent3', &
+           '{provenance: {attributes: {experiment: e5303, model: geos}}}', &
+           parent_gc, parent_meta, _RC)
+      call add_child_with_config(parent_meta, 'em_child3', &
+           '{provenance: {file: ' // filename // '}}', child_meta, _RC)
+
+      flat = provenance_of(child_meta, _RC)
+      @assertEqual(3, ESMF_HConfigGetSize(flat, rc=status))
+      @assertEqual('from_file', ESMF_HConfigAsString(flat, keyString='experiment', rc=status))
+      @assertEqual('jdoe', ESMF_HConfigAsString(flat, keyString='user', rc=status))
+      @assertEqual('geos', ESMF_HConfigAsString(flat, keyString='model', rc=status))
+
+      open(newunit=unit, file=filename, status='old')
+      close(unit, status='delete')
+   end subroutine test_child_provenance_from_file
 
    @test(npes=[0])
    subroutine test_checkpoint_has_provenance(this)

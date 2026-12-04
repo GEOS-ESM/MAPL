@@ -15,6 +15,7 @@ module mapl_Provenance_mod
 
    public :: PROVENANCE_KEY
    public :: resolve_provenance
+   public :: resolve_component_provenance
    public :: get_provenance
    public :: add_provenance
 
@@ -82,6 +83,40 @@ contains
 
       _RETURN(_SUCCESS)
    end function resolve_provenance
+
+   ! Replaces the provenance section of hconfig, as written in the component's
+   ! own yaml, with its flat map. Pairs of the parent's flat map that the
+   ! section does not set are added, so the component's own keys win.
+   subroutine resolve_component_provenance(hconfig, parent_hconfig, rc)
+      type(ESMF_HConfig), intent(inout) :: hconfig
+      type(ESMF_HConfig), optional, intent(in) :: parent_hconfig
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: has_own, has_inherited
+      type(ESMF_HConfig) :: section, flat, inherited
+
+      has_own = ESMF_HConfigIsDefined(hconfig, keyString=PROVENANCE_KEY, _RC)
+      _RETURN_UNLESS(has_own)
+
+      section = ESMF_HConfigCreateAt(hconfig, keyString=PROVENANCE_KEY, _RC)
+      flat = resolve_provenance(section, _RC)
+      call ESMF_HConfigDestroy(section, _RC)
+
+      if (present(parent_hconfig)) then
+         has_inherited = ESMF_HConfigIsDefined(parent_hconfig, keyString=PROVENANCE_KEY, _RC)
+         if (has_inherited) then
+            inherited = ESMF_HConfigCreateAt(parent_hconfig, keyString=PROVENANCE_KEY, _RC)
+            call add_new_pairs_(flat, inherited, source='inherited map', _RC)
+            call ESMF_HConfigDestroy(inherited, _RC)
+         end if
+      end if
+
+      call ESMF_HConfigRemove(hconfig, keyString=PROVENANCE_KEY, _RC)
+      call ESMF_HConfigAdd(hconfig, content=flat, addKeyString=PROVENANCE_KEY, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine resolve_component_provenance
 
    ! Copies the pairs of source_cfg into flat, skipping keys flat already has.
    subroutine add_new_pairs_(flat, source_cfg, source, rc)

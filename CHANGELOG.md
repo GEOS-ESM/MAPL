@@ -11,15 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added `provenance` to the top-level `mapl.yaml` (`file:` naming a
-  flat key/value yaml and/or inline `attributes:`). Every component inherits
-  the flattened map, and checkpoint and History NetCDF files write it as
+- Added `provenance` to component yaml files, first set in the cap
+  gridcomp yaml (`file:` naming a flat key/value yaml and/or inline
+  `attributes:`). Every component inherits the flattened map; a child's own
+  `provenance` section adds or overrides keys for that child and its
+  descendants. Checkpoint and History NetCDF files write the map as
   global attributes. Keys must be CF-style names; values must be non-null
   scalars of at most 256 characters without control characters, or
   non-empty lists of at most 256 integers or reals (written as 1-D
-  attributes; a list with any real is written as real64). The cap-gridcomp
-  config cannot redefine provenance. Integer scalars and lists use int32
-  across its full range, including -2147483648, and int64 outside that range.
+  attributes; a list with any real is written as real64). Integer scalars
+  and lists use int32 across its full range, including -2147483648, and
+  int64 outside that range.
 - Added the `callback-contracts-and-registry` OpenSpec change proposal
   (planning artifacts only, no code): a registration file of named
   callback interfaces (argument/attribute/rule/call-scalar schema), a

@@ -2,6 +2,18 @@ root_name: &root GCM
 extdata_name: &extdata EXTDATA
 history_name: &history HIST
 
+# Optional: global attributes written to every checkpoint and History file.
+# Children inherit them; a child yaml's own provenance section adds or
+# overrides keys for that child and its descendants.
+# provenance:
+#   file: job_info.yaml        # flat key/value yaml
+#   attributes:                # inline pairs; override those from file
+#     experiment: e5303
+#     levels: [10, 20, 30]     # lists of integers or reals become 1-D attributes
+#   # keys: letters, digits, '_' (start with a letter); values: scalars (no
+#   # null, no control characters, at most 256 characters) or non-empty lists
+#   # of at most 256 numbers.
+
 mapl:
   setServices:
     sharedObj: libMAPL.cap

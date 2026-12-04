@@ -59,7 +59,6 @@ contains
 
       integer :: status
       logical :: is_model_pet
-      logical :: has_provenance
       type(ESMF_HConfig) :: cap_driver_hconfig, cap_gridcomp_hconfig
       character(:), allocatable :: gridcomp_config_file
       type(CapOptions) :: options
@@ -69,8 +68,6 @@ contains
       cap_driver_hconfig = config
       gridcomp_config_file = esmf_HConfigAsString(cap_driver_hconfig, keystring='cap_gridcomp_config', _RC)
       cap_gridcomp_hconfig = esmf_HConfigCreate(filename=gridcomp_config_file, _RC)
-      has_provenance = ESMF_HConfigIsDefined(cap_gridcomp_hconfig, keyString=MAPL_PROVENANCE_KEY, _RC)
-      _ASSERT(.not. has_provenance, "'" // MAPL_PROVENANCE_KEY // "' must be set in the top-level config only, not in " // gridcomp_config_file)
       ! Propagate driver-level keys (e.g. checkpointing) that descendant
       ! components rely on inheriting (via the same merge_hconfig mechanism
       ! used for child components) down through the cap gridcomp's own config.
