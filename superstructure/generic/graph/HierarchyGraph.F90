@@ -23,6 +23,10 @@ module mapl_HierarchyGraph_mod
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, DependencyNetworkIdGenerator
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_MethodGraphNode_mod, only: MethodGraphNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_NodeIdGraphNodeMap_mod
    use mapl_DependencyNetworkIdNetworkMap_mod
@@ -130,15 +134,75 @@ contains
       integer, optional, intent(out) :: rc
 
       type(NodeId) :: id
+      integer :: status
 
       id = node%get_node_id()
       _ASSERT(id%is_valid(), 'HierarchyGraph: register_node requires a NodeId obtained via next_node_id()')
       _ASSERT(this%nodes%count(id) == 0, 'HierarchyGraph: register_node - NodeId is already registered')
 
-      call this%nodes%insert(id, node)
+      select type (node)
+      type is (StateItemNode)
+         call register_state_item_node(this, node, _RC)
+      type is (MethodGraphNode)
+         call register_method_node(this, node, _RC)
+      class default
+         call this%nodes%insert(id, node)
+      end select
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_register_node
+
+   ! The map stores a copy made by a sourced allocation, which under gfortran
+   ! shares a StateItemNode's nested containers with the original. Insert an
+   ! empty node (nothing nested to share) and fill the stored one in place.
+   subroutine register_state_item_node(this, node, rc)
+      class(HierarchyGraph), target, intent(inout) :: this
+      type(StateItemNode), intent(in) :: node
+      integer, optional, intent(out) :: rc
+
+      type(StateItemNode) :: shell
+      type(GraphStateItem) :: empty_payload
+      type(NodeRevision) :: empty_revision
+      class(GraphNode), pointer :: stored
+
+      shell = StateItemNode(node%get_node_id(), empty_payload, empty_revision)
+      call this%nodes%insert(node%get_node_id(), shell)
+
+      stored => this%nodes%at(node%get_node_id())
+      _ASSERT(associated(stored), 'HierarchyGraph: register_node - stored StateItemNode not found after insert')
+      select type (stored)
+      type is (StateItemNode)
+         call stored%copy_from(node)
+      class default
+         _FAIL('HierarchyGraph: register_node - stored node lost its StateItemNode type')
+      end select
+
+      _RETURN(_SUCCESS)
+   end subroutine register_state_item_node
+
+   ! Same reason as register_state_item_node, for the argument and binding maps.
+   subroutine register_method_node(this, node, rc)
+      class(HierarchyGraph), target, intent(inout) :: this
+      type(MethodGraphNode), intent(in) :: node
+      integer, optional, intent(out) :: rc
+
+      type(MethodGraphNode) :: shell
+      class(GraphNode), pointer :: stored
+
+      shell = MethodGraphNode(node%get_node_id())
+      call this%nodes%insert(node%get_node_id(), shell)
+
+      stored => this%nodes%at(node%get_node_id())
+      _ASSERT(associated(stored), 'HierarchyGraph: register_node - stored MethodGraphNode not found after insert')
+      select type (stored)
+      type is (MethodGraphNode)
+         call stored%copy_from(node)
+      class default
+         _FAIL('HierarchyGraph: register_node - stored node lost its MethodGraphNode type')
+      end select
+
+      _RETURN(_SUCCESS)
+   end subroutine register_method_node
 
    ! Any node in the hierarchy is retrievable by NodeId, with no ownership
    ! check; ComponentGraph's owns_node() is the ownership-scoped query.

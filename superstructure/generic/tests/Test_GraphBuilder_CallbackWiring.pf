@@ -8,7 +8,7 @@
 ! build_callback_method_binding, both called directly, not through gb%).
 !
 ! Carries make_exchanger_interface (used only by
-! test_callback_method_binding_builds_get_put_networks). The tracer
+! test_callback_method_binding_adds_no_member_edges). The tracer
 ! hierarchy fixtures (make_passive_tracer_interface,
 ! make_tracer_callback_export, build_tracer_hierarchy) are duplicated in
 ! Test_GraphBuilder.pf and Test_GraphBuilder_ConnectionResolution.pf, and
@@ -27,21 +27,38 @@ module Test_GraphBuilder_CallbackWiring
    use mapl_ChildSpec_mod, only: ChildSpec
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_MIRROR
    use mapl_ConnectionPt_mod, only: ConnectionPt
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
-   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_FIELD
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterface_mod, only: CallbackInterface
-   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface
+   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, get_callback_interface
    use mapl_CallbackStateBinding_mod, only: CallbackStateBinding
    use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
+   use mapl_CallbackContractReport_mod, only: format_callback_contract_report
+   use mapl_CallbackContractViolation_mod, only: CallbackContractViolation, &
+        missing_argument_violation, kind_mismatch_violation, dims_mismatch_violation
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT, MAPL_ACCESS_INOUT
-   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELDBUNDLE => MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELDBUNDLE => MAPL_STATEITEM_FIELDBUNDLE, &
+        MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
+   use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, VERTICAL_STAGGER_NONE, &
+        VERTICAL_STAGGER_CENTER, VERTICAL_STAGGER_MIRROR, VERTICAL_STAGGER_INVALID
+   use mapl_Transform_mod, only: Transform
+   use mapl_StateRegistry_mod, only: StateRegistry
+   use mapl_ComponentSpecParser_mod, only: parse_var_specs
+   use mapl_VariableSpecVector_mod, only: VariableSpecVector, VariableSpecVectorIterator, operator(/=)
+   use gFTL2_StringVector, only: StringVector
+   use mapl_ReexportConnection_mod, only: ReexportConnection
+   use mapl_MatchConnection_mod, only: MatchConnection
+   use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
+   use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
    use esmf
    use pfunit
@@ -182,6 +199,1286 @@ contains
       _RETURN(_SUCCESS)
    end subroutine build_tracer_hierarchy
 
+   ! Builds root -> CHEM -> BAD, structurally only (no var_specs, no
+   ! advertise calls): a smaller hierarchy than build_tracer_hierarchy for
+   ! the declaration-level hard-error tests, which need only one Handler
+   ! candidate. The caller adds BAD's export, then advertises bad_meta,
+   ! chem_meta, root_meta in that order.
+   subroutine build_handler_hierarchy(label, root_gc, root_meta, chem_meta, bad_meta, rc)
+      character(*), intent(in) :: label
+      type(ESMF_GridComp), intent(out) :: root_gc
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta
+      type(OuterMetaComponent), pointer, intent(out) :: chem_meta
+      type(OuterMetaComponent), pointer, intent(out) :: bad_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: chem_driver, bad_driver
+      type(ESMF_GridComp) :: chem_gc, bad_gc
+
+      call make_outer_meta('root_' // label, root_gc, root_meta, _RC)
+      child_spec = ChildSpec()
+      call root_meta%add_child('CHEM', child_spec, _RC)
+
+      chem_driver = root_meta%get_child('CHEM', _RC)
+      chem_gc = chem_driver%get_gridcomp()
+      chem_meta => get_outer_meta(chem_gc, _RC)
+
+      child_spec = ChildSpec()
+      call chem_meta%add_child('BAD', child_spec, _RC)
+      bad_driver = chem_meta%get_child('BAD', _RC)
+      bad_gc = bad_driver%get_gridcomp()
+      bad_meta => get_outer_meta(bad_gc, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_handler_hierarchy
+
+   ! Builds root -> CHEM -> {H1, H2}, structurally only (no var_specs, no
+   ! advertise calls) - a two-candidate counterpart to
+   ! build_handler_hierarchy, for tests resolving two Handler candidates
+   ! in the same call. The caller adds H1's and H2's exports, then
+   ! advertises h1_meta, h2_meta, chem_meta, root_meta in that order.
+   subroutine build_two_handler_hierarchy(label, root_gc, root_meta, chem_meta, h1_meta, h2_meta, rc)
+      character(*), intent(in) :: label
+      type(ESMF_GridComp), intent(out) :: root_gc
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta
+      type(OuterMetaComponent), pointer, intent(out) :: chem_meta
+      type(OuterMetaComponent), pointer, intent(out) :: h1_meta
+      type(OuterMetaComponent), pointer, intent(out) :: h2_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: chem_driver, h1_driver, h2_driver
+      type(ESMF_GridComp) :: chem_gc, h1_gc, h2_gc
+
+      call make_outer_meta('root_' // label, root_gc, root_meta, _RC)
+      child_spec = ChildSpec()
+      call root_meta%add_child('CHEM', child_spec, _RC)
+
+      chem_driver = root_meta%get_child('CHEM', _RC)
+      chem_gc = chem_driver%get_gridcomp()
+      chem_meta => get_outer_meta(chem_gc, _RC)
+
+      child_spec = ChildSpec()
+      call chem_meta%add_child('H1', child_spec, _RC)
+      h1_driver = chem_meta%get_child('H1', _RC)
+      h1_gc = h1_driver%get_gridcomp()
+      h1_meta => get_outer_meta(h1_gc, _RC)
+
+      child_spec = ChildSpec()
+      call chem_meta%add_child('H2', child_spec, _RC)
+      h2_driver = chem_meta%get_child('H2', _RC)
+      h2_gc = h2_driver%get_gridcomp()
+      h2_meta => get_outer_meta(h2_gc, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_two_handler_hierarchy
+
+   ! A richer interface than PassiveTracer: required 'tracers'
+   ! FieldBundle, required 'weight' Field with dims='xy', optional 'area'
+   ! Field with dims='xy' - covers the optional-argument-absent and
+   ! dims-mismatch cases PassiveTracer's single FieldBundle argument
+   ! cannot exercise. export_conforms_to_interface never checks method
+   ! presence, so no method is declared.
+   function make_surface_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('area', MAPL_VARIANT_FIELD, dims='xy', optional=.true., rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_surface_tracer_interface
+
+   ! Same shape as make_surface_tracer_interface's 'tracers'/'weight'
+   ! pair, but 'weight' declares dims='xyz' instead of 'xy' - exercises a
+   ! declaration-level dims mismatch in the opposite direction (found
+   ! 'xy', expected 'xyz').
+   function make_profile_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims='xyz', rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_profile_tracer_interface
+
+   ! A small interface with one weighted argument: 'tracers' (not
+   ! extensive, required) and 'tracer_weight' (extensive, weight_for=
+   ! 'tracers', required because 'tracers' is required). Lets a missing-
+   ! weight violation's message carry the "(the weight of '...')"
+   ! wording CallbackContractReport.F90/CallbackStateConformance.F90 use
+   ! for a realized-state weight violation, confirming the declaration-
+   ! level missing_argument_violation call site passes weight_of too.
+   function make_weighted_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('tracer_weight', MAPL_VARIANT_FIELD, dims='xy', &
+           extensive=.true., weight_for='tracers', rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_weighted_tracer_interface
+
+   ! A composite export shaped for make_surface_tracer_interface (or
+   ! make_profile_tracer_interface), with controllable member presence/
+   ! mismatch: include_tracers/include_weight .false. omits that member
+   ! entirely (a missing_member violation). weight_stagger sets the
+   ! weight member's declaration-level dims source of truth the way a
+   ! real YAML-declared member would (vertical_stagger, not
+   ! vertical_grid - parse_var_specs never sets vertical_grid on a plain
+   ! member): VERTICAL_STAGGER_CENTER/EDGE reads as 'xyz',
+   ! VERTICAL_STAGGER_NONE as 'xy'; VERTICAL_STAGGER_MIRROR, or omitting
+   ! weight_stagger entirely, makes dims undeterminable
+   ! (member_dims/GraphBuilder_CallbackWiring_smod.F90) - no violation
+   ! either way. make_var defaults a plain member's vertical_stagger to
+   ! VERTICAL_STAGGER_NONE (a convenience for fixtures that do not care
+   ! about dims at all), so omitting weight_stagger here explicitly
+   ! overrides that default to VERTICAL_STAGGER_INVALID - the value
+   ! parse_var_specs's to_VerticalStaggerLoc leaves a member whose YAML
+   ! never gave vertical_dim_spec - rather than silently landing on
+   ! VERTICAL_STAGGER_NONE, which would make dims determinable and
+   ! defeat the "omitted" case entirely. Irrelevant when include_weight
+   ! is .false.
+   function make_surface_tracer_export(short_name, include_tracers, include_weight, &
+        weight_stagger) result(var_spec)
+      character(*), intent(in) :: short_name
+      logical, intent(in) :: include_tracers
+      logical, intent(in) :: include_weight
+      type(VerticalStaggerLoc), optional, intent(in) :: weight_stagger
+      type(VariableSpec) :: var_spec
+
+      type(VariableSpec) :: tracers_member, weight_member
+      integer :: status
+
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, short_name)
+      var_spec%itemType = MAPL_STATEITEM_STATE
+
+      if (include_tracers) then
+         tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+         tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+         call var_spec%declare_member('tracers', tracers_member, rc=status)
+         @assertEqual(0, status)
+      end if
+
+      if (include_weight) then
+         weight_member = make_var(ESMF_STATEINTENT_EXPORT, 'weight')
+         weight_member%itemType = MAPL_STATEITEM_FIELD
+         if (present(weight_stagger)) then
+            weight_member%vertical_stagger = weight_stagger
+         else
+            weight_member%vertical_stagger = VERTICAL_STAGGER_INVALID
+         end if
+         call var_spec%declare_member('weight', weight_member, rc=status)
+         @assertEqual(0, status)
+      end if
+   end function make_surface_tracer_export
+
+   ! Builds a single FIELD member the way parse_var_specs really would
+   ! from YAML (typekind + vertical_dim_spec), rather than hand-setting
+   ! vertical_stagger/vertical_grid directly - regression coverage for
+   ! the bug class where member_dims once read vertical_grid, a field a
+   ! real YAML-declared member never sets (only vertical_stagger, via
+   ! the 'vertical_dim_spec' key - see parse_var_specs.F90's
+   ! to_VerticalStaggerLoc). vertical_dim_spec is the YAML value ('none',
+   ! 'center', 'edge', 'mirror'), or '' to omit the key entirely. dims, if
+   ! present, is the YAML 'dims' value ('z' for a vertical-only field).
+   function make_parsed_field_member(short_name, vertical_dim_spec, rc, dims) result(member)
+      character(*), intent(in) :: short_name
+      character(*), intent(in) :: vertical_dim_spec
+      integer, optional, intent(out) :: rc
+      character(*), optional, intent(in) :: dims
+      type(VariableSpec) :: member
+
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      type(VariableSpec), pointer :: parsed
+      type(VariableSpecVectorIterator) :: iter
+      character(:), allocatable :: attrs
+      integer :: status
+
+      attrs = 'typekind: R4'
+      if (len(vertical_dim_spec) > 0) attrs = attrs // ', vertical_dim_spec: ' // vertical_dim_spec
+      if (present(dims)) attrs = attrs // ', dims: ' // dims
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // short_name // ': {' // attrs // '}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
+      @assertEqual(1, var_specs%size())
+      iter = var_specs%ftn_begin()
+      call iter%next()
+      parsed => iter%of()
+      member = parsed
+
+      call ESMF_HConfigDestroy(config, _RC)
+
+      _RETURN(_SUCCESS)
+   end function make_parsed_field_member
+
+   ! 'tracers'/'weight' pair like make_profile_tracer_interface, with
+   ! 'weight' declared at the given dims ('xyz', 'xy' or 'z').
+   function make_weight_dims_interface(weight_dims, rc) result(iface)
+      character(*), intent(in) :: weight_dims
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims=weight_dims, rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_weight_dims_interface
+
+   ! A composite export whose 'weight' member is built from YAML the way a
+   ! real declaration would be (see make_parsed_field_member).
+   function make_export_with_parsed_weight(short_name, vertical_dim_spec, dims, mirror_horizontal) result(var_spec)
+      character(*), intent(in) :: short_name
+      character(*), intent(in) :: vertical_dim_spec
+      character(*), optional, intent(in) :: dims
+      logical, optional, intent(in) :: mirror_horizontal
+      type(VariableSpec) :: var_spec
+
+      type(VariableSpec) :: tracers_member, weight_member
+      integer :: status
+
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, short_name)
+      var_spec%itemType = MAPL_STATEITEM_STATE
+
+      tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call var_spec%declare_member('tracers', tracers_member, rc=status)
+      @assertEqual(0, status)
+
+      weight_member = make_parsed_field_member('weight', vertical_dim_spec, status, dims=dims)
+      @assertEqual(0, status)
+      if (present(mirror_horizontal)) then
+         if (mirror_horizontal) weight_member%horizontal_dims_spec = HORIZONTAL_DIMS_MIRROR
+      end if
+      call var_spec%declare_member('weight', weight_member, rc=status)
+      @assertEqual(0, status)
+   end function make_export_with_parsed_weight
+
+   ! Spec "Declaration-level checks run at connect", scenario "Declared
+   ! Handler with a missing member": a Handler export that declares
+   ! expected_interface_id as its own callback_interface_id but is
+   ! missing a required member ('weight') is a hard wiring error, not a
+   ! rejected-and-skipped candidate.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_missing_member_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-missing', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-missing', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.false.)
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-decl-missing', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      ! The pending exception must be drained here, before any plain
+      ! @assertTrue/@assert_that: those expand to code that returns
+      ! early whenever an exception is still queued, which would skip
+      ! anything after it.
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_missing_member_fails
+
+   ! A declared Handler missing a required weight argument gets the
+   ! "(the weight of '...')" wording in its violation message, the same
+   ! wording a realized-state weight violation carries - the missing-
+   ! member test above exercises an unweighted argument, this exercises
+   ! the weight_of branch of missing_argument_violation specifically.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_missing_weight_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export, tracers_member
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-weight', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_weighted_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-weight', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_var(ESMF_STATEINTENT_EXPORT, 'tracer_callback')
+      bad_export%itemType = MAPL_STATEITEM_STATE
+
+      tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call bad_export%declare_member('tracers', tracers_member, rc=status)
+      @assert_that(status, is(0))
+      ! 'tracer_weight' never declared.
+
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('tracer_weight', weight_of='tracers')
+      expected_message = format_callback_contract_report('svc-decl-weight', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+      @assertTrue(index(expected_message, "(the weight of 'tracers')") > 0)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_missing_weight_fails
+
+   ! Spec scenario-adjacent: a missing *optional* argument (CallbackArgumentSpec%
+   ! is_optional) is not a violation at all - the export still conforms and
+   ! is selected as a match, declared interface or not.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_optional_arg_absent_conforms(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-optional', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-optional', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      ! Both required members present; the optional 'area' member is
+      ! simply never declared on the export.
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true., weight_stagger=VERTICAL_STAGGER_NONE)
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('BAD/tracer_callback', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_optional_arg_absent_conforms
+
+   ! Spec scenario "Declared Handler with a missing member" (here, a
+   ! present-but-wrong-shape member rather than an absent one): the
+   ! 'weight' member is present with the right kind but the wrong dims
+   ! ('xyz' found vs 'xy' expected) - a hard wiring error, same as a
+   ! missing member.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_dims_mismatch_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-dims', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-dims', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true., weight_stagger=VERTICAL_STAGGER_CENTER)
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = dims_mismatch_violation('weight', 'xyz', 'xy')
+      expected_message = format_callback_contract_report('svc-decl-dims', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_dims_mismatch_fails
+
+   ! Mirror image of test_resolve_callback_import_declared_dims_mismatch_fails:
+   ! make_profile_tracer_interface expects 'weight' dims='xyz', the export
+   ! declares it with VERTICAL_STAGGER_NONE ('xy') - a dims mismatch in
+   ! the opposite direction, to confirm the comparison is not only
+   ! correct one way.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_dims_mismatch_rev_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-dims-rev', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_profile_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-dims-rev', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true., weight_stagger=VERTICAL_STAGGER_NONE)
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = dims_mismatch_violation('weight', 'xy', 'xyz')
+      expected_message = format_callback_contract_report('svc-decl-dims-rev', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_dims_mismatch_rev_fails
+
+   ! Spec scenario-adjacent: a declared export whose 'weight' member has
+   ! the wrong kind (FIELDBUNDLE where the interface expects FIELD) is a
+   ! hard wiring error, same as a missing member or a dims mismatch - the
+   ! declared-missing-member and declared-dims-mismatch tests above have
+   ! no kind-mismatch counterpart until this one.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_kind_mismatch_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export, tracers_member, weight_member
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-kind', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-kind', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_var(ESMF_STATEINTENT_EXPORT, 'tracer_callback')
+      bad_export%itemType = MAPL_STATEITEM_STATE
+
+      tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call bad_export%declare_member('tracers', tracers_member, rc=status)
+      @assert_that(status, is(0))
+
+      ! Wrong kind: the interface expects a FIELD, this declares a FIELDBUNDLE.
+      weight_member = make_var(ESMF_STATEINTENT_EXPORT, 'weight')
+      weight_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call bad_export%declare_member('weight', weight_member, rc=status)
+      @assert_that(status, is(0))
+
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = kind_mismatch_violation('weight', 'FIELDBUNDLE', 'FIELD')
+      expected_message = format_callback_contract_report('svc-decl-kind', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_kind_mismatch_fails
+
+   ! Declared Handler, otherwise-conforming, whose 'weight' member's
+   ! vertical_stagger cannot settle the dims question one way or the
+   ! other: VERTICAL_STAGGER_MIRROR defers the real vertical grid to
+   ! another item, and an omitted weight_stagger models a member whose
+   ! YAML never gave vertical_dim_spec at all. In both cases member_dims
+   ! reports the comparison as undeterminable, and
+   ! export_conforms_to_interface skips the dims check entirely rather
+   ! than claiming a pass or a fail about dims it cannot know - the
+   ! export still conforms overall only because every other member
+   ! checks out, not because the dims comparison itself succeeded.
+   !
+   ! Uses make_profile_tracer_interface (expects 'weight' dims='xyz'),
+   ! not make_surface_tracer_interface (expects 'xy'): against an 'xy'
+   ! expectation, the old bug (reading unallocated vertical_grid as
+   ! dims='xy') and a mistaken vertical_stagger == VERTICAL_STAGGER_NONE
+   ! check (true for MIRROR as well as NONE) would both also report zero
+   ! violations here, by accident. Expecting 'xyz' means zero violations
+   ! only happens if the dims check is genuinely skipped.
+   !
+   ! Calls export_conforms_to_interface directly rather than through
+   ! resolve_callback_import/advertise: VariableSpec's own intent rules
+   ! (VariableSpec_private.F90's intent_rule_violation, enforced at
+   ! advertise time by make_characteristics's check_intent_rules) reject
+   ! VERTICAL_STAGGER_MIRROR on a plain export FIELD member outright -
+   ! "mirror is only valid on an import or an expression export" - so a
+   ! Handler could never actually advertise this shape. The declaration-
+   ! level dims check in member_dims runs before any such validation (no
+   ! graph node or descriptor exists for the member yet), and must not
+   ! assume its input already passed those rules.
+   @test(npes=[0])
+   subroutine test_export_conforms_to_interface_mirror_or_unset(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: mirror_export, unset_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status
+
+      iface = make_profile_tracer_interface(status)
+      @assert_that(status, is(0))
+
+      mirror_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true., weight_stagger=VERTICAL_STAGGER_MIRROR)
+      conforms = export_conforms_to_interface(mirror_export, iface, violations)
+      @assertTrue(conforms)
+      @assertEqual(0, size(violations))
+
+      ! weight_stagger omitted entirely: make_surface_tracer_export sets
+      ! VERTICAL_STAGGER_INVALID in that case, the same value
+      ! parse_var_specs leaves on a member whose YAML never gave
+      ! vertical_dim_spec.
+      unset_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true.)
+      conforms = export_conforms_to_interface(unset_export, iface, violations)
+      @assertTrue(conforms)
+      @assertEqual(0, size(violations))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_to_interface_mirror_or_unset
+
+   ! A member's own 'dims: z' (vertical only) with a vertical stagger is a
+   ! rank-1 field; it must not be classified 'xyz' just because it has a
+   ! stagger.
+   @test(npes=[0])
+   subroutine test_export_conforms_z_member_against_xyz_interface(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: z_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status
+
+      iface = make_weight_dims_interface('xyz', status)
+      @assert_that(status, is(0))
+
+      z_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      conforms = export_conforms_to_interface(z_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'z', 'xyz')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_z_member_against_xyz_interface
+
+   @test(npes=[0])
+   subroutine test_export_conforms_z_member_against_z_interface(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: z_export, xyz_export, xy_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status
+
+      iface = make_weight_dims_interface('z', status)
+      @assert_that(status, is(0))
+
+      z_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      conforms = export_conforms_to_interface(z_export, iface, violations)
+      @assertTrue(conforms)
+      @assertEqual(0, size(violations))
+
+      xyz_export = make_export_with_parsed_weight('tracer_callback', 'center')
+      conforms = export_conforms_to_interface(xyz_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'xyz', 'z')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      xy_export = make_export_with_parsed_weight('tracer_callback', 'none')
+      conforms = export_conforms_to_interface(xy_export, iface, violations)
+      @assertFalse(conforms)
+      @assertEqual(1, size(violations))
+      expected = dims_mismatch_violation('weight', 'xy', 'z')
+      @assertEqual(expected%get_text(), violations(1)%get_text())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_z_member_against_z_interface
+
+   ! 'dims: z' with no vertical stagger has neither a horizontal nor a
+   ! vertical dimension: it matches no argument dims, and is reported as
+   ! such rather than guessed.
+   @test(npes=[0])
+   subroutine test_export_conforms_member_with_no_gridded_dims(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackContractViolation) :: expected
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: bare_export
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status, i
+      character(*), parameter :: dims_list(3) = [character(3) :: 'xyz', 'xy', 'z']
+
+      bare_export = make_export_with_parsed_weight('tracer_callback', 'none', dims='z')
+      do i = 1, size(dims_list)
+         iface = make_weight_dims_interface(trim(dims_list(i)), status)
+         @assert_that(status, is(0))
+         conforms = export_conforms_to_interface(bare_export, iface, violations)
+         @assertFalse(conforms)
+         @assertEqual(1, size(violations))
+         expected = dims_mismatch_violation('weight', 'none', trim(dims_list(i)))
+         @assertEqual(expected%get_text(), violations(1)%get_text())
+         @assertEqual("argument 'weight' has no horizontal or vertical dims, expected '" // &
+              trim(dims_list(i)) // "'", violations(1)%get_text())
+      end do
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_member_with_no_gridded_dims
+
+   ! A member whose horizontal dims spec is MIRROR takes its geometry from
+   ! another item, so its dims cannot be known here: the comparison is
+   ! skipped whatever the vertical stagger says.
+   @test(npes=[0])
+   subroutine test_export_conforms_mirror_horizontal_dims_skipped(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(CallbackInterface) :: iface
+      type(VariableSpec) :: export_spec
+      type(CallbackContractViolation), allocatable :: violations(:)
+      logical :: conforms
+      integer :: status, i
+      character(*), parameter :: dims_list(3) = [character(3) :: 'xyz', 'xy', 'z']
+
+      export_spec = make_export_with_parsed_weight('tracer_callback', 'center', mirror_horizontal=.true.)
+
+      do i = 1, size(dims_list)
+         iface = make_weight_dims_interface(trim(dims_list(i)), status)
+         @assert_that(status, is(0))
+         conforms = export_conforms_to_interface(export_spec, iface, violations)
+         @assertTrue(conforms)
+         @assertEqual(0, size(violations))
+      end do
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_conforms_mirror_horizontal_dims_skipped
+
+   ! Connect time: a Handler declaring a vertical-only member where the
+   ! interface wants 'xyz' is a hard wiring error naming the dims.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_z_member_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-z', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_weight_dims_interface('xyz', status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-z', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+      expected_violations(1) = dims_mismatch_violation('weight', 'z', 'xyz')
+      expected_message = format_callback_contract_report('svc-decl-z', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_z_member_fails
+
+   ! The same vertical-only Handler against a 'z' interface connects.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_z_member_conforms(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-z-ok', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_weight_dims_interface('z', status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-z-ok', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_export_with_parsed_weight('tracer_callback', 'center', dims='z')
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('BAD/tracer_callback', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_z_member_conforms
+
+   ! An export that does not declare expected_interface_id as its own
+   ! callback_interface_id keeps today's skip-and-report behavior even
+   ! when it is missing every required member: rejected, not failed.
+   ! CallbackArgumentSpecMap is a gFTL ordered map keyed by argument name,
+   ! so the joined reason lists violations in alphabetical-by-name order
+   ! ('tracers' before 'weight'), asserted exactly below rather than by
+   ! substring, so a reordering bug would be caught.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_undeclared_missing_rejected(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(StringVector) :: rejected
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('undecl-missing', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-undecl-missing', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      ! Neither 'tracers' nor 'weight' declared, and callback_interface_id
+      ! is left at its default (invalid) - never declares the interface.
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.false., &
+           include_weight=.false.)
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rejected=rejected, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+      @assertEqual(1, rejected%size())
+      @assertEqual('BAD/tracer_callback:missing_member:tracers; missing_member:weight', rejected%of(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_undeclared_missing_rejected
+
+   ! Spec scenario-adjacent: a declared Handler that fails more than one
+   ! check gets every violation in one report, not just the first found.
+   ! CallbackArgumentSpecMap is a gFTL ordered map keyed by argument name
+   ! (gFTL2's map/template.inc), so the two violations' relative order in
+   ! the report is deterministic, alphabetical by argument name
+   ! ('tracers' before 'weight') - asserted exactly, not tolerated either
+   ! way.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_multi_violation_fail(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(CallbackContractViolation) :: expected_violations(2)
+      character(:), allocatable :: handler_name
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-multi', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-multi', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_surface_tracer_export('tracer_callback', include_tracers=.false., &
+           include_weight=.false.)
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      handler_name = bad_meta%get_name(status)
+      @assert_that(status, is(0))
+
+      expected_violations(1) = missing_argument_violation('tracers')
+      expected_violations(2) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-decl-multi', iface%get_version(), &
+           handler_name, 'tracer_callback', expected_violations)
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+
+      ! The pending exception must be drained here, before any plain
+      ! @assertTrue/@assert_that: those expand to code that returns
+      ! early whenever an exception is still queued, which would skip
+      ! anything after it.
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_multi_violation_fail
+
+   ! An export that self-declares a *different* callback interface than
+   ! the one being resolved must not be silently collected just because
+   ! its shape happens to fit -
+   ! resolve_callback_import skips it before even calling
+   ! export_conforms_to_interface against the expected interface, with a
+   ! distinct 'declares_other_interface:<name>' rejection reason (not a
+   ! hard failure; connect keeps looking for other candidates). Here the
+   ! export's shape (a bare 'tracers' member) happens to be a structural
+   ! subset of the expected interface's own shape, which must not matter.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declares_other_iface_skip(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: other_iface, expected_iface
+      type(CallbackInterfaceId) :: other_id, expected_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(StringVector) :: rejected
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-other', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      other_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-other-decl', other_iface, other_id, status)
+      @assert_that(status, is(0))
+
+      expected_iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-expected-decl', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      ! Shaped for PassiveTracer (other_id): one 'tracers' member, no
+      ! 'weight' - a structural subset of the surface-tracer interface's
+      ! own shape too, so a shape-only check would wrongly let it through.
+      bad_export = make_tracer_callback_export('tracer_callback')
+      bad_export%callback_interface_id = other_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, expected_id, &
+           matches, rejected=rejected, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+      @assertEqual(1, rejected%size())
+      @assertEqual('BAD/tracer_callback:declares_other_interface:svc-other-decl', rejected%of(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declares_other_iface_skip
+
+   ! One undeclared, non-conforming export (skip-and-report, as before)
+   ! alongside one declared, conforming export resolved in the same
+   ! call: only a declared-and-nonconforming candidate is fatal - neither
+   ! an undeclared mismatch nor a declared match affects the other.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_mixed_candidates(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: h1_spec, h2_spec
+      type(VariableSpec) :: h1_export, h2_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(StringVector) :: rejected
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_two_handler_hierarchy('mixed', root_gc, root_meta, chem_meta, h1_meta, h2_meta, _RC)
+
+      iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-mixed', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      ! H1: undeclared, missing both required members.
+      h1_export = make_surface_tracer_export('tracer_callback', include_tracers=.false., &
+           include_weight=.false.)
+      h1_spec => h1_meta%get_component_spec()
+      call h1_spec%add_var_spec(h1_export)
+
+      ! H2: declares the interface and conforms.
+      h2_export = make_surface_tracer_export('tracer_callback', include_tracers=.true., &
+           include_weight=.true., weight_stagger=VERTICAL_STAGGER_NONE)
+      h2_export%callback_interface_id = interface_id
+      h2_spec => h2_meta%get_component_spec()
+      call h2_spec%add_var_spec(h2_export)
+
+      call gb%advertise(h1_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(h2_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rejected=rejected, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('H2/tracer_callback', matches(1)%qualified_name)
+      @assertEqual(1, rejected%size())
+      @assertEqual('H1/tracer_callback:missing_member:tracers; missing_member:weight', rejected%of(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_mixed_candidates
+
+   ! Regression coverage for the member_dims bug where dims were read
+   ! from a member's vertical_grid, a field parse_var_specs never sets on
+   ! a plain member: the 'weight' member here is built through
+   ! parse_var_specs itself (YAML 'vertical_dim_spec: center'), the way a
+   ! real Handler's composite member would be, rather than hand-set.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_parsed_member_conforms(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export, tracers_member, weight_member
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-parsed', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      ! make_profile_tracer_interface expects 'weight' dims='xyz'.
+      iface = make_profile_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-parsed', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_var(ESMF_STATEINTENT_EXPORT, 'tracer_callback')
+      bad_export%itemType = MAPL_STATEITEM_STATE
+
+      tracers_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      tracers_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call bad_export%declare_member('tracers', tracers_member, rc=status)
+      @assert_that(status, is(0))
+
+      weight_member = make_parsed_field_member('weight', 'center', status)
+      @assert_that(status, is(0))
+      call bad_export%declare_member('weight', weight_member, rc=status)
+      @assert_that(status, is(0))
+
+      bad_export%callback_interface_id = interface_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('BAD/tracer_callback', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_parsed_member_conforms
+
    ! Spec "Descendant exports are visible under a
    ! hierarchically-qualified name": own export under own name,
    ! descendant exports qualified and distinguishable, re-querying does
@@ -237,7 +1534,7 @@ contains
       call gb%advertise(chem_meta, status)
       @assert_that(status, is(0))
 
-      entries = build_qualified_export_namespace(chem_meta, status)
+      call build_qualified_export_namespace(chem_meta, entries, status)
       @assert_that(status, is(0))
       @assertEqual(3, size(entries))
 
@@ -253,7 +1550,7 @@ contains
       @assert_that(found_du, is(true()))
       @assert_that(found_ss, is(true()))
 
-      entries_again = build_qualified_export_namespace(chem_meta, status)
+      call build_qualified_export_namespace(chem_meta, entries_again, status)
       @assert_that(status, is(0))
       @assertEqual(size(entries), size(entries_again))
 
@@ -294,7 +1591,7 @@ contains
       call gb%advertise(du_meta, status)
       @assert_that(status, is(0))
 
-      entries = build_qualified_export_namespace(root_meta, status)
+      call build_qualified_export_namespace(root_meta, entries, status)
       @assert_that(status, is(0))
 
       expected_v_pt = VirtualConnectionPt(state_intent='export', short_name='tracers')
@@ -342,7 +1639,8 @@ contains
 
       src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='.*/tracer_callback'))
 
-      matches = resolve_callback_import(root_meta, src_pt, interface_id, rc=status)
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
       @assert_that(status, is(0))
 
       du_index = 0
@@ -375,33 +1673,29 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_build_callback_state_binding_uses_real_member_nodeids
 
-   ! Spec "Get and put networks are independently
-   ! constructed" + "Each network is acyclic on its own even if their
-   ! union is not": a single shared provider item feeds "get" and
-   ! receives "put" - provider->value->provider would be a 2-cycle if
-   ! the two networks were merged, but each network alone has only one
-   ! edge.
+   ! A method binding registers a method node and adds no edge into or out
+   ! of the member: the method runs on the server's own State, so nothing
+   ! of the Invoker's is wired to it.
    @test(npes=[0])
-   subroutine test_callback_method_binding_builds_get_put_networks(this)
+   subroutine test_callback_method_binding_adds_no_member_edges(this)
       class(MpiTestMethod), intent(inout) :: this
 
       type(ESMF_GridComp) :: outer_gc
       type(OuterMetaComponent), pointer :: outer_meta
       type(ComponentSpec), pointer :: comp_spec
       type(ComponentGraph), pointer :: graph
-      type(VariableSpec) :: exchanger_export, exchanger_member
+      type(VariableSpec) :: exchanger_export, exchanger_member, other_var
       type(NodeId) :: state_node_id
       type(NodeId), pointer :: member_node_id
-      type(NodeId) :: provider_id
+      type(NodeId) :: other_id
       type(GraphStateItem), pointer :: payload
       class(GraphNode), pointer :: node
       type(StateItemMemberMap), pointer :: members
-      type(StateItemMemberMap) :: provider_get_ids, provider_put_ids
       type(CallbackInterface) :: iface
       type(CallbackInterfaceId) :: interface_id
       type(CallbackStateBinding) :: state_binding
       type(CallbackMethodBinding) :: method_binding
-      type(DependencyNetwork), pointer :: get_net, put_net
+      type(DependencyNetwork), pointer :: forward_net
       integer :: status
       type(GraphBuilder) :: gb
 
@@ -416,7 +1710,9 @@ contains
       @assert_that(status, is(0))
       call comp_spec%add_var_spec(exchanger_export)
 
-      call comp_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'provider_shared'))
+      other_var = make_var(ESMF_STATEINTENT_EXPORT, 'other_item')
+      other_var%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call comp_spec%add_var_spec(other_var)
 
       call gb%advertise(outer_meta, status)
       @assert_that(status, is(0))
@@ -445,32 +1741,1557 @@ contains
       call state_binding%bind_method('exchange', status)
       @assert_that(status, is(0))
 
-      provider_id = graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'provider_shared'))
-      call provider_get_ids%insert('value', provider_id)
-      call provider_put_ids%insert('value', provider_id)
-
-      method_binding = build_callback_method_binding(outer_meta, iface, 'exchange', state_binding, &
-           provider_get_ids, provider_put_ids, status)
+      method_binding = build_callback_method_binding(outer_meta, iface, 'exchange', state_binding, status)
       @assert_that(status, is(0))
 
-      get_net => graph%get_network(graph%get_forward_network_id())
-      put_net => graph%get_network(method_binding%get_put_network_id())
-      @assert_that(associated(get_net), is(true()))
-      @assert_that(associated(put_net), is(true()))
+      node => graph%get_node(method_binding%get_method_node_id())
+      @assert_that(associated(node), is(true()))
+      select type (node)
+      class is (MethodGraphNode)
+      class default
+         @assert_that(.false., is(true()))
+      end select
 
-      ! Get edge in the forward network, put edge only in the put network.
-      @assert_that(get_net%contains_dependency(provider_id, member_node_id), is(true()))
-      @assert_that(get_net%contains_dependency(member_node_id, provider_id), is(false()))
-      @assert_that(put_net%contains_dependency(member_node_id, provider_id), is(true()))
+      other_id = graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'other_item'))
+      forward_net => graph%get_network(graph%get_forward_network_id())
+      @assert_that(associated(forward_net), is(true()))
+      @assert_that(forward_net%contains_dependency(other_id, member_node_id), is(false()))
+      @assert_that(forward_net%contains_dependency(member_node_id, other_id), is(false()))
 
-      ! Each network individually acyclic: the graph freeze validates the
-      ! put network, the forward freeze validates the forward network.
+      @assert_that(forward_net%has_predecessors(member_node_id), is(false()))
+      @assert_that(forward_net%has_successors(member_node_id), is(false()))
+
       call graph%freeze(status)
       @assert_that(status, is(0))
       call graph%freeze_forward_network(status)
       @assert_that(status, is(0))
 
       _UNUSED_DUMMY(this)
-   end subroutine test_callback_method_binding_builds_get_put_networks
+   end subroutine test_callback_method_binding_adds_no_member_edges
+
+   ! -- Same-named Handlers merge through re-export, not a subtree search --
+   !
+   ! Builds root -> CHEM -> {H1, H2} (build_two_handler_hierarchy), gives
+   ! H1 and H2 each an export named short_name declaring interface_id, and
+   ! advertises H1 and H2 (not CHEM or root - matching
+   ! test_reexport_child_export_and_chain's precedent: the caller adds its
+   ! own ReexportConnections to chem_meta's/root_meta's ComponentSpec and
+   ! calls gb%run_reexport_hook() explicitly, since advertise() alone does
+   ! not run a component's own reexport hook for a meta that is never
+   ! itself advertised).
+   subroutine build_reexport_merge_hierarchy(label, short_name, root_gc, root_meta, chem_meta, h1_meta, h2_meta, &
+        iface, interface_id, rc)
+      character(*), intent(in) :: label
+      character(*), intent(in) :: short_name
+      type(ESMF_GridComp), intent(out) :: root_gc
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta
+      type(OuterMetaComponent), pointer, intent(out) :: chem_meta
+      type(OuterMetaComponent), pointer, intent(out) :: h1_meta
+      type(OuterMetaComponent), pointer, intent(out) :: h2_meta
+      type(CallbackInterface), intent(out) :: iface
+      type(CallbackInterfaceId), intent(out) :: interface_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ComponentSpec), pointer :: h1_spec, h2_spec
+      type(VariableSpec) :: h1_export, h2_export
+      type(GraphBuilder) :: gb
+
+      call build_two_handler_hierarchy(label, root_gc, root_meta, chem_meta, h1_meta, h2_meta, _RC)
+
+      iface = make_passive_tracer_interface(_RC)
+      call register_callback_interface(label, iface, interface_id, _RC)
+
+      h1_export = make_tracer_callback_export(short_name)
+      h1_export%callback_interface_id = interface_id
+      h1_spec => h1_meta%get_component_spec()
+      call h1_spec%add_var_spec(h1_export)
+
+      h2_export = make_tracer_callback_export(short_name)
+      h2_export%callback_interface_id = interface_id
+      h2_spec => h2_meta%get_component_spec()
+      call h2_spec%add_var_spec(h2_export)
+
+      call gb%advertise(h1_meta, _RC)
+      call gb%advertise(h2_meta, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_reexport_merge_hierarchy
+
+   ! Adds a ReexportConnection (src_comp/src_name export -> <self>/dst_name
+   ! export) to owner_meta's own ComponentSpec - the YAML shape is
+   ! `{src_name: X, src_intent: export, src_comp: child, dst_name: X,
+   ! dst_comp: <self>, dst_intent: export}` (scenario_reexport_twice).
+   subroutine add_reexport(owner_meta, src_comp, src_name, dst_name)
+      type(OuterMetaComponent), pointer, intent(in) :: owner_meta
+      character(*), intent(in) :: src_comp
+      character(*), intent(in) :: src_name
+      character(*), intent(in) :: dst_name
+
+      type(ComponentSpec), pointer :: owner_spec
+      type(ReexportConnection) :: conn
+
+      conn = ReexportConnection( &
+           ConnectionPt(src_comp, VirtualConnectionPt(state_intent='export', short_name=src_name)), &
+           ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name=dst_name)))
+      owner_spec => owner_meta%get_component_spec()
+      call owner_spec%add_connection(conn)
+   end subroutine add_reexport
+
+   ! H1 and H2 each re-export their own 'MIXING_CB' up to CHEM's own
+   ! export 'MIXING_CB': both declare interface_id, so reexport_add_or_merge
+   ! merges the second under the name already taken by the first instead
+   ! of failing. A plain-name callback import rooted at CHEM then collects
+   ! both.
+   @test(npes=[0])
+   subroutine test_reexport_merge_collects_both_sources(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      logical :: found_h1, found_h2
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_reexport_merge_hierarchy('svc-5-1d-merge', 'MIXING_CB', root_gc, root_meta, chem_meta, &
+           h1_meta, h2_meta, iface, interface_id, _RC)
+
+      call add_reexport(chem_meta, 'H1', 'MIXING_CB', 'MIXING_CB')
+      call add_reexport(chem_meta, 'H2', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(chem_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(2, size(matches))
+
+      found_h1 = .false.
+      found_h2 = .false.
+      do i = 1, size(matches)
+         if (matches(i)%qualified_name == 'H1/MIXING_CB') found_h1 = .true.
+         if (matches(i)%qualified_name == 'H2/MIXING_CB') found_h2 = .true.
+      end do
+      @assert_that(found_h1, is(true()))
+      @assert_that(found_h2, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_merge_collects_both_sources
+
+   ! Same hierarchy as test_reexport_merge_collects_both_sources but
+   ! without the re-exports: the plain-name callback import at CHEM finds
+   ! nothing, proving resolve_callback_import does not search CHEM's
+   ! descendants by bare name - only exports CHEM itself carries (directly
+   ! or via re-export) are candidates.
+   @test(npes=[0])
+   subroutine test_reexport_merge_without_reexport_finds_nothing(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+
+      call build_reexport_merge_hierarchy('svc-5-1d-nomerge', 'MIXING_CB', root_gc, root_meta, chem_meta, &
+           h1_meta, h2_meta, iface, interface_id, _RC)
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_merge_without_reexport_finds_nothing
+
+   ! H1 and H2 declare DIFFERENT callback interfaces under the same
+   ! 'MIXING_CB' export name: CHEM's second re-export is not mergeable
+   ! (callback_exports_mergeable requires the SAME callback_interface_id),
+   ! so it fails with the 'Re-export destination already exists' message.
+   @test(npes=[0])
+   subroutine test_reexport_merge_different_interfaces_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface1, iface2
+      type(CallbackInterfaceId) :: interface_id1, interface_id2
+      type(ComponentSpec), pointer :: h2_spec
+      type(VariableSpec) :: h2_export
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_two_handler_hierarchy('svc-5-1d-diff-iface', root_gc, root_meta, chem_meta, h1_meta, h2_meta, _RC)
+
+      iface1 = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-5-1d-diff-iface-1', iface1, interface_id1, status)
+      @assert_that(status, is(0))
+
+      iface2 = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-5-1d-diff-iface-2', iface2, interface_id2, status)
+      @assert_that(status, is(0))
+
+      call h1_spec_add_export(h1_meta, 'MIXING_CB', interface_id1)
+
+      h2_export = make_tracer_callback_export('MIXING_CB')
+      h2_export%callback_interface_id = interface_id2
+      h2_spec => h2_meta%get_component_spec()
+      call h2_spec%add_var_spec(h2_export)
+
+      call gb%advertise(h1_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(h2_meta, status)
+      @assert_that(status, is(0))
+
+      call add_reexport(chem_meta, 'H1', 'MIXING_CB', 'MIXING_CB')
+      call add_reexport(chem_meta, 'H2', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(chem_meta, status)
+      @assertExceptionRaised('Re-export destination already exists: MIXING_CB')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_merge_different_interfaces_fails
+
+   ! H1 declares interface_id; H2's export of the same name is a plain
+   ! (non-callback) export with no callback_interface_id. Merging a
+   ! callback export with a non-callback export under the same name still
+   ! fails: callback_exports_mergeable requires both sides to declare a
+   ! VALID callback_interface_id.
+   @test(npes=[0])
+   subroutine test_reexport_merge_non_callback_export_fails(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: h2_spec
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_two_handler_hierarchy('svc-5-1d-non-cb', root_gc, root_meta, chem_meta, h1_meta, h2_meta, _RC)
+
+      iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-5-1d-non-cb', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      call h1_spec_add_export(h1_meta, 'MIXING_CB', interface_id)
+
+      h2_spec => h2_meta%get_component_spec()
+      call h2_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'MIXING_CB'))
+
+      call gb%advertise(h1_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(h2_meta, status)
+      @assert_that(status, is(0))
+
+      call add_reexport(chem_meta, 'H1', 'MIXING_CB', 'MIXING_CB')
+      call add_reexport(chem_meta, 'H2', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(chem_meta, status)
+      @assertExceptionRaised('Re-export destination already exists: MIXING_CB')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_merge_non_callback_export_fails
+
+   ! CHEM merges H1's and H2's 'MIXING_CB' (as in
+   ! test_reexport_merge_collects_both_sources), then root re-exports
+   ! CHEM's already-merged 'MIXING_CB' one level further, to root's own
+   ! export under the same name. A plain-name callback import rooted at
+   ! root collects both original sources, not just the first re-export
+   ! found - reexport_one's find_export_port_node_ids(src_graph, src_name)
+   ! on CHEM's graph returns both, and reexport_add_or_merge carries each
+   ! one up individually.
+   @test(npes=[0])
+   subroutine test_reexport_merge_carries_both_sources_one_level_up(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      logical :: found_h1, found_h2
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_reexport_merge_hierarchy('svc-5-1d-up', 'MIXING_CB', root_gc, root_meta, chem_meta, &
+           h1_meta, h2_meta, iface, interface_id, _RC)
+
+      call add_reexport(chem_meta, 'H1', 'MIXING_CB', 'MIXING_CB')
+      call add_reexport(chem_meta, 'H2', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(chem_meta, status)
+      @assert_that(status, is(0))
+
+      call add_reexport(root_meta, 'CHEM', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(2, size(matches))
+
+      found_h1 = .false.
+      found_h2 = .false.
+      do i = 1, size(matches)
+         if (matches(i)%qualified_name == 'CHEM/H1/MIXING_CB') found_h1 = .true.
+         if (matches(i)%qualified_name == 'CHEM/H2/MIXING_CB') found_h2 = .true.
+      end do
+      @assert_that(found_h1, is(true()))
+      @assert_that(found_h2, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_merge_carries_both_sources_one_level_up
+
+   ! Adds a declared tracer-callback export named short_name, declaring
+   ! interface_id, to meta's ComponentSpec - factored out of the
+   ! "different interface"/"non-callback" merge-failure tests above, which
+   ! each need exactly one declared Handler plus one differently-shaped
+   ! second export under the same name.
+   subroutine h1_spec_add_export(meta, short_name, interface_id)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      character(*), intent(in) :: short_name
+      type(CallbackInterfaceId), intent(in) :: interface_id
+
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: export
+
+      export = make_tracer_callback_export(short_name)
+      export%callback_interface_id = interface_id
+      spec => meta%get_component_spec()
+      call spec%add_var_spec(export)
+   end subroutine h1_spec_add_export
+
+   ! A regex src_name is unaffected by the merge rule: is_literal() is
+   ! false for '^MIXING_CB$' (it contains ERE metacharacters), so only the
+   ! anchored-regex match against the full qualified name applies - it
+   ! never matches a descendant's qualified name (always comp-prefixed),
+   ! merged or not, regardless of the re-exports below CHEM.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_regex_unaffected_by_merge(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, h1_meta, h2_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_reexport_merge_hierarchy('svc-5-1d-regex', 'MIXING_CB', root_gc, root_meta, chem_meta, &
+           h1_meta, h2_meta, iface, interface_id, _RC)
+
+      call add_reexport(chem_meta, 'H1', 'MIXING_CB', 'MIXING_CB')
+      call add_reexport(chem_meta, 'H2', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(chem_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='^MIXING_CB$'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_regex_unaffected_by_merge
+
+   ! CHEM's own direct export has short_name 'MIXING_CB__DU' but declares
+   ! 'MIXING_CB' as its callback_declared_name: a literal src_name of
+   ! 'MIXING_CB' matches it by declared name, even though no export's
+   ! qualified name equals 'MIXING_CB' and there is no re-export.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_matches_own_declared_name(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: chem_spec
+      type(VariableSpec) :: chem_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-name', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-name', iface, interface_id, status)
+      @assert_that(status, is(0))
+
+      chem_export = make_tracer_callback_export('MIXING_CB__DU')
+      chem_export%callback_interface_id = interface_id
+      chem_export%callback_declared_name = 'MIXING_CB'
+      chem_spec => chem_meta%get_component_spec()
+      call chem_spec%add_var_spec(chem_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('MIXING_CB__DU', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_matches_own_declared_name
+
+   ! Same shape as test_resolve_callback_import_matches_own_declared_name,
+   ! but CHEM's export declares a DIFFERENT interface than the one being
+   ! searched for: the declared-name match is not gated on the interface
+   ! agreeing, so it still reaches the declares_other_interface rejection
+   ! (is_own_declared_name_match must not require declares_expected).
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_declared_name_other_iface_skip(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: other_iface, expected_iface
+      type(CallbackInterfaceId) :: other_id, expected_id
+      type(ComponentSpec), pointer :: chem_spec
+      type(VariableSpec) :: chem_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(StringVector) :: rejected
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-name-other', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      other_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-name-other', other_iface, other_id, status)
+      @assert_that(status, is(0))
+
+      expected_iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-decl-name-expected', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      chem_export = make_tracer_callback_export('MIXING_CB__DU')
+      chem_export%callback_interface_id = other_id
+      chem_export%callback_declared_name = 'MIXING_CB'
+      chem_spec => chem_meta%get_component_spec()
+      call chem_spec%add_var_spec(chem_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, expected_id, &
+           matches, rejected=rejected, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+      @assertEqual(1, rejected%size())
+      @assertEqual('MIXING_CB__DU:declares_other_interface:svc-decl-name-other', rejected%of(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_declared_name_other_iface_skip
+
+   ! A single-FIELD-argument CallbackInterface for template-expansion
+   ! tests: PassiveTracer-like but FIELD, not FieldBundle, matching the
+   ! single-member shape a template expansion's own clone builds (a
+   ! 'tracer' FIELD argument, not a 'tracers' FieldBundle).
+   function make_single_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracer', MAPL_VARIANT_FIELD, dims='xy', &
+           rc=status)
+      @assertEqual(0, status)
+      call iface%declare_method('get', rc=status)
+      @assertEqual(0, status)
+      call iface%set_method_argument_access('get', 'tracer', &
+           MAPL_ACCESS_OUT, rc=status)
+      @assertEqual(0, status)
+
+      _RETURN(_SUCCESS)
+   end function make_single_tracer_interface
+
+   ! CHEM declares two INTERNAL items (TR001, TR002) and one template
+   ! export 'MIXING_CB' (alias 'TR.*', template: true): advertise_one
+   ! expands it into two sibling callback States, 'MIXING_CB_TR001' and
+   ! 'MIXING_CB_TR002' - neither is itself named 'MIXING_CB'. A
+   ! plain-name callback import of 'MIXING_CB' rooted at CHEM still finds
+   ! both, through the same is_own_declared_name_match path
+   ! resolve_callback_import already uses for same-named Handlers merged
+   ! through re-export: a connection or re-export naming the shared
+   ! declared name picks up every one of its expansions.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_matches_template_expansions(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(ComponentSpec), pointer :: chem_spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(VariableSpec) :: tr1_var, tr2_var, mixing_export, tracer_member
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      logical :: found_tr001, found_tr002
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('tmpl-decl-name', root_gc, root_meta, &
+           chem_meta, bad_meta, _RC)
+
+      iface = make_single_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-tmpl-decl-name', iface, &
+           interface_id, status)
+      @assert_that(status, is(0))
+
+      chem_spec => chem_meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001')
+      call chem_spec%add_var_spec(tr1_var)
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002')
+      call chem_spec%add_var_spec(tr2_var)
+
+      mixing_export = make_var(ESMF_STATEINTENT_EXPORT, 'MIXING_CB')
+      mixing_export%itemType = MAPL_STATEITEM_STATE
+      mixing_export%callback_interface_id = interface_id
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call mixing_export%declare_member('tracer', tracer_member, rc=status)
+      @assert_that(status, is(0))
+
+      call chem_spec%add_var_spec(mixing_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt( &
+           state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(2, size(matches))
+
+      found_tr001 = .false.
+      found_tr002 = .false.
+      do i = 1, size(matches)
+         if (matches(i)%qualified_name == 'MIXING_CB_TR001') &
+              found_tr001 = .true.
+         if (matches(i)%qualified_name == 'MIXING_CB_TR002') &
+              found_tr002 = .true.
+      end do
+      @assert_that(found_tr001, is(true()))
+      @assert_that(found_tr002, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_matches_template_expansions
+
+   ! Same CHEM shape as test_resolve_callback_import_matches_template_
+   ! expansions, but reexport_one re-exports 'MIXING_CB' from CHEM up to
+   ! root instead of resolving it directly: reexport_one's own
+   ! find_export_port_node_ids (a literal port-name scan) finds nothing
+   ! under 'MIXING_CB' since only the generated names are real ports, so
+   ! it falls back to find_export_ids_by_declared_name. Both expansions
+   ! land as real export ports at root, each reachable by its own
+   ! generated name.
+   @test(npes=[0])
+   subroutine test_reexport_one_carries_both_template_expansions(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(ComponentSpec), pointer :: chem_spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(VariableSpec) :: tr1_var, tr2_var, mixing_export, tracer_member
+      type(ComponentGraph), pointer :: root_graph, chem_graph
+      type(NodeId), pointer :: tr001_export_id, tr002_export_id
+      type(NodeId), allocatable :: port_node_ids(:)
+      logical :: found_tr001, found_tr002
+      integer :: status
+      integer :: i
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('tmpl-reexport', root_gc, root_meta, &
+           chem_meta, bad_meta, _RC)
+
+      iface = make_single_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-tmpl-reexport', iface, &
+           interface_id, status)
+      @assert_that(status, is(0))
+
+      chem_spec => chem_meta%get_component_spec()
+
+      tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001')
+      call chem_spec%add_var_spec(tr1_var)
+      tr2_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR002')
+      call chem_spec%add_var_spec(tr2_var)
+
+      mixing_export = make_var(ESMF_STATEINTENT_EXPORT, 'MIXING_CB')
+      mixing_export%itemType = MAPL_STATEITEM_STATE
+      mixing_export%callback_interface_id = interface_id
+
+      tracer_member = make_var(ESMF_STATEINTENT_EXPORT, 'tracer')
+      tracer_member%itemType = MAPL_STATEITEM_FIELD
+      tracer_member%callback_member_alias = 'TR.*'
+      tracer_member%callback_member_template = .true.
+      call mixing_export%declare_member('tracer', tracer_member, rc=status)
+      @assert_that(status, is(0))
+
+      call chem_spec%add_var_spec(mixing_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+
+      call add_reexport(root_meta, 'CHEM', 'MIXING_CB', 'MIXING_CB')
+      call gb%run_reexport_hook(root_meta, status)
+      @assert_that(status, is(0))
+
+      ! find_export_port_node_ids finds no literal 'MIXING_CB' port on
+      ! CHEM (only the two generated names are real ports/resource_index
+      ! entries), so reexport_one's find_export_ids_by_declared_name
+      ! fallback must have supplied both expansions' real NodeIds to the
+      ! 'MIXING_CB' port it creates on root.
+      chem_graph => chem_meta%get_component_graph()
+      tr001_export_id => chem_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'MIXING_CB_TR001'))
+      @assertTrue(associated(tr001_export_id))
+      tr002_export_id => chem_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'MIXING_CB_TR002'))
+      @assertTrue(associated(tr002_export_id))
+
+      root_graph => root_meta%get_component_graph()
+      port_node_ids = find_export_port_node_ids(root_graph, 'MIXING_CB')
+      @assertEqual(2, size(port_node_ids))
+
+      found_tr001 = .false.
+      found_tr002 = .false.
+      do i = 1, size(port_node_ids)
+         if (port_node_ids(i) == tr001_export_id) found_tr001 = .true.
+         if (port_node_ids(i) == tr002_export_id) found_tr002 = .true.
+      end do
+      @assert_that(found_tr001, is(true()))
+      @assert_that(found_tr002, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_one_carries_both_template_expansions
+
+   ! A plain src_name whose only candidate at src_comp declares a
+   ! DIFFERENT callback interface than the destination expects stays
+   ! unresolved through check_unsatisfied_imports (check_one): a rejected
+   ! candidate is not the same as "no Handler of src_comp itself under that
+   ! plain name", so it must not resolve to an empty collection.
+   @test(npes=[0])
+   subroutine test_check_one_literal_rejected_stays_unresolved(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: src_spec, invoker_spec, parent_spec
+      type(VariableSpec) :: src_export, cb_import
+      type(CallbackInterface) :: expected_iface, other_iface
+      type(CallbackInterfaceId) :: expected_id, other_id
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      type(GraphResolutionEntry), pointer :: entry
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-check-one-expected', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      other_iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-check-one-other', other_iface, other_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_check_one_reject', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      src_export = make_tracer_callback_export('MIXING_CB')
+      src_export%callback_interface_id = other_id
+      src_spec => src_meta%get_component_spec()
+      call src_spec%add_var_spec(src_export)
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      call gb%check_unsatisfied_imports(parent_meta, unresolved_imports=unresolved, rc=status)
+      @assert_that(status, is(0))
+
+      @assertEqual(1, unresolved%size())
+      entry => unresolved%at(1, status)
+      @assert_that(status, is(0))
+      @assertEqual('INVOKER', entry%component_name)
+      @assertEqual('MIXING_CB', entry%short_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_check_one_literal_rejected_stays_unresolved
+
+   ! A plain src_name with zero candidates at src_comp (no export under
+   ! that name at all) resolves to an empty collection: check_unsatisfied_imports
+   ! reports zero unresolved imports, not one.
+   @test(npes=[0])
+   subroutine test_check_unsatisfied_imports_no_candidate_resolved(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: invoker_spec, parent_spec
+      type(VariableSpec) :: cb_import
+      type(CallbackInterface) :: expected_iface
+      type(CallbackInterfaceId) :: expected_id
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-no-candidate-expected', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_no_candidate', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      ! SRC has no export named 'MIXING_CB' at all.
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      call gb%check_unsatisfied_imports(parent_meta, unresolved_imports=unresolved, rc=status)
+      @assert_that(status, is(0))
+
+      @assertEqual(0, unresolved%size())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_check_unsatisfied_imports_no_candidate_resolved
+
+   ! An explicit '/'-qualified path with zero matches and zero rejected
+   ! candidates is NOT the plain-name "no Handler" case: it stays
+   ! unresolved through check_unsatisfied_imports. Only a plain
+   ! (unqualified) src_name gets the empty-collection exception.
+   @test(npes=[0])
+   subroutine test_check_unsatisfied_imports_explicit_path_stays_unresolved(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: invoker_spec, parent_spec
+      type(VariableSpec) :: cb_import
+      type(CallbackInterface) :: expected_iface
+      type(CallbackInterfaceId) :: expected_id
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-path-missing-expected', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_path_missing', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      ! SRC has no child 'NOPE' and no export under any name: the
+      ! explicit path below matches nothing anywhere in the namespace.
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='NOPE/MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      call gb%check_unsatisfied_imports(parent_meta, unresolved_imports=unresolved, rc=status)
+      @assert_that(status, is(0))
+
+      @assertEqual(1, unresolved%size())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_check_unsatisfied_imports_explicit_path_stays_unresolved
+
+   ! graphbuilder_unresolved_import_node_ids is the structural counterpart
+   ! of check_unsatisfied_imports: a plain src_name with zero candidates
+   ! at src_comp must likewise not be mirrored into the unresolved-import
+   ! scan.
+   @test(npes=[0])
+   subroutine test_node_ids_literal_no_candidate_not_mirrored(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: invoker_spec, parent_spec
+      type(VariableSpec) :: cb_import
+      type(CallbackInterface) :: expected_iface
+      type(CallbackInterfaceId) :: expected_id
+      type(MatchConnection) :: conn
+      type(UnresolvedImportEntry), allocatable :: unresolved_ids(:)
+      integer :: status
+      integer :: i
+      logical :: found
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-node-ids-no-candidate', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_node_ids_no_candidate', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      ! SRC has no export named 'MIXING_CB' at all.
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      unresolved_ids = graphbuilder_unresolved_import_node_ids(parent_meta, invoker_meta, status)
+      @assert_that(status, is(0))
+
+      found = .false.
+      do i = 1, size(unresolved_ids)
+         if (unresolved_ids(i)%short_name == 'MIXING_CB') found = .true.
+      end do
+      @assert_that(found, is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_node_ids_literal_no_candidate_not_mirrored
+
+   ! Structural counterpart of
+   ! test_check_unsatisfied_imports_explicit_path_stays_unresolved: an
+   ! explicit '/'-qualified path with zero matches and zero rejected
+   ! candidates is mirrored into the unresolved-import scan, unlike a
+   ! plain src_name under the same zero-candidate condition.
+   @test(npes=[0])
+   subroutine test_node_ids_explicit_path_missing_mirrored(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: invoker_spec, parent_spec
+      type(VariableSpec) :: cb_import
+      type(CallbackInterface) :: expected_iface
+      type(CallbackInterfaceId) :: expected_id
+      type(MatchConnection) :: conn
+      type(UnresolvedImportEntry), allocatable :: unresolved_ids(:)
+      integer :: status
+      integer :: i
+      logical :: found
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-node-ids-path-missing', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_node_ids_path_missing', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      ! SRC has no child 'NOPE' and no export under any name: the
+      ! explicit path below matches nothing anywhere in the namespace.
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='NOPE/MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      unresolved_ids = graphbuilder_unresolved_import_node_ids(parent_meta, invoker_meta, status)
+      @assert_that(status, is(0))
+
+      found = .false.
+      do i = 1, size(unresolved_ids)
+         if (unresolved_ids(i)%short_name == 'MIXING_CB') found = .true.
+      end do
+      @assert_that(found, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_node_ids_explicit_path_missing_mirrored
+
+   ! graphbuilder_unresolved_import_node_ids mirrors a rejected candidate
+   ! (wrong declared interface), the same as check_unsatisfied_imports
+   ! does: a rejected candidate is a real unresolved failure, not an
+   ! allowed-empty case.
+   @test(npes=[0])
+   subroutine test_node_ids_literal_rejected_mirrored(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(ESMF_GridComp) :: src_gc, invoker_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, invoker_meta
+      type(ComponentSpec), pointer :: src_spec, invoker_spec, parent_spec
+      type(VariableSpec) :: src_export, cb_import
+      type(CallbackInterface) :: expected_iface, other_iface
+      type(CallbackInterfaceId) :: expected_id, other_id
+      type(MatchConnection) :: conn
+      type(UnresolvedImportEntry), allocatable :: unresolved_ids(:)
+      integer :: status
+      integer :: i
+      logical :: found
+      type(GraphBuilder) :: gb
+
+      expected_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-node-ids-expected', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      other_iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-node-ids-other', other_iface, other_id, status)
+      @assert_that(status, is(0))
+
+      call make_outer_meta('parent_node_ids_reject', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      src_export = make_tracer_callback_export('MIXING_CB')
+      src_export%callback_interface_id = other_id
+      src_spec => src_meta%get_component_spec()
+      call src_spec%add_var_spec(src_export)
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = expected_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(invoker_meta, status)
+      @assert_that(status, is(0))
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      unresolved_ids = graphbuilder_unresolved_import_node_ids(parent_meta, invoker_meta, status)
+      @assert_that(status, is(0))
+
+      found = .false.
+      do i = 1, size(unresolved_ids)
+         if (unresolved_ids(i)%short_name == 'MIXING_CB') found = .true.
+      end do
+      @assert_that(found, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_node_ids_literal_rejected_mirrored
+
+   ! Builds root -> CHEM -> LOOKALIKE: CHEM's own export 'MIXING_CB' is
+   ! undeclared but conforms to iface's shape (the exact-top-level-match
+   ! case); LOOKALIKE's export, same short name, same conforming shape, is
+   ! also undeclared. Children advertised before parents.
+   subroutine build_undeclared_lookalike_hierarchy(service_name, root_gc, root_meta, chem_meta, &
+        iface, interface_id, rc)
+      character(*), intent(in) :: service_name
+      type(ESMF_GridComp), intent(out) :: root_gc
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta
+      type(OuterMetaComponent), pointer, intent(out) :: chem_meta
+      type(CallbackInterface), intent(out) :: iface
+      type(CallbackInterfaceId), intent(out) :: interface_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: chem_driver, lookalike_driver
+      type(ESMF_GridComp) :: chem_gc, lookalike_gc
+      type(OuterMetaComponent), pointer :: lookalike_meta
+      type(ComponentSpec), pointer :: chem_spec, lookalike_spec
+      type(GraphBuilder) :: gb
+
+      iface = make_passive_tracer_interface(_RC)
+      call register_callback_interface(service_name, iface, interface_id, _RC)
+
+      call make_outer_meta('root_' // service_name, root_gc, root_meta, _RC)
+      child_spec = ChildSpec()
+      call root_meta%add_child('CHEM', child_spec, _RC)
+
+      chem_driver = root_meta%get_child('CHEM', _RC)
+      chem_gc = chem_driver%get_gridcomp()
+      chem_meta => get_outer_meta(chem_gc, _RC)
+      chem_spec => chem_meta%get_component_spec()
+      call chem_spec%add_var_spec(make_tracer_callback_export('MIXING_CB'))
+
+      child_spec = ChildSpec()
+      call chem_meta%add_child('LOOKALIKE', child_spec, _RC)
+      lookalike_driver = chem_meta%get_child('LOOKALIKE', _RC)
+      lookalike_gc = lookalike_driver%get_gridcomp()
+      lookalike_meta => get_outer_meta(lookalike_gc, _RC)
+      lookalike_spec => lookalike_meta%get_component_spec()
+      call lookalike_spec%add_var_spec(make_tracer_callback_export('MIXING_CB'))
+
+      call gb%advertise(lookalike_meta, _RC)
+      call gb%advertise(chem_meta, _RC)
+      call gb%advertise(root_meta, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_undeclared_lookalike_hierarchy
+
+   ! A literal src_name never searches src_comp's descendants by bare
+   ! name, declared or not: LOOKALIKE's undeclared 'MIXING_CB' export is
+   ! not collected merely for matching CHEM's own export's name. The
+   ! exact-top-level match (CHEM's own undeclared export) is unaffected.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_undeclared_lookalike_not_collected(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      integer :: status
+
+      call build_undeclared_lookalike_hierarchy('svc-5-1d-lookalike', root_gc, root_meta, chem_meta, &
+           iface, interface_id, _RC)
+
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB'))
+
+      call resolve_callback_import(root_meta, src_pt, interface_id, &
+           matches, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(1, size(matches))
+      @assertEqual('MIXING_CB', matches(1)%qualified_name)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_undeclared_lookalike_not_collected
+
+   ! A literal src_name that is an explicit path (not a plain name) to a
+   ! Handler declaring a *different* callback interface is rejected: an
+   ! explicit path matches exactly one export, and that export's declared
+   ! interface still has to equal the one the destination expects.
+   @test(npes=[0])
+   subroutine test_resolve_callback_import_literal_path_other_iface_skip(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta, chem_meta, bad_meta
+      type(CallbackInterface) :: other_iface, expected_iface
+      type(CallbackInterfaceId) :: other_id, expected_id
+      type(ComponentSpec), pointer :: bad_spec
+      type(VariableSpec) :: bad_export
+      type(ConnectionPt) :: src_pt
+      type(QualifiedExportEntry), allocatable :: matches(:)
+      type(StringVector) :: rejected
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_handler_hierarchy('decl-other-literal', root_gc, root_meta, chem_meta, bad_meta, _RC)
+
+      other_iface = make_passive_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-5-1d-other-literal', other_iface, other_id, status)
+      @assert_that(status, is(0))
+
+      expected_iface = make_surface_tracer_interface(status)
+      @assert_that(status, is(0))
+      call register_callback_interface('svc-5-1d-expected-literal', expected_iface, expected_id, status)
+      @assert_that(status, is(0))
+
+      bad_export = make_tracer_callback_export('tracer_callback')
+      bad_export%callback_interface_id = other_id
+      bad_spec => bad_meta%get_component_spec()
+      call bad_spec%add_var_spec(bad_export)
+
+      call gb%advertise(bad_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(chem_meta, status)
+      @assert_that(status, is(0))
+      call gb%advertise(root_meta, status)
+      @assert_that(status, is(0))
+
+      ! An explicit path, not a plain name, but still literal (no regex
+      ! metacharacters): matches by exact qualified name.
+      src_pt = ConnectionPt('CHEM', VirtualConnectionPt(state_intent='export', short_name='BAD/tracer_callback'))
+
+      call resolve_callback_import(root_meta, src_pt, expected_id, &
+           matches, rejected=rejected, rc=status)
+      @assert_that(status, is(0))
+      @assertEqual(0, size(matches))
+      @assertEqual(1, rejected%size())
+      @assertEqual('BAD/tracer_callback:declares_other_interface:svc-5-1d-other-literal', rejected%of(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_callback_import_literal_path_other_iface_skip
+
+   ! Builds parent -> {SRC, INVOKER}: SRC exports a composite declaring the
+   ! surface-tracer interface (without or with its required 'weight'
+   ! member), INVOKER imports the same interface, and a MatchConnection
+   ! joins them. Everything is advertised; nothing is resolved yet.
+   subroutine build_declared_handler_fixture(label, include_weight, parent_meta, interface_id, rc, &
+        with_optional_area, skip_advertise_src)
+      character(*), intent(in) :: label
+      logical, intent(in) :: include_weight
+      type(OuterMetaComponent), pointer, intent(out) :: parent_meta
+      type(CallbackInterfaceId), intent(out) :: interface_id
+      integer, optional, intent(out) :: rc
+      ! Adds the optional 'area' argument, which the Handler never provides.
+      logical, optional, intent(in) :: with_optional_area
+      ! Leaves the Handler's export unadvertised, so it matches by
+      ! declaration but has no node to materialize.
+      logical, optional, intent(in) :: skip_advertise_src
+
+      integer :: status
+      logical :: advertise_src
+      type(ESMF_GridComp) :: parent_gc, src_gc, invoker_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(OuterMetaComponent), pointer :: src_meta, invoker_meta
+      type(ComponentSpec), pointer :: src_spec, invoker_spec, parent_spec
+      type(VariableSpec) :: src_export, cb_import
+      type(CallbackInterface) :: iface
+      type(MatchConnection) :: conn
+      type(GraphBuilder) :: gb
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, rc=status)
+      @assertEqual(0, status)
+      call iface%declare_argument('weight', MAPL_VARIANT_FIELD, dims='xy', rc=status)
+      @assertEqual(0, status)
+      if (present(with_optional_area)) then
+         if (with_optional_area) then
+            call iface%declare_argument('area', MAPL_VARIANT_FIELD, dims='xy', optional=.true., rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
+      call register_callback_interface('svc-hook-' // label, iface, interface_id, status)
+      @assertEqual(0, status)
+
+      call make_outer_meta('parent_hook_' // label, parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      src_export = make_surface_tracer_export('MIXING_CB', include_tracers=.true., &
+           include_weight=include_weight)
+      src_export%callback_interface_id = interface_id
+      src_spec => src_meta%get_component_spec()
+      call src_spec%add_var_spec(src_export)
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'MIXING_CB')
+      cb_import%callback_interface_id = interface_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      advertise_src = .true.
+      if (present(skip_advertise_src)) advertise_src = .not. skip_advertise_src
+      if (advertise_src) then
+         call gb%advertise(src_meta, status)
+         @assertEqual(0, status)
+      end if
+      call gb%advertise(invoker_meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(parent_meta, status)
+      @assertEqual(0, status)
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='MIXING_CB')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='MIXING_CB')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_declared_handler_fixture
+
+   ! A declared Handler missing a required member, taken through the same
+   ! run_connect_hook call the accept-transfer phase makes, is reported in
+   ! callback_failures with the full contract-violation text, and the hook
+   ! itself does not fail the pass. The import is left with no reuse entry,
+   ! so nothing downstream sees it as resolved.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_reports_declared_handler_failure(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(CallbackInterface) :: iface
+      type(CallbackContractViolation) :: expected_violations(1)
+      type(GraphResolutionEntryVector) :: failures
+      type(GraphResolutionEntry), pointer :: entry
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      character(:), allocatable :: expected_message
+      logical :: matched
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('fails', .false., parent_meta, interface_id, _RC)
+
+      iface = get_callback_interface(interface_id, status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-hook-fails', iface%get_version(), &
+           '[SRC]', 'MIXING_CB', expected_violations)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      ! Drain the failure raised inside the wiring before any plain assert:
+      ! those return early while an exception is queued.
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+
+      @assertEqual(1, failures%size())
+      entry => failures%of(1)
+      @assertEqual('INVOKER', entry%component_name)
+      @assertEqual('MIXING_CB', entry%short_name)
+      @assertEqual(expected_message, entry%reason)
+
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertFalse(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_reports_declared_handler_failure
+
+   ! Control for the test above: a conforming Handler through the same hook
+   ! reports nothing and does register the import's collection, so the
+   ! reuse-entry lookup used there is the one the production code writes.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_conforming_handler_registers_collection(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(GraphResolutionEntryVector) :: failures
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('conforms', .true., parent_meta, interface_id, _RC)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertTrue(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_conforming_handler_registers_collection
+
+   ! A conforming Handler that omits an optional argument binds like any
+   ! other: nothing is reported and the import's collection is registered.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_optional_argument_absent_binds(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(GraphResolutionEntryVector) :: failures
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('optional-absent', .true., parent_meta, interface_id, &
+           with_optional_area=.true., _RC)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertTrue(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_optional_argument_absent_binds
+
+   ! A step failure after matching (here, materializing a matched Handler
+   ! whose export was never advertised) is reported with the step and the
+   ! source, not only a generic message, and registers nothing.
+   @test(npes=[0])
+   subroutine test_run_connect_hook_reports_materialize_failure_with_source(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(GraphResolutionEntryVector) :: failures
+      type(GraphResolutionEntry), pointer :: entry
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: reuse_entry
+      character(:), allocatable :: expected_report
+      logical :: matched_report, matched_cause
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('materialize-fails', .true., parent_meta, interface_id, &
+           skip_advertise_src=.true., _RC)
+
+      expected_report = 'could not materialize the callback collection for source SRC:MIXING_CB'
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched_report = catch(expected_report)
+      matched_cause = catch('GraphBuilder: callback wiring references an export never advertised at path SRC')
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched_report)
+      @assertTrue(matched_cause)
+
+      @assertEqual(1, failures%size())
+      entry => failures%of(1)
+      @assertEqual('INVOKER', entry%component_name)
+      @assertEqual('MIXING_CB', entry%short_name)
+      @assertEqual(expected_report, entry%reason)
+
+      graph => parent_meta%get_component_graph()
+      reuse_entry => graph%get_reuse_entry('CALLBACK_COLLECTION:' // invoker_import_id_string(parent_meta))
+      @assertFalse(associated(reuse_entry))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_run_connect_hook_reports_materialize_failure_with_source
+
+   ! A failed callback resolution without a callback_failures collector
+   ! is returned in rc.
+   @test(npes=[0])
+   subroutine test_resolve_connections_without_collector_returns_failure(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(CallbackInterfaceId) :: interface_id
+      type(CallbackInterface) :: iface
+      type(CallbackContractViolation) :: expected_violations(1)
+      character(:), allocatable :: expected_message
+      integer :: status
+      logical :: matched
+      type(GraphBuilder) :: gb
+
+      call build_declared_handler_fixture('no-collector', .false., parent_meta, interface_id, _RC)
+
+      iface = get_callback_interface(interface_id, status)
+      @assert_that(status, is(0))
+      expected_violations(1) = missing_argument_violation('weight')
+      expected_message = format_callback_contract_report('svc-hook-no-collector', iface%get_version(), &
+           '[SRC]', 'MIXING_CB', expected_violations)
+
+      call gb%resolve_connections(parent_meta, rc=status)
+
+      matched = catch(expected_message)
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched)
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_resolve_connections_without_collector_returns_failure
+
+   function invoker_import_id_string(parent_meta) result(text)
+      type(OuterMetaComponent), pointer, intent(in) :: parent_meta
+      character(:), allocatable :: text
+
+      type(GriddedComponentDriver) :: invoker_driver
+      type(ESMF_GridComp) :: invoker_gc
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(ComponentGraph), pointer :: invoker_graph
+      type(NodeId), pointer :: import_id
+      integer :: status
+
+      invoker_driver = parent_meta%get_child('INVOKER', rc=status)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, rc=status)
+      invoker_graph => invoker_meta%get_component_graph()
+      import_id => invoker_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'MIXING_CB'))
+      text = import_id%to_string()
+   end function invoker_import_id_string
 
 end module Test_GraphBuilder_CallbackWiring

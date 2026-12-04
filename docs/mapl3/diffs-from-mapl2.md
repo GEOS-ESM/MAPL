@@ -498,7 +498,7 @@ the entire run:
 
 | File | Purpose |
 |------|---------|
-| `mapl.yaml` (`esmf:`, `mapl:`, `app:`) | ESMF initialisation (`logKindFlag`, `defaultCalKind`, etc.); global MAPL settings: `app_petcount`, `pflogger_cfg_file`, `servers:` (I/O server node counts and DSOs); and `app.config` pointer to `cap_driver.yaml` |
+| `mapl.yaml` (`esmf:`, `mapl:`, `app:`) | ESMF initialisation (`logKindFlag`, `defaultCalKind`, etc.); global MAPL settings: `app_petcount`, `pflogger_cfg_file`, `graph_mode` (`registry`, `both` or `graph`), `servers:` (I/O server node counts and DSOs); and `app.config` pointer to `cap_driver.yaml` |
 | `cap_driver.yaml` | Clock (`start`, `stop`, `dt`, `segment_duration`), restart file, checkpointing alarms, and the `cap_gridcomp_config` pointer to `cap_gridcomp.yaml` |
 | `cap_gridcomp.yaml` | The root/extdata/history component names and the `mapl.children:` DSO declarations that select which science components to load — this is what makes `GEOS.x` universal |
 

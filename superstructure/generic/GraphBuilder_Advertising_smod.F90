@@ -6,10 +6,13 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
    use esmf, only: operator(==), operator(/=)
    use mapl_CompositeStateMaterialization_mod, only: materialize_composite
    use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
+   use mapl_comms_mod, only: am_i_root
    use mapl_ExtensionMaterialization_mod, only: create_field_extension, &
         create_bundle_extension
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
+   use pflogger, only: Logger
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -37,6 +40,7 @@ contains
          do while (iter /= e)
             call iter%next()
             var_spec => iter%of()
+            call warn_if_callback_unwired(this, graph, var_spec)
             call advertise_one(graph, var_spec, _RC)
          end do
       end associate
@@ -44,7 +48,89 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_advertise
 
+   ! Legacy connections leave a callback declaration to the graph, so while
+   ! the graph does not populate the user States nothing wires it. Warned once
+   ! per declaration: an already-advertised one is skipped. A template
+   ! declaration is never indexed under its own name, only through its
+   ! expansions, so the first expansion stands in for it.
+   subroutine warn_if_callback_unwired(this, graph, var_spec)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(VariableSpec), intent(in) :: var_spec
+
+      type(NodeId), pointer :: existing
+      class(Logger), pointer :: lgr
+      character(:), allocatable :: template_member_name, template_pattern, key
+      character(:), allocatable :: msg
+      type(StringVector) :: matched_items
+
+      if (.not. var_spec%callback_interface_id%is_valid()) return
+      if (graph_populates_user_states()) return
+      key = item_key(var_spec%state_intent, var_spec%short_name)
+      if (var_spec%get_template_member(template_member_name, template_pattern)) then
+         matched_items = matching_internal_item_names(graph, template_pattern)
+         if (matched_items%size() > 0) then
+            key = item_key(var_spec%state_intent, var_spec%short_name // '_' // matched_items%of(1))
+         end if
+      end if
+      existing => graph%get_resource_index(key)
+      if (associated(existing)) return
+      ! Every process wires the same, so the root's warning stands for all.
+      if (.not. am_i_root()) return
+
+      lgr => this%get_logger()
+      ! Pre-concatenated: pflogger would treat '%' in the text as a format.
+      msg = "callback declaration '" // var_spec%short_name // &
+           "' is not wired: the graph is not populating user States, " // &
+           "and the legacy connections leave callbacks to the graph; " // &
+           "set 'mapl: graph_mode: graph' in the framework configuration"
+      call lgr%warning(msg)
+   end subroutine warn_if_callback_unwired
+
+   ! A member declared with both an alias pattern and the template flag
+   ! set (declare_member's template: true) is not itself advertised: it
+   ! expands into one callback State per matching INTERNAL item, each
+   ! advertised separately under its own generated name through
+   ! advertise_single below. Zero matches is fine: no State is built and
+   ! no error is raised. Not declared `recursive`: advertise_single never
+   ! calls back into advertise_one, so each expansion's own advertise
+   ! work runs in this same stack frame, one call at a time.
    module subroutine advertise_one(graph, var_spec, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(VariableSpec), intent(in) :: var_spec
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      character(:), allocatable :: template_member_name, template_pattern
+      type(StringVector) :: matched_items
+      character(:), allocatable :: matched_names(:)
+      type(VariableSpec) :: clone
+      integer :: i, n
+
+      if (var_spec%get_template_member(template_member_name, &
+           template_pattern)) then
+         matched_items = matching_internal_item_names(graph, template_pattern)
+         n = matched_items%size()
+         allocate(character(MAX_CALLBACK_ARGUMENT_NAME_LEN) :: &
+              matched_names(n))
+         do i = 1, n
+            matched_names(i) = matched_items%of(i)
+         end do
+         do i = 1, n
+            clone = var_spec%expand_template_member(template_member_name, &
+                 trim(matched_names(i)), _RC)
+            call advertise_single(graph, clone, _RC)
+         end do
+         _RETURN(_SUCCESS)
+      end if
+
+      call advertise_single(graph, var_spec, _RC)
+      _RETURN(_SUCCESS)
+   end subroutine advertise_one
+
+   ! One StateItemNode for one already-concrete item (a plain declaration,
+   ! or one template expansion built by advertise_one above).
+   subroutine advertise_single(graph, var_spec, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       integer, optional, intent(out) :: rc
@@ -96,7 +182,7 @@ contains
       ! them, so a composite import/export would otherwise be invisible
       ! to for_each_matching_import. Harmless repeat for the flat branch.
       registered_node => graph%get_node(id)
-      _ASSERT(associated(registered_node), 'GraphBuilder: advertise_one - newly-registered node not found')
+      _ASSERT(associated(registered_node), 'GraphBuilder: advertise_single - newly-registered node not found')
       select type (registered_node)
       class is (StateItemNode)
          call registered_node%set_short_name(var_spec%short_name)
@@ -133,7 +219,7 @@ contains
             end if
          end if
       class default
-         _FAIL('GraphBuilder: advertise_one - newly-registered node is not a StateItemNode')
+         _FAIL('GraphBuilder: advertise_single - newly-registered node is not a StateItemNode')
       end select
 
       if (var_spec%state_intent == ESMF_STATEINTENT_IMPORT) then
@@ -146,6 +232,6 @@ contains
       ! INTERNAL items get no port: not visible outside the component.
 
       _RETURN(_SUCCESS)
-   end subroutine advertise_one
+   end subroutine advertise_single
 
 end submodule GraphBuilder_Advertising_smod

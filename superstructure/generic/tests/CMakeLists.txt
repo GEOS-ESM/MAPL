@@ -35,6 +35,24 @@ configure_file(field_dictionary_test.yaml field_dictionary_test.yaml COPYONLY)
 # WORKING_DIRECTORY), in PERMISSIVE ValidationMode (the default).
 configure_file(field_dictionary_test.yaml geos_field_dictionary.yaml COPYONLY)
 
+# Copy callback_interfaces_test.yaml to the binary dir so tests that call
+# load_callback_registration_file by this name can find it by relative
+# path at runtime (Test_CallbackRegistrationLoader.pf). Not also copied
+# under the default "./callback_interfaces.yaml" name: no test in this
+# directory depends on the default-name lookup path; slice test
+# directories elsewhere stage their own registration file under the
+# default name.
+configure_file(callback_interfaces_test.yaml callback_interfaces_test.yaml COPYONLY)
+
+# Also stage the shipped GEOS registration file (lives next to the
+# loader, not in this test directory, since it is installed to etc -
+# see its own header) so Test_CallbackRegistrationLoader.pf can prove
+# it loads cleanly before any interfaces are added to it.
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../graph/callback/callback_interfaces_geos.yaml
+  callback_interfaces_geos.yaml COPYONLY
+)
+
 # Create a shared library for common test sources to avoid parallel build race conditions.
 # Unlike each pFUnit executable below, this library intentionally writes to the
 # shared module directory because it publishes modules for every test suite.
@@ -42,6 +60,8 @@ add_library(MAPL.generic.test_common SHARED
   MockUserGridComp.F90
   MockAspect.F90
   GraphBuilderTestSupport.F90
+  ImplicitColumnDiffusion.F90
+  ToyScalingConstants.F90
 )
 target_link_libraries(MAPL.generic.test_common PUBLIC MAPL.generic MAPL.utils MAPL.pfunit)
 set_target_properties(MAPL.generic.test_common PROPERTIES Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY})
@@ -112,6 +132,7 @@ set(vertical_test_srcs
   Test_ModelVerticalGrid.pf
   Test_VerticalLinearMap.pf
   Test_VerticalConservativeMap.pf
+  Test_ImplicitColumnDiffusion.pf
 )
 
 add_pfunit_ctest(
@@ -177,10 +198,20 @@ set(components_test_srcs
   Test_GraphBuilder_Freeze.pf
   Test_GraphBuilder_ConnectionResolution.pf
   Test_GraphBuilder_CallbackWiring.pf
+  Test_GraphBuilder_CallbackRealization.pf
+  Test_GraphBuilder_CallbackExecution.pf
+  Test_CallbackStoragePinning.pf
+  Test_CallbackCompatibility.pf
+  Test_CallbackInterfaceMessages.pf
+  Test_CallbackInterfaceRegistryMessages.pf
+  Test_CallbackAttributeAccessMessages.pf
+  Test_CallbackRegistrationLoader.pf
+  Test_CallbackConstants.pf
   Test_GraphBuilder_RunPhaseNode.pf
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
+  Test_GraphModeConfig.pf
   Test_OuterMetaComponentDriverResolver.pf
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf
@@ -248,6 +279,7 @@ set(core_test_srcs
   Test_FieldDictionary.pf
   Test_FieldDictIntegration.pf
   Test_StateRegistry.pf
+  Test_CallbackLegacySkip.pf
   Test_Couplers.pf
   Test_CSR_SparseMatrix.pf
   Test_timestep_propagation.pf

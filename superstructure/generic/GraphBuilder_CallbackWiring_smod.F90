@@ -1,23 +1,30 @@
 #include "MAPL.h"
 
-! Callback wiring: callback states, method nodes and their get/put networks.
+! Callback wiring: callback states and the method nodes that run a server's attached procedures.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
-   use esmf, only: ESMF_State, ESMF_StateCreate
-   use mapl_AccessSpec_mod, only: AccessSpec, MAPL_ACCESS_IN, MAPL_ACCESS_INOUT, MAPL_ACCESS_OUT, operator(==)
+   use esmf, only: ESMF_StateCreate
+   use mapl_AccessSpec_mod, only: AccessSpec
    use mapl_AccessSpecMap_mod, only: AccessSpecMap, AccessSpecMapIterator, operator(/=)
    use mapl_CallbackArgumentSpec_mod, only: CallbackArgumentSpec
    use mapl_CallbackArgumentSpecMap_mod, only: CallbackArgumentSpecMap, CallbackArgumentSpecMapIterator, operator(/=)
    use mapl_CallbackMethodSpec_mod, only: CallbackMethodSpec
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
-   use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
-   use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain
+   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, CallbackMethodSpecMapIterator, operator(/=)
+   use mapl_EsmfStateMethodInvoker_mod, only: EsmfStateMethodInvoker
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
-   use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
+   use mapl_GeomId_mod, only: GeomId
+   use mapl_StateItemDescriptor_mod, only: resolve_characteristics
    use mapl_StateMethodInvocation_mod, only: StateMethodInvocation
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
+   use mapl_CallbackContractViolation_mod, only: CallbackContractViolation, &
+        missing_argument_violation, kind_mismatch_violation, dims_mismatch_violation, &
+        unreadable_argument_violation
+   use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, &
+        VERTICAL_STAGGER_CENTER, VERTICAL_STAGGER_EDGE, operator(==)
+   use pflogger, only: Logger
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -27,10 +34,10 @@ contains
    ! by recursing over every descendant. A fresh, uncached snapshot
    ! ("currently-known" exports only). root's exports are keyed by short
    ! name; a descendant's by comp_path/short_name.
-   module function build_qualified_export_namespace(root, rc) result(entries)
+   module subroutine build_qualified_export_namespace(root, entries, rc)
       class(OuterMetaComponent), target, intent(inout) :: root
+      type(QualifiedExportEntry), allocatable, intent(out) :: entries(:)
       integer, optional, intent(out) :: rc
-      type(QualifiedExportEntry), allocatable :: entries(:)
 
       integer :: status
 
@@ -38,7 +45,7 @@ contains
       call collect_qualified_exports(root, '', entries, _RC)
 
       _RETURN(_SUCCESS)
-   end function build_qualified_export_namespace
+   end subroutine build_qualified_export_namespace
 
    recursive module subroutine collect_qualified_exports(owner, path_prefix, entries, rc)
       class(OuterMetaComponent), target, intent(inout) :: owner
@@ -49,15 +56,19 @@ contains
       integer :: status
       integer :: i, num_children
       type(ComponentSpec), pointer :: comp_spec
+      type(ComponentGraph), pointer :: graph
       type(VariableSpecVectorIterator) :: iter
       type(VariableSpec), pointer :: var_spec
       character(:), allocatable :: child_name, child_path
       type(OuterMetaComponent), pointer :: child_meta
       type(QualifiedExportEntry) :: entry
-      type(QualifiedExportEntry), allocatable :: grown_entries(:)
-      integer :: n
+      character(:), allocatable :: template_member_name, template_pattern
+      type(StringVector) :: matched_items
+      type(VariableSpec) :: clone
+      integer :: j
 
       comp_spec => owner%get_component_spec()
+      graph => owner%get_component_graph()
 
       associate (e => comp_spec%var_specs%ftn_end())
          iter = comp_spec%var_specs%ftn_begin()
@@ -65,6 +76,31 @@ contains
             call iter%next()
             var_spec => iter%of()
             if (.not. (var_spec%state_intent == ESMF_STATEINTENT_EXPORT)) cycle
+
+            if (var_spec%get_template_member(template_member_name, &
+                 template_pattern)) then
+               ! A template declaration never gets a node/port of its
+               ! own (GraphBuilder_Advertising_smod.F90's advertise_one):
+               ! enumerate the same matches again here so the namespace
+               ! entries point at expansions that actually exist.
+               matched_items = matching_internal_item_names(graph, &
+                    template_pattern)
+               do j = 1, matched_items%size()
+                  clone = var_spec%expand_template_member( &
+                       template_member_name, matched_items%of(j), _RC)
+                  entry%comp_path = path_prefix
+                  if (len(path_prefix) == 0) then
+                     entry%qualified_name = clone%short_name
+                  else
+                     entry%qualified_name = path_prefix // '/' // &
+                          clone%short_name
+                  end if
+                  entry%var_spec = clone
+                  call append_qualified_export(entries, entry)
+               end do
+               cycle
+            end if
+
             entry%comp_path = path_prefix
             if (len(path_prefix) == 0) then
                entry%qualified_name = var_spec%short_name
@@ -72,16 +108,7 @@ contains
                entry%qualified_name = path_prefix // '/' // var_spec%short_name
             end if
             entry%var_spec = var_spec
-            ! Classic ifort 2021.13 -O0 segfaults on `entries = [entries, entry]`
-            ! for this nested-allocatable type; grow via move_alloc.
-            n = size(entries)
-            allocate(grown_entries(n + 1))
-            ! NAG 7.2.41 -O0: the zero-extent section assignment
-            ! grown_entries(1:0) = entries (n==0) hits a bus error in the
-            ! generated defined-assignment dispatch; hence the guard.
-            if (n > 0) grown_entries(1:n) = entries
-            grown_entries(n + 1) = entry
-            call move_alloc(grown_entries, entries)
+            call append_qualified_export(entries, entry)
          end do
       end associate
 
@@ -99,6 +126,26 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine collect_qualified_exports
+
+   ! Appends entry to entries. Copies element by element: gfortran skips the
+   ! nested gFTL map deep_copy (VariableSpec%members) in whole-array and
+   ! array-section assignment of this type, leaving dangling parent pointers.
+   ! No `[entries, entry]` constructor either: it ICEs classic ifort.
+   module subroutine append_qualified_export(entries, entry)
+      type(QualifiedExportEntry), allocatable, intent(inout) :: entries(:)
+      type(QualifiedExportEntry), intent(in) :: entry
+
+      type(QualifiedExportEntry), allocatable :: grown(:)
+      integer :: k, n
+
+      n = size(entries)
+      allocate(grown(n + 1))
+      do k = 1, n
+         grown(k) = entries(k)
+      end do
+      grown(n + 1) = entry
+      call move_alloc(grown, entries)
+   end subroutine append_qualified_export
 
    ! Forwards to resolve_qualified_component in GraphBuilder.F90's
    ! shared helpers, so callers in this submodule need no change.
@@ -160,14 +207,26 @@ contains
    end function resolve_qualified_export_node_id
 
    ! An export "implements" expected_iface when its declared composite
-   ! members cover every argument name expected_iface declares, each with
-   ! a matching itemType (compared by name). Method presence is not
-   ! checked here; CallbackStateBinding%bind_method reports a missing
-   ! method attachment at binding time.
-   module function export_conforms_to_interface(var_spec, expected_iface, reason) result(conforms)
+   ! members cover every required argument name expected_iface declares
+   ! (an optional argument, CallbackArgumentSpec%is_optional, may be
+   ! absent with no violation), each present member matching the
+   ! argument's expected itemType (compared by name) and, for a FIELD
+   ! argument, its declared dims ('xyz'/'xy'/'z', read from the member's
+   ! own horizontal dims and vertical stagger - a real YAML-declared
+   ! member's normal source of truth - rather than from resolved graph
+   ! characteristics; this runs before any graph node exists for the
+   ! member). A kind mismatch skips the dims comparison for that
+   ! argument: dims are only meaningful once the kind itself matches. A
+   ! mirrored or not-yet-given stagger or horizontal spec (member_dims's
+   ! `determinable` output false) also skips the dims comparison, rather
+   ! than guessing - see member_dims. Every
+   ! violation found is returned, not just the first. Method presence is
+   ! not checked here or at binding time: a declared method nothing
+   ! attached to the server's State is a no-op at invoke.
+   module function export_conforms_to_interface(var_spec, expected_iface, violations) result(conforms)
       type(VariableSpec), target, intent(in) :: var_spec
       type(CallbackInterface), target, intent(in) :: expected_iface
-      character(:), allocatable, intent(out) :: reason
+      type(CallbackContractViolation), allocatable, intent(out) :: violations(:)
       logical :: conforms
 
       type(CallbackArgumentSpecMap), target :: arguments
@@ -176,10 +235,11 @@ contains
       type(CallbackArgumentSpec) :: arg_spec
       type(MAPL_StateItem_Flag) :: expected_kind
       type(VariableSpec) :: member
+      character(:), allocatable :: found_dims, expected_dims
+      logical :: dims_determinable
       integer :: status
 
-      conforms = .true.
-      reason = ''
+      allocate(violations(0))
 
       arguments = expected_iface%get_arguments()
       iter = arguments%ftn_begin()
@@ -193,32 +253,126 @@ contains
          arg_spec = iter%second()
 
          if (.not. var_spec%has_member(argument_name)) then
-            conforms = .false.
-            reason = 'missing_member:' // argument_name
-            return
+            if (arg_spec%is_optional()) cycle
+            if (arg_spec%has_weight_for()) then
+               call append_violation(violations, &
+                    missing_argument_violation(argument_name, weight_of=arg_spec%get_weight_for()))
+            else
+               call append_violation(violations, missing_argument_violation(argument_name))
+            end if
+            cycle
          end if
 
          member = var_spec%get_member(argument_name, rc=status)
          if (status /= 0) then
-            conforms = .false.
-            reason = 'unreadable_member:' // argument_name
-            return
+            ! The member is declared but could not be read back as a
+            ! VariableSpec (StateItemSpecMap holding an unexpected
+            ! concrete type) - a real structural error, not "this
+            ! argument wasn't declared".
+            call append_violation(violations, unreadable_argument_violation(argument_name))
+            cycle
          end if
 
          expected_kind = arg_spec%get_expected_kind()
          if (itemtype_name(member%itemType) /= expected_kind%to_string()) then
-            conforms = .false.
-            reason = 'kind_mismatch:' // argument_name
-            return
+            call append_violation(violations, kind_mismatch_violation(argument_name, &
+                 itemtype_name(member%itemType), expected_kind%to_string()))
+            cycle
+         end if
+
+         if (expected_kind%to_string() == 'FIELD' .and. arg_spec%has_dims()) then
+            expected_dims = arg_spec%get_dims()
+            dims_determinable = member_dims(member, found_dims)
+            if (dims_determinable) then
+               if (found_dims /= expected_dims) then
+                  call append_violation(violations, dims_mismatch_violation(argument_name, found_dims, expected_dims))
+               end if
+            end if
          end if
       end do
+
+      conforms = size(violations) == 0
    end function export_conforms_to_interface
+
+   ! Duplicated from CallbackStateConformance.F90's own append: not
+   ! shared across module boundaries, same grow-allocate-copy pattern.
+   subroutine append_violation(violations, violation)
+      type(CallbackContractViolation), allocatable, intent(inout) :: violations(:)
+      type(CallbackContractViolation), intent(in) :: violation
+
+      type(CallbackContractViolation), allocatable :: grown(:)
+      integer :: n
+
+      n = size(violations)
+      allocate(grown(n + 1))
+      grown(1:n) = violations
+      grown(n + 1) = violation
+      call move_alloc(grown, violations)
+   end subroutine append_violation
+
+   ! Dims come from the member's own horizontal dims spec and vertical
+   ! info because no graph node exists for it yet, so a resolved
+   ! characteristic is not available. A vertical_grid wins over the stagger
+   ! (a member's own 'vertical_grid:' key sets one). A member with neither
+   ! dimension returns 'none', which matches nothing, so the caller reports
+   ! it rather than guessing. A MIRROR or unset spec defers the answer to
+   ! another item, so it is undeterminable and skipped; only a top-level
+   ! item can have one (a member always gets an explicit spec and stagger).
+   function member_dims(member, dims) result(determinable)
+      type(VariableSpec), intent(in) :: member
+      character(:), allocatable, intent(out) :: dims
+      logical :: determinable
+
+      logical :: gridded, vertical
+
+      determinable = .true.
+
+      if (member%horizontal_dims_spec == HORIZONTAL_DIMS_GEOM) then
+         gridded = .true.
+      else if (member%horizontal_dims_spec == HORIZONTAL_DIMS_NONE) then
+         gridded = .false.
+      else
+         determinable = .false.
+         return
+      end if
+
+      if (allocated(member%vertical_grid)) then
+         vertical = .true.
+      else if (.not. allocated(member%vertical_stagger)) then
+         determinable = .false.
+         return
+      else if (member%vertical_stagger%is_mirror()) then
+         determinable = .false.
+         return
+      else if (member%vertical_stagger%is_none()) then
+         vertical = .false.
+      else if (member%vertical_stagger == VERTICAL_STAGGER_CENTER .or. &
+           member%vertical_stagger == VERTICAL_STAGGER_EDGE) then
+         vertical = .true.
+      else
+         ! Explicit VERTICAL_STAGGER_INVALID: a top-level item's default
+         ! when its YAML omits vertical_dim_spec, deferred to a later
+         ! harvest pass. Not reachable for a member (parse_callback_members
+         ! never leaves a member's stagger INVALID).
+         determinable = .false.
+         return
+      end if
+
+      if (gridded .and. vertical) then
+         dims = 'xyz'
+      else if (gridded) then
+         dims = 'xy'
+      else if (vertical) then
+         dims = 'z'
+      else
+         dims = 'none'
+      end if
+   end function member_dims
 
    ! Materializes a flat callback collection: builds one
    ! StateItemNode (a real, structurally empty ESMF_State) in this's
    ! graph whose state_members map has one entry per resolved match,
-   ! keyed by its qualified name (unique within one resolution) and
-   ! mapping to the match's NodeId
+   ! keyed by callback_member_key and mapping to the match's NodeId
    ! (resolve_qualified_export_node_id). Built directly rather than via
    ! CompositeStateMaterialization's VariableSpec-tree walk.
    module function materialize_callback_collection(this, src_pt, matches, rc) result(collection_id)
@@ -234,18 +388,77 @@ contains
       type(GraphStateItem) :: payload
       type(NodeRevision) :: revision
       type(StateItemNode) :: node
-      type(NodeId) :: member_id
-      class(GraphNode), pointer :: member
-      integer :: i
 
       graph => this%get_component_graph()
 
       state = ESMF_StateCreate(_RC)
       call payload%set(state, _RC)
 
+      call add_matches_to_payload(this, payload, src_pt, matches, _RC)
+
+      collection_id = graph%next_node_id(_RC)
+      node = StateItemNode(collection_id, payload, revision)
+      call graph%register_node(node, _RC)
+
+      _RETURN(_SUCCESS)
+   end function materialize_callback_collection
+
+   ! Adds one connection's matches to a collection that already exists, in
+   ! place: an import fed by several connections has one collection.
+   module subroutine extend_callback_collection(this, collection_id, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(NodeId), intent(in) :: collection_id
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ComponentGraph), pointer :: graph
+      class(GraphNode), pointer :: generic_node
+      type(GraphStateItem), pointer :: payload
+
+      graph => this%get_component_graph()
+      generic_node => graph%get_node(collection_id)
+      _ASSERT(associated(generic_node), 'GraphBuilder: extend_callback_collection - collection node not found')
+      select type (generic_node)
+      class is (StateItemNode)
+         payload => generic_node%get_payload_ptr()
+      class default
+         _FAIL('GraphBuilder: extend_callback_collection - collection node is not a StateItemNode')
+      end select
+
+      call add_matches_to_payload(this, payload, src_pt, matches, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine extend_callback_collection
+
+   ! One state member per match, named by callback_member_key. A name
+   ! already in the collection is an error: it would make two Handlers one.
+   subroutine add_matches_to_payload(this, payload, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(GraphStateItem), target, intent(inout) :: payload
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(NodeId) :: member_id
+      type(StateItemMemberMap), pointer :: members
+      type(NodeId), pointer :: existing_id
+      character(:), allocatable :: member_key
+      class(GraphNode), pointer :: member
+      type(ComponentGraph), pointer :: graph
+      integer :: i
+
+      graph => this%get_component_graph()
       do i = 1, size(matches)
+         member_key = callback_member_key(this, src_pt%component_name, matches(i))
+         members => payload%state_members_ptr()
+         existing_id => members%at(member_key)
+         _ASSERT(.not. associated(existing_id), 'GraphBuilder: callback collection already holds a Handler named ' // member_key)
          member_id = resolve_qualified_export_node_id(this, src_pt%component_name, matches(i), _RC)
-         call payload%add_state_member(matches(i)%qualified_name, member_id, _RC)
+         call payload%add_state_member(member_key, member_id, _RC)
+         ! The collection consumes this export; freeze must check it.
          member => graph%get_node(member_id)
          if (associated(member)) then
             select type (member)
@@ -255,12 +468,8 @@ contains
          end if
       end do
 
-      collection_id = graph%next_node_id(_RC)
-      node = StateItemNode(collection_id, payload, revision)
-      call graph%register_node(node, _RC)
-
       _RETURN(_SUCCESS)
-   end function materialize_callback_collection
+   end subroutine add_matches_to_payload
 
    ! Builds a CallbackStateBinding using the matched callback state's
    ! already-materialized composite member NodeIds, read from its owning
@@ -289,6 +498,10 @@ contains
       type(CallbackArgumentSpecMapIterator) :: iter
       character(:), allocatable :: argument_name
       type(NodeId), pointer :: member_node_id
+      type(CallbackArgumentSpec) :: arg_spec
+      type(CallbackMethodSpecMap), target :: methods
+      type(CallbackMethodSpecMapIterator) :: method_iter
+      character(:), allocatable :: method_name
 
       ! allocate(source=): see resolve_qualified_export_node_id.
       if (is_self(this, src_component_name)) then
@@ -333,36 +546,49 @@ contains
          allocate(argument_name, source=iter%first())
 
          member_node_id => members%at(argument_name)
-         _ASSERT(associated(member_node_id), 'GraphBuilder: callback state binding - member not found for argument: ' // argument_name)
+         if (.not. associated(member_node_id)) then
+            ! export_conforms_to_interface already accepted this server, so
+            ! only an optional argument can be absent.
+            arg_spec = iter%second()
+            _ASSERT(arg_spec%is_optional(), 'GraphBuilder: callback state binding - member not found for argument: ' // argument_name)
+            cycle
+         end if
          call binding%bind_argument(argument_name, member_node_id, _RC)
+      end do
+
+      ! Production binding: attach the ESMF-backed invoker to every method
+      ! the interface declares, so build_callback_method_binding (called
+      ! per method below) finds a method_attachment via
+      ! get_method_attachment. Tests that build a CallbackStateBinding
+      ! directly (not through this function) attach a mock invoker instead.
+      methods = expected_iface%get_methods()
+      method_iter = methods%ftn_begin()
+      do while (method_iter /= methods%ftn_end())
+         call method_iter%next()
+         if (allocated(method_name)) deallocate(method_name)
+         allocate(method_name, source=method_iter%first())
+         call binding%bind_method(method_name, status, invoker=EsmfStateMethodInvoker(owner_graph))
+         _VERIFY(status)
       end do
 
       _RETURN(_SUCCESS)
    end function build_callback_state_binding
 
-   ! Builds one CallbackMethodBinding for method_name on
-   ! state_binding. Registers a MethodGraphNode (holding the attachment
-   ! from CallbackStateBinding%bind_method) in this's graph, creates a
-   ! put network, and wires each argument's dependency edge into the
-   ! forward network (get) or the put network, by access mode, reusing
-   ! find_mismatched_characteristics/find_or_build_extension_chain as
-   ! ordinary connection resolution does. CallbackArgumentSpec declares
-   ! no characteristics yet, so the exact-match direct-edge branch is
-   ! always taken today.
-   module function build_callback_method_binding(this, iface, method_name, state_binding, &
-        provider_get_ids, provider_put_ids, rc) result(binding)
+   ! Builds one CallbackMethodBinding for method_name on state_binding.
+   ! Registers a MethodGraphNode (holding the attachment from
+   ! CallbackStateBinding%bind_method) in this's graph and binds each
+   ! argument the server's State actually has. No edge is added: the method
+   ! runs the server's own attached procedure on the server's own State.
+   module function build_callback_method_binding(this, iface, method_name, state_binding, rc) result(binding)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(CallbackInterface), intent(in) :: iface
       character(*), intent(in) :: method_name
       type(CallbackStateBinding), target, intent(in) :: state_binding
-      type(StateItemMemberMap), intent(in) :: provider_get_ids
-      type(StateItemMemberMap), intent(in) :: provider_put_ids
       integer, optional, intent(out) :: rc
       type(CallbackMethodBinding) :: binding
 
       integer :: status
       type(ComponentGraph), pointer :: graph
-      type(DependencyNetworkId) :: forward_net_id, put_net_id
       type(StateMethodInvocation), pointer :: attachment
       type(NodeId) :: method_node_id
       type(MethodGraphNode) :: method_node
@@ -374,7 +600,6 @@ contains
       type(CallbackArgumentSpec) :: arg_spec
       type(MAPL_StateItem_Flag) :: expected_kind
       type(NodeId), pointer :: member_id
-      type(NodeId), pointer :: provider_id
 
       graph => this%get_component_graph()
 
@@ -386,13 +611,7 @@ contains
       ! copies it into the graph's node map.
       method_node = MethodGraphNode(method_node_id, attachment)
 
-      ! Get edges carry data toward the method before it runs, so they join
-      ! the forward network; only the put (write-back) network is the
-      ! method's own.
-      forward_net_id = graph%get_forward_network_id(_RC)
-      put_net_id = graph%create_network(_RC)
-
-      binding = CallbackMethodBinding(method_node_id, put_net_id)
+      binding = CallbackMethodBinding(method_node_id)
 
       method_spec = iface%get_method(method_name, _RC)
       accesses = method_spec%get_argument_accesses()
@@ -407,34 +626,22 @@ contains
          allocate(argument_name, source=iter%first())
          access = iter%second()
 
+         arg_spec = iface%get_argument(argument_name, _RC)
          member_id => state_binding%get_argument_binding(argument_name)
-         _ASSERT(associated(member_id), 'GraphBuilder: build_callback_method_binding - argument not bound on state binding: ' // argument_name)
+         if (.not. associated(member_id)) then
+            ! An optional argument the server did not provide.
+            _ASSERT(arg_spec%is_optional(), 'GraphBuilder: build_callback_method_binding - argument not bound on state binding: ' // argument_name)
+            cycle
+         end if
 
          ! Populate the node's argument/binding storage with
          ! what CallbackStateBinding's invoke_method() would build per
          ! call, so method_node%invoke() is self-sufficient.
-         arg_spec = iface%get_argument(argument_name, _RC)
          expected_kind = arg_spec%get_expected_kind()
          call method_node%declare_argument(argument_name, access, expected_kind=expected_kind, rc=status)
          _VERIFY(status)
          call method_node%bind_argument(argument_name, member_id, actual_kind=expected_kind, rc=status)
          _VERIFY(status)
-
-         if (access == MAPL_ACCESS_IN .or. access == MAPL_ACCESS_INOUT) then
-            provider_id => provider_get_ids%at(argument_name)
-            _ASSERT(associated(provider_id), 'GraphBuilder: build_callback_method_binding - no get-side provider for argument: ' // argument_name)
-            call wire_callback_argument(graph, forward_net_id, provider_id, member_id, _RC)
-            ! Pulling the callback-side member reaches the provider and
-            ! whatever produces it, plus any conversion wired between them.
-            call binding%bind_get_argument(argument_name, member_id, _RC)
-         end if
-
-         if (access == MAPL_ACCESS_OUT .or. access == MAPL_ACCESS_INOUT) then
-            provider_id => provider_put_ids%at(argument_name)
-            _ASSERT(associated(provider_id), 'GraphBuilder: build_callback_method_binding - no put-side provider for argument: ' // argument_name)
-            call wire_callback_argument(graph, put_net_id, member_id, provider_id, _RC)
-            call binding%bind_put_argument(argument_name, provider_id, _RC)
-         end if
       end do
 
       call graph%register_node(method_node, _RC)
@@ -442,62 +649,193 @@ contains
       _RETURN(_SUCCESS)
    end function build_callback_method_binding
 
-   ! Wires one argument's data-flow edge into network_id, as ordinary
-   ! connection resolution does. Both characteristic maps are empty today
-   ! (CallbackArgumentSpec declares none), so the exact-match
-   ! direct-edge branch is always taken.
-   module subroutine wire_callback_argument(graph, network_id, source_id, target_id, rc)
-      type(ComponentGraph), target, intent(inout) :: graph
-      type(DependencyNetworkId), intent(in) :: network_id
-      type(NodeId), intent(in) :: source_id
-      type(NodeId), intent(in) :: target_id
+   ! Every bound member must share the Invoker's grid and, where the
+   ! interface declares a concrete unit, its units: the Invoker works on the
+   ! member in place, so nothing converts between them. Runs once per
+   ! matched member, before any method binding. The Invoker side is a probe
+   ! spec carrying only its geometry and that one unit, so the comparison
+   ! names no characteristic and an undeclared unit compares nothing.
+   subroutine check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
+        state_binding, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(CallbackInterface), intent(in) :: iface
+      type(CallbackStateBinding), target, intent(in) :: state_binding
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(StateItemCharacteristicMap), target :: empty_characteristics
-      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
-      type(NodeId) :: final_id
-      type(NodeId), allocatable :: intermediate_ids(:)
-      character(:), allocatable :: unsupported
+      type(ComponentGraph), pointer :: graph
+      type(OuterMetaComponent), pointer :: caller_meta
+      type(CallbackArgumentSpecMap), target :: arguments
+      type(CallbackArgumentSpecMapIterator) :: iter
+      character(:), allocatable :: argument_name
+      character(:), allocatable :: unit_text
+      type(CallbackArgumentSpec) :: arg_spec
+      type(NodeId), pointer :: member_id
+      class(GraphNode), pointer :: member_node
+      type(StateItemDescriptor), pointer :: member_descriptor
+      type(StateItemCharacteristicMap) :: member_map, caller_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:), adopted(:), unresolved(:)
+      character(:), allocatable :: conflict
+      character(:), allocatable :: prefix, kinds, handler_name
+      class(Logger), pointer :: lgr
+      logical :: waiting
+      logical :: caller_has_geom
+      type(ESMF_Geom) :: caller_geom
+      type(GeomId) :: caller_geom_id
+      integer :: i
 
-      mismatched = find_mismatched_characteristics(empty_characteristics, empty_characteristics, _RC)
+      handler_name = callback_member_key(this, src_component_name, entry)
 
-      if (size(mismatched) == 0) then
-         call graph%add_dependency(network_id, source_id, target_id, _RC)
-         _RETURN(_SUCCESS)
+      graph => this%get_component_graph()
+      caller_meta => resolve_qualified_component(this, caller_component_name, _RC)
+      caller_has_geom = caller_meta%has_geom()
+      if (caller_has_geom) caller_geom = caller_meta%get_geom()
+      caller_geom_id = caller_meta%get_geom_id()
+      if (.not. caller_has_geom) then
+         ! Pre-concatenated: pflogger would treat '%' in the text as a format.
+         lgr => this%get_logger()
+         call lgr%debug("callback Handler '" // handler_name // "': Invoker '" // caller_component_name // &
+              "' has no geometry yet, so the grid of its members is not compared")
       end if
 
-      call find_or_build_extension_chain(graph, network_id, source_id, &
-           empty_characteristics, empty_characteristics, mismatched, final_id, intermediate_ids, unsupported, _RC)
-      ! No materialize_extension_chain call: with empty characteristic
-      ! maps this branch is unreachable today, and no VariableSpec exists
-      ! here to call it with.
-      _ASSERT(unsupported == '', 'GraphBuilder: wire_callback_argument - unsupported characteristic: ' // unsupported)
+      arguments = iface%get_arguments()
+      iter = arguments%ftn_begin()
+      do while (iter /= arguments%ftn_end())
+         call iter%next()
+         if (allocated(argument_name)) deallocate(argument_name)
+         allocate(argument_name, source=iter%first())
+         arg_spec = iter%second()
 
-      call graph%add_dependency(network_id, final_id, target_id, _RC)
+         member_id => state_binding%get_argument_binding(argument_name)
+         if (.not. associated(member_id)) cycle
+
+         member_node => graph%get_node(member_id)
+         _ASSERT(associated(member_node), 'GraphBuilder: callback compatibility - member node not found: ' // argument_name)
+         select type (member_node)
+         class is (StateItemNode)
+            member_descriptor => member_node%get_descriptor()
+         class default
+            _FAIL('GraphBuilder: callback compatibility - member is not a StateItemNode: ' // argument_name)
+         end select
+
+         ! Per-argument state: nothing carries over from the previous argument.
+         block
+            type(VariableSpec) :: probe
+            type(StateItemDescriptor) :: caller_descriptor
+
+            probe%state_intent = ESMF_STATEINTENT_IMPORT
+            probe%short_name = argument_name
+            probe%itemType = member_descriptor%get_declared_item_type()
+            if (caller_has_geom) then
+               probe%geom = caller_geom
+               if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id
+            else
+               probe%mirror_geom = .true.
+            end if
+            if (allocated(probe%units)) deallocate(probe%units)
+            if (arg_spec%has_units()) then
+               unit_text = arg_spec%get_units()
+               if (len(unit_text) > 0) then
+                  if (unit_text(1:1) /= '$') probe%units = unit_text
+               end if
+            end if
+
+            call probe%make_compatibility_characteristics(caller_descriptor, _RC)
+            member_map = member_descriptor%get_characteristics()
+            caller_map = caller_descriptor%get_characteristics()
+
+            waiting = .false.
+            call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
+                 mismatched, adopted, conflict, rc=status, waiting=waiting)
+            _VERIFY(status)
+
+            prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
+                 "' differs from Invoker '" // caller_component_name // "'"
+            if (size(mismatched) > 0) then
+               kinds = ''
+               do i = 1, size(mismatched)
+                  if (i > 1) kinds = kinds // ', '
+                  kinds = kinds // mismatched(i)%to_string()
+               end do
+               _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
+            end if
+            _ASSERT(conflict == '', prefix // ': ' // conflict)
+            if (waiting) then
+               kinds = ''
+               unresolved = member_descriptor%get_unresolved_kinds()
+               do i = 1, size(unresolved)
+                  if (caller_map%count(unresolved(i)) == 0) cycle
+                  if (len(kinds) > 0) kinds = kinds // ', '
+                  kinds = kinds // unresolved(i)%to_string()
+               end do
+               _FAIL(prefix // ': still unresolved (DEFERRED) in ' // kinds // '; the member must be resolved before callbacks bind')
+            end if
+         end block
+      end do
 
       _RETURN(_SUCCESS)
-   end subroutine wire_callback_argument
+   end subroutine check_callback_members_compatible
 
-   ! Invoke once after all arguments are ready, in the same
-   ! three-phase shape as mapl_MethodInvocation_mod%
-   ! invoke_on_forward_network: get arguments are pulled through the
-   ! forward network, put targets are advanced directly. The callback
-   ! MethodGraphNode is never scheduled by demand-driven update.
+   ! Builds and stores every (matched member, declared method) binding for
+   ! one callback collection: a CallbackStateBinding (shared by every
+   ! method on the same member, since arguments/method attachments do not
+   ! vary by method), then one CallbackMethodBinding per method the
+   ! interface declares, stored on collection_node under
+   ! callback_method_binding_key(callback_member_key(...), method_name), for an
+   ! Invoker to look up a matched member's bound methods later.
+   module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
+        expected_interface_id, iface, collection_node, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(CallbackInterfaceId), intent(in) :: expected_interface_id
+      type(CallbackInterface), intent(in) :: iface
+      class(StateItemNode), intent(inout) :: collection_node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(CallbackStateBinding) :: state_binding
+      type(CallbackMethodSpecMap), target :: methods
+      type(CallbackMethodSpecMapIterator) :: method_iter
+      character(:), allocatable :: method_name
+      type(CallbackMethodBinding) :: method_binding
+
+      state_binding = build_callback_state_binding(this, src_component_name, entry, &
+           expected_interface_id, iface, _RC)
+
+      call check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
+           state_binding, _RC)
+
+      methods = iface%get_methods()
+      method_iter = methods%ftn_begin()
+      do while (method_iter /= methods%ftn_end())
+         call method_iter%next()
+         if (allocated(method_name)) deallocate(method_name)
+         allocate(method_name, source=method_iter%first())
+
+         method_binding = build_callback_method_binding(this, iface, method_name, state_binding, _RC)
+         call collection_node%add_callback_method_binding( &
+              callback_method_binding_key(callback_member_key(this, src_component_name, entry), method_name), &
+              method_binding, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine build_callback_bindings_for_match
+
+   ! Runs the method node once; the attached procedure works on the server's
+   ! own State, so nothing is pulled or advanced around it.
    module subroutine invoke_callback_method(graph, binding, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(CallbackMethodBinding), target, intent(in) :: binding
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(StateItemMemberMap) :: get_bindings, put_bindings
       class(GraphNode), pointer :: generic_node
       class(MethodGraphNode), pointer :: method_node
-
-      ! put revisions are advanced directly by NodeId (as
-      ! advance_bound_outputs does), so the put network id is not needed.
-      get_bindings = binding%get_get_bindings()
-      put_bindings = binding%get_put_bindings()
 
       generic_node => graph%get_node(binding%get_method_node_id())
       _ASSERT(associated(generic_node), 'GraphBuilder: invoke_callback_method - method node not found')
@@ -508,86 +846,9 @@ contains
          _ASSERT(.false., 'GraphBuilder: invoke_callback_method - node_id does not identify a MethodGraphNode')
       end select
 
-      call pull_callback_get_arguments(graph, get_bindings, _RC)
-
       call method_node%invoke(_RC)
-
-      call advance_callback_put_arguments(graph, put_bindings, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine invoke_callback_method
-
-   ! Pull-all-before, through the forward network: each bound
-   ! callback-side member is pulled, reaching its provider's producer
-   ! wherever that edge was declared.
-   ! Collect names first so no map iterator is live across graph%update().
-   module subroutine pull_callback_get_arguments(graph, get_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: get_bindings
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      type(StateItemMemberMapIterator) :: iter
-      character(:), allocatable :: names(:)
-      integer :: n, i
-      type(NodeId), pointer :: member_id
-
-      allocate(character(MAX_CALLBACK_ARGUMENT_NAME_LEN) :: names(get_bindings%size()))
-      n = 0
-      iter = get_bindings%ftn_begin()
-      do while (iter /= get_bindings%ftn_end())
-         call iter%next()
-         n = n + 1
-         names(n) = iter%first()
-      end do
-
-      do i = 1, n
-         member_id => get_bindings%at(trim(names(i)))
-         _ASSERT(associated(member_id), 'GraphBuilder: pull_callback_get_arguments - bound name not found')
-         call graph%update(member_id, _RC)
-      end do
-
-      _RETURN(_SUCCESS)
-   end subroutine pull_callback_get_arguments
-
-   ! Advance-all-after, on binding's put network. Only
-   ! reached once invoke() succeeded, so a failed invocation does not
-   ! advance bound outputs.
-   module subroutine advance_callback_put_arguments(graph, put_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: put_bindings
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      type(StateItemMemberMapIterator) :: iter
-      character(:), allocatable :: names(:)
-      integer :: n, i
-      type(NodeId), pointer :: target_id
-      class(GraphNode), pointer :: generic_node
-
-      allocate(character(MAX_CALLBACK_ARGUMENT_NAME_LEN) :: names(put_bindings%size()))
-      n = 0
-      iter = put_bindings%ftn_begin()
-      do while (iter /= put_bindings%ftn_end())
-         call iter%next()
-         n = n + 1
-         names(n) = iter%first()
-      end do
-
-      do i = 1, n
-         target_id => put_bindings%at(trim(names(i)))
-         _ASSERT(associated(target_id), 'GraphBuilder: advance_callback_put_arguments - bound name not found')
-         generic_node => graph%get_node(target_id)
-         _ASSERT(associated(generic_node), 'GraphBuilder: advance_callback_put_arguments - bound NodeId not found in graph')
-         select type (generic_node)
-         class is (StateItemNode)
-            call generic_node%advance_revision(_RC)
-         class default
-            _ASSERT(.false., 'GraphBuilder: advance_callback_put_arguments - bound NodeId is not a StateItemNode')
-         end select
-      end do
-
-      _RETURN(_SUCCESS)
-   end subroutine advance_callback_put_arguments
 
 end submodule GraphBuilder_CallbackWiring_smod

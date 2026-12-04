@@ -1,0 +1,34 @@
+# An owner on a grid coarser than the Invoker's.
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 3
+      jm_world: 2
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  states:
+    internal:
+      TRX: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: TRX, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: TRX
+  air_mass: 1.0
+  mix_like: heat
+  initial: [3.0, 0.0]
+  attach_methods: true

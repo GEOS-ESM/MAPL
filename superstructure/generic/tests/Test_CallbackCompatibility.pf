@@ -1,0 +1,455 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! A callback member and the Invoker that works on it in place must share the
+! Invoker's grid and, where the interface declares a concrete unit, its
+! units. Each test connects a server (SRC) whose export "cb" has one member
+! "quantity" (by default an alias of its own INTERNAL tracer TR1) to an
+! Invoker (INVOKER)
+! through the same run_connect_hook call the accept-transfer phase makes,
+! and checks the failure text (or the success).
+module Test_CallbackCompatibility
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphBuilder_mod
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_ConnectionPt_mod, only: ConnectionPt
+   use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
+   use mapl_MatchConnection_mod, only: MatchConnection
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD
+   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
+   use mapl_CallbackInterface_mod, only: CallbackInterface
+   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, &
+        reset_callback_registry_for_testing
+   use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
+   use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
+   use mapl_geom_api, only: mapl_new_GeomId
+   use mapl_GeomId_mod, only: GeomId
+   use mapl_GeomUtilities_mod, only: GeomSetId
+   use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use ESMF_TestMethod_mod
+   use esmf
+   use pfunit
+   implicit none(type, external)
+
+   integer, parameter :: INVOKER_GEOM_ID = 7301
+
+contains
+
+   ! The interface declares one argument "quantity"; interface_units is its
+   ! concrete unit when present. tracer_units/tracer_geom_id describe TR1.
+   ! With plain_member the member is a Field of its own, in the grid
+   ! tracer_geom_id (another ESMF geom); with also deferred_geometry it has
+   ! no geometry at all, so its geometry is still DEFERRED at connect.
+   ! With second_tracer_units the interface has a second argument "quantity2"
+   ! (after "quantity" in declaration order), an alias of tracer TR2 in those
+   ! units and the Invoker's grid; second_interface_units is its declared unit.
+   subroutine build_compat_fixture(label, interface_units, tracer_units, tracer_geom_id, &
+        parent_meta, rc, plain_member, deferred_geometry, second_tracer_units, second_interface_units)
+      character(*), intent(in) :: label
+      character(*), optional, intent(in) :: interface_units
+      character(*), intent(in) :: tracer_units
+      integer, intent(in) :: tracer_geom_id
+      type(OuterMetaComponent), pointer, intent(out) :: parent_meta
+      integer, optional, intent(out) :: rc
+      logical, optional, intent(in) :: plain_member
+      logical, optional, intent(in) :: deferred_geometry
+      character(*), optional, intent(in) :: second_tracer_units
+      character(*), optional, intent(in) :: second_interface_units
+
+      integer :: status
+      type(ESMF_GridComp) :: parent_gc, src_gc, invoker_gc
+      type(ChildSpec) :: child_spec
+      type(GriddedComponentDriver) :: src_driver, invoker_driver
+      type(OuterMetaComponent), pointer :: src_meta, invoker_meta
+      type(ComponentSpec), pointer :: src_spec, invoker_spec, parent_spec
+      logical :: plain, deferred
+      type(ESMF_Grid) :: member_grid
+      type(ESMF_Geom) :: member_geom
+      type(GeomId) :: no_geom_id
+      type(VariableSpec) :: tracer, quantity_member, cb_export, cb_import
+      type(VariableSpec) :: tracer_2, quantity_2_member
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(MatchConnection) :: conn
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(GraphBuilder) :: gb
+
+      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
+      @assertEqual(0, status)
+      if (present(second_tracer_units)) then
+         call iface%declare_argument('quantity2', MAPL_VARIANT_FIELD, dims='xy', units=second_interface_units, rc=status)
+         @assertEqual(0, status)
+      end if
+      plain = .false.
+      if (present(plain_member)) plain = plain_member
+      deferred = .false.
+      if (present(deferred_geometry)) deferred = deferred_geometry
+
+      call register_callback_interface('svc-compat-' // label, iface, interface_id, status)
+      @assertEqual(0, status)
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, INVOKER_GEOM_ID, rc=status)
+      @assertEqual(0, status)
+
+      call make_outer_meta('parent_compat_' // label, parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('SRC', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('INVOKER', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('SRC', _RC)
+      src_gc = src_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+      invoker_driver = parent_meta%get_child('INVOKER', _RC)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, _RC)
+      call invoker_meta%set_geom(geom, _RC)
+
+      src_spec => src_meta%get_component_spec()
+      if (plain) then
+         quantity_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity', units=tracer_units)
+         quantity_member%itemType = MAPL_STATEITEM_FIELD
+         if (deferred) then
+            quantity_member%geom_id = no_geom_id
+         else
+            member_grid = ESMF_GridCreateNoPeriDim(maxIndex=[3,3], rc=status)
+            @assertEqual(0, status)
+            member_geom = ESMF_GeomCreate(member_grid, rc=status)
+            @assertEqual(0, status)
+            call GeomSetId(member_geom, tracer_geom_id, rc=status)
+            @assertEqual(0, status)
+            quantity_member%geom = member_geom
+            quantity_member%geom_id = mapl_new_GeomId(tracer_geom_id)
+         end if
+      else
+         tracer = make_var(ESMF_STATEINTENT_INTERNAL, 'TR1', units=tracer_units)
+         tracer%itemType = MAPL_STATEITEM_FIELD
+         tracer%geom_id = mapl_new_GeomId(tracer_geom_id)
+         call src_spec%add_var_spec(tracer)
+
+         quantity_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity')
+         quantity_member%itemType = MAPL_STATEITEM_FIELD
+         quantity_member%callback_member_alias = 'TR1'
+      end if
+      cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
+      cb_export%itemType = MAPL_STATEITEM_STATE
+      cb_export%callback_interface_id = interface_id
+      call cb_export%declare_member('quantity', quantity_member, rc=status)
+      @assertEqual(0, status)
+      if (present(second_tracer_units)) then
+         tracer_2 = make_var(ESMF_STATEINTENT_INTERNAL, 'TR2', units=second_tracer_units)
+         tracer_2%itemType = MAPL_STATEITEM_FIELD
+         tracer_2%geom_id = mapl_new_GeomId(INVOKER_GEOM_ID)
+         call src_spec%add_var_spec(tracer_2)
+
+         quantity_2_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity2')
+         quantity_2_member%itemType = MAPL_STATEITEM_FIELD
+         quantity_2_member%callback_member_alias = 'TR2'
+         call cb_export%declare_member('quantity2', quantity_2_member, rc=status)
+         @assertEqual(0, status)
+      end if
+      call src_spec%add_var_spec(cb_export)
+
+      cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
+      cb_import%callback_interface_id = interface_id
+      invoker_spec => invoker_meta%get_component_spec()
+      call invoker_spec%add_var_spec(cb_import)
+
+      call gb%advertise(src_meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(invoker_meta, status)
+      @assertEqual(0, status)
+      call gb%advertise(parent_meta, status)
+      @assertEqual(0, status)
+
+      conn = MatchConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt(state_intent='export', short_name='cb')), &
+           ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='cb')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_compat_fixture
+
+   function reuse_entry_registered(parent_meta) result(registered)
+      type(OuterMetaComponent), pointer, intent(in) :: parent_meta
+      logical :: registered
+
+      type(GriddedComponentDriver) :: invoker_driver
+      type(ESMF_GridComp) :: invoker_gc
+      type(OuterMetaComponent), pointer :: invoker_meta
+      type(ComponentGraph), pointer :: invoker_graph, parent_graph
+      type(NodeId), pointer :: import_id, reuse_entry
+      integer :: status
+
+      invoker_driver = parent_meta%get_child('INVOKER', rc=status)
+      invoker_gc = invoker_driver%get_gridcomp()
+      invoker_meta => get_outer_meta(invoker_gc, rc=status)
+      invoker_graph => invoker_meta%get_component_graph()
+      import_id => invoker_graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'cb'))
+      parent_graph => parent_meta%get_component_graph()
+      reuse_entry => parent_graph%get_reuse_entry('CALLBACK_COLLECTION:' // import_id%to_string())
+      registered = associated(reuse_entry)
+   end function reuse_entry_registered
+
+   ! The member's grid is not the Invoker's: connect fails, naming the
+   ! argument, the server's State and the Invoker, and registers nothing.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_member_on_another_grid_fails_naming_argument_and_invoker(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('grid', tracer_units='m', tracer_geom_id=INVOKER_GEOM_ID + 1, &
+           parent_meta=parent_meta, rc=status)
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in GEOMETRY; " // &
+           "a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      ! Drain the failure raised inside the wiring before any plain assert:
+      ! those return early while an exception is queued.
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      @assertFalse(reuse_entry_registered(parent_meta), message='a mismatched member left a registered collection')
+      _UNUSED_DUMMY(this)
+   end subroutine test_member_on_another_grid_fails_naming_argument_and_invoker
+
+   ! The interface declares a concrete unit and the alias member's tracer is
+   ! in another: connect fails naming the units.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_member_in_other_units_fails_naming_units(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('units', interface_units='m', tracer_units='km', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status)
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in PHYSICAL_UNITS; " // &
+           "a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      @assertFalse(reuse_entry_registered(parent_meta), message='a mismatched member left a registered collection')
+      _UNUSED_DUMMY(this)
+   end subroutine test_member_in_other_units_fails_naming_units
+
+   ! Same grid and same units: binds, nothing reported, collection registered.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_same_grid_same_units_binds(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('same', interface_units='m', tracer_units='m', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status)
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertTrue(reuse_entry_registered(parent_meta), message='a compatible member did not bind')
+      _UNUSED_DUMMY(this)
+   end subroutine test_same_grid_same_units_binds
+
+   ! An interface that declares no unit compares none: the owner's units
+   ! stand, as in legacy.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_undeclared_interface_unit_compares_no_units(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('nounit', tracer_units='km', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status)
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertTrue(reuse_entry_registered(parent_meta), message='a member with owner units did not bind')
+      _UNUSED_DUMMY(this)
+   end subroutine test_undeclared_interface_unit_compares_no_units
+
+   ! Same as the grid test, for a member that is a Field of its own rather
+   ! than an alias of an INTERNAL tracer.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_plain_member_on_another_grid_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('plain-grid', tracer_units='m', tracer_geom_id=INVOKER_GEOM_ID + 1, &
+           parent_meta=parent_meta, rc=status, plain_member=.true.)
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in GEOMETRY; " // &
+           "a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      @assertFalse(reuse_entry_registered(parent_meta), message='a mismatched member left a registered collection')
+      _UNUSED_DUMMY(this)
+   end subroutine test_plain_member_on_another_grid_fails
+
+   ! A member whose geometry is still DEFERRED cannot be compared: connect
+   ! fails and names the unresolved kind.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_member_with_deferred_geometry_fails_naming_kind(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('deferred', tracer_units='m', tracer_geom_id=INVOKER_GEOM_ID, &
+           parent_meta=parent_meta, rc=status, plain_member=.true., deferred_geometry=.true.)
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER': " // &
+           "still unresolved (DEFERRED) in GEOMETRY; the member must be resolved before callbacks bind"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the unresolved-characteristic failure text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      @assertFalse(reuse_entry_registered(parent_meta), message='an unresolved member left a registered collection')
+      _UNUSED_DUMMY(this)
+   end subroutine test_member_with_deferred_geometry_fails_naming_kind
+
+   ! Each argument is compared on its own: the first declares a unit its
+   ! member meets, the second declares none and its member is in other units,
+   ! so nothing of the first may be compared against the second.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_argument_without_unit_after_one_with_unit_binds(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('unit-then-none', interface_units='kg', tracer_units='kg', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status, &
+           second_tracer_units='km')
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertTrue(reuse_entry_registered(parent_meta), message='a later argument was compared against an earlier one')
+      _UNUSED_DUMMY(this)
+   end subroutine test_argument_without_unit_after_one_with_unit_binds
+
+   ! The first argument declares no unit and its member is in km; the second
+   ! declares m and its member is in km: only the second differs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_second_argument_in_other_units_fails_naming_it(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('none-then-unit', tracer_units='km', &
+           tracer_geom_id=INVOKER_GEOM_ID, parent_meta=parent_meta, rc=status, &
+           second_tracer_units='km', second_interface_units='m')
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity2' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in PHYSICAL_UNITS; " // &
+           "a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised for the second argument')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      _UNUSED_DUMMY(this)
+   end subroutine test_second_argument_in_other_units_fails_naming_it
+
+   @before
+   subroutine reset_registry_before(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call reset_callback_registry_for_testing()
+      _UNUSED_DUMMY(this)
+   end subroutine reset_registry_before
+
+   @after
+   subroutine reset_registry_after(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call reset_callback_registry_for_testing()
+      _UNUSED_DUMMY(this)
+   end subroutine reset_registry_after
+
+end module Test_CallbackCompatibility
