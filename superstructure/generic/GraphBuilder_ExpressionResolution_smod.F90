@@ -154,7 +154,9 @@ contains
    ! by import_item, built in `graph` (the connecting graph): a result node
    ! fed by an ExpressionTransform whose inputs are the referenced sibling
    ! exports, each through its own extension chain to the result's
-   ! consumer-adopted kinds. Consumers whose results agree on those kinds
+   ! consumer-adopted kinds (a BRACKET input also through its time
+   ! interpolation to a Field, so the expression sees interpolated values,
+   ! as in legacy). Consumers whose results agree on those kinds
    ! share one evaluation (EXPREVAL: key). All input chains are built before
    ! the transform, so a failing input leaves no partial evaluation.
    ! `evaluated` is false when the names are invalid (the expression hook
@@ -273,12 +275,14 @@ contains
       if (graph_mode() /= GRAPH_MODE_REGISTRY) then
          do i = 1, names%size()
             name => names%of(i)
-            ! ExpressionTransform reads each input as a Field, so a bundle
-            ! input (VECTOR, SERVICE, BRACKET, ...) is refused here rather
-            ! than failing when the transform computes.
+            ! A BRACKET input is interpolated to a Field by its extension
+            ! chain; any other bundle input (VECTOR, SERVICE, ...) cannot
+            ! be read as a Field, so it is refused here rather than failing
+            ! when the transform computes.
             input_desc => mutable_descriptor(graph, input_ids(i), _RC)
             input_type = input_desc%get_declared_item_type()
-            if (input_type /= MAPL_STATEITEM_FIELD) then
+            if (input_type /= MAPL_STATEITEM_FIELD .and. &
+                 input_type /= MAPL_STATEITEM_BRACKET) then
                problem = 'unsupported_item_class:' // itemtype_name(input_type)
                _RETURN(_SUCCESS)
             end if
@@ -401,8 +405,10 @@ contains
       end subroutine result_characteristic
 
       ! What an input must become: the result's value for each adopted kind
-      ! the input has. With `full`, also the input's other entries (for
-      ! materialization), so units and dimensions stay the input's own.
+      ! the input has, and a Field for a BRACKET (interpolated before the
+      ! expression is evaluated). With `full`, also the input's other
+      ! entries (for materialization), so units and dimensions stay the
+      ! input's own.
       subroutine input_goal(input, goal, rc, full)
          type(StateItemDescriptor), target, intent(in) :: input
          type(StateItemDescriptor), intent(inout) :: goal
@@ -431,6 +437,9 @@ contains
             call result_characteristic(j, value, has_value, _RC)
             if (has_value) call goal%set_characteristic(kinds(j), value, _RC)
          end do
+         if (input%get_declared_item_type() == MAPL_STATEITEM_BRACKET) then
+            call goal%set_item_class(MAPL_STATEITEM_FIELD, _RC)
+         end if
          _RETURN(_SUCCESS)
       end subroutine input_goal
 

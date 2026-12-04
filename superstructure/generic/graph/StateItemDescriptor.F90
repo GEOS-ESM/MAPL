@@ -118,6 +118,7 @@ module mapl_StateItemDescriptor_mod
       procedure :: set_declared_item_type => descriptor_set_declared_item_type
       procedure :: take_declared_item_type_from_shape => &
            descriptor_take_declared_item_type_from_shape
+      procedure :: set_item_class => descriptor_set_item_class
       procedure :: set_fill_value => descriptor_set_fill_value
       procedure :: get_fill_value => descriptor_get_fill_value
       procedure :: set_bracket_size => descriptor_set_bracket_size
@@ -857,6 +858,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine descriptor_take_declared_item_type_from_shape
+
+   ! The declared type and the ITEM_SHAPE entry change together: chain
+   ! building compares the shape entry while materialization reads the
+   ! declared type, and a goal where they disagree would match one and
+   ! not the other.
+   subroutine descriptor_set_item_class(this, item_class, rc)
+      class(StateItemDescriptor), intent(inout) :: this
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      this%declared_item_type = item_class
+      call this%set_characteristic(ITEM_SHAPE_CHARACTERISTIC_KIND, &
+           ItemShapeCharacteristic(item_class), _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_set_item_class
 
    subroutine descriptor_set_fill_value(this, fill_value)
       class(StateItemDescriptor), intent(inout) :: this

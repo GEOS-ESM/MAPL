@@ -59,7 +59,7 @@ module Test_GraphBuilderMaterializeGate
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_ReexportConnection_mod, only: ReexportConnection
-   use mapl_NodeId_mod, only: NodeId
+   use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -93,7 +93,9 @@ module Test_GraphBuilderMaterializeGate
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_SERVICE
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELDBUNDLE
    use mapl_field_bundle_api, only: MAPL_FieldBundlesAreAliased, MAPL_FieldBundleGet, MAPL_FieldBundleSet
+   use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag, MAPL_FIELDBUNDLETYPE_BRACKET
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
@@ -5168,6 +5170,468 @@ contains
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(p_meta)
    end subroutine test_expression_bundle_input_reported_unsupported
+
+   ! P holds SRC and DST. SRC exports one item per entry of names (of the
+   ! class in classes; a BRACKET gets two members) and expr, the expression
+   ! text; DST imports expr as the FIELD I. All items are R4, in metres, on
+   ! one 2x2 geom. Graph mode, nothing aliased (legacy left no item), and
+   ! the connection resolved with materialization on. With expression_2, SRC
+   ! also exports expr2 of that text, which DST imports as I2 of typekind_2.
+   subroutine make_expression_input_fixture(names, classes, expression, &
+        p_meta, src_meta, unsupported, rc, expression_2, typekind_2)
+      character(*), intent(in) :: names(:)
+      type(ESMF_StateItem_Flag), intent(in) :: classes(:)
+      character(*), intent(in) :: expression
+      type(OuterMetaComponent), pointer, intent(out) :: p_meta, src_meta
+      type(GraphResolutionEntryVector), intent(out) :: unsupported
+      integer, intent(out) :: rc
+      character(*), optional, intent(in) :: expression_2
+      type(ESMF_TypeKind_Flag), optional, intent(in) :: typekind_2
+
+      type(OuterMetaComponent), pointer :: dst_meta
+      type(ESMF_GridComp) :: p_gc, gc
+      type(GriddedComponentDriver) :: driver
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: spec
+      type(SimpleConnection) :: conn
+      type(VariableSpec) :: var_spec
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(GraphResolutionEntryVector) :: unresolved
+      integer :: status, i
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      _VERIFY(status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      _VERIFY(status)
+      call GeomSetId(geom, 317, rc=status)
+      _VERIFY(status)
+
+      call make_outer_meta('comp_expression_inputs_p', p_gc, p_meta, _RC)
+      child_spec = ChildSpec()
+      call p_meta%add_child('SRC', child_spec, _RC)
+      call p_meta%add_child('DST', child_spec, _RC)
+      driver = p_meta%get_child('SRC', _RC)
+      gc = driver%get_gridcomp()
+      src_meta => get_outer_meta(gc, _RC)
+      driver = p_meta%get_child('DST', _RC)
+      gc = driver%get_gridcomp()
+      dst_meta => get_outer_meta(gc, _RC)
+
+      spec => src_meta%get_component_spec()
+      do i = 1, size(names)
+         var_spec = make_var(ESMF_STATEINTENT_EXPORT, names(i), units='m')
+         var_spec%geom = geom
+         var_spec%typekind = ESMF_TYPEKIND_R4
+         var_spec%itemType = classes(i)
+         if (classes(i) == MAPL_STATEITEM_BRACKET) var_spec%bracket_size = 2
+         call spec%add_var_spec(var_spec)
+      end do
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, 'expr', units='m')
+      var_spec%geom = geom
+      var_spec%typekind = ESMF_TYPEKIND_R4
+      var_spec%itemType = MAPL_STATEITEM_EXPRESSION
+      var_spec%expression = expression
+      call spec%add_var_spec(var_spec)
+      if (present(expression_2)) then
+         var_spec%short_name = 'expr2'
+         var_spec%expression = expression_2
+         call spec%add_var_spec(var_spec)
+      end if
+
+      var_spec = make_var(ESMF_STATEINTENT_IMPORT, 'I', units='m')
+      var_spec%geom = geom
+      var_spec%typekind = ESMF_TYPEKIND_R4
+      spec => dst_meta%get_component_spec()
+      call spec%add_var_spec(var_spec)
+      if (present(expression_2)) then
+         var_spec%short_name = 'I2'
+         var_spec%typekind = typekind_2
+         call spec%add_var_spec(var_spec)
+      end if
+
+      conn = SimpleConnection( &
+           ConnectionPt('SRC', VirtualConnectionPt( &
+           state_intent='export', short_name='expr')), &
+           ConnectionPt('DST', VirtualConnectionPt( &
+           state_intent='import', short_name='I')))
+      spec => p_meta%get_component_spec()
+      call spec%add_connection(conn)
+      if (present(expression_2)) then
+         conn = SimpleConnection( &
+              ConnectionPt('SRC', VirtualConnectionPt( &
+              state_intent='export', short_name='expr2')), &
+              ConnectionPt('DST', VirtualConnectionPt( &
+              state_intent='import', short_name='I2')))
+         call spec%add_connection(conn)
+      end if
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.true.)
+      call gb%advertise(src_meta, _RC)
+      call gb%advertise(dst_meta, _RC)
+      call gb%resolve_connections(p_meta, unresolved_imports=unresolved, &
+           unsupported_characteristics=unsupported, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      _VERIFY(status)
+      rc = 0
+   end subroutine make_expression_input_fixture
+
+   ! The evaluation (transform) node that feeds the import I (or
+   ! import_name) of DST in the hierarchy, and the result node between them.
+   subroutine find_expression_evaluation(p_meta, evaluation_id, result_id, &
+        import_name)
+      type(OuterMetaComponent), pointer, intent(in) :: p_meta
+      type(NodeId), intent(out) :: evaluation_id, result_id
+      character(*), optional, intent(in) :: import_name
+
+      type(ComponentGraph), pointer :: pg
+      type(DependencyNetwork), pointer :: net
+      type(OuterMetaComponent), pointer :: dst_meta
+      type(ComponentGraph), pointer :: dg
+      type(NodeId), pointer :: import_id
+      type(GriddedComponentDriver) :: driver
+      type(ESMF_GridComp) :: gc
+      character(:), allocatable :: name
+      integer :: status
+
+      name = 'I'
+      if (present(import_name)) name = import_name
+      pg => p_meta%get_component_graph()
+      driver = p_meta%get_child('DST', rc=status)
+      gc = driver%get_gridcomp()
+      dst_meta => get_outer_meta(gc, rc=status)
+      dg => dst_meta%get_component_graph()
+      import_id => dg%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, name))
+      net => pg%get_network(pg%get_forward_network_id())
+      result_id = single_predecessor(net, import_id)
+      evaluation_id = single_predecessor(net, result_id)
+   end subroutine find_expression_evaluation
+
+   ! Fills the two members of the BRACKET export `name` of meta and sets
+   ! the interpolation weights (offset, weight of member 1, of member 2).
+   subroutine fill_bracket_export(meta, name, member_1, member_2, weights)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      character(*), intent(in) :: name
+      real, intent(in) :: member_1, member_2, weights(3)
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id_ptr
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field), allocatable :: members(:)
+      real(ESMF_KIND_R4), pointer :: x(:)
+      integer :: status
+
+      graph => meta%get_component_graph()
+      id_ptr => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, name))
+      @assertTrue(associated(id_ptr))
+      node => graph%get_node(id_ptr)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         bundle = payload%get_field_bundle(rc=status)
+         @assertEqual(0, status)
+         call MAPL_FieldBundleGet(bundle, fieldList=members, rc=status)
+         @assertEqual(0, status)
+         @assertEqual(2, size(members))
+         call assign_fptr(members(1), x, rc=status)
+         x = member_1
+         call assign_fptr(members(2), x, rc=status)
+         x = member_2
+         call MAPL_FieldBundleSet(bundle, interpolation_weights=weights, &
+              bracket_updated=.true., rc=status)
+         @assertEqual(0, status)
+      class default
+         @assertTrue(.false., 'bracket export is not a state item')
+      end select
+   end subroutine fill_bracket_export
+
+   ! The first value of the Field the node holds as payload.
+   real function first_value_of(graph, id) result(value)
+      type(ComponentGraph), pointer, intent(in) :: graph
+      type(NodeId), intent(in) :: id
+
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R4), pointer :: x(:)
+      integer :: status
+
+      value = -999.
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         field = payload%get_field(rc=status)
+         @assertEqual(0, status)
+         call assign_fptr(field, x, rc=status)
+         @assertEqual(0, status)
+         value = x(1)
+      class default
+         @assertTrue(.false., 'node is not a state item')
+      end select
+   end function first_value_of
+
+   ! Switch ON graph mode, an expression over two BRACKET exports: each
+   ! input reaches the transform through its own chain (a Field of its
+   ! own, fed by a transform from the bracket), and nothing is reported
+   ! unsupported. The ownership check catches a port bound to the bracket
+   ! export itself.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bracket_expression_inputs_get_own_chains(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(ComponentGraph), pointer :: pg, sg
+      type(NodeId) :: evaluation_id, result_id
+      type(NodeId), pointer :: bound, export_id
+      character(2), parameter :: NAMES(2) = ['E1', 'E2']
+      integer :: status, i
+
+      call make_expression_input_fixture(NAMES, &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_BRACKET], 'E1+E2', &
+           p_meta, src_meta, unsupported, status)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      if (unsupported%size() /= 0) return
+
+      call find_expression_evaluation(p_meta, evaluation_id, result_id)
+      @assertTrue(evaluation_id%is_valid())
+      if (.not. evaluation_id%is_valid()) return
+      pg => p_meta%get_component_graph()
+      sg => src_meta%get_component_graph()
+      do i = 1, size(NAMES)
+         bound => pg%get_port_binding(pg%get_forward_network_id(), &
+              evaluation_id, NAMES(i))
+         @assertTrue(associated(bound))
+         if (.not. associated(bound)) return
+         export_id => sg%get_resource_index( &
+              item_key(ESMF_STATEINTENT_EXPORT, NAMES(i)))
+         @assertFalse(bound == export_id)
+         @assertTrue(pg%owns_node(bound))
+         call assert_interpolated_from(pg, bound, export_id)
+      end do
+      _UNUSED_DUMMY(this)
+   end subroutine test_bracket_expression_inputs_get_own_chains
+
+   ! The node `bound` holds a Field and its only producer is a transform
+   ! whose only producer is `source`.
+   subroutine assert_interpolated_from(graph, bound, source)
+      type(ComponentGraph), pointer, intent(in) :: graph
+      type(NodeId), intent(in) :: bound
+      type(NodeId), pointer, intent(in) :: source
+
+      type(DependencyNetwork), pointer :: net
+      type(NodeId) :: producer, origin
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      logical :: is_transform
+      integer :: status
+
+      net => graph%get_network(graph%get_forward_network_id())
+      node => graph%get_node(bound)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         @assertTrue(payload%itemType(rc=status) == ESMF_STATEITEM_FIELD)
+      class default
+         @assertTrue(.false., 'bound node is not a state item')
+      end select
+      producer = single_predecessor(net, bound)
+      node => graph%get_node(producer)
+      is_transform = .false.
+      select type (node)
+      type is (TransformGraphNode)
+         is_transform = .true.
+      end select
+      @assertTrue(is_transform)
+      origin = single_predecessor(net, producer)
+      @assertTrue(origin == source)
+   end subroutine assert_interpolated_from
+
+   ! Switch ON graph mode, E1*E2 over two BRACKET exports whose members
+   ! and weights differ: each bracket is interpolated first (E1: 1 and 3
+   ! at weights .25/.75 gives 2.5; E2: 2 and 10 at .5/.5 gives 6), then
+   ! the product is taken: 15. Taking the product of the members first
+   ! and interpolating after gives 23 (weights of E1) or 16 (weights of
+   ! E2), never 15.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bracket_expression_interpolates_before_evaluating(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(ComponentGraph), pointer :: pg
+      type(NodeId) :: evaluation_id, result_id
+      integer :: status
+
+      call make_expression_input_fixture(['E1', 'E2'], &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_BRACKET], 'E1*E2', &
+           p_meta, src_meta, unsupported, status)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      if (unsupported%size() /= 0) return
+      call find_expression_evaluation(p_meta, evaluation_id, result_id)
+      @assertTrue(result_id%is_valid())
+      if (.not. result_id%is_valid()) return
+
+      call fill_bracket_export(src_meta, 'E1', 1., 3., [0., .25, .75])
+      call fill_bracket_export(src_meta, 'E2', 2., 10., [0., .5, .5])
+      pg => p_meta%get_component_graph()
+      call pg%update(result_id, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(15., first_value_of(pg, result_id), tolerance=1.e-4)
+      _UNUSED_DUMMY(this)
+   end subroutine test_bracket_expression_interpolates_before_evaluating
+
+   ! Switch ON graph mode, two expressions over the same BRACKET exports
+   ! for consumers of the same typekind: two evaluations, but each bracket
+   ! has one chain, so both evaluations bind the same node for it.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bracket_chain_is_shared_by_equal_goals(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(ComponentGraph), pointer :: pg
+      type(NodeId) :: evaluation_1, evaluation_2, result_1, result_2
+      type(NodeId), pointer :: bound_1, bound_2
+      integer :: status
+
+      call make_expression_input_fixture(['E1', 'E2'], &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_BRACKET], 'E1+E2', &
+           p_meta, src_meta, unsupported, status, &
+           expression_2='E1*E2', typekind_2=ESMF_TYPEKIND_R4)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      if (unsupported%size() /= 0) return
+      call find_expression_evaluation(p_meta, evaluation_1, result_1)
+      call find_expression_evaluation(p_meta, evaluation_2, result_2, 'I2')
+      @assertTrue(evaluation_1%is_valid())
+      @assertTrue(evaluation_2%is_valid())
+      if (.not. (evaluation_1%is_valid() .and. evaluation_2%is_valid())) return
+      @assertFalse(evaluation_1 == evaluation_2)
+
+      pg => p_meta%get_component_graph()
+      bound_1 => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_1, 'E1')
+      bound_2 => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_2, 'E1')
+      @assertTrue(associated(bound_1) .and. associated(bound_2))
+      if (.not. (associated(bound_1) .and. associated(bound_2))) return
+      @assertTrue(bound_1 == bound_2)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(src_meta)
+   end subroutine test_bracket_chain_is_shared_by_equal_goals
+
+   ! As above, but the second consumer has another typekind, so the goal
+   ! differs: the bracket gets a second chain, not the first one reused.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bracket_chains_differ_for_different_goals(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(ComponentGraph), pointer :: pg
+      type(NodeId) :: evaluation_1, evaluation_2, result_1, result_2
+      type(NodeId), pointer :: bound_1, bound_2
+      integer :: status
+
+      call make_expression_input_fixture(['E1', 'E2'], &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_BRACKET], 'E1+E2', &
+           p_meta, src_meta, unsupported, status, &
+           expression_2='E1*E2', typekind_2=ESMF_TYPEKIND_R8)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      if (unsupported%size() /= 0) return
+      call find_expression_evaluation(p_meta, evaluation_1, result_1)
+      call find_expression_evaluation(p_meta, evaluation_2, result_2, 'I2')
+      @assertTrue(evaluation_1%is_valid())
+      @assertTrue(evaluation_2%is_valid())
+      if (.not. (evaluation_1%is_valid() .and. evaluation_2%is_valid())) return
+
+      pg => p_meta%get_component_graph()
+      bound_1 => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_1, 'E1')
+      bound_2 => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_2, 'E1')
+      @assertTrue(associated(bound_1) .and. associated(bound_2))
+      if (.not. (associated(bound_1) .and. associated(bound_2))) return
+      @assertFalse(bound_1 == bound_2)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(src_meta)
+   end subroutine test_bracket_chains_differ_for_different_goals
+
+   ! Switch ON graph mode, a FIELD export and a BRACKET export in one
+   ! expression: only the bracket gets a chain; the Field is bound as it is.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_expression_mixes_field_and_bracket_inputs(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(ComponentGraph), pointer :: pg, sg
+      type(NodeId) :: evaluation_id, result_id
+      type(NodeId), pointer :: bound, export_id
+      integer :: status
+
+      call make_expression_input_fixture(['E1', 'F1'], &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD], 'E1+F1', &
+           p_meta, src_meta, unsupported, status)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      if (unsupported%size() /= 0) return
+      call find_expression_evaluation(p_meta, evaluation_id, result_id)
+      @assertTrue(result_id%is_valid())
+      if (.not. result_id%is_valid()) return
+
+      pg => p_meta%get_component_graph()
+      sg => src_meta%get_component_graph()
+      bound => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_id, 'F1')
+      export_id => sg%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'F1'))
+      @assertTrue(associated(bound))
+      if (.not. associated(bound)) return
+      @assertTrue(bound == export_id)
+      bound => pg%get_port_binding(pg%get_forward_network_id(), &
+           evaluation_id, 'E1')
+      @assertTrue(associated(bound))
+      if (.not. associated(bound)) return
+      @assertTrue(pg%owns_node(bound))
+      _UNUSED_DUMMY(this)
+   end subroutine test_expression_mixes_field_and_bracket_inputs
+
+   ! Switch ON graph mode, an expression input that is a FIELDBUNDLE has no
+   ! Field to read and no time interpolation: it is reported at resolve time
+   ! as unsupported_item_class:FIELDBUNDLE and no evaluation is built.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_expression_fieldbundle_input_still_unsupported(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(GraphResolutionEntryVector) :: unsupported
+      type(GraphResolutionEntry), pointer :: entry
+      integer :: status, st_e
+
+      call make_expression_input_fixture(['E1', 'E2'], &
+           [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELDBUNDLE], 'E1+E2', &
+           p_meta, src_meta, unsupported, status)
+      @assertEqual(0, status)
+      @assertEqual(1, unsupported%size())
+      if (unsupported%size() == 1) then
+         entry => unsupported%at(1, st_e)
+         @assertEqual('unsupported_item_class:FIELDBUNDLE', entry%reason)
+      end if
+      _UNUSED_DUMMY(this)
+   end subroutine test_expression_fieldbundle_input_still_unsupported
 
    ! Switch OFF (production): legacy has filled the user states. Population
    ! must leave legacy Fields where they are: INTERNAL is not touched, a
