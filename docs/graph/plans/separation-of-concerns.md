@@ -1926,7 +1926,30 @@ affected scenarios to ready (unless masked: M3).
     not gate the merge (the merge-date estimate drops by about 1.5 days).
     Until then the user-states switch cannot be turned on for a component
     with a SERVICE item.
-  - **Status:** not started (after the develop merge)
+  - Owner decision (2026-12-04, GEOS survey `ServiceSurvey`): the graph
+    gets a LIMITED SERVICE, because every SERVICE use in the ported GEOS
+    components is uniform (same grid and levels, in-place update, rank-3
+    consumers, five services: `TRADV`, `TRDIFF`, `MTR`, `TRCHEM`,
+    `TRANA`). It stays small, isolated and retirable (one new
+    `GraphBuilder` submodule, no change to other characteristics or
+    callbacks), because if all GEOS uses are ported to callbacks before
+    MAPL v3.0.0 is released, SERVICE is dropped then with no backward
+    compatibility concern. Limits: a geometry or vertical mismatch, a
+    duplicate member name, or an unsplit ungridded field is an error at
+    connect (SERVICE never mixes characteristics); `service_with_geom`
+    (commented out since #4931) becomes the mismatch test. DU and SS
+    aerosol fields with extra bins are split into one member per bin in
+    the SERVICE bundle (as MAPL2 `PutFieldInBundle__`); the callback
+    conformance rule has no equivalent, and the callback design excludes
+    ungridded split/batch, so dropping SERVICE before v3.0.0 also needs a
+    bin mechanism for callbacks or separate GEOS fields. Many former
+    service items should become explicit imports (as in the TURB port;
+    `TRCHEM` may have been missed). `both` mode: the graph logs a
+    mismatch and the legacy path decides; a component may not subscribe
+    to its own service. The `AERO` state methods (optics, activation) and
+    the CICE surface coupling stay callbacks, after the callback PR.
+  - **Status:** not started (after the develop merge; briefed after the
+    callback PR merges)
 - Owner decisions for `C2-alias-owner` and `C2-alias-nonfield`
   (2026-11-09, from the preflight): one author, two commits (R1, then R2),
   separate reviews. A SERVICE pair is aliased like any bundle (no special
