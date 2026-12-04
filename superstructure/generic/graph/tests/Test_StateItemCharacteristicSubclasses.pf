@@ -74,7 +74,8 @@ module Test_StateItemCharacteristicSubclasses
    use StateItemTestSupport_mod, only: make_latlon_geom
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
    use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_FieldEmptyCreate, &
-        ESMF_FieldBundleCreate, ESMF_Info, ESMF_InfoDestroy
+        ESMF_FieldBundleCreate, ESMF_FieldBundleAdd, ESMF_Info, &
+        ESMF_InfoDestroy
    use mapl_field_api, only: MAPL_FieldSet
    use mapl_field_bundle_api, only: MAPL_FieldBundleSet
    use mapl_GraphStateItem_mod, only: GraphStateItem
@@ -568,6 +569,267 @@ contains
       call center%build_transform(edge, transformer, rc=status)
       @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
    end subroutine test_vertical_stagger_build_transform_unsupported
+
+   @test
+   subroutine test_vertical_stagger_marked_fills_from_memberless_bundle()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vert_stagger())
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_CENTER%to_string(), held%to_string())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_marked_fills_from_memberless_bundle
+
+   @test
+   subroutine test_vertical_stagger_marked_fills_from_field()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_EDGE, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_EDGE%to_string(), held%to_string())
+   end subroutine test_vertical_stagger_marked_fills_from_field
+
+   @test
+   subroutine test_vertical_stagger_marked_never_takes_component_none()
+      type(VerticalStaggerCharacteristic) :: marked, plain
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_vert_stagger())
+
+      call defaults%set_component_scope()
+      call marked%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call plain%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = plain%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_NONE%to_string(), held%to_string())
+   end subroutine test_vertical_stagger_marked_never_takes_component_none
+
+   @test
+   subroutine test_vertical_stagger_declared_differs_from_recorded()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      character(:), allocatable :: expected
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalStaggerCharacteristic(VERTICAL_STAGGER_NONE)
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_NONE%to_string(), held%to_string())
+      expected = 'vertical stagger: item A:X declares ' // &
+           VERTICAL_STAGGER_NONE%to_string() // &
+           ' but its provider recorded ' // &
+           VERTICAL_STAGGER_CENTER%to_string() // &
+           "; declare 'vertical_dim_spec: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_declared_differs_from_recorded
+
+   @test
+   subroutine test_vertical_stagger_declared_equal_or_unrecorded_passes()
+      type(VerticalStaggerCharacteristic) :: equal, unrecorded
+      type(CharacteristicDefaults) :: defaults, none_recorded
+      type(ESMF_Field) :: field, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+      equal = VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER)
+      call equal%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call equal%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', equal%resolution_conflict('A:X'))
+
+      bare = ESMF_FieldEmptyCreate(name='g', rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+      unrecorded = VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER)
+      call unrecorded%harvest(bare_handle, none_recorded, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(none_recorded%has_vert_stagger())
+      call unrecorded%resolve_deferred(none_recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', unrecorded%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_declared_equal_or_unrecorded_passes
+
+   ! The component's NONE is a default, not a declaration to check against.
+   @test
+   subroutine test_vertical_stagger_component_default_never_conflicts()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: component, recorded
+      integer :: status
+
+      call component%set_component_scope()
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(entry%wants_harvest())
+
+      call recorded%set_vert_stagger(VERTICAL_STAGGER_CENTER)
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_component_default_never_conflicts
+
+   ! The graph writes the declared stagger on a bundle's Info; the provider's
+   ! record is on the members, and must not be masked by that Info.
+   @test
+   subroutine test_vertical_stagger_populated_bundle_reads_member()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: member
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      member = ESMF_FieldEmptyCreate(name='m', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(member, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldBundleAdd(bundle, [member], rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalStaggerCharacteristic(VERTICAL_STAGGER_NONE)
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           'recorded ' // VERTICAL_STAGGER_CENTER%to_string()) > 0)
+   end subroutine test_vertical_stagger_populated_bundle_reads_member
+
+   ! What a marked entry took is the provider's value: a later, different
+   ! record neither conflicts with it nor replaces it.
+   @test
+   subroutine test_vertical_stagger_marked_entry_is_filled_once()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: first, second
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      call entry%harvest(handle, first, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(first, rc=status)
+      @assertEqual(0, status)
+
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_EDGE, &
+           rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%wants_harvest())
+      call entry%harvest(handle, second, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(second%has_vert_stagger())
+      call second%set_vert_stagger(VERTICAL_STAGGER_EDGE)
+      call entry%resolve_deferred(second, rc=status)
+      @assertEqual(0, status)
+
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_CENTER%to_string(), held%to_string())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_marked_entry_is_filled_once
 
    ! --- VerticalOrientationCharacteristic ---
 

@@ -373,6 +373,7 @@ A structural kind with a DEFERRED value and no built-in default.
 |---|---|---|
 | CENTER, EDGE or an explicit NONE | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | SPECIFIED |
 | `VERTICAL_STAGGER_MIRROR` | same | MIRRORED (mirror only on an import or expression export: generic rule, A21) |
+| `vertical_stagger_deferred` (explicit marker, `vertical_dim_spec: deferred`; plain exports and internals) | same | DEFERRED, no value, never takes the component's NONE |
 | unallocated or `VERTICAL_STAGGER_INVALID`, with `mirror_vgrid` | same | MIRRORED |
 | unallocated or `VERTICAL_STAGGER_INVALID`, otherwise | same | DEFERRED |
 | nothing declared | EXPRESSION | MIRRORED (the §2.4 allowlist case) |
@@ -383,20 +384,32 @@ A structural kind with a DEFERRED value and no built-in default.
   `vertical_dim_spec`; the factory treats that as undeclared.
 - `CharacteristicDefaults` carries `component_scope` (set by GEOM_B, so
   "no vertical grid" means the component has none, not that it is unknown)
-  and `vert_stagger` (harvested from a completed Field, or a bundle's first
-  member, that recorded `vert_staggerloc`; `MAPL_FieldGet` returns
-  `VERTICAL_STAGGER_INVALID` for a field that never recorded one). `resolve_deferred` takes the
-  harvested value first; otherwise a component-scope default with no
-  vertical grid gives SPECIFIED NONE; otherwise the entry stays DEFERRED
-  until harvested, or freeze fails. `drop_if_unsupplied` is not
+  and `vert_stagger` (harvested from a Field, or a bundle, that recorded
+  `vert_staggerloc`: a populated bundle is read from its first member, a
+  memberless one from its own Info, as ExtData fills it; `MAPL_FieldGet` and
+  `MAPL_FieldBundleGet` return `VERTICAL_STAGGER_INVALID` for one that never
+  recorded it).
+  `resolve_deferred` takes the harvested value first; otherwise, for an
+  entry without the marker, a component-scope default with no vertical grid
+  gives SPECIFIED NONE (a default, not a declaration); otherwise the entry
+  stays DEFERRED until harvested, or freeze fails. `drop_if_unsupplied` is not
   overridden: a DEFERRED stagger is never dropped.
 - An explicit NONE stays SPECIFIED NONE even though VerticalGrid has no
   entry for it, so a 2D export still mismatches a 3D import.
 - `needs_extension_for` compares `to_string()` values because
   `VerticalStaggerLoc`'s `==` treats MIRROR as a wildcard.
 - `write_info` writes `vert_staggerloc=` in the STRUCTURAL phase only.
-- `harvest` reads the stagger from a realized field into a DEFERRED
-  entry. A SPECIFIED NONE needs no harvest.
+- `wants_harvest` is true for a DEFERRED entry and for a declared
+  SPECIFIED one (not for the NONE a component default gave, and not for a
+  marked entry once filled: what it took is the provider's value, kept
+  after the first fill, so a later different record neither conflicts nor
+  replaces it). A declared
+  entry that differs from the recorded stagger keeps its value and latches
+  a conflict (`resolution_conflict`), raised at freeze by
+  `StateItemDescriptor%check_conflicts` for every node, consumed or not:
+  "vertical stagger: item <comp>:<item> declares X but its provider
+  recorded Y; declare 'vertical_dim_spec: deferred' to take the provider's".
+  Nothing recorded (INVALID) never fills or conflicts.
 - Test fixtures that build a `VariableSpec` by hand must set
   `vertical_stagger` for the item to settle in a component with a grid.
 

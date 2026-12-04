@@ -2741,9 +2741,17 @@ callbacks; id-only geometry pairs stay unsupported.
 - `F2-internal-marker`: the four deferred markers are allowed on INTERNAL
   items (owner, 2026-12-03); the Statistics gridcomps mark their internal
   items `ungridded_dims_deferred`. **Status:** authored, in review.
-- `F2-3` stagger read-back for memberless bundles; `F2-4` vertical grid and
-  orientation, turning `extdata_bracket_3d` on; `F2-5` docs sweep.
-  **Status:** not started.
+- `F2-3` stagger read-back for memberless bundles. **Status:** authored
+  (gfortran ESSENTIAL 75/75; ifx see the commit message; NAG not run).
+  The marked entry starts DEFERRED and never takes the component's NONE;
+  `harvest` reads the stagger from a Field, a bundle's own Info or its first
+  member; a declared entry that differs from the record latches a conflict
+  raised at freeze. The NONE a component without a vertical grid gives an
+  undeclared entry is a default and never conflicts (conflicting on it broke
+  the history and statistics scenarios, where the component records CENTER).
+  ExtData `add_var_specs` is not marked (see the F2-3 report).
+- `F2-4` vertical grid and orientation, turning `extdata_bracket_3d` on;
+  `F2-5` docs sweep. **Status:** not started.
 
 ### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
 

@@ -11,10 +11,11 @@
 ! SIMPLE_COORD branch of ExtData does. setservices_ungridded is a 2-D
 ! variable with one more file dimension, recorded as ungridded dims. (Both
 ! at once would be a rank-4 field, which the regridder's dynamic-mask path
-! does not slice.) Every variant marks the dims deferred and records them, as
-! ExtData does. setservices_derived declares two such 2-D brackets, E1_ED
-! and E2_ED (constants 1 and 2), and an EXPRESSION export E3_ED = E1_ED+E2_ED
-! declared as ExtData declares its Derived rules (units '<unknown>').
+! does not slice.) Every variant marks the dims and the stagger deferred and
+! records them, as ExtData does. setservices_derived declares two such 2-D
+! brackets, E1_ED and E2_ED (constants 1 and 2), and an EXPRESSION export
+! E3_ED = E1_ED+E2_ED declared as ExtData declares its Derived rules (units
+! '<unknown>').
 ! Each run clears bracket_updated; only a step that "reads the file" fills
 ! the members and sets the weights and the flag.
 module ProtoExtDataBracketGridComp
@@ -78,7 +79,8 @@ contains
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., _RC)
+           ungridded_dims_deferred=.true., &
+           vertical_stagger_deferred=.true., _RC)
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices
@@ -123,12 +125,14 @@ contains
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., _RC)
+           ungridded_dims_deferred=.true., &
+           vertical_stagger_deferred=.true., _RC)
       call mapl_GridCompAddSpec(gc, short_name='E2_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., _RC)
+           ungridded_dims_deferred=.true., &
+           vertical_stagger_deferred=.true., _RC)
       call mapl_GridCompAddSpec(gc, short_name='E3_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_EXPRESSION, &

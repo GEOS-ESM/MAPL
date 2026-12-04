@@ -73,11 +73,14 @@ module Test_GraphBuilderMaterializeGate
         CHARACTERISTIC_STATUS_DEFERRED, operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
-        UNGRIDDED_DIMS_CHARACTERISTIC_KIND
+        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, VERTICAL_STAGGER_CHARACTERISTIC_KIND
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
-   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE
+   use mapl_VerticalStaggerCharacteristic_mod, only: &
+        VerticalStaggerCharacteristic
+   use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, &
+        VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER, VERTICAL_STAGGER_EDGE
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_SERVICE
@@ -3425,6 +3428,219 @@ contains
          @assertEqual(0, held%get_num_ungridded())
       end if
    end subroutine check_provider_dims
+
+   ! Provider read-back of the vertical stagger, set up as for the ungridded
+   ! dims above. The helper checks the harvested descriptor entry and whether
+   ! it latched a conflict; the freeze check is not run, because a CENTER or
+   ! EDGE stagger leaves VERTICAL_GRID DEFERRED here (the freeze messages are
+   ! tested in Test_GraphBuilder_ConvergenceCheck).
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_stagger_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_stagger('stag_bundle', PROVIDER_BUNDLE, &
+           populate=.true., marked=.true., declared=VERTICAL_STAGGER_NONE, &
+           record=.true., recorded=VERTICAL_STAGGER_CENTER, &
+           expected=VERTICAL_STAGGER_CENTER, expect_deferred=.false., &
+           expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_stagger_from_memberless_bundle
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_stagger_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_stagger('stag_field', PROVIDER_FIELD, &
+           populate=.true., marked=.true., declared=VERTICAL_STAGGER_NONE, &
+           record=.true., recorded=VERTICAL_STAGGER_EDGE, &
+           expected=VERTICAL_STAGGER_EDGE, expect_deferred=.false., &
+           expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_stagger_from_field_export
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_stagger_from_internal_field(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_stagger('stag_internal', PROVIDER_FIELD, &
+           populate=.true., marked=.true., declared=VERTICAL_STAGGER_NONE, &
+           record=.true., recorded=VERTICAL_STAGGER_CENTER, &
+           expected=VERTICAL_STAGGER_CENTER, expect_deferred=.false., &
+           expect_conflict=.false., internal=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_stagger_from_internal_field
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_declared_stagger_conflict(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_stagger('stag_declared', PROVIDER_BUNDLE, &
+           populate=.true., marked=.false., declared=VERTICAL_STAGGER_NONE, &
+           record=.true., recorded=VERTICAL_STAGGER_CENTER, &
+           expected=VERTICAL_STAGGER_NONE, expect_deferred=.false., &
+           expect_conflict=.true.)
+      call check_provider_stagger('stag_declared_int', PROVIDER_FIELD, &
+           populate=.true., marked=.false., declared=VERTICAL_STAGGER_NONE, &
+           record=.true., recorded=VERTICAL_STAGGER_EDGE, &
+           expected=VERTICAL_STAGGER_NONE, expect_deferred=.false., &
+           expect_conflict=.true., internal=.true.)
+      call check_provider_stagger('stag_equal', PROVIDER_BUNDLE, &
+           populate=.true., marked=.false., declared=VERTICAL_STAGGER_CENTER, &
+           record=.true., recorded=VERTICAL_STAGGER_CENTER, &
+           expected=VERTICAL_STAGGER_CENTER, expect_deferred=.false., &
+           expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_declared_stagger_conflict
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_stagger_nothing_recorded_changes_nothing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_stagger('stag_nothing', PROVIDER_BUNDLE, &
+           populate=.true., marked=.true., declared=VERTICAL_STAGGER_NONE, &
+           record=.false., recorded=VERTICAL_STAGGER_NONE, &
+           expected=VERTICAL_STAGGER_NONE, expect_deferred=.true., &
+           expect_conflict=.false.)
+      call check_provider_stagger('stag_unrealized', PROVIDER_BUNDLE, &
+           populate=.false., marked=.true., declared=VERTICAL_STAGGER_NONE, &
+           record=.false., recorded=VERTICAL_STAGGER_NONE, &
+           expected=VERTICAL_STAGGER_NONE, expect_deferred=.true., &
+           expect_conflict=.false.)
+      call check_provider_stagger('stag_nothing_decl', PROVIDER_FIELD, &
+           populate=.true., marked=.false., declared=VERTICAL_STAGGER_CENTER, &
+           record=.false., recorded=VERTICAL_STAGGER_NONE, &
+           expected=VERTICAL_STAGGER_CENTER, expect_deferred=.false., &
+           expect_conflict=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_stagger_nothing_recorded_changes_nothing
+
+   subroutine check_provider_stagger(name, provider_kind, populate, marked, &
+        declared, record, recorded, expected, expect_deferred, &
+        expect_conflict, internal)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: populate, marked, record
+      logical, intent(in) :: expect_deferred, expect_conflict
+      type(VerticalStaggerLoc), intent(in) :: declared, recorded, expected
+      logical, optional, intent(in) :: internal
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(NodeId), pointer :: export_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      type(VerticalStaggerLoc) :: held
+      character(:), allocatable :: conflict
+      integer :: status
+      type(GraphBuilder) :: gb
+      type(ESMF_State) :: item_state
+      type(ESMF_StateIntent_Flag) :: item_intent
+
+      item_intent = ESMF_STATEINTENT_EXPORT
+      if (present(internal)) then
+         if (internal) item_intent = ESMF_STATEINTENT_INTERNAL
+      end if
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 343, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = item_intent
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger_deferred = marked
+      if (.not. marked) var_spec%vertical_stagger = declared
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      if (populate) then
+         call gb%populate_state(meta, states, status, own_only=.true.)
+         @assertEqual(0, status)
+         call states%get_state(item_state, item_intent, rc=status)
+         @assertEqual(0, status)
+         if (record) then
+            if (provider_kind == PROVIDER_BUNDLE) then
+               call ESMF_StateGet(item_state, 'E', bundle, rc=status)
+               @assertEqual(0, status)
+               call MAPL_FieldBundleSet(bundle, vert_staggerloc=recorded, &
+                    rc=status)
+               @assertEqual(0, status)
+            else
+               call ESMF_StateGet(item_state, 'E', field, rc=status)
+               @assertEqual(0, status)
+               call MAPL_FieldSet(field, vert_staggerloc=recorded, rc=status)
+               @assertEqual(0, status)
+            end if
+         end if
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      export_id => graph%get_resource_index(item_key(item_intent, 'E'))
+      @assertTrue(associated(export_id))
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+         return
+      end select
+      call descriptor%get_characteristic(VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+           characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (VerticalStaggerCharacteristic)
+         held = characteristic%get_vertical_stagger()
+         if (.not. expect_deferred) then
+            @assertEqual(expected%to_string(), held%to_string())
+         end if
+         @assertTrue(expect_deferred .eqv. &
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+      class default
+         @assertTrue(.false.)
+      end select
+
+      ! A failing freeze check logs an error this suite would count, so the
+      ! latch is read directly.
+      conflict = descriptor%get_resolution_conflict('comp:E')
+      @assertTrue(expect_conflict .eqv. (len(conflict) > 0))
+   end subroutine check_provider_stagger
 
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle

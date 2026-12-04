@@ -462,7 +462,9 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_attributes_characteristic
 
-   ! A real stagger (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
+   ! The deferred marker makes the entry DEFERRED, and it never takes the
+   ! component's default: it waits for the provider's record. A real stagger
+   ! (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
    ! VERTICAL_STAGGER_MIRROR is MIRRORED (see check_intent_rules for where
    ! that is allowed). Undeclared (unallocated, or the
    ! INVALID that the YAML parser passes for an omitted vertical_dim_spec) is
@@ -490,7 +492,10 @@ contains
          real_stagger = declared .and. .not. spec%vertical_stagger%is_mirror()
       end if
 
-      if (real_stagger) then
+      if (spec%vertical_stagger_deferred) then
+         call stagger_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call stagger_char%set_waits_for_provider()
+      else if (real_stagger) then
          stagger_char = VerticalStaggerCharacteristic(spec%vertical_stagger)
       else if (declared .or. spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call stagger_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)

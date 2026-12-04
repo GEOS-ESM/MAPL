@@ -9,6 +9,12 @@ module Test_VariableSpecDeferredMarker
    use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        VERTICAL_STAGGER_CHARACTERISTIC_KIND
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
+   use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_vertical_grid_api, only: mapl_BasicVerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER, &
         VERTICAL_STAGGER_INVALID, VERTICAL_STAGGER_MIRROR
@@ -117,6 +123,45 @@ contains
       @assertTrue(copy%vertical_stagger_deferred)
       @assertTrue(copy%vertical_alignment_deferred)
    end subroutine test_markers_survive_assignment
+
+   ! The stagger marker makes the entry DEFERRED and keeps it so when the
+   ! component offers its default: a component without a vertical grid gives
+   ! an unmarked, undeclared entry NONE, but a marked entry waits for its
+   ! provider.
+   @test
+   subroutine test_stagger_marker_waits_for_provider()
+      type(VariableSpec) :: marked, plain
+      type(StateItemDescriptor) :: marked_descriptor, plain_descriptor
+      class(StateItemCharacteristic), allocatable :: entry
+      type(CharacteristicDefaults) :: component
+      integer :: status
+
+      marked = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           vertical_stagger_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      plain = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           rc=status)
+      @assertEqual(0, status)
+      call marked%make_characteristics(marked_descriptor, rc=status)
+      @assertEqual(0, status)
+      call plain%make_characteristics(plain_descriptor, rc=status)
+      @assertEqual(0, status)
+
+      call component%set_component_scope()
+      call marked_descriptor%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+      call plain_descriptor%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+
+      call marked_descriptor%get_characteristic( &
+           VERTICAL_STAGGER_CHARACTERISTIC_KIND, entry, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      call plain_descriptor%get_characteristic( &
+           VERTICAL_STAGGER_CHARACTERISTIC_KIND, entry, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+   end subroutine test_stagger_marker_waits_for_provider
 
    ! All four markers on a plain export are accepted, and a hand-built spec
    ! with them still makes its characteristics.

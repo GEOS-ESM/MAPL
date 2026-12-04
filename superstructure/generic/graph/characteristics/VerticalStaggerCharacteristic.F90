@@ -8,9 +8,17 @@
 !
 ! Status: SPECIFIED when constructed with a value. VERTICAL_STAGGER_MIRROR is
 ! not a value to compare: the VariableSpec factory turns it into MIRRORED
-! status. DEFERRED means the component fills it later: from a realized field
-! (harvest), or as NONE when the component has no vertical grid
-! (resolve_deferred).
+! status. DEFERRED means the component fills it later: from what a provider
+! recorded on its Field or FieldBundle (harvest), or as NONE when the
+! component has no vertical grid (resolve_deferred). An entry marked as
+! waiting for its provider never takes that NONE, and keeps the first stagger
+! it took.
+!
+! A SPECIFIED entry that was declared and differs from the stagger its
+! provider recorded latches a conflict, raised at freeze because the
+! connect-time harvest only logs. The NONE a component without a vertical
+! grid gives an undeclared entry is a default, not a declaration, and never
+! conflicts. Nothing recorded (INVALID) means nothing to compare.
 !
 ! needs_extension_for compares the two values exactly. VerticalStaggerLoc's
 ! own operator(==) treats MIRROR as a wildcard, which never applies here
@@ -29,11 +37,10 @@ module mapl_VerticalStaggerCharacteristic_mod
         VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_INVALID
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
-   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet, MAPL_FieldBundleGet
    use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_StateItem_Flag, &
         ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE
-   use ESMF, only: ESMF_FieldGet, ESMF_FieldBundleGet, ESMF_FieldStatus_Flag, &
-        ESMF_FIELDSTATUS_COMPLETE, ESMF_ITEMORDER_ADDORDER
+   use ESMF, only: ESMF_FieldBundleGet, ESMF_ITEMORDER_ADDORDER
    use ESMF, only: operator(==)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -44,6 +51,9 @@ module mapl_VerticalStaggerCharacteristic_mod
    type, extends(ValueCharacteristic) :: VerticalStaggerCharacteristic
       private
       type(VerticalStaggerLoc) :: vertical_stagger
+      logical :: waits_for_provider = .false.
+      logical :: from_component_default = .false.
+      character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => stagger_get_kind
       procedure :: needs_extension_for => stagger_needs_extension_for
@@ -53,6 +63,9 @@ module mapl_VerticalStaggerCharacteristic_mod
       procedure :: is_structural => stagger_is_structural
       procedure :: resolve_deferred => stagger_resolve_deferred
       procedure :: harvest => stagger_harvest
+      procedure :: wants_harvest => stagger_wants_harvest
+      procedure :: resolution_conflict => stagger_resolution_conflict
+      procedure :: set_waits_for_provider
       procedure :: get_vertical_stagger
    end type VerticalStaggerCharacteristic
 
@@ -152,29 +165,82 @@ contains
       _UNUSED_DUMMY(this)
    end function stagger_is_structural
 
-   ! A value harvested from a realized field wins. Otherwise, at component
-   ! scope, a component with no vertical grid has no vertical dimension, so
-   ! NONE. With a grid and nothing harvested yet it stays DEFERRED.
+   subroutine set_waits_for_provider(this)
+      class(VerticalStaggerCharacteristic), intent(inout) :: this
+
+      this%waits_for_provider = .true.
+   end subroutine set_waits_for_provider
+
+   ! Declared SPECIFIED entries are read too, to check them against the
+   ! record. A marked entry is filled once: what it took is the provider's
+   ! value, not a declaration to check a later record against.
+   logical function stagger_wants_harvest(this) result(wants)
+      class(VerticalStaggerCharacteristic), intent(in) :: this
+
+      wants = this%get_status() == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
+           .not. this%from_component_default .and. &
+           .not. this%waits_for_provider)
+   end function stagger_wants_harvest
+
+   ! A DEFERRED entry takes what the provider recorded. Otherwise, at
+   ! component scope, a component with no vertical grid has no vertical
+   ! dimension, so NONE; a marked entry waits for its provider instead. A
+   ! declared SPECIFIED entry keeps its value and latches a conflict when the
+   ! provider recorded another.
    subroutine stagger_resolve_deferred(this, defaults, rc)
       class(VerticalStaggerCharacteristic), intent(inout) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
       integer, optional, intent(out) :: rc
+
+      type(VerticalStaggerLoc) :: recorded
+
+      if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
+         if (defaults%has_vert_stagger() .and. &
+              .not. this%from_component_default .and. &
+              .not. this%waits_for_provider) then
+            recorded = defaults%get_vert_stagger()
+            if (recorded%to_string() /= this%vertical_stagger%to_string()) then
+               this%recorded_conflict = this%vertical_stagger%to_string() // &
+                    ' but its provider recorded ' // recorded%to_string()
+            end if
+         end if
+         _RETURN(_SUCCESS)
+      end if
 
       _RETURN_UNLESS(this%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
 
       if (defaults%has_vert_stagger()) then
          this%vertical_stagger = defaults%get_vert_stagger()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
-      else if (defaults%is_component_scope() .and. .not. defaults%has_vgrid()) then
+      else if (.not. this%waits_for_provider .and. &
+           defaults%is_component_scope() .and. .not. defaults%has_vgrid()) then
          this%vertical_stagger = VERTICAL_STAGGER_NONE
+         this%from_component_default = .true.
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       end if
 
       _RETURN(_SUCCESS)
    end subroutine stagger_resolve_deferred
 
-   ! A completed Field, or the first member of a FieldBundle, has recorded
-   ! its vertical stagger; that supplies it to the defaults.
+   function stagger_resolution_conflict(this, item_name) result(msg)
+      class(VerticalStaggerCharacteristic), intent(in) :: this
+      character(*), intent(in) :: item_name
+      character(:), allocatable :: msg
+
+      msg = ''
+      if (.not. allocated(this%recorded_conflict)) return
+
+      msg = 'vertical stagger: item ' // item_name // ' declares ' // &
+           this%recorded_conflict // &
+           "; declare 'vertical_dim_spec: deferred' to take the provider's"
+   end function stagger_resolution_conflict
+
+   ! A populated bundle is read from its first member: its own Info may hold
+   ! only what the graph wrote from the declaration, which would mask a
+   ! different stagger the provider recorded on the members. A memberless
+   ! bundle has only its Info, where a provider that fills a bundle itself (as
+   ! ExtData does) records it.
    subroutine stagger_harvest(this, handle, defaults, rc)
       class(VerticalStaggerCharacteristic), intent(in) :: this
       type(GraphStateItem), intent(in) :: handle
@@ -183,40 +249,43 @@ contains
 
       integer :: status
       type(ESMF_StateItem_Flag) :: item_type
-      type(ESMF_Field) :: member
+      type(ESMF_Field) :: field
       type(ESMF_Field), allocatable :: members(:)
       type(ESMF_FieldBundle) :: bundle
       integer :: n_members
-      type(ESMF_FieldStatus_Flag) :: field_status
       type(VerticalStaggerLoc) :: stagger
-      logical :: recorded
+
+      _RETURN_UNLESS(this%wants_harvest())
 
       item_type = handle%itemType(_RC)
       if (item_type == ESMF_STATEITEM_FIELD) then
-         member = handle%get_field(_RC)
+         field = handle%get_field(_RC)
+         call MAPL_FieldGet(field, vert_staggerloc=stagger, _RC)
       else if (item_type == ESMF_STATEITEM_FIELDBUNDLE) then
          bundle = handle%get_field_bundle(_RC)
          call ESMF_FieldBundleGet(bundle, fieldCount=n_members, _RC)
-         _RETURN_UNLESS(n_members > 0)
-         allocate(members(n_members))
-         call ESMF_FieldBundleGet(bundle, fieldList=members, &
-              itemOrderflag=ESMF_ITEMORDER_ADDORDER, _RC)
-         member = members(1)
+         if (n_members > 0) then
+            allocate(members(n_members))
+            call ESMF_FieldBundleGet(bundle, fieldList=members, &
+                 itemOrderflag=ESMF_ITEMORDER_ADDORDER, _RC)
+            call MAPL_FieldGet(members(1), vert_staggerloc=stagger, _RC)
+         else
+            call MAPL_FieldBundleGet(bundle, vert_staggerloc=stagger, _RC)
+         end if
       else
          _RETURN(_SUCCESS)
       end if
 
-      call ESMF_FieldGet(member, status=field_status, _RC)
-      _RETURN_UNLESS(field_status == ESMF_FIELDSTATUS_COMPLETE)
-
-      ! A field that never recorded a stagger reports INVALID.
-      call MAPL_FieldGet(member, vert_staggerloc=stagger, _RC)
-      recorded = stagger%to_string() /= VERTICAL_STAGGER_INVALID%to_string()
-      _RETURN_UNLESS(recorded)
+      _RETURN_IF(is_unrecorded(stagger))
       call defaults%set_vert_stagger(stagger)
 
       _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
    end subroutine stagger_harvest
+
+   logical function is_unrecorded(stagger) result(unrecorded)
+      type(VerticalStaggerLoc), intent(in) :: stagger
+
+      unrecorded = stagger%to_string() == VERTICAL_STAGGER_INVALID%to_string()
+   end function is_unrecorded
 
 end module mapl_VerticalStaggerCharacteristic_mod
