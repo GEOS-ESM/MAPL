@@ -1,17 +1,5 @@
 #include "MAPL.h"
 
-! Call a plain Python function from Fortran.
-!
-!    type(MAPL_PythonArgs) :: args
-!    call args%add('u', u, rc=status)
-!    call args%add('dtdt', dtdt, rc=status)
-!    call MAPL_PythonCall('pyMLINC.core', 'run', args, comm=comm, rc=status)
-!
-! Arrays are shared with Python (no copy) and must stay allocated, at the same
-! address, until the last MAPL_PythonCall that uses args. Scalars and strings
-! are copied when added. With device='gpu', arrays are copied to the GPU
-! (cupy) for the call and the writable ones copied back.
-
 module mapl_PythonCall_mod
 
    use, intrinsic :: iso_c_binding, only: c_char, c_int32_t, c_int64_t, c_double, c_ptr
@@ -26,9 +14,11 @@ module mapl_PythonCall_mod
    implicit none(type, external)
    private
 
-   public :: MAPL_PythonArgs
-   public :: MAPL_PythonCall
-   public :: MAPL_PythonCheck
+   public :: PythonArgs
+   public :: PythonAddArg
+   public :: PythonClearArgs
+   public :: PythonCall
+   public :: PythonCheck
 
    ! These must match mapl_python_call.h and MAPL_PythonCall/dtypes.py.
    integer, parameter :: NAME_LEN = 64
@@ -71,26 +61,24 @@ module mapl_PythonCall_mod
       character(kind=c_char), allocatable :: chars(:)
    end type PythonArg
 
-   type :: MAPL_PythonArgs
+   type :: PythonArgs
       private
       type(PythonArg), allocatable :: items(:)
       integer :: n = 0
-   contains
-      procedure :: clear
-      procedure, private :: push
-      procedure, private :: add_string
-      procedure, private :: add_r32_0, add_r32_1, add_r32_2, add_r32_3, add_r32_4
-      procedure, private :: add_r64_0, add_r64_1, add_r64_2, add_r64_3, add_r64_4
-      procedure, private :: add_i32_0, add_i32_1, add_i32_2, add_i32_3, add_i32_4
-      procedure, private :: add_i64_0, add_i64_1, add_i64_2, add_i64_3, add_i64_4
-      procedure, private :: add_l_0, add_l_1, add_l_2, add_l_3, add_l_4
-      generic :: add => add_r32_0, add_r32_1, add_r32_2, add_r32_3, add_r32_4, &
-         add_r64_0, add_r64_1, add_r64_2, add_r64_3, add_r64_4, &
-         add_i32_0, add_i32_1, add_i32_2, add_i32_3, add_i32_4, &
-         add_i64_0, add_i64_1, add_i64_2, add_i64_3, add_i64_4, &
-         add_l_0, add_l_1, add_l_2, add_l_3, add_l_4, &
-         add_string
-   end type MAPL_PythonArgs
+   end type PythonArgs
+
+   interface PythonAddArg
+      module procedure add_r32_0, add_r32_1, add_r32_2, add_r32_3, add_r32_4
+      module procedure add_r64_0, add_r64_1, add_r64_2, add_r64_3, add_r64_4
+      module procedure add_i32_0, add_i32_1, add_i32_2, add_i32_3, add_i32_4
+      module procedure add_i64_0, add_i64_1, add_i64_2, add_i64_3, add_i64_4
+      module procedure add_l_0, add_l_1, add_l_2, add_l_3, add_l_4
+      module procedure add_string
+   end interface PythonAddArg
+
+   interface PythonClearArgs
+      module procedure clear
+   end interface PythonClearArgs
 
    interface
       function c_python_initialize(errmsg, errmsg_len) result(status) bind(c, name='mapl_python_initialize')
@@ -127,10 +115,10 @@ contains
    ! communicator named comm. result (int32, int64, real32, real64 or logical)
    ! receives the return value. fpe_off turns FPE halting off during the call.
    ! device ('cpu', the default, or 'gpu') is where Python receives the arrays.
-   subroutine MAPL_PythonCall(module, func, args, unusable, comm, result, fpe_off, device, rc)
+   subroutine PythonCall(module, func, args, unusable, comm, result, fpe_off, device, rc)
       character(*), intent(in) :: module
       character(*), intent(in) :: func
-      type(MAPL_PythonArgs), target, intent(in) :: args
+      type(PythonArgs), target, intent(in) :: args
       class(KeywordEnforcer), optional, intent(in) :: unusable
       integer, optional, intent(in) :: comm
       class(*), optional, intent(inout) :: result
@@ -199,15 +187,15 @@ contains
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
-   end subroutine MAPL_PythonCall
+   end subroutine PythonCall
 
    ! Import module and check args against the declaration of func
    ! (MAPL_PythonCall.mapl_function) without calling func. For a function
    ! without a declaration, only checks that it exists.
-   subroutine MAPL_PythonCheck(module, func, args, rc)
+   subroutine PythonCheck(module, func, args, rc)
       character(*), intent(in) :: module
       character(*), intent(in) :: func
-      type(MAPL_PythonArgs), target, intent(in) :: args
+      type(PythonArgs), target, intent(in) :: args
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -220,12 +208,12 @@ contains
       call invoke(module, func, args, check_only=.true., c_result=c_result, fpe_off=.false., &
            device=DEVICE_CPU, _RC)
       _RETURN(_SUCCESS)
-   end subroutine MAPL_PythonCheck
+   end subroutine PythonCheck
 
    subroutine invoke(module, func, args, check_only, c_result, fpe_off, device, comm, rc)
       character(*), intent(in) :: module
       character(*), intent(in) :: func
-      type(MAPL_PythonArgs), target, intent(in) :: args
+      type(PythonArgs), target, intent(in) :: args
       logical, intent(in) :: check_only
       type(PythonResultC), intent(inout) :: c_result
       logical, intent(in) :: fpe_off
@@ -340,14 +328,14 @@ contains
       end do
    end function from_c
 
-   subroutine clear(this)
-      class(MAPL_PythonArgs), intent(inout) :: this
-      if (allocated(this%items)) deallocate(this%items)
-      this%n = 0
+   subroutine clear(args)
+      type(PythonArgs), intent(inout) :: args
+      if (allocated(args%items)) deallocate(args%items)
+      args%n = 0
    end subroutine clear
 
-   subroutine push(this, name, dtype, rank, shape, unusable, ptr, nbytes, ival, rval, chars, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine push(args, name, dtype, rank, shape, unusable, ptr, nbytes, ival, rval, chars, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       integer(c_int32_t), intent(in) :: dtype
       integer, intent(in) :: rank
@@ -364,11 +352,11 @@ contains
       type(PythonArg), allocatable :: tmp(:)
       type(PythonArg) :: item
 
-      _ASSERT(len_trim(name) > 0, 'MAPL_PythonArgs%add: empty name')
-      _ASSERT(len_trim(name) < NAME_LEN, 'MAPL_PythonArgs%add: name too long: '//trim(name))
-      _ASSERT(trim(name) /= 'comm', 'MAPL_PythonArgs%add: comm is passed with MAPL_PythonCall(comm=...)')
-      do i = 1, this%n
-         _ASSERT(from_name(this%items(i)%c%name) /= trim(name), 'MAPL_PythonArgs%add: duplicate name: '//trim(name))
+      _ASSERT(len_trim(name) > 0, 'MAPL_PythonAddArg: empty name')
+      _ASSERT(len_trim(name) < NAME_LEN, 'MAPL_PythonAddArg: name too long: '//trim(name))
+      _ASSERT(trim(name) /= 'comm', 'MAPL_PythonAddArg: comm is passed with MAPL_PythonCall(comm=...)')
+      do i = 1, args%n
+         _ASSERT(from_name(args%items(i)%c%name) /= trim(name), 'MAPL_PythonAddArg: duplicate name: '//trim(name))
       end do
 
       item%c%name = c_null_char
@@ -389,14 +377,14 @@ contains
       if (present(rval)) item%c%rval = rval
       if (present(chars)) item%chars = chars
 
-      if (.not. allocated(this%items)) allocate(this%items(8))
-      if (this%n == size(this%items)) then
-         allocate(tmp(2*size(this%items)))
-         tmp(1:this%n) = this%items(1:this%n)
-         call move_alloc(tmp, this%items)
+      if (.not. allocated(args%items)) allocate(args%items(8))
+      if (args%n == size(args%items)) then
+         allocate(tmp(2*size(args%items)))
+         tmp(1:args%n) = args%items(1:args%n)
+         call move_alloc(tmp, args%items)
       end if
-      this%n = this%n + 1
-      this%items(this%n) = item
+      args%n = args%n + 1
+      args%items(args%n) = item
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
@@ -421,8 +409,8 @@ contains
    end function from_name
 
    ! Python receives a str with trailing blanks removed.
-   subroutine add_string(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_string(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       character(*), intent(in) :: x
       integer, optional, intent(out) :: rc
@@ -434,57 +422,57 @@ contains
       do i = 1, len_trim(x)
          chars(i) = x(i:i)
       end do
-      call this%push(name, DT_STRING, 0, [integer(c_int64_t) ::], nbytes=int(len_trim(x), c_int64_t), chars=chars, _RC)
+      call push(args, name, DT_STRING, 0, [integer(c_int64_t) ::], nbytes=int(len_trim(x), c_int64_t), chars=chars, _RC)
       _RETURN(_SUCCESS)
    end subroutine add_string
 
-   subroutine add_r32_0(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_r32_0(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       real(kind=REAL32), intent(in) :: x
       integer, optional, intent(out) :: rc
       integer :: status
-      call this%push(name, DT_REAL32, 0, [integer(c_int64_t) ::], rval=real(x, c_double), _RC)
+      call push(args, name, DT_REAL32, 0, [integer(c_int64_t) ::], rval=real(x, c_double), _RC)
       _RETURN(_SUCCESS)
    end subroutine add_r32_0
 
-   subroutine add_r64_0(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_r64_0(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       real(kind=REAL64), intent(in) :: x
       integer, optional, intent(out) :: rc
       integer :: status
-      call this%push(name, DT_REAL64, 0, [integer(c_int64_t) ::], rval=real(x, c_double), _RC)
+      call push(args, name, DT_REAL64, 0, [integer(c_int64_t) ::], rval=real(x, c_double), _RC)
       _RETURN(_SUCCESS)
    end subroutine add_r64_0
 
-   subroutine add_i32_0(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_i32_0(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       integer(kind=INT32), intent(in) :: x
       integer, optional, intent(out) :: rc
       integer :: status
-      call this%push(name, DT_INT32, 0, [integer(c_int64_t) ::], ival=int(x, c_int64_t), _RC)
+      call push(args, name, DT_INT32, 0, [integer(c_int64_t) ::], ival=int(x, c_int64_t), _RC)
       _RETURN(_SUCCESS)
    end subroutine add_i32_0
 
-   subroutine add_i64_0(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_i64_0(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       integer(kind=INT64), intent(in) :: x
       integer, optional, intent(out) :: rc
       integer :: status
-      call this%push(name, DT_INT64, 0, [integer(c_int64_t) ::], ival=int(x, c_int64_t), _RC)
+      call push(args, name, DT_INT64, 0, [integer(c_int64_t) ::], ival=int(x, c_int64_t), _RC)
       _RETURN(_SUCCESS)
    end subroutine add_i64_0
 
-   subroutine add_l_0(this, name, x, rc)
-      class(MAPL_PythonArgs), intent(inout) :: this
+   subroutine add_l_0(args, name, x, rc)
+      type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       logical, intent(in) :: x
       integer, optional, intent(out) :: rc
       integer :: status
-      call this%push(name, DT_LOGICAL, 0, [integer(c_int64_t) ::], ival=merge(1_c_int64_t, 0_c_int64_t, x), _RC)
+      call push(args, name, DT_LOGICAL, 0, [integer(c_int64_t) ::], ival=merge(1_c_int64_t, 0_c_int64_t, x), _RC)
       _RETURN(_SUCCESS)
    end subroutine add_l_0
 

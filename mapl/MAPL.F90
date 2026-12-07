@@ -16,7 +16,7 @@ module MAPL
 
    use mapl_PythonBridge_api
 #ifdef MAPL_ENABLE_PYTHON
-   use mapl_PythonCall_mod
+   use mapl_PythonCall_api
 #endif
 
 end module MAPL

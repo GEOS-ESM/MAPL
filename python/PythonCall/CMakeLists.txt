@@ -22,7 +22,7 @@ add_custom_command(
 add_custom_target(${this}.cffi DEPENDS ${cffi_library})
 
 esma_add_library(${this}
-  SRCS PythonCall.F90
+  SRCS PythonCall.F90 API.F90
   DEPENDENCIES MAPL.utils
   TYPE SHARED
 )
