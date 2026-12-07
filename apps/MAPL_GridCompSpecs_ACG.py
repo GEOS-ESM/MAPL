@@ -4,11 +4,12 @@ import sys
 from os.path import basename, splitext
 from os import linesep as LINESEP
 import csv
-from collections.abc import Sequence
+from collections.abc import Sequence, Callable
 from functools import partial, reduce
 from operator import concat
 from re import compile
-from enum import Enum
+from enum import Enum, Flag, auto
+from itertools import filterfalse
 import logging
 import io
 
@@ -50,19 +51,21 @@ DIMDELIM = ','
 DEFAULT_TYPEKIND = 'ESMF_TYPEKIND_R4'
 
 # str flags
-AS = 'as'
-BOOL = 'bool'
-COMPOSE = 'compose'
-FLAGS = 'flags'
-MANDATORY = 'mandatory'
+#AS = 'as'
+#BOOL = 'bool'
+#COMPOSE = 'compose'
+#FLAGS = 'flags'
+#MANDATORY = 'mandatory'
 
 # additional str constants including keys
 ARGS = 'args'
+BOOL = 'bool'
 CONSTANTS = 'constants'
-CONTROL = 'control'
+#CONTROL = 'control'
 CONTROLS = 'controls'
 DEALIASED = 'dealiased'
 DECLARE = 'declare'
+FLAGS = 'flags'
 FROM = 'from'
 GC_ARGNAME = 'gridcomp'
 GET = 'get'
@@ -83,11 +86,12 @@ SPEC = 'spec'
 SPECIFICATIONS = 'specifications'
 SPECS_NOT_FOUND = 'specs_not_found'
 SPEC_ALIASES = 'spec_aliases'
-STORE = 'store'
+#STORE = 'store'
 STRING = 'string'
 STRLOGICAL = 'strlogical'
 TYPE = 'type'
 VALUES_NOT_FOUND = 'values_not_found'
+WRITE_AS = 'write_as'
 
 # These are column names. A few are "special" column names used internally.
 # could be read from YAML list
@@ -148,30 +152,22 @@ ID = lambda u: u
 BRACKET_RE = compile('[][]')
 
 ##################################### FLAGS ####################################
-def get_set(o):
-    """Get a set from an object depending on type."""
-    match o:
-        case set() as s:
-            return s
-        case str():
-            return {o}
-        case None:
-            return set()
-        case _:
-            return set(o)
+class OptionFlag(Flag):
+    NOFLAG = 0
+    AS = auto()
+    COMPOSE = auto()
+    CONTROL = auto()
+    MANDATORY = auto()
+    STORE = auto()
 
-def has_flags(has_all, flags, option):
-    """Check to see if flags are present in option."""
-    """has_all indicates that all flags must be present for True."""
-    if not isinstance(option, dict):
-        return False
-    oflags = get_set(option.get(FLAGS))
-    cflags = get_set(flags)
-    return cflags.issubset(oflags) if has_all else not cflags.isdisjoint(oflags)
+NOFLAG = OptionFlag.NOFLAG
+AS = OptionFlag.AS
+COMPOSE = OptionFlag.COMPOSE
+CONTROL = OptionFlag.CONTROL
+MANDATORY = OptionFlag.MANDATORY
+STORE = OptionFlag.STORE
+NOWRITE = CONTROL | STORE
 
-is_mandatory = lambda o: has_flags(has_all=True, flags=MANDATORY, option=o)
-is_printable = lambda o: not has_flags(has_all=False, flags={STORE, CONTROL}, option=o) if o is not None else False
-has_as_flag = lambda o: has_flags(has_all=True, flags=AS, option=o)
 
 #################################### OPTIONS ###################################
 """ dict for the possible options in a spec, as well as command-line arguments,
@@ -190,7 +186,7 @@ def get_options(args):
     options = {}
     # spec columns
     options[SPECIFICATIONS] = {
-        DIMS: {FLAGS: {MANDATORY}, MAPPING: {
+        DIMS: {FLAGS: MANDATORY, MAPPING: {
             'z': DIMS_Z,
             'xy': DIMS_XY,
             'xyz': DIMS_XYZ,
@@ -198,18 +194,18 @@ def get_options(args):
             'MAPL_DimsHorzOnly': DIMS_XY,
             'MAPL_DimsHorzVert': DIMS_XYZ}},
         SHORT_NAME: {MAPPING: MANGLED, FLAGS: MANDATORY},
-        STATE_INTENT: {FLAGS: {MANDATORY}},
+        STATE_INTENT: {FLAGS: MANDATORY},
         STANDARD_NAME: {FLAGS: MANDATORY},
         UNGRIDDED_DIMS: {MAPPING: ARRAY},
         VSTAGGER: {FLAGS: MANDATORY, MAPPING: {
              'C': MAPL_VERTICAL_STAGGER_CENTER,
              'E': MAPL_VERTICAL_STAGGER_EDGE,
              'N': MAPL_VERTICAL_STAGGER_NONE}},
-        ALIAS: {FLAGS: {STORE}},
-        ALLOC: {FLAGS: {STORE}},
+        ALIAS: {FLAGS: STORE},
+        ALLOC: {FLAGS: STORE},
         ADD_TO_EXPORT: {MAPPING: STRLOGICAL},
         'attributes' : {MAPPING: STRINGVECTOR},
-        CONDITION: {FLAGS: {STORE}},
+        CONDITION: {FLAGS: STORE},
         'dependencies': {MAPPING: STRINGVECTOR},
         EXPORT_NAME: {MAPPING: STRING},
         FILL_VALUE: {},
@@ -224,7 +220,7 @@ def get_options(args):
             'REQUIRED': 'MAPL_RESTART_REQUIRED',
             'BOOT': 'MAPL_RESTART_BOOT',
             'SKIP_INITIAL': 'MAPL_RESTART_SKIP_INITIAL'}},
-        STATE: {FLAGS: {MANDATORY, STORE}}, 
+        STATE: {FLAGS: MANDATORY | STORE}, 
         TYPEKIND: {MAPPING: { 
             'R4': 'ESMF_TYPEKIND_R4',
             'R8': 'ESMF_TYPEKIND_R8',
@@ -260,17 +256,20 @@ def get_options(args):
 
     # mappings from columns to new column
     options[MAPPED] = {
-        STANDARD_NAME_ARG: {MAPPING: STANDARD_NAME, FROM: (STANDARD_NAME, STANDARD_NAME_PREFIX), AS: STANDARD_NAME},
+        STANDARD_NAME_ARG: {MAPPING: STANDARD_NAME, FROM: (STANDARD_NAME, STANDARD_NAME_PREFIX), WRITE_AS: STANDARD_NAME},
         INTENT_ARG: {FROM: (STATE_INTENT, STATE), MAPPING: (ID, dict(zip(states, intents))), FLAGS: AS},
-        RANK: {MAPPING: RANK, FLAGS: {STORE, MANDATORY}, FROM: (DIMS, UNGRIDDED_DIMS)},
+        RANK: {MAPPING: RANK, FLAGS: STORE | MANDATORY, FROM: (DIMS, UNGRIDDED_DIMS)},
         STATE_ARG: {FROM: (STATE, STATE_INTENT), MAPPING: (ID, dict(zip(intents, states))), FLAGS: AS},
-        VSTAGGER_ARG: {MAPPING: VSTAGGER, FROM: (VSTAGGER, DIMS), AS: VSTAGGER},
+        VSTAGGER_ARG: {MAPPING: VSTAGGER, FROM: (VSTAGGER, DIMS), WRITE_AS: VSTAGGER},
     }
 
     # internal constants
     options[CONSTANTS] = {STATES: states}
 
     return options
+
+def get_flag(option: dict) -> OptionFlag:
+    return option.get(FLAGS, NOFLAG) if isinstance(option, dict) else NOFLAG
 
 def make_specfilter(key=None, default=False, func=bool):
     """Make a filter (bool valued) for spec based on key and a default if key is not found."""
@@ -358,8 +357,8 @@ def emit_spec(spec, options):
 def emit_args(values, options):
     """Emit the arguments from a spec into a subroutine call (str)."""
     # argument lines
-    lines = [f"{INDENT}& {c}={values[c]}{DELIMITER}&"
-             for c in values if is_printable(options.get(c))]
+    printable = filterfalse(lambda o: o is None or get_flags(options.get(o))|NOWRITE, values)
+    lines = map(lambda c: f"{INDENT}& {c}={values[c]}{DELIMITER}&", printable)
     # create subroutine call
     return [f"{CALL} {ADDSPEC}({GC_ARGNAME}={options[GC_VARIABLE]}, &",
             *lines, f"{INDENT}& {TERMINATOR}"]
@@ -549,7 +548,7 @@ def map_spec_values(values, options):
         # Get the FROM keys.
         (first, *tail) = get_from_keys(option)
         # Adjust name if applicable.
-        name = option.get(AS, first if has_as_flag(option) else option_name)
+        name = option.get(WRITE_AS, first if (get_flag(option) & AS) else option_name)
         # Apply mappings. The empty list is for future troubleshooting.
         values[name] = m(*get_from_values((first, *tail), values, options[ARGS]))
     return values, []
@@ -562,7 +561,7 @@ def get_mandatory_option_keys(options):
         if tname in {SPEC_ALIASES, CONSTANTS}:
             continue
         for key, option in toptions.items():
-            if is_mandatory(option):
+            if get_flag(option) & MANDATORY:
                 keys.append(key)
     return keys
 
@@ -841,7 +840,7 @@ def valid_index(seq, n):
         return n >= 0 and n < len(seq)
     return False
 
-def make_mapping(m, func_sequence=None, func_dict=None, flags=UNIT):
+def make_mapping(m, func_sequence=None, func_dict=None, flags=NOFLAG):
     """Make a mapping using flags."""
     # Default case: identity map
     if m is None or m is UNIT:
@@ -862,7 +861,7 @@ def make_mapping(m, func_sequence=None, func_dict=None, flags=UNIT):
         case list() | tuple() if len(m) == 0:
             return None
         # Return a composition of functions for a single value.
-        case tuple() | list() if COMPOSE in flags:
+        case tuple() | list() if COMPOSE & flags:
             # Since a composition of functions is applied right to left, reverse the order.
             funcs = tuple(make_mapping(sm, func_sequence=func_sequence, func_dict=func_dict, flags=flags) for sm in m[::-1])
             def inner(*args):
