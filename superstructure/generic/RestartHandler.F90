@@ -12,7 +12,7 @@ module mapl_RestartHandler_mod
    use mapl_state_api, only: MAPL_StateGet
    use mapl_field_bundle_api, only: MAPL_FieldBundleFilter, MAPL_FieldBundleGetGeom, MAPL_FieldPredicate
    use mapl_DefaultServerNames_mod, only: MAPL_DEFAULT_INPUT_SERVER, MAPL_DEFAULT_OUTPUT_SERVER
-   use pFIO, only: PFIO_READ, FileMetaData, NetCDF4_FileFormatter
+   use pFIO, only: PFIO_READ, FileMetaData, NetCDF4_FileFormatter, StringAttributeMap
    use pFIO, only: get_client, ClientThread
    use pFlogger, only: logging, logger
 
@@ -25,6 +25,7 @@ module mapl_RestartHandler_mod
       private
       type(ESMF_Time) :: current_time
       class(logger), pointer :: lgr => null()
+      type(StringAttributeMap) :: provenance
    contains
       procedure, public :: write
       procedure, public :: read
@@ -69,14 +70,16 @@ module mapl_RestartHandler_mod
 
 contains
 
-   function new_RestartHandler(current_time, gridcomp_logger) result(restart_handler)
+   function new_RestartHandler(current_time, gridcomp_logger, provenance) result(restart_handler)
       type(ESMF_Time), intent(in) :: current_time
       class(logger), pointer, optional, intent(in) :: gridcomp_logger
+      type(StringAttributeMap), optional, intent(in) :: provenance
       type(RestartHandler) :: restart_handler ! result
 
       restart_handler%current_time = current_time
       restart_handler%lgr => logging%get_logger('mapl.restart')
       if (present(gridcomp_logger)) restart_handler%lgr => gridcomp_logger
+      if (present(provenance)) restart_handler%provenance = provenance
    end function new_RestartHandler
 
    subroutine write(this, state, filename, rc)
@@ -162,7 +165,7 @@ contains
 
       call this%lgr%info("Writing checkpoint: %a", filename)
       geom = MAPL_FieldBundleGetGeom(bundle, _RC)
-      metadata = bundle_to_metadata(bundle, geom, _RC)
+      metadata = bundle_to_metadata(bundle, geom, provenance=this%provenance, _RC)
       allocate(writer, source=make_geom_pfio(metadata), _STAT)
       call writer%initialize(metadata, geom, _RC)
       call writer%update_time_on_server(this%current_time, _RC)
