@@ -517,23 +517,6 @@ contains
       @assertTrue(all(x == 0))
    end subroutine test_device_unknown_is_error
 
-   ! comm=
-
-   @test(npes=[1,2])
-   subroutine test_comm(this)
-      class(MpiTestMethod), intent(inout) :: this
-      type(MAPL_PythonArgs) :: args
-      integer :: status
-      integer(INT32) :: rank, npes
-
-      call MAPL_PythonCall(M, 'comm_rank', args, comm=this%getMpiCommunicator(), result=rank, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(this%getProcessRank(), rank)
-      call MAPL_PythonCall(M, 'comm_size', args, comm=this%getMpiCommunicator(), result=npes, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(this%getNumProcesses(), npes)
-   end subroutine test_comm
-
    ! Declared functions
 
    @test

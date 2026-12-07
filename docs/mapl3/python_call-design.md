@@ -50,7 +50,7 @@ A new directory `python/PythonCall/` with target `MAPL.python_call`, added from 
 
 ## Testing
 
-`python/PythonCall/tests/Test_PythonCall.pf` (pFUnit, up to 2 processes) calls the functions in `tests/pycall_testpkg/funcs.py`, covering:
+`python/PythonCall/tests/Test_PythonCall.pf` (pFUnit, serial, without MPI or mpi4py, so `comm=` itself is not tested) calls the functions in `tests/pycall_testpkg/funcs.py`, covering:
 
 - a Python change to an array showing up in Fortran;
 - each dtype and rank;
@@ -58,7 +58,7 @@ A new directory `python/PythonCall/` with target `MAPL.python_call`, added from 
 - a string argument;
 - `result=` for each type, and the error when the function returns `None`;
 - an exception reaching `rc`;
-- the rank seen through `comm`;
+- `comm` rejected as an argument name;
 - `device='cpu'`, and an unknown `device` being an error;
 - each declaration check failing: a missing or undeclared name, a wrong dtype, a wrong rank, an inconsistent symbolic size;
 - a write to a read-only input;
@@ -96,7 +96,7 @@ When the option is ON:
 - The cffi library (target `MAPL.python_call.cffi`) is built before `MAPL.python_call` by running `mapl_python_call_build.py` with `${Python3_EXECUTABLE}`.
 - Build-time needs: Python3 (`find_package(Python3 COMPONENTS Interpreter REQUIRED)`) with cffi and numpy, `Python.h` and `libpython`, and the C compiler that cffi takes from Python's `sysconfig`.
 - Run-time needs: `libpython`, numpy, the `MAPL_PythonCall` package on `PYTHONPATH`; mpi4py for `comm=`; cupy and a GPU for `device='gpu'`.
-- Tests (with `PFUNIT_FOUND`): `MAPL.python_call.tests` (all of `Test_PythonCall.pf`, with `PYTHONPATH` set to the source tree) and `MAPL.python_call.pytest` (runs `test_signature.py` and `test_device.py`; nothing compiled).
+- Tests (with `PFUNIT_FOUND`): `MAPL.python_call.tests` (all of `Test_PythonCall.pf`, run serially without `mpirun`, with `PYTHONPATH` set to the source tree) and `MAPL.python_call.pytest` (runs `test_signature.py` and `test_device.py`; nothing compiled).
 - `MAPL_ENABLE_PYTHON` is also defined for every MAPL source; only `mapl/MAPL.F90` tests it.
 
 #### Build artifacts
@@ -144,14 +144,13 @@ Tests are not installed. *Unverified:* that the installed `libMAPL.python_call.s
 ### Checks made without building
 
 - The cffi installed in GEOSpyD 26.7.2-0 (Python 3.14) is 2.1.1: `recompile` changes into `tmpdir` and a `.*` target becomes `.so` or `.dylib`, so the library is written to `${CMAKE_CURRENT_BINARY_DIR}/cffi`. The embedded interpreter is started with `Py_InitializeEx(0)`, as in the pyMLINC and gtFV3 interfaces. setuptools, numpy and pytest are installed there; mpi4py is not.
-- pFUnit 4.22 (Baselibs 8.34.0, ifx): `MpiTestMethod` has `getMpiCommunicator`, `getProcessRank` and `getNumProcesses`; the parser recognises `@assert...` only at the start of a line (`re.match(r'\s*@assert...')`), so every assertion in `Test_PythonCall.pf` is on its own line.
+- pFUnit 4.22 (Baselibs 8.34.0, ifx): without `MAX_PES`, `add_pfunit_ctest` links `PFUNIT_SERIAL_LIBRARIES` and runs the test without `mpirun`; the parser recognises `@assert...` only at the start of a line (`re.match(r'\s*@assert...')`), so every assertion in `Test_PythonCall.pf` is on its own line.
 - No other MAPL code defines `MAPL_PythonCall`, `MAPL_PythonArgs`, `MAPL_PythonCheck` or `MAPL_ENABLE_PYTHON`, and `PythonArgs_add_array.H`'s macro names are not defined in `include/`.
 
 ### Not done
 
 - Nothing has been compiled, built or run, including the Python files.
 - `mapl_install_python_package`, `args%add_from_state`.
-- `MAPL.python_call.tests` with `MAPL_ENABLE_PYTHON` needs mpi4py for `test_comm`; in the GEOSpyD environment above it will fail.
 - pyMLINC and gtFV3 are not changed to use `MAPL_PythonCall`.
 
 ## First users

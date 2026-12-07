@@ -82,16 +82,6 @@ def raise_error():
     raise RuntimeError("raised on purpose")
 
 
-# comm=
-
-def comm_rank(comm):
-    return comm.Get_rank()
-
-
-def comm_size(comm):
-    return comm.Get_size()
-
-
 # Declared functions
 
 @mapl_function(
