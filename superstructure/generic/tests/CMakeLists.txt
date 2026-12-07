@@ -259,6 +259,7 @@ set(core_test_srcs
   Test_ConservationType.pf
   Test_PolymorphicSetMirror.pf
   Test_RestartBootstrap.pf
+  Test_ProvenanceInheritance.pf
 )
 
 add_pfunit_ctest(
