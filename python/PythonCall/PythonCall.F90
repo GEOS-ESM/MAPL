@@ -334,12 +334,12 @@ contains
       args%n = 0
    end subroutine clear
 
-   subroutine push(args, name, dtype, rank, shape, unusable, ptr, nbytes, ival, rval, chars, rc)
+   subroutine push(args, name, dtype, rank, dims, unusable, ptr, nbytes, ival, rval, chars, rc)
       type(PythonArgs), intent(inout) :: args
       character(*), intent(in) :: name
       integer(c_int32_t), intent(in) :: dtype
       integer, intent(in) :: rank
-      integer(c_int64_t), intent(in) :: shape(:)
+      integer(c_int64_t), intent(in) :: dims(:)
       class(KeywordEnforcer), optional, intent(in) :: unusable
       type(c_ptr), optional, intent(in) :: ptr
       integer(c_int64_t), optional, intent(in) :: nbytes
@@ -366,7 +366,7 @@ contains
       item%c%dtype = dtype
       item%c%rank = int(rank, c_int32_t)
       item%c%shape = 0
-      item%c%shape(1:rank) = shape(1:rank)
+      item%c%shape(1:rank) = dims(1:rank)
       item%c%data = c_null_ptr
       if (present(ptr)) item%c%data = ptr
       item%c%nbytes = 0
