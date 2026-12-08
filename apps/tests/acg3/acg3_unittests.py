@@ -702,6 +702,33 @@ class TestHelpers(unittest.TestCase):
         filtered = set(key for key, spec in specs.items() if yf(spec))
         self.assertEqual(filtered, expected)
         
+    def test_get_flag(self):
+        get_flag = acg3.get_flag
+        FLAGS = acg3.FLAGS
+        NOFLAG = acg3.NOFLAG
+        AS = acg3.AS
+        STORE = acg3.STORE
+        CONTROL = acg3.CONTROL
+        NOWRITE = acg3.NOWRITE
+        MANDATORY = acg3.MANDATORY
+        option_none = None
+        option_tuple = ('k', 'v')
+        option_empty = {}
+        option_other = {'KEY': 'VALUE'}
+        option_none_flags = {FLAGS: None}
+        option_noflag = {FLAGS: NOFLAG}
+        noflag_parameters = [None, tuple([0, 1]), {}, {'K': 'V'}, {FLAGS: NOFLAG}]
+        expected = NOFLAG
+        for option in noflag_parameters:
+            actual = get_flag(option)
+            with self.subTest(expected=expected, actual=actual):
+                self.assertEqual(expected, actual, f'flag should be {expected.name}')
+        flag_parameters = [({FLAGS: MANDATORY}, MANDATORY), ({FLAGS: STORE | CONTROL}, STORE | CONTROL)]
+        for option, expected in flag_parameters:
+            actual = get_flag(option)
+            with self.subTest(expected=expected, actual=actual):
+                self.assertEqual(expected, actual, f'flag should be {expected.name}')
+        self.assertIsNone(get_flag({FLAGS: None}), 'flag should be None')
 
 class TestTypes(unittest.TestCase):
 

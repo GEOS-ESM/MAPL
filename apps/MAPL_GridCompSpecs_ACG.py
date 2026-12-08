@@ -357,7 +357,7 @@ def emit_spec(spec, options):
 def emit_args(values, options):
     """Emit the arguments from a spec into a subroutine call (str)."""
     # argument lines
-    printable = filterfalse(lambda o: o is None or get_flags(options.get(o))|NOWRITE, values)
+    printable = filterfalse(lambda o: o is None or get_flag(options.get(o))|NOWRITE, values)
     lines = map(lambda c: f"{INDENT}& {c}={values[c]}{DELIMITER}&", printable)
     # create subroutine call
     return [f"{CALL} {ADDSPEC}({GC_ARGNAME}={options[GC_VARIABLE]}, &",
