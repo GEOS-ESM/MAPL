@@ -15,6 +15,30 @@ its error messages mean, see the
 
 ## Overview
 
+### Two patterns
+
+A callback is used in one of two ways, and a contract belongs to one of
+them.
+
+- **Offer data.** The Invoker works on the Handler's Fields in place. The
+  Handler's `get` and `put` are hooks: they make the Fields current before
+  the Invoker reads them and take the result afterwards. The example is
+  `turbulent_mixing` below.
+- **Request a computation.** The Handler's attached procedure does the
+  work, and the Invoker only asks for it. The Invoker never touches the
+  Field data. The example is `scale_field`
+  ([worked example](#worked-example-scale_field)); the aerosol optics
+  call that GEOS radiation makes into GOCART has this shape.
+
+**The Invoker coding rule: always call `execute` for each method the
+contract defines.** The framework cannot tell the Invoker whether a Handler
+attached a method, and the Invoker cannot know that a Handler's
+characteristics match its own, so a Handler's hook may be doing conversion
+or other work. A contract therefore has no `required:` flag on a method
+(the framework could not detect a missing one, and the flag would not be
+right anyway). A Handler that did not attach a method gets one warning per
+State and method, and the call does nothing.
+
 ### Words used here
 
 - **Handler**: a component that owns a *callback State* and attaches
@@ -30,7 +54,10 @@ its error messages mean, see the
   (`ESMF_MethodAdd`, wrapped by `StateAddMethod`), for example `get` and
   `put`.
 - **Contract** (also *callback interface*): the written description of what a
-  callback State must hold and what the Invoker may call. It has a name and a
+  callback State must hold and what the Invoker may call. A contract's
+  "arguments" are named State items (the members of the callback State), not
+  Fortran arguments: every method has the one form `subroutine m(state, rc)`
+  and finds its data in the State. It has a name and a
   version, for example `turbulent_mixing` version 1. Contracts are not
   written in Fortran. They are read from one YAML file, the *registration
   file*, at program start.
@@ -45,7 +72,9 @@ its error messages mean, see the
 GEOS wants one component (turbulence) to mix tracers that many other
 components own (dust, sea salt, ...). The owners do not know how to mix and
 the mixer does not know what tracers exist. The contract `turbulent_mixing`,
-shipped in `callback_interfaces_geos.yaml`, says:
+as the test copy `gridcomps/callback_test/callback_interfaces_geos.yaml`
+writes it (GEOS owns the real contract and keeps its own registration file
+in the GEOS repository; MAPL defines no `turbulent_mixing` service), says:
 
 | Part | What it declares |
 |---|---|
@@ -159,8 +188,7 @@ Source: `superstructure/generic/graph/callback/` (`CallbackInterface`,
 `CallbackInterfaceRegistry`, `CallbackRegistrationLoader`,
 `CallbackStateConformance`, `CallbackContractViolation`,
 `CallbackContractReport`, `CallbackAttributeAccess`, `CallbackStateBinding`,
-`CallbackMethodBinding`, `CallbackValueType`, `TurbulentMixingConstants`, and the shipped
-`callback_interfaces_geos.yaml`), plus `graph/AccessSpec.F90`,
+`CallbackMethodBinding`, `CallbackValueType`), plus `graph/AccessSpec.F90`,
 `graph/EsmfStateMethodInvoker.F90` and the gFTL containers in
 `graph/containers/` (`CallbackArgumentSpecMap`, `CallbackMethodSpecMap`,
 `CallbackAttributeSpecMap`, `CallbackCallScalarSpecMap`, `CallbackRuleVector`,
@@ -169,7 +197,9 @@ Source: `superstructure/generic/graph/callback/` (`CallbackInterface`,
 `CallbackMethodBindingMap`). Wiring and
 execution live in `superstructure/generic/GraphBuilder_CallbackWiring_smod.F90`,
 `GraphBuilder_CallbackRealization_smod.F90` and
-`GraphBuilder_CallbackExecution_smod.F90`. Test tools:
+`GraphBuilder_CallbackExecution_smod.F90`. Test tools, the test copy of the
+GEOS registration file (`callback_interfaces_geos.yaml`) and the name
+constants of its `turbulent_mixing` contract (`TurbulentMixingConstants`):
 `gridcomps/callback_test/`.
 
 | Concept | Module | Role |
@@ -221,9 +251,19 @@ compares versions.
 or `delta`). It is stored and returned, but nothing reads it yet: in the
 same-grid model the Invoker writes the member in place. Method names are the
 interface's own (`get` and `put` are the convention, not built in). The
-registration file requires at least one method per contract.
+registration file requires at least one method per contract. The access
+modes `in`, `out` and `inout` are informational today: nothing enforces them,
+and nothing stops a Handler's procedure from writing an `in` argument. They
+are what the later cross-grid wiring uses to decide which copies to make and
+which deltas to apply back to the owner.
 
-**Attributes.** Named values stored in Info under `<interface>/<attribute>`:
+**Attributes.** Named values stored in Info under the shared namespace key
+`/MAPL/shared` (`INFO_SHARED_NAMESPACE` in `utils/MAPL_ESMF_InfoKeys.F90`)
+followed by `/<interface>/<attribute>`, for example
+`/MAPL/shared/turbulent_mixing/mix_like`. `MAPL_InfoSetShared` and
+`MAPL_InfoGetShared` add the `/MAPL/shared` part themselves, so a caller
+passes `<interface>/<attribute>`; `MAPL_CallbackGetAttribute` does the same.
+A key written without the shared namespace is not found by the accessors.
 
 - `type`: `integer`, `real`, `logical`, `string`, or `list of <type>`. Real
   accepts 4-byte or 8-byte storage; integer and real are distinct and are
@@ -243,7 +283,11 @@ just before a call: a `type` (no lists) and `written_by` (`invoker` or
 
 **Rules.** "When attribute `a` has value `v`, arguments `x, ...` are
 required." A rule names a declared attribute, a value legal for it, and only
-declared *optional* arguments. A rule cannot test a list attribute.
+declared *optional* arguments. A rule cannot test a list attribute. Rules
+are one-directional: "`robin` requires a deposition velocity" says nothing
+about a Handler that supplies a deposition velocity with another boundary.
+That reverse check is the Invoker's own code (the test Invoker rejects a bound
+`dry_deposition_velocity` the boundary does not use).
 
 **Names.** No name in a contract may contain `/`, because `/` separates the
 interface namespace from the attribute name in Info.
@@ -278,14 +322,19 @@ and the errors are in the user guide page.
 - **Startup report.** One log record per line, from the `MAPL` logger at info
   level: the file path, its CRC-32 and the number of interfaces, then one line
   per interface in sorted name order with version and summary.
-- **Shipped files.** `callback_interfaces_geos.yaml` (ships `turbulent_mixing`
-  only) is installed to `etc/`; a run directory copies or links it as
-  `callback_interfaces.yaml`. The test file `callback_interfaces_test.yaml`
-  (`toy_scaling`) is not installed and is copied into the test working
-  directory by CMake. Hand-written name constants exist for both
-  (`TurbulentMixingConstants`, `ToyScalingConstants`); names stay run-time
-  strings checked against the registry, and no code is generated from the
-  file.
+- **Files in the tree.** MAPL installs no registration file: GEOS keeps its
+  own in the GEOS repository, and a run directory copies or links it as
+  `callback_interfaces.yaml`. The files here are test-only and are copied
+  into a test working directory by CMake: `callback_interfaces_test.yaml`
+  (`toy_scaling`, `superstructure/generic/tests/`),
+  `gridcomps/callback_test/callback_interfaces_geos.yaml` (the test copy of
+  the `turbulent_mixing` contract, used to exercise the machinery) and
+  `gridcomps/callback_test/callback_interfaces_scale_field.yaml`
+  (`scale_field`). Hand-written name constants exist for each
+  (`ToyScalingConstants`, in `superstructure/generic/tests/`;
+  `TurbulentMixingConstants` and `ScaleFieldConstants`, in
+  `gridcomps/callback_test/`); names stay run-time strings checked against
+  the registry, and no code is generated from the file.
 
 ### The registry is a hidden singleton
 
@@ -403,12 +452,18 @@ differs is checked too.
 
 **Reading and writing attributes.** The Handler stores a member-scoped
 attribute with `MAPL_InfoSetShared(cb_state, '<member>', '<interface>/<name>',
-value)`; there is no `MAPL_CallbackSetAttribute`. The Invoker reads with
+value)`; there is no `MAPL_CallbackSetAttribute`. `MAPL_InfoSetShared(state,
+short_name, key, value)` writes to the Info of the *named item* (the Field
+member), not to the State itself; without `short_name` it writes to the
+State's own Info, which is where a state-scoped attribute and a call scalar
+live. The Invoker reads with
 `MAPL_CallbackGetAttribute(state, name, value, member=...)`, which takes the
 interface from the name recorded in the State, rejects an undeclared name
 (listing the legal ones), and returns the default for an absent optional
 attribute. A string `value` must be a fixed-length character variable long
-enough for the result.
+enough for the result. A Handler that reads a call scalar the Invoker wrote
+has no accessor today: it calls `MAPL_InfoGetShared(state, key=
+'<interface>/<name>', value=...)` with a hand-built key.
 
 ## Graph-only wiring
 
@@ -678,6 +733,87 @@ component invoking advection) the invoker does not own or provide the data;
 in another (aerosol) the same component both handles callbacks *and*
 provides the science.
 
+## Worked example: scale_field
+
+The smallest end-to-end example of "request a computation": the Invoker asks
+each Handler to scale the Handler's own Field, and the Handler's attached
+procedure does it. Same grid only. The files are in
+`gridcomps/callback_test/`.
+
+The contract, `callback_interfaces_scale_field.yaml` (test-only; it is not in
+the GEOS test copy):
+
+```yaml
+scale_field:
+  version: 1
+  summary: ask the Handler to scale a field in place
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+  methods:
+    apply:
+      quantity: inout
+  attributes:
+    factor:
+      type: real
+      scope: state
+      default: 2.0
+```
+
+`factor` is state-scoped, so it lives on the callback State's own Info (under
+`/MAPL/shared/scale_field/factor`) and no `host_argument` is given. The
+Handler is a component whose YAML aliases `quantity` to an INTERNAL field and
+exports it as the State `SCALE_CB` (`tests/lifecycle/scale_owner.yaml`). In
+its initialize (`ScaleFieldHandler.F90`) it optionally sets `factor` and
+attaches `apply`:
+
+```fortran
+if (is_present) then   ! "factor:" in the component's own YAML section
+   call MAPL_InfoSetShared(cb_state, &
+        SCALE_FIELD_INTERFACE_NAME // '/' // SCALE_FIELD_ATTRIBUTE_FACTOR, &
+        factor, _RC)
+end if
+if (attach) then
+   call StateAddMethod(cb_state, SCALE_FIELD_METHOD_APPLY, apply, _RC)
+end if
+```
+
+`apply` does the work:
+
+```fortran
+subroutine apply(state, rc)
+   ...
+   call MAPL_CallbackGetAttribute(state, SCALE_FIELD_ATTRIBUTE_FACTOR, factor, _RC)
+   call ESMF_StateGet(state, SCALE_FIELD_ARGUMENT_QUANTITY, field, _RC)
+   call ESMF_FieldGet(field, farrayPtr=quantity, _RC)
+   quantity = factor * quantity
+```
+
+The Invoker (`ScaleFieldInvoker.F90`) declares the import `SCALE_CB` in its
+`SetServices` and, in `Run`, only asks:
+
+```fortran
+iter = begin_callback_collection(outer_meta, SCALE_IMPORT_NAME, _RC)
+call iter%advance()
+do while (.not. iter%done())
+   handle = iter%current(_RC)
+   call handle%execute(SCALE_FIELD_METHOD_APPLY, _RC)
+   call iter%advance()
+end do
+```
+
+It never reads or writes the Field. It calls `execute` whether or not the
+Handler attached `apply`, which is the Invoker coding rule above; the
+contract has one method, so there is no `select case` to give an error
+default to.
+
+`Test_ScaleFieldLifecycle.pf` builds a GCM from YAML (graph mode on, as in
+`Test_TurbulentMixingLifecycle.pf`), runs one step and reads the Handler's own
+Field. It asserts that the field started at 3 becomes 6 with the default
+`factor`, 15 when the Handler sets `factor` to 5, and stays 3, with no error,
+when the Handler never attached `apply`.
+
 ## Test tools
 
 All in `gridcomps/callback_test/` (library `callback_test_gridcomp`), with
@@ -715,6 +851,9 @@ tests in `gridcomps/callback_test/tests/`.
   Every mix is logged in a module-level array the tests read. The
   coefficients and surface values in the step are test constants, not a
   production contract.
+- **`ScaleFieldHandler` and `ScaleFieldInvoker`**
+  (`ScaleFieldHandler.F90`, `ScaleFieldInvoker.F90`): the "request a
+  computation" example; see the next section.
 - **Lifecycle tests** (`Test_TurbulentMixingLifecycle.pf`): a GCM built from
   YAML runs the whole initialize and run sequence with graph mode on, for one
   or two Invokers, two owners into one Invoker, the four bottom boundaries
@@ -737,9 +876,40 @@ tests in `gridcomps/callback_test/tests/`.
 - **A configurable Invoker test tool** (collection by regex, schedule,
   record) and **expectations on the configurable Handler** (call order,
   counts, bounds, budget identity).
-- **The `toy_scaling` first slice** with small real Handler and Invoker
-  components, the pairings across two grids, and end-to-end failing setups.
-  `toy_scaling` exists as a registered contract and in unit tests only.
+- **Pairings across two grids and failing setups end to end** (the rest of
+  the `toy_scaling` first slice). `scale_field` covers the same-grid case
+  with real Handler and Invoker components; `toy_scaling` itself exists as a
+  registered contract and in unit tests only.
+- **An argument's `typekind` cannot be declared or checked.** An R4 member
+  passes where the Invoker expects R8 and fails only at pointer access; a
+  plain YAML member is always R4 (task 5.2i).
+- **An argument's vertical stagger (center or edge) cannot be declared.**
+  A member with no recorded stagger gets the benefit of the doubt in the
+  rank check (task 5.2j).
+- **The level count is not compared at connect.** What is compared is the
+  geometry and, where the contract states a unit, the units
+  (`check_callback_members_compatible`, which builds a probe carrying only
+  those two characteristics via `make_compatibility_characteristics`). A
+  vertical grid is not in that probe. `check_field_rank` in
+  `CallbackStateConformance` checks only that a field's rank and ungridded
+  dimension count match `xyz`/`xy`/`z`, not how many levels there are
+  (task 5.2k).
+- **Units are compared as strings.** `1` and `kg kg-1` differ, and no unit
+  algebra is applied (task 5.2l).
+- **Ungridded dimensions and non-grid geometries** (mesh, exchange grid)
+  cannot be declared. This waits for a use case; a splitting mechanism is
+  planned, not designed (task 5.2m).
+- **Fortran API ergonomics**, all three together, before GEOS code uses
+  callbacks: a validated `MAPL_CallbackSetAttribute` (a Handler sets
+  attributes today with raw `MAPL_InfoSetShared` and a hand-built
+  `<interface>/<attribute>` key); `MAPL_CallbackGetScalar` (a Handler reads
+  call scalars with raw `MAPL_InfoGetShared` and a hand-built key); and a
+  `MAPL_`-level wrapper that takes the gridcomp for the Invoker's collection
+  iteration (today through `mapl_GraphBuilder_mod` and `OuterMetaComponent`)
+  (task 5.2n).
+- **A possible later option, not planned:** a YAML `attributes:` block on a
+  Handler export that assigns attribute values. Attributes are mostly per
+  tracer and best set in source.
 - **A per-hierarchy graph mode.** The mode is one setting for the whole
   process (`mapl: graph_mode:`); two hierarchies in one process cannot differ.
 - **A Cap-driven end-to-end run with callbacks.** The lifecycle test selects
@@ -758,11 +928,13 @@ semantics without overloading `StateIntent`). Smaller known gaps:
 - A YAML `members:` entry cannot set `typekind`, and a plain member is always
   R4, so every member in the test fixtures is an alias of an INTERNAL item. A
   plain member in an interface that wants R8 cannot be declared from YAML.
+  (The contract side has the same gap: see "What is not built yet".)
 - A rule's numeric trigger value has no canonical text form for comparison
   (only logical values are normalized); matching rules on numeric attributes
   is not exercised.
-- Only `turbulent_mixing` ships in the GEOS file; `implicit_flux_solve`,
-  `convective_transport` and `tracer_advection` do not exist yet.
+- Only `turbulent_mixing` exists as a GEOS-style contract, and only as the
+  test copy; `implicit_flux_solve`, `convective_transport` and
+  `tracer_advection` do not exist yet.
 - Copying a populated gFTL map through a function result or an assignment
   can crash nondeterministically under gfortran. Several graph routines that
   hand back such a map (for example a descriptor's characteristics and the

@@ -97,14 +97,14 @@ module Test_TurbulentMixingLifecycle
 
 contains
 
-   ! Registers the shipped GEOS interfaces, turns graph mode on, and runs a
-   ! GCM from cap_file through the whole initialize sequence. Graph mode is
-   ! turned on by the test setters, or, with select_by_config, by the
+   ! Registers the test copy of the GEOS interfaces, turns graph mode on, and
+   ! runs a GCM from cap_file through the whole initialize sequence. Graph
+   ! mode is turned on by the test setters, or, with select_by_config, by the
    ! framework reading `mapl: graph_mode: graph` as production does and no
-   ! setter called. The time step
-   ! is one second so the numbers above hold; nothing else reads it. It has
-   ! no assertions: a test calls stop_gcm before asserting, so a failure
-   ! cannot leave the process-wide settings changed for later suites.
+   ! setter called. The time step is one second so the numbers above hold;
+   ! nothing else reads it. It has no assertions: a test calls stop_gcm
+   ! before asserting, so a failure cannot leave the process-wide settings
+   ! changed for later suites.
    subroutine start_gcm(cap_file, g, status, select_by_config)
       character(*), intent(in) :: cap_file
       type(Gcm), intent(out) :: g

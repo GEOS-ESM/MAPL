@@ -1,7 +1,7 @@
 ! Tests for mapl_TurbulentMixingStep_mod%run_turbulent_mixing_step: the
 ! per-time-step dispatch on one realized turbulent_mixing callback
 ! ESMF_State, built the way Test_MockTracerOwners.pf does
-! (build_configurable_handler against the real, shipped
+! (build_configurable_handler against the test copy
 ! callback_interfaces_geos.yaml) - no graph, no ESMF_GridComp, no
 ! collection iterator.
 !
@@ -39,8 +39,9 @@ module Test_TurbulentMixingStep
 
 contains
 
-   ! Registers the real, shipped turbulent_mixing interface (not a
-   ! hand-written test fixture) into a freshly reset registry.
+   ! Registers the turbulent_mixing interface from its test copy of the
+   ! GEOS file (not a hand-written inline fixture) into a freshly reset
+   ! registry.
    subroutine load_geos_interfaces()
       logical :: found
       integer :: status

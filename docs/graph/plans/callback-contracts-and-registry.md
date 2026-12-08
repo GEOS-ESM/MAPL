@@ -335,7 +335,9 @@ change deferred.
   `methods:`/`attributes:`/`call_scalars:` is read by iteration instead
   and is a hard load error, not silently shadowed); GEOS file installs
   to `etc`, test file is copied into the ctest working directory, both
-  proven by tests that load the real shipped file by name; -YamlKey done
+  proven by tests that load the real shipped file by name (as of
+  2026-12-08 the GEOS file lives in `gridcomps/callback_test` and is not
+  installed; GEOS owns the real file); -YamlKey done
   (`Plan-Task: CB3-YamlKey`): `callback_interface: <name>` resolved
   inside `make_VariableSpec` per design.md decision 8's literal wording,
   not the geom_id-style parser-resolves-then-passes-in split (reviewed,
@@ -413,7 +415,9 @@ F1-F12.
 -Matrix.** `turbulent_mixing` slice, M1-M9 and MF1-MF9.
 - **Status:** CB9-ColumnSolver done (`Plan-Task: CB9-ColumnSolver`);
   -GeosEntry done (tasks.md 9.1, `Plan-Task: CB9-GeosEntry`):
-  `callback_interfaces_geos.yaml` now ships `turbulent_mixing`;
+  `callback_interfaces_geos.yaml` now ships `turbulent_mixing` (as of
+  2026-12-08 the file lives in `gridcomps/callback_test` and is not
+  installed; GEOS owns the real file);
   -MockOwners done (tasks.md 9.3, `Plan-Task: CB9-MockOwners`): three
   mock `turbulent_mixing` owner configs of `ConfigurableCallbackHandler`
   on the Invoker's own grid, a coarser non-nested grid and a finer
@@ -598,6 +602,9 @@ review, or new ambiguities found while converting it.
     made: `etc/callback_interfaces_test.yaml` and
     `etc/callback_interfaces_geos.yaml`; setup scripts and test CMake
     copy the right one in as `callback_interfaces.yaml`. Confirm.
+    As of 2026-12-08 the GEOS file lives in `gridcomps/callback_test` and
+    is not installed; GEOS owns the real file, and MAPL installs no
+    registration file.
 24. **MF9 timing.** The note says the test Invoker rejects an unused
     argument "at initialization". Its members' attributes may not be set
     until the Handlers' user initialization, which can run later. Call

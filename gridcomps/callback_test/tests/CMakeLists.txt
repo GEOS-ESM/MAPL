@@ -3,17 +3,26 @@ set(MODULE_DIRECTORY "${esma_include}/callback_test_gridcomp.tests")
 set (test_srcs
   Test_ConfigurableCallbackHandler.pf
   Test_MockTracerOwners.pf
+  Test_ScaleFieldLifecycle.pf
   Test_TurbulentMixingLifecycle.pf
+  Test_TurbulentMixingRegistration.pf
   Test_TurbulentMixingStep.pf
   )
 
-# Stage the shipped GEOS registration file so
-# Test_MockTracerOwners.pf can register the real turbulent_mixing
-# interface by relative path at runtime, the same copy-by-CMake
-# convention superstructure/generic/tests/CMakeLists.txt uses.
+# Stage the test copy of the GEOS registration file so the tests here
+# can register the turbulent_mixing interface by relative path at
+# runtime, the same copy-by-CMake convention
+# superstructure/generic/tests/CMakeLists.txt uses.
 configure_file(
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../../superstructure/generic/graph/callback/callback_interfaces_geos.yaml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../callback_interfaces_geos.yaml
   callback_interfaces_geos.yaml COPYONLY
+)
+
+# The scale_field example contract is test-only and is not part of the
+# GEOS test copy above.
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../callback_interfaces_scale_field.yaml
+  callback_interfaces_scale_field.yaml COPYONLY
 )
 
 # The lifecycle test builds whole Cap-less GCMs from these YAML files by
@@ -63,6 +72,13 @@ set(lifecycle_files
   owner_ddv_3d.yaml
   owner_coarse.yaml
   owner_fine.yaml
+  cap_scale.yaml
+  cap_scale_factor.yaml
+  cap_scale_unattached.yaml
+  scale_owner.yaml
+  scale_owner_factor.yaml
+  scale_owner_unattached.yaml
+  scale_invoker.yaml
   )
 foreach (lifecycle_file ${lifecycle_files})
   configure_file(

@@ -30,6 +30,9 @@
   to their own slice test directories under decision 18, not this
   shared file; they land with the tasks that build those directories
   (4.3, 8.3, ...), not here.
+  Status (2026-12-08): the GEOS file and its constants module moved to
+  `gridcomps/callback_test/` as a test copy, and the `install` rule is
+  gone; GEOS owns the real file and MAPL installs no registration file.
 - [x] 3.6 Hand-written constants modules for `toy_scaling` and
   `turbulent_mixing`, with a test that each constant names something in
   the loaded file.
@@ -222,6 +225,31 @@
   (Handler `members:`, Invoker `provides:`/`receives:`), as ordinary
   state items have one (owner 2026-11-23: wanted eventually for most or
   all user-configured callbacks; not a priority now). Depends on 5.2b.
+- [ ] 5.2i An argument's `typekind` cannot be declared or checked: an R4
+  member passes where the Invoker expects R8 and fails only at pointer
+  access; a plain YAML member is always R4. Needs a `typekind` key on
+  the argument and on a YAML `members:` entry.
+- [ ] 5.2j An argument's vertical stagger (center or edge) cannot be
+  declared; a member with no recorded stagger gets the benefit of the
+  doubt in `check_field_rank`.
+- [ ] 5.2k The level count (vertical grid) is not compared at connect:
+  `check_callback_members_compatible` probes only units and geometry
+  (`make_compatibility_characteristics`), and `check_field_rank` checks
+  rank and ungridded-dimension count, not extents.
+- [ ] 5.2l Units are compared as strings (`1` vs `kg kg-1` differ); no
+  unit-algebra comparison.
+- [ ] 5.2m Ungridded dimensions and non-grid geometries (mesh, exchange
+  grid) cannot be declared; waits for a use case. A splitting mechanism
+  is planned, design TBD (owner reply on the PR).
+- [ ] 5.2n Fortran API ergonomics, all three together, before GEOS code
+  uses callbacks: a validated `MAPL_CallbackSetAttribute`;
+  `MAPL_CallbackGetScalar` (a Handler reads call scalars today with raw
+  `MAPL_InfoGetShared` and a hand-built key); a `MAPL_`-level wrapper
+  taking the gridcomp for the Invoker's collection iteration (today via
+  `mapl_GraphBuilder_mod` and `OuterMetaComponent`).
+- [ ] 5.2o Possible later option, not planned: a YAML `attributes:` block on a
+  Handler export that assigns attribute values (attributes are mostly
+  per tracer and best set in source).
 - [x] 5.3 Invoker API: an iterator over one collection's bound Handlers
   (advance, done, current) -- not count-and-index; qualified-name access
   and detailed error behavior (loud `_FAIL` vs. a `found` out-argument)
@@ -381,6 +409,8 @@
 
 - [ ] 8.1 Small real Handler and small real Invoker test gridcomps
   (Invoker uses `select case` with an error default).
+  Status: the same-grid "request a computation" example `scale_field`
+  exists in `gridcomps/callback_test/` (`Test_ScaleFieldLifecycle.pf`).
 - [ ] 8.2 Pairings P1-P5 on the two-grid setup.
 - [ ] 8.3 Failing setups F1-F12 end to end, each asserting its message.
   F11 asserts the behavior recorded in 0.1.
@@ -392,6 +422,9 @@
   2026-11-24 (design.md decision 22): `bottom_boundary`'s `allowed:`
   widens to all four conditions (`neumann_homogeneous`, `neumann`,
   `robin`, `dirichlet`); no new interface argument added.
+  Status: the file and `TurbulentMixingConstants` now live in
+  `gridcomps/callback_test/` as the test copy of a contract GEOS owns; MAPL
+  installs no GEOS registration file.
 - [x] 9.2a `mapl_TurbulentMixingStep_mod`
   (`gridcomps/callback_test/TurbulentMixingStep.F90`): per-`mix_like`-class
   operator dispatch using the delivered `air_mass`, `neumann`/`dirichlet`'s

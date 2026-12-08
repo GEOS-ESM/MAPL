@@ -7,8 +7,8 @@
 ! dateline: DE): edge alignment makes im_world/jm_world alone determine
 ! cell boundaries, so the nesting ratios below can be verified from
 ! resolution numbers without needing each grid's actual cell edges.
-! Each owner is one build_configurable_handler call against the real,
-! shipped turbulent_mixing interface (callback_interfaces_geos.yaml,
+! Each owner is one build_configurable_handler call against the
+! turbulent_mixing interface (the test copy callback_interfaces_geos.yaml,
 ! copied into this directory by CMake) - construction and conformance
 ! only, the same scope Test_ConfigurableCallbackHandler.pf exercises for
 ! its own mock interfaces; no Invoker runs here.
@@ -38,8 +38,9 @@ module Test_MockTracerOwners
 
 contains
 
-   ! Registers the real, shipped turbulent_mixing interface (not a
-   ! hand-written test fixture) into a freshly reset registry.
+   ! Registers the turbulent_mixing interface from its test copy of the
+   ! GEOS file (not a hand-written inline fixture) into a freshly reset
+   ! registry.
    subroutine load_geos_interfaces()
       logical :: found
       integer :: status

@@ -16,6 +16,27 @@ optional one may be absent, the *methods* the Invoker may call and which argumen
 reads or writes, the *attributes* the Handler must set, and *rules* that tie
 an attribute value to an optional argument.
 
+The word "argument" here means a named item of the callback State. It is not
+a Fortran argument: every method is a `subroutine m(state, rc)`, and the
+procedure finds its data in the State.
+
+A callback is used in one of two ways. In **offer data**, the Invoker works on
+the Handler's Fields in place, and the Handler's `get` and `put` are hooks
+around that. In **request a computation**, the Handler's attached procedure
+does the work and the Invoker only asks for it (the `scale_field` example in
+[callbacks.md](../../graph/callbacks.md#worked-example-scale_field)).
+
+If you know the MAPL2 mechanism (`ESMF_MethodAdd` and `ESMF_MethodExecute` on
+a State, with a band number passed as an ESMF attribute):
+
+| MAPL2 | MAPL3 callback |
+|---|---|
+| GOCART, the component that serves the call | Handler |
+| radiation, the component that makes the call | Invoker |
+| `ESMF_MethodAdd` | `StateAddMethod` |
+| `ESMF_MethodExecute` | `handle%execute` |
+| the band attribute the caller sets before the call | a call scalar |
+
 Interfaces are not written in Fortran. Every experiment lists them in one
 YAML file, the **callback registration file**. MAPL reads it once at start-up
 and checks it; a Cap-driven run also logs what it found. Components then refer to an interface by
@@ -55,11 +76,11 @@ tests under `gridcomps/callback_test/` show a complete working example.
 - **No file is not an error.** The program runs normally. The error comes only
   when a component first looks an interface up: *no
   callback_interfaces.yaml found in `<directory>`*.
-- MAPL installs the GEOS file as `etc/callback_interfaces_geos.yaml`. A run
-  directory uses it by copying or linking it as `callback_interfaces.yaml`,
-  the way experiment scripts stage the field dictionary. A file you edited is
-  a different file: the checksum in the start-up report (below) tells you
-  which one a run used.
+- MAPL installs no registration file. GEOS keeps its own in the GEOS
+  repository, and a run directory uses it by copying or linking it as
+  `callback_interfaces.yaml`, the way experiment scripts stage the field
+  dictionary. A file you edited is a different file: the checksum in the
+  start-up report (below) tells you which one a run used.
 - Under the MAPL Cap, the registry is **frozen** after loading and before any
   component's `SetServices` runs. A component cannot register an interface in
   code. (A program without the Cap, such as a unit test, still can.)
@@ -102,10 +123,19 @@ What the words mean:
   `operation` is `offset`, the Handler must also provide `offset_value`". A
   rule names only optional arguments and cannot test a list attribute.
 - `put_flavour` is recorded but nothing reads it yet.
+- The access modes `in`, `out` and `inout` are informational today. Nothing
+  enforces them. The later cross-grid wiring will use them to decide which
+  copies to make and which deltas to apply back to the owner.
+- Rules go one way. "`robin` requires a deposition velocity" does not say
+  that a deposition velocity needs `robin`. The reverse check is the
+  Invoker's own code.
 
 ### Example: `turbulent_mixing`
 
-This is the entry in `callback_interfaces_geos.yaml`, the file GEOS runs use:
+This is the `turbulent_mixing` entry of
+`gridcomps/callback_test/callback_interfaces_geos.yaml`. It is the test copy
+of a contract GEOS owns, used here to exercise the machinery. Your GEOS
+registration file is the one in the GEOS repository:
 
 ```yaml
 turbulent_mixing:
@@ -222,7 +252,14 @@ until after every component's `SetServices`) it then:
 
 - sets each attribute on the host named in the interface, under the key
   `<interface>/<attribute>`:
-  `call MAPL_InfoSetShared(cb_state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat', _RC)`;
+  `call MAPL_InfoSetShared(cb_state, 'mixed_quantity', 'turbulent_mixing/mix_like', 'heat', _RC)`.
+  With the item name, `MAPL_InfoSetShared` writes to that named item (the
+  Field), not to the State. The stored key is `/MAPL/shared` (the shared
+  namespace, `INFO_SHARED_NAMESPACE`) followed by
+  `/<interface>/<attribute>`, for example
+  `/MAPL/shared/turbulent_mixing/mix_like`; the call adds the `/MAPL/shared`
+  part itself. A state-scoped attribute is set on the State itself, with no
+  item name;
 - attaches its procedures by name:
   `call StateAddMethod(cb_state, 'get', get_method, _RC)` and likewise `put`.
   A procedure has the form `subroutine get_method(state, rc)`. A method the
@@ -275,22 +312,28 @@ end do
 
 Rules to follow:
 
-1. **Work in place.** The Fields in `cb_state` are the Handler's own storage.
+1. **Always call `execute` for each method the interface defines.** You
+   cannot know whether a Handler attached a method, or that its
+   characteristics match yours, so its method may be doing a conversion or
+   other work. An interface has no way to mark a method required: MAPL could
+   not detect a missing one. A Handler that attached nothing for a method gets
+   one warning per State and method, and the call does nothing.
+2. **Work in place.** The Fields in `cb_state` are the Handler's own storage.
    `execute` only runs the procedure the Handler attached; it does not copy
    anything, and what you write is what the Handler sees.
-2. **Read attributes with `MAPL_CallbackGetAttribute`**, which finds the
+3. **Read attributes with `MAPL_CallbackGetAttribute`**, which finds the
    interface from the State, rejects a name the interface does not declare,
    and returns the default for an optional attribute the Handler left unset.
    Pass a fixed-length character variable for a string.
-3. **Every `select case` on an attribute value must end in an error
+4. **Every `select case` on an attribute value must end in an error
    default.** The framework checks that the value is one of the allowed ones,
    but it cannot check your code. If a later version of the interface adds a
    value, your code must fail loudly instead of falling through.
-4. **Reject an argument you do not use.** The framework does not check that
+5. **Reject an argument you do not use.** The framework does not check that
    you read every argument a Handler provides. If a bound argument means
    nothing in the mode you are in (`dry_deposition_velocity` with a boundary
    other than `robin`), fail with your own message.
-5. **Every Handler member must be on the Invoker's grid.** Units are
+6. **Every Handler member must be on the Invoker's grid.** Units are
    compared only where the interface states a concrete unit. See the next
    section.
 

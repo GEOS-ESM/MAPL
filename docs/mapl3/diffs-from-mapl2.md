@@ -328,7 +328,6 @@ the connection process — through an extended set of
 | `MAPL_STATEITEM_FIELD` | Standard scalar/vector field |
 | `MAPL_STATEITEM_FIELDBUNDLE` | Bundle of fields |
 | `MAPL_STATEITEM_STATE` | Nested ESMF state |
-| `MAPL_STATEITEM_CALLBACK_STATE` | State used with inter-component callbacks; supports automatic regridding and conversion |
 | `MAPL_STATEITEM_SERVICE` | Replaces the MAPL2 "friendly" mechanism (see below) |
 | `MAPL_STATEITEM_SERVICE_PROVIDER` | Component that provides a service |
 | `MAPL_STATEITEM_SERVICE_SUBSCRIBER` | Component that subscribes to a service |
@@ -348,6 +347,13 @@ import for other components.  The canonical example is tracer
 advection: various physics components declare their constituents as
 friendly to advection, and `PHYS` aggregates them into the bundle that
 the dynamical core imports.
+
+SERVICE is being replaced by a limited port that can be retired, plus
+callbacks (owner decision 2026-12-04; see the plan task
+`C2-service-exports` in `docs/graph/plans/separation-of-concerns.md`). A
+callback is a State a component exports, with a written contract; it is not a
+`StateItem` flag, and today it works only between components on the same
+grid.
 
 <!-- mlc-disable -->
 > **[REVIEW NEEDED — Atanas Trayanov]:** Please verify and expand the

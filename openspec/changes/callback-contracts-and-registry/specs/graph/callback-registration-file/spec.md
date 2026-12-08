@@ -141,16 +141,17 @@ each shipped file and in the user guide.
 - **THEN** the registered version is the one the documentation states
   wins, and a test asserts it
 
-### Requirement: MAPL ships and installs two registration files
-MAPL SHALL ship a test registration file holding the interfaces used by
-its own tests, and a GEOS registration file holding the interfaces for
-most GEOS experiments. Both SHALL be installed to `etc/` by the CMake
-install step. Each unit test that uses callbacks SHALL have a copy of the
-file it needs placed in its working directory by the build.
+### Requirement: MAPL ships test registration files and no GEOS file
+MAPL SHALL keep test registration files holding the interfaces used by
+its own tests; they are not installed. The GEOS registration file is
+owned by GEOS and is not part of MAPL's install; MAPL's test tree holds a
+copy of its `turbulent_mixing` entry to exercise the machinery. Each unit
+test that uses callbacks SHALL have a copy of the file it needs placed in
+its working directory by the build.
 
-#### Scenario: Files are installed
+#### Scenario: MAPL installs no registration file
 - **WHEN** MAPL is installed
-- **THEN** `etc/` contains the test file and the GEOS file
+- **THEN** `etc/` contains no callback registration file
 
 #### Scenario: Unit test finds its file
 - **WHEN** a callback unit test runs under ctest

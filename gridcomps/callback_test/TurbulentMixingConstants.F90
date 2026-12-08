@@ -1,9 +1,10 @@
 !------------------------------------------------------------------------------
 ! mapl_TurbulentMixingConstants_mod: named-string constants for the
-! turbulent_mixing callback interface (callback_interfaces_geos.yaml, in
-! this directory), so a Handler or Invoker implementing it references a
-! declared name, or one of mix_like's or bottom_boundary's allowed
-! values, through a constant instead of a hand-typed string literal that
+! turbulent_mixing callback interface (the test copy of the GEOS
+! contract, callback_interfaces_geos.yaml, in this directory), so a
+! Handler or Invoker implementing it references a declared name, or one
+! of mix_like's or bottom_boundary's allowed values, through a constant
+! instead of a hand-typed string literal that
 ! could typo against the YAML. turbulent_mixing declares no call scalars,
 ! so this module declares none either.
 !------------------------------------------------------------------------------

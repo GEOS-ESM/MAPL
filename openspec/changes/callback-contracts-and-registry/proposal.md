@@ -35,10 +35,10 @@ whole remaining scope comes in as one change, not as later increments.
   `SetServices`. MAPL logs the file path, its checksum, and each
   interface with its version and summary. Production code never
   registers interfaces; unit tests still may, after loading.
-- **Shipped files.** MAPL ships a test registration file (starting with
-  `toy_scaling`) and a GEOS registration file (starting with
-  `turbulent_mixing`), both installed to `etc/`. A few hand-written
-  name-constants modules come with them. There is no code generation.
+- **Test files.** MAPL's test tree holds registration files (starting
+  with `toy_scaling`, and a test copy of GEOS's `turbulent_mixing`
+  entry); none is installed, since GEOS owns the real GEOS file. A few
+  hand-written name-constants modules come with them. There is no code generation.
 - **Namespaced attribute access.** Per-member attributes live in the
   member's Info and per-State attributes and call scalars in the
   callback State's Info, all under `<interface>/<name>`. A MAPL accessor
@@ -82,8 +82,8 @@ whole remaining scope comes in as one change, not as later increments.
 - `graph/callback-registration-file`: the per-experiment YAML
   registration file. Covers its format, location, loading in
   `mapl_initialize`, validation, the freeze by the Cap, the startup
-  report, documented duplicate-key behavior, and the shipped and
-  installed files.
+  report, documented duplicate-key behavior, and the test-only
+  registration files (MAPL installs none).
 - `graph/callback-contract-conformance`: what the framework checks on a
   realized Handler callback State against its contract. Covers check
   order, collected and worded errors, defaults, namespacing, unknown
@@ -117,11 +117,12 @@ whole remaining scope comes in as one change, not as later increments.
   `mapl/CapDriver.F90` (freeze and report); new graph `Transform`s
   (weighted delta-back, conservative column fill); new test gridcomps
   under `gridcomps/` and their tests.
-- **Files:** two YAML registration files plus their CMake `install`
-  rules to `etc/`; a few constants modules.
-- **Outside MAPL:** the GEOS setup scripts copy the GEOS file into the
-  run directory and warn when it differs from the installed copy. That
-  work belongs to the GEOSgcm fixture and is tracked here only.
+- **Files:** test YAML registration files, staged into test working
+  directories by CMake; a few constants modules.
+- **Outside MAPL:** GEOS owns its registration file, in the GEOS
+  repository, and its setup scripts place it in the run directory as
+  `callback_interfaces.yaml`. That work belongs to the GEOSgcm fixture
+  and is tracked here only.
 - **Docs:** `docs/graph/callbacks.md`, `docs/graph/ARCHITECTURE.md`
   (callback rows), and the user guide section on the registration file.
 - **Compatibility:** additive. No export declares an interface today,
