@@ -137,7 +137,11 @@ are compiled in `MAPL.field` and not re-exported by the umbrella. The
 `mapl_DataCollections`, `MAPL_AddDataCollection` (`DataCollectionManager.F90`);
 `mapl_pFIOServerBounds`, `MAPL_PFIO_BOUNDS_READ`; `mapl_CompressionSettings`;
 `mapl_bundle_to_metadata`, `mapl_esmf_to_pfio_type`,
-`mapl_ungridded_dims_from_metadata` (`SharedIO.F90`).
+`mapl_ungridded_dims_from_metadata` (`SharedIO.F90`);
+`MAPL_PROVENANCE_KEY`, `mapl_get_provenance`
+(`Provenance.F90`: the `app_provenance` hconfig map as typed
+NetCDF global attributes; `bundle_to_metadata(..., provenance=)`
+adds them and fails on a name the geom already set).
 
 ### regridder_mgr (`mapl_regridder_mgr_api`)
 `mapl_Regridder`, `mapl_RegridderSpec`, `mapl_RegridderManager`,

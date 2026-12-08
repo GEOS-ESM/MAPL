@@ -69,6 +69,7 @@ contains
       character(len=ESMF_MAXSTR) :: name
       character(len=:), allocatable :: server_name
       type(mapl_FileMetadata) :: metadata
+      type(mapl_StringAttributeMap) :: provenance
 
       call MAPL_GridCompGet(gridcomp, hconfig=hconfig, _RC)
       call ESMF_GridCompGet(gridcomp, name=name, _RC)
@@ -77,7 +78,8 @@ contains
       collection_gridcomp%output_bundle = create_output_bundle(hconfig, importState, _RC)
 
       geom = MAPL_FieldBundleGetGeom(collection_gridcomp%output_bundle, _RC)
-      metadata = mapl_bundle_to_metadata(collection_gridcomp%output_bundle, geom, _RC)
+      provenance = mapl_get_provenance(hconfig, _RC)
+      metadata = mapl_bundle_to_metadata(collection_gridcomp%output_bundle, geom, provenance=provenance, _RC)
       allocate(collection_gridcomp%writer, source=mapl_make_geom_pfio(metadata, rc=status))
       _VERIFY(STATUS)
       server_name = MAPL_DEFAULT_OUTPUT_SERVER
