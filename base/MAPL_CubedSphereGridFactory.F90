@@ -474,7 +474,7 @@ contains
          ! First pass:  count values
          n = 0
          do
-            call ESMF_ConfigGetAttribute(config, tmp, default=MAPL_UNDEFINED_INTEGER, rc=status)
+            call ESMF_ConfigGetAttribute(config, tmp, rc=status)
             if (status /= _SUCCESS) then
                exit
             else

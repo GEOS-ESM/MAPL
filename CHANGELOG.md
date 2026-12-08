@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remove "default" in ESMF_ConfigGetAttribute to aviod hang
+
 ### Added
 
 ### Changed
