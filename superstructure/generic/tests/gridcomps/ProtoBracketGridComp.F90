@@ -74,7 +74,7 @@ contains
          end if
       end do
 
-      call MAPL_FieldBundleSet(bundle, interpolation_weights=[0., 0.5, 0.5], &
+      call MAPL_FieldBundleSet(bundle, interpolation_weights=[0., 1., 0.5], &
            bracket_updated=.true., _RC)
 
       _RETURN(ESMF_SUCCESS)

@@ -119,6 +119,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
+  `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
+  `PrimaryExport` sets the bracket `interpolation_weights` to
+  `[offset, scale, alpha]` (previously per-field weights with the scale
+  folded in). `TimeInterpolateTransform` and the graph
+  `BracketTimeInterpolationTransform` consume that layout, treat
+  alpha 0 or 1 as a copy of one bracket, and R8 now writes
+  `MAPL_UNDEFINED_REAL64`. Out-of-tree producers of bracket weights must
+  switch to the new layout.
 - `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
   `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
   `get_standard_deviation` and `get_relative_deviation` as deferred
