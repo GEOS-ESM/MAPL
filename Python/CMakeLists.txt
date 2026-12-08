@@ -107,3 +107,7 @@ install (
 )
 
 esma_add_library (${this} SRCS ${srcs} DEPENDENCIES ${dependencies} TYPE SHARED)
+
+if (MAPL_ENABLE_PYTHON)
+  add_subdirectory(PythonCall)
+endif ()
