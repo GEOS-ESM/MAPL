@@ -160,14 +160,25 @@ class OptionFlag(Flag):
     MANDATORY = auto()
     STORE = auto()
 
+#    @property
+#    def printable(self):
+#        return not (self & (self.STORE | self.CONTROL))
+
 NOFLAG = OptionFlag.NOFLAG
 AS = OptionFlag.AS
 COMPOSE = OptionFlag.COMPOSE
 CONTROL = OptionFlag.CONTROL
 MANDATORY = OptionFlag.MANDATORY
 STORE = OptionFlag.STORE
-NOWRITE = CONTROL | STORE
+NOT_PRINTABLE = STORE | CONTROL
 
+def get_flag(option: dict) -> OptionFlag:
+    return option.get(FLAGS, NOFLAG) if isinstance(option, dict) else NOFLAG
+
+#def is_printable(option):
+#    if option is None:
+#        return False
+#    return get_flag(option).printable
 
 #################################### OPTIONS ###################################
 """ dict for the possible options in a spec, as well as command-line arguments,
@@ -268,9 +279,6 @@ def get_options(args):
 
     return options
 
-def get_flag(option: dict) -> OptionFlag:
-    return option.get(FLAGS, NOFLAG) if isinstance(option, dict) else NOFLAG
-
 def make_specfilter(key=None, default=False, func=bool):
     """Make a filter (bool valued) for spec based on key and a default if key is not found."""
     # key is optional. If it is not present, the function will be called on the entire spec.
@@ -345,7 +353,8 @@ def state_filter(states=None):
 def emit_specs(specs, options, states=None):
     """Emit an Iteranble of spec (dict) instances."""
     f = state_filter(states)
-    return [(spec[STATE], emit_spec(spec, flatten_options(options))) for spec in specs if f(spec)]
+    #return [(spec[STATE], emit_spec(spec, flatten_options(options))) for spec in specs if f(spec)]
+    return [(spec[STATE], emit_spec(spec, options)) for spec in specs if f(spec)]
 
 def emit_spec(spec, options):
     """Emit individual spec (dict) instance."""
@@ -357,8 +366,9 @@ def emit_spec(spec, options):
 def emit_args(values, options):
     """Emit the arguments from a spec into a subroutine call (str)."""
     # argument lines
-    printable = filterfalse(lambda o: o is None or get_flag(options.get(o))|NOWRITE, values)
-    lines = map(lambda c: f"{INDENT}& {c}={values[c]}{DELIMITER}&", printable)
+    lines = [f"{INDENT}& {c}={v}{DELIMITER}&" for c, v in values.items() if c in options]
+#    lines = [f"{INDENT}& {c}={v}{DELIMITER}&"
+#             for c, v in values.items() if c in options and get_flag(options[c]).printable]
     # create subroutine call
     return [f"{CALL} {ADDSPEC}({GC_ARGNAME}={options[GC_VARIABLE]}, &",
             *lines, f"{INDENT}& {TERMINATOR}"]
@@ -658,7 +668,8 @@ def emit_values(specs, options):
         component = splitext(basename(args['input']))[0].replace('_Registry','').replace('_StateSpecs','')
 
     # Emit relevant specs for AddSpec subroutines based on state.
-    emitted_specs = emit_specs(specs, options, states)
+    printables = {k: v for k, v in flatten_options(options).items() if not (get_flag(v) & NOT_PRINTABLE)}
+    emitted_specs = emit_specs(specs, printables, states)
     for state in states:
         # Write specs to state-specific file.
         with open_file(component, args[state], state) as f:
