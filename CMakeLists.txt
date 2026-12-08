@@ -8,7 +8,7 @@ endif ()
 
 project (
   MAPL
-  VERSION 2.74.1
+  VERSION 2.74.2
   LANGUAGES Fortran CXX C)  # Note - CXX is required for ESMF
 
 # Set the possible values of build type for cmake-gui
