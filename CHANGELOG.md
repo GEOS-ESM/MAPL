@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `MAPL_PythonCall` (`Python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python_call-design.md`.
+
 ### Changed
 
 - `griddedio/FieldBundleRead.F90`: revise method when testing if variables have levels (3D or 2D)

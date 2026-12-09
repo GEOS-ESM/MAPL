@@ -29,13 +29,13 @@ base (MAPL.base: shared, constants, profiler, pfio, MAPL_cfio_r4, field_utils, u
    |-> gridcomps (MAPL.gridcomps: base, pfio, MAPL_cfio_r4, MAPL.cap; Cap, History, ExtData, ExtData2G, Orbit)
 MAPL (umbrella library `MAPL`): base, pfio, MAPL_cfio_r4, griddedio,
    field_utils, state_utils, vertical, oomph, generic, gridcomps, orbit,
-   python_bridge and the ExtData2G target (shared, profiler and udunits2f
-   arrive through these)
+   python_bridge, python_call (only with MAPL_ENABLE_PYTHON) and the ExtData2G
+   target (shared, profiler and udunits2f arrive through these)
 ```
 Details per directory are in the documents of section 6. Dependencies other than those listed are in each directory document.
 
 ## 2. What `use MAPL` brings in
-The module `MAPL` (`MAPL/MAPL.F90`) uses `MAPLBase_mod`, `MAPL_GenericMod`, `MAPL_VarSpecMiscMod`, `ESMF_CFIOMod`, `pFIO`, `MAPL_GridCompsMod`, `mapl_StubComponent`, `MAPL_ESMFFieldBundleRead`/`Write` (griddedio), `MAPL_OpenMP_Support` (renamed entities), `MAPL_Profiler`, `MAPL_FieldUtils`, `MAPL_StateUtils` and `MAPL_PythonBridge`, mostly without `only:` lists, so a component sees the union of their public names. Through `MAPLBase_mod`, which has no module-level `private`, it also gets `MAPL_ExceptionHandling`, the constants and most shared modules. The library `MAPL` links more than the module uses: `vertical`, `oomph` and `udunits2f` modules are not brought in by `use MAPL`. See [../MAPL/ARCHITECTURE.md](../MAPL/ARCHITECTURE.md).
+The module `MAPL` (`MAPL/MAPL.F90`) uses `MAPLBase_mod`, `MAPL_GenericMod`, `MAPL_VarSpecMiscMod`, `ESMF_CFIOMod`, `pFIO`, `MAPL_GridCompsMod`, `mapl_StubComponent`, `MAPL_ESMFFieldBundleRead`/`Write` (griddedio), `MAPL_OpenMP_Support` (renamed entities), `MAPL_Profiler`, `MAPL_FieldUtils`, `MAPL_StateUtils` and `MAPL_PythonBridge`, and, under `#ifdef MAPL_ENABLE_PYTHON`, `mapl_PythonCall_api`, mostly without `only:` lists, so a component sees the union of their public names. Through `MAPLBase_mod`, which has no module-level `private`, it also gets `MAPL_ExceptionHandling`, the constants and most shared modules. The library `MAPL` links more than the module uses: `vertical`, `oomph` and `udunits2f` modules are not brought in by `use MAPL`. See [../MAPL/ARCHITECTURE.md](../MAPL/ARCHITECTURE.md).
 
 ## 3. Run-time picture of a GEOS run
 - The main program builds a `MAPL_Cap` and calls its `run`: it starts MPI and ESMF, splits the communicator for pFIO servers and ensemble members, then creates and drives `CapGridComp` ([Cap](../gridcomps/Cap/ARCHITECTURE.md)).
@@ -66,7 +66,7 @@ The module `MAPL` (`MAPL/MAPL.F90`) uses `MAPLBase_mod`, `MAPL_GenericMod`, `MAP
 [generic](../generic/ARCHITECTURE.md), [include](../include/ARCHITECTURE.md), [base](../base/ARCHITECTURE.md), [pfio](../pfio/ARCHITECTURE.md), [griddedio](../griddedio/ARCHITECTURE.md), [MAPL_cfio](../MAPL_cfio/ARCHITECTURE.md), [gridcomps](../gridcomps/ARCHITECTURE.md), [Cap](../gridcomps/Cap/ARCHITECTURE.md), [History](../gridcomps/History/ARCHITECTURE.md), [ExtData](../gridcomps/ExtData/ARCHITECTURE.md), [ExtData2G](../gridcomps/ExtData2G/ARCHITECTURE.md), [Orbit](../gridcomps/Orbit/ARCHITECTURE.md), [shared](../shared/ARCHITECTURE.md), [profiler](../profiler/ARCHITECTURE.md), [field_utils](../field_utils/ARCHITECTURE.md), [state](../state/ARCHITECTURE.md), [vertical](../vertical/ARCHITECTURE.md), [udunits2f](../udunits2f/ARCHITECTURE.md), [oomph](../oomph/ARCHITECTURE.md), [MAPL](../MAPL/ARCHITECTURE.md), [Apps](../Apps/ARCHITECTURE.md), [Python](../Python/ARCHITECTURE.md), [Tests](../Tests/ARCHITECTURE.md), [benchmarks](../benchmarks/ARCHITECTURE.md), [pflogger_stub](../pflogger_stub/ARCHITECTURE.md).
 
 ## 7. Build structure
-- Top `CMakeLists.txt` options: `USE_EXTDATA2G`, `BUILD_WITH_FARGPARSE`, `BUILD_WITH_PFLOGGER`, `BUILD_WITH_FLAP`, `BUILD_SHARED_MAPL`, `BUILD_PYTHONBRIDGE` (not defined as an option in MAPL's CMake; only tested in `Python/CMakeLists.txt`).
+- Top `CMakeLists.txt` options: `USE_EXTDATA2G`, `BUILD_WITH_FARGPARSE`, `BUILD_WITH_PFLOGGER`, `BUILD_WITH_FLAP`, `BUILD_SHARED_MAPL`, `BUILD_PYTHONBRIDGE` (not defined as an option in MAPL's CMake; only tested in `Python/CMakeLists.txt`), `MAPL_ENABLE_PYTHON` (default OFF; ON adds `Python/PythonCall/`, links `MAPL.python_call` into `MAPL` and defines `MAPL_ENABLE_PYTHON` for all MAPL sources with `add_definitions`; see `docs/python_call-design.md`).
 - `MAPL_cfio` produces two libraries (`MAPL_cfio_r4`, `MAPL_cfio_r8`).
 - `docs/` and `benchmarks/` are added only with `BUILD_WITH_FARGPARSE`; `pfunit/` only when pFUnit is found.
 - In the GEOSgcm fixture MAPL is built from source only when no external MAPL is found (`src/Shared/CMakeLists.txt`, per the fixture document).
