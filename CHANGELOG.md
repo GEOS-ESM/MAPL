@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `griddedio/FieldBundleRead.F90`: revise method when testing if variables have levels (3D or 2D)
+
 ### Removed
 
 ### Deprecated
