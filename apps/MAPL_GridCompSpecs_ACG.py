@@ -50,18 +50,10 @@ DIMSTR = ':'
 DIMDELIM = ','
 DEFAULT_TYPEKIND = 'ESMF_TYPEKIND_R4'
 
-# str flags
-#AS = 'as'
-#BOOL = 'bool'
-#COMPOSE = 'compose'
-#FLAGS = 'flags'
-#MANDATORY = 'mandatory'
-
 # additional str constants including keys
 ARGS = 'args'
 BOOL = 'bool'
 CONSTANTS = 'constants'
-#CONTROL = 'control'
 CONTROLS = 'controls'
 DEALIASED = 'dealiased'
 DECLARE = 'declare'
@@ -86,7 +78,6 @@ SPEC = 'spec'
 SPECIFICATIONS = 'specifications'
 SPECS_NOT_FOUND = 'specs_not_found'
 SPEC_ALIASES = 'spec_aliases'
-#STORE = 'store'
 STRING = 'string'
 STRLOGICAL = 'strlogical'
 TYPE = 'type'
@@ -160,10 +151,6 @@ class OptionFlag(Flag):
     MANDATORY = auto()
     STORE = auto()
 
-#    @property
-#    def printable(self):
-#        return not (self & (self.STORE | self.CONTROL))
-
 NOFLAG = OptionFlag.NOFLAG
 AS = OptionFlag.AS
 COMPOSE = OptionFlag.COMPOSE
@@ -174,11 +161,6 @@ NOT_PRINTABLE = STORE | CONTROL
 
 def get_flag(option: dict) -> OptionFlag:
     return option.get(FLAGS, NOFLAG) if isinstance(option, dict) else NOFLAG
-
-#def is_printable(option):
-#    if option is None:
-#        return False
-#    return get_flag(option).printable
 
 #################################### OPTIONS ###################################
 """ dict for the possible options in a spec, as well as command-line arguments,
@@ -350,29 +332,31 @@ def state_filter(states=None):
         case _:
             return lambda s: True
 
+def lines_emitter(gc_variable) -> Callable[[Iterable[str]], Iterable[str]]:
+    def _emit(lines: Iterable[str]=()) -> Iterable[str]:
+        return [f"{CALL} {ADDSPEC}({GC_ARGNAME}={gc_variable}, &",
+                *lines, f"{INDENT}& {TERMINATOR}"]
+    return _emit
+
 def emit_specs(specs, options, states=None):
     """Emit an Iteranble of spec (dict) instances."""
     f = state_filter(states)
-    #return [(spec[STATE], emit_spec(spec, flatten_options(options))) for spec in specs if f(spec)]
-    return [(spec[STATE], emit_spec(spec, options)) for spec in specs if f(spec)]
+    emitter = lines_emitter(options[GC_VARIABLE])
+    return [(spec[STATE], emit_spec(spec, options, emitter)) for spec in specs if f(spec)]
 
-def emit_spec(spec, options):
+def emit_spec(spec, options, emitter):
     """Emit individual spec (dict) instance."""
     # grab function to put call in if-then-else block if applicable; otherwise identity function
     f = spec[MAKE_BLOCK]
     # apply function
-    return f(emit_args(spec, options))
+    return f(emit_args(spec, options, emitter))
 
-def emit_args(values, options):
+def emit_args(values, options, emitter):
     """Emit the arguments from a spec into a subroutine call (str)."""
     # argument lines
-    lines = [f"{INDENT}& {c}={v}{DELIMITER}&" for c, v in values.items() if c in options]
-#    lines = [f"{INDENT}& {c}={v}{DELIMITER}&"
-#             for c, v in values.items() if c in options and get_flag(options[c]).printable]
+    lines = (f"{INDENT}& {c}={v}{DELIMITER}&" for c, v in values.items() if c in options)
     # create subroutine call
-    return [f"{CALL} {ADDSPEC}({GC_ARGNAME}={options[GC_VARIABLE]}, &",
-            *lines, f"{INDENT}& {TERMINATOR}"]
-
+    return emitter(lines)
 
 def make_field_state_filter(states):
     @andfilter(other=field_filter)

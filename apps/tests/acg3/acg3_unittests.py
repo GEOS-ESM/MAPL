@@ -709,7 +709,6 @@ class TestHelpers(unittest.TestCase):
         AS = acg3.AS
         STORE = acg3.STORE
         CONTROL = acg3.CONTROL
-        NOWRITE = acg3.NOWRITE
         MANDATORY = acg3.MANDATORY
         option_none = None
         option_tuple = ('k', 'v')
