@@ -19,7 +19,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 ## Directory and module map
 | File | Module / program | Role |
 |---|---|---|
-| `MAPL.F90` | `MAPL` | Umbrella. `use`s `mapl_Constants`, `mapl_Profiler_mod` (renamed `profiler_initialize`, `profiler_finalize`), `mapl_enums_api`, `mapl_utils_api`, `mapl_mp_utils_api`, `mapl_infrastructure_api`, `mapl_superstructure_api`, `mapl_base_api`, `mapl_pfio_api`, `mapl_MaplFramework_mod`, `mapl_PythonBridge_api`. No `private` statement or code. |
+| `MAPL.F90` | `MAPL` | Umbrella. `use`s `mapl_Constants`, `mapl_Profiler_mod` (renamed `profiler_initialize`, `profiler_finalize`), `mapl_enums_api`, `mapl_utils_api`, `mapl_mp_utils_api`, `mapl_infrastructure_api`, `mapl_superstructure_api`, `mapl_base_api`, `mapl_pfio_api`, `mapl_MaplFramework_mod`, `mapl_PythonBridge_api`, and, under `#ifdef MAPL_ENABLE_PYTHON`, `mapl_PythonCall_api`. No `private` statement or code. |
 | `MaplFramework.F90` | `mapl_MaplFramework_mod` | Type `MaplFramework`, the module singleton `the_mapl_object`, and procedural wrappers (below). |
 | `MaplServerUtilities.F90` | `mapl_MaplServerUtilities_mod` | `ServerResources` type; `pets_on_ssis`, `get_num_ssis`, `get_app_petCount`, `get_server_hconfigs`, `get_ssis_per_server`, `create_server_comms`, `make_server_gridcomp`. |
 | `PfioServerGridComp.F90` | `mapl_PfioServerGridComp_mod` plus an external `setServices` | ESMF gridded component that runs a pFIO server. |
@@ -47,6 +47,7 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
   `configFilenameFromArgNum` with config key `esmf`; (b) ESMF already initialized: an `hconfig` argument is required. In both cases `this%hconfig` is the
   whole top-level configuration and `this%mapl_hconfig` is its `mapl:` subsection. `normalize_mapl_hconfig` copies root-level `app_petcount`, `servers` and `pflogger`
   (as `pflogger_cfg_file`) into the `mapl:` section when absent there.
+- `initialize_graph_mode` (after `initialize_callback_registry`) reads `mapl: graph_mode:` (`registry` default, `both`, `graph`) and sets graph mode, graph ownership of the user States and extension materialization together (`mapl_GraphModeConfig_mod`); `both` logs one warning line; any other value fails.
 - Default servers: `initialize_default_servers` always creates two local servers and clients, `MAPL_DEFAULT_INPUT_SERVER` (a `ClientThread`) and
   `MAPL_DEFAULT_OUTPUT_SERVER` (a `FastClientThread`), on a duplicate of the world communicator, so programs that never call `MAPL_CreateServers` can still use pFIO.
 - `create_servers`: with no `servers:` key it returns an empty array. Otherwise it replaces `model_comm` with the model-only partition (first `app_petcount` PETs), creates
@@ -81,7 +82,7 @@ Components get everything through `use MAPL`. `GEOS.F90` also uses `mapl_CapDriv
 
 ## Dependencies
 - `MAPL` `DEPENDENCIES`: `MAPL.superstructure`, `MAPL.infrastructure`, `MAPL.pfio`, `MAPL.field`, `MAPL.state`, `MAPL.python_bridge`, `MAPL.base`, `MAPL.regridder_mgr`,
-  `MAPL.esmf`, `MAPL.mp_utils`, `MAPL.GeomIO`, `${EXTDATA_TARGET}`, ESMF, NetCDF-Fortran, MPI, pFlogger (mapl/CMakeLists.txt). `${EXTDATA_TARGET}` is referenced but not set in any `CMakeLists.txt` or `.cmake` file in this repository (searched).
+  `MAPL.esmf`, `MAPL.mp_utils`, `MAPL.GeomIO`, `${EXTDATA_TARGET}`, ESMF, NetCDF-Fortran, MPI, pFlogger, and `MAPL.python_call` when `MAPL_ENABLE_PYTHON` is ON (mapl/CMakeLists.txt). `${EXTDATA_TARGET}` is referenced but not set in any `CMakeLists.txt` or `.cmake` file in this repository (searched).
 - `GEOS.x` is built with `ecbuild_add_executable` from `GEOS.F90`, depends on `MAPL`, `MAPL.cap`, ESMF, and is added as a dependency of `build-tests`.
 - `PRIVATE` compile definition `BUILD_WITH_EXTDATA2G` when `USE_EXTDATA2G` is true. `USE_EXTDATA2G` appears only in that `target_compile_definitions` line and is set nowhere in this repository (searched), like `${EXTDATA_TARGET}`.
 

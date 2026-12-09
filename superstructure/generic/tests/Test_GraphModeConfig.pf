@@ -1,0 +1,161 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! The production switch: one value of `mapl: graph_mode:` sets the graph
+! mode, graph ownership of the user States and extension materialization
+! together. Every test restores registry before it asserts, so a failure
+! cannot leave a later suite in graph mode.
+module Test_GraphModeConfig
+   use mapl_GraphModeConfig_mod
+   use mapl_GraphMode_mod, only: set_graph_mode, graph_mode, &
+        GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states, &
+        graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions, &
+        materialize_extensions_enabled
+   use esmf, only: ESMF_HConfig, ESMF_HConfigCreate
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   subroutine restore_registry()
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.false.)
+   end subroutine restore_registry
+
+   ! The three settings as one string: mode, owns user States, materialize.
+   function settings() result(text)
+      character(:), allocatable :: text
+
+      text = graph_mode()
+      if (graph_owns_user_states()) then
+         text = text // ' owns'
+      else
+         text = text // ' not-owns'
+      end if
+      if (materialize_extensions_enabled()) then
+         text = text // ' materialize'
+      else
+         text = text // ' not-materialize'
+      end if
+   end function settings
+
+   function mapl_section(content) result(hconfig)
+      type(ESMF_HConfig) :: hconfig
+      character(*), intent(in) :: content
+
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content=content, rc=status)
+      if (status /= 0) error stop 'Test_GraphModeConfig: bad test content'
+   end function mapl_section
+
+   @test
+   subroutine test_absent_key_selects_registry()
+      character(:), allocatable :: mode
+      integer :: status
+
+      mode = graph_mode_from_hconfig(mapl_section('{}'), rc=status)
+      @assertEqual(0, status)
+      @assertEqual(GRAPH_MODE_REGISTRY, mode)
+   end subroutine test_absent_key_selects_registry
+
+   @test
+   subroutine test_other_keys_do_not_select_a_mode()
+      character(:), allocatable :: mode
+      integer :: status
+
+      mode = graph_mode_from_hconfig( &
+           mapl_section('{pet_as_ssi: true}'), rc=status)
+      @assertEqual(0, status)
+      @assertEqual(GRAPH_MODE_REGISTRY, mode)
+   end subroutine test_other_keys_do_not_select_a_mode
+
+   @test
+   subroutine test_each_value_is_read_from_the_key()
+      character(:), allocatable :: m1, m2, m3
+      integer :: s1, s2, s3
+
+      m1 = graph_mode_from_hconfig( &
+           mapl_section('{graph_mode: registry}'), rc=s1)
+      m2 = graph_mode_from_hconfig( &
+           mapl_section('{graph_mode: both}'), rc=s2)
+      m3 = graph_mode_from_hconfig( &
+           mapl_section('{graph_mode: graph}'), rc=s3)
+      @assertEqual([0, 0, 0], [s1, s2, s3])
+      @assertEqual(GRAPH_MODE_REGISTRY, m1)
+      @assertEqual(GRAPH_MODE_BOTH, m2)
+      @assertEqual(GRAPH_MODE_GRAPH, m3)
+   end subroutine test_each_value_is_read_from_the_key
+
+   @test
+   subroutine test_invalid_value_is_an_error_naming_the_key()
+      character(:), allocatable :: mode
+      integer :: status
+
+      mode = graph_mode_from_hconfig( &
+           mapl_section('{graph_mode: bogus}'), rc=status)
+      @assertExceptionMatches( &
+           'mapl: graph_mode is <bogus> - must be one of ' // &
+           '"registry", "both", "graph"$')
+      @assertTrue(status /= 0)
+   end subroutine test_invalid_value_is_an_error_naming_the_key
+
+   @test
+   subroutine test_registry_sets_the_registry_triple()
+      character(:), allocatable :: after
+      integer :: status
+
+      ! Stale settings from an earlier mode must be cleared.
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call set_materialize_extensions(.true.)
+
+      call configure_graph_mode(GRAPH_MODE_REGISTRY, rc=status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('registry not-owns not-materialize', after)
+   end subroutine test_registry_sets_the_registry_triple
+
+   @test
+   subroutine test_both_sets_the_both_triple()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_graph_mode(GRAPH_MODE_BOTH, rc=status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('both not-owns materialize', after)
+   end subroutine test_both_sets_the_both_triple
+
+   @test
+   subroutine test_graph_sets_the_graph_triple()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('graph owns materialize', after)
+   end subroutine test_graph_sets_the_graph_triple
+
+   @test
+   subroutine test_invalid_mode_leaves_all_three_unchanged()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_graph_mode(GRAPH_MODE_BOTH)
+      call configure_graph_mode('bogus', rc=status)
+      after = settings()
+      call restore_registry()
+      @assertExceptionMatches('invalid graph mode <bogus>')
+      @assertTrue(status /= 0)
+      @assertEqual('both not-owns materialize', after)
+   end subroutine test_invalid_mode_leaves_all_three_unchanged
+
+end module Test_GraphModeConfig

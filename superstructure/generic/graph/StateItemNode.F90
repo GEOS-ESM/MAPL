@@ -14,6 +14,8 @@ module mapl_StateItemNode_mod
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
+   use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
+   use mapl_CallbackMethodBindingMap_mod, only: CallbackMethodBindingMap
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -50,6 +52,11 @@ module mapl_StateItemNode_mod
       ! pair's outcome; legacy calls such an item "active". Never cleared.
       logical :: has_subscribers_ = .false.
       type(CallbackInterfaceId) :: callback_interface_id
+      ! A callback collection node only (materialize_callback_collection):
+      ! every CallbackMethodBinding built for its matched members, keyed by
+      ! callback_method_binding_key(member qualified name, method name) -
+      ! see GraphBuilder_CallbackWiring_smod.F90. Empty on every other node.
+      type(CallbackMethodBindingMap) :: callback_method_bindings
    contains
       procedure :: get_payload => stateitemnode_get_payload
       procedure :: get_payload_ptr => stateitemnode_get_payload_ptr
@@ -69,6 +76,9 @@ module mapl_StateItemNode_mod
       procedure :: set_has_subscribers => stateitemnode_set_has_subscribers
       procedure :: get_callback_interface_id => stateitemnode_get_callback_interface_id
       procedure :: set_callback_interface_id => stateitemnode_set_callback_interface_id
+      procedure :: add_callback_method_binding => stateitemnode_add_callback_method_binding
+      procedure :: get_callback_method_binding => stateitemnode_get_callback_method_binding
+      procedure :: copy_from => stateitemnode_copy_from
    end type StateItemNode
 
    interface StateItemNode
@@ -183,6 +193,63 @@ contains
 
       this%callback_interface_id = callback_interface_id
    end subroutine stateitemnode_set_callback_interface_id
+
+   ! Rejects rebinding an already-present key, same no-silent-replace
+   ! convention as CallbackStateBinding%bind_argument.
+   subroutine stateitemnode_add_callback_method_binding(this, key, binding, rc)
+      class(StateItemNode), intent(inout) :: this
+      character(*), intent(in) :: key
+      type(CallbackMethodBinding), intent(in) :: binding
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: msg
+
+      msg = 'StateItemNode: add_callback_method_binding - key is already bound: ' // key
+      _ASSERT(this%callback_method_bindings%count(key) == 0, msg)
+
+      call this%callback_method_bindings%insert(key, binding)
+
+      _RETURN(_SUCCESS)
+   end subroutine stateitemnode_add_callback_method_binding
+
+   ! Null when key was never bound.
+   function stateitemnode_get_callback_method_binding(this, key) result(binding)
+      class(StateItemNode), target, intent(in) :: this
+      character(*), intent(in) :: key
+      type(CallbackMethodBinding), pointer :: binding
+
+      binding => this%callback_method_bindings%at(key)
+   end function stateitemnode_get_callback_method_binding
+
+   ! Independent copy of every component. A node copied through a polymorphic
+   ! container (HierarchyGraph%register_node) keeps the original's nested map
+   ! storage under gfortran, which the original's finalization then frees; this
+   ! rebuilds each container entry by entry instead.
+   subroutine stateitemnode_copy_from(this, source)
+      use mapl_CallbackMethodBindingMap_mod, only: CallbackMethodBindingMapIterator, operator(/=)
+      class(StateItemNode), intent(out) :: this
+      type(StateItemNode), target, intent(in) :: source
+
+      type(CallbackMethodBindingMapIterator) :: iter
+
+      this%BaseGraphNode = source%BaseGraphNode
+      call this%payload%copy_from(source%payload)
+      call this%descriptor%copy_from(source%descriptor)
+      this%revision = source%revision
+      if (allocated(source%short_name)) allocate(this%short_name, source=source%short_name)
+      this%state_intent = source%state_intent
+      this%is_inout_borrower_ = source%is_inout_borrower_
+      this%has_subscribers_ = source%has_subscribers_
+      this%callback_interface_id = source%callback_interface_id
+
+      associate (e => source%callback_method_bindings%ftn_end())
+         iter = source%callback_method_bindings%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            call this%callback_method_bindings%insert(iter%first(), iter%second())
+         end do
+      end associate
+   end subroutine stateitemnode_copy_from
 
    function stateitemnode_get_payload(this) result(payload)
       class(StateItemNode), intent(in) :: this

@@ -55,8 +55,11 @@ module mapl_ComponentGraph_mod
    use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet, DependencyNetworkIdSetIterator, operator(/=)
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_PortIdStringMap_mod, only: PortIdStringMap
-   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
+        StateItemMemberMapIterator, operator(/=)
+   use mapl_StateItemKeyPrefix_mod, only: INTERNAL_ITEM_KEY_PREFIX
    use mapl_PortBindingTable_mod, only: PortBindingTable
+   use gFTL2_StringVector, only: StringVector
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -133,6 +136,7 @@ module mapl_ComponentGraph_mod
       procedure :: get_port_bindings => graph_get_port_bindings
       procedure :: add_resource_index => graph_add_resource_index
       procedure :: get_resource_index => graph_get_resource_index
+      procedure :: get_internal_item_names => graph_get_internal_item_names
       procedure :: add_reuse_entry => graph_add_reuse_entry
       procedure :: forward_producer_conflict => graph_forward_producer_conflict
       procedure :: get_reuse_entry => graph_get_reuse_entry
@@ -668,6 +672,33 @@ contains
       if (this%is_finalized()) return
       node_id => this%resource_index%at(key)
    end function graph_get_resource_index
+
+   ! Every INTERNAL item's own short name (its resource_index key with
+   ! the INTERNAL_ITEM_KEY_PREFIX stripped), for a caller that needs to
+   ! enumerate already-advertised INTERNAL items rather than look one up
+   ! by exact name (template expansion's own pattern match, see
+   ! GraphBuilder.F90's matching_internal_item_names).
+   function graph_get_internal_item_names(this) result(names)
+      class(ComponentGraph), target, intent(in) :: this
+      type(StringVector) :: names
+
+      type(StateItemMemberMapIterator) :: iter
+      character(:), allocatable :: key
+      integer :: prefix_len
+
+      if (this%is_finalized()) return
+      prefix_len = len(INTERNAL_ITEM_KEY_PREFIX)
+      iter = this%resource_index%ftn_begin()
+      do while (iter /= this%resource_index%ftn_end())
+         call iter%next()
+         key = iter%first()
+         if (len(key) > prefix_len) then
+            if (key(1:prefix_len) == INTERNAL_ITEM_KEY_PREFIX) then
+               call names%push_back(key(prefix_len + 1:))
+            end if
+         end if
+      end do
+   end function graph_get_internal_item_names
 
    ! Hierarchy-wide index of built extension chains, expression evaluations
    ! and collections, so a second declaring component reuses them. Unlike

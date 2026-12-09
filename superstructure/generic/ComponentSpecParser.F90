@@ -18,6 +18,7 @@ module mapl_ComponentSpecParser_mod
    use mapl_ReexportConnection_mod
    use mapl_ConnectionVector_mod
    use mapl_VerticalStaggerLoc_mod
+   use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_UngriddedDims_mod
    use mapl_UngriddedDim_mod
    use mapl_GeometrySpec_mod
@@ -40,6 +41,7 @@ module mapl_ComponentSpecParser_mod
    public :: parse_child
    public :: parse_SetServices
    public :: parse_geometry_spec
+   public :: parse_vertical_grid
    public :: parse_timespec
    public :: to_itemtype
    public :: parse_var_specs
@@ -84,13 +86,14 @@ module mapl_ComponentSpecParser_mod
    !>
    ! Submodule declarations
    INTERFACE
-      module function parse_component_spec(hconfig, registry, component_name, rc) result(spec)
-         type(ComponentSpec) :: spec
+      module subroutine parse_component_spec(hconfig, registry, &
+           component_name, spec, rc)
          type(ESMF_HConfig), target, intent(inout) :: hconfig
          type(StateRegistry), target, intent(in) :: registry
          character(*), intent(in) :: component_name
+         type(ComponentSpec), intent(out) :: spec
          integer, optional, intent(out) :: rc
-      end function parse_component_spec
+      end subroutine parse_component_spec
 
       module function parse_geometry_spec(mapl_cfg, registry, component_name, rc) result(geometry_spec)
          type(GeometrySpec) :: geometry_spec
@@ -100,13 +103,21 @@ module mapl_ComponentSpecParser_mod
          integer, optional, intent(out) :: rc
       end function parse_geometry_spec
 
-      module function parse_var_specs(hconfig, registry, component_name, rc) result(var_specs)
-         type(VariableSpecVector) :: var_specs
+      module subroutine parse_vertical_grid(vertical_grid_cfg, registry, vertical_grid, rc)
+         type(ESMF_HConfig), intent(in) :: vertical_grid_cfg
+         type(StateRegistry), target, intent(in) :: registry
+         class(VerticalGrid), allocatable, intent(out) :: vertical_grid
+         integer, optional, intent(out) :: rc
+      end subroutine parse_vertical_grid
+
+      module subroutine parse_var_specs(hconfig, registry, &
+           component_name, var_specs, rc)
          type(ESMF_HConfig), intent(in) :: hconfig
          type(StateRegistry), target, intent(in) :: registry
          character(*), intent(in) :: component_name
+         type(VariableSpecVector), intent(out) :: var_specs
          integer, optional, intent(out) :: rc
-      end function parse_var_specs
+      end subroutine parse_var_specs
 
       module function parse_connections(hconfig, rc) result(connections)
          type(ConnectionVector) :: connections

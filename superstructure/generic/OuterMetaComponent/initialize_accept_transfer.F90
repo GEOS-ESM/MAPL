@@ -31,6 +31,7 @@ contains
       type(OuterMetaComponent), pointer :: provider_meta
       integer :: status
       type(GraphBuilder) :: gb
+      type(GraphResolutionEntryVector) :: callback_failures
       type(GraphResolutionEntryVector) :: expression_unresolved
       type(GraphResolutionEntryVector) :: expression_unsupported
 
@@ -47,7 +48,10 @@ contains
       ! "Two-phase timing"). Runs after recursion, so every child has
       ! already completed its own accept-transfer step by this point and
       ! cross-boundary lookups are well-defined.
-      call gb%run_connect_hook(this)
+      ! A callback that cannot be wired is fatal in every graph mode: the
+      ! import would otherwise look resolved but have no bindings.
+      call gb%run_connect_hook(this, callback_failures=callback_failures)
+      call fail_on_callback_reports(callback_failures, _RC)
       ! After run_connect_hook (sibling exports are advertised) and before
       ! propagate_exports. A problem in an expression is fatal in every
       ! validation mode.
@@ -89,6 +93,30 @@ contains
       _UNUSED_DUMMY(unusable)
 
    end subroutine initialize_accept_transfer
+
+   ! Fails with every callback import the connect hook could not wire, one
+   ! message per import, each with its contract-violation report.
+   subroutine fail_on_callback_reports(failures, rc)
+      type(GraphResolutionEntryVector), target, intent(in) :: failures
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: message
+      type(GraphResolutionEntry), pointer :: entry
+      integer :: i
+
+      message = ''
+      do i = 1, failures%size()
+         entry => failures%of(i)
+         if (message /= '') message = message // new_line('a')
+         message = message // 'GraphBuilder: callback import ' // &
+              entry%component_name // ':' // entry%short_name // ': ' // entry%reason
+      end do
+      if (message /= '') then
+         _FAIL(message)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine fail_on_callback_reports
 
    ! Fails with every problem the expression hook reported, one message
    ! per problem.
