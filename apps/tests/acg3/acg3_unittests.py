@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 import unittest
-import argparse
 from itertools import product
 from functools import reduce, partial
 from operator import concat
 from collections import namedtuple
 from collections.abc import Sequence
 from copy import deepcopy
-import sys
 import MAPL_GridCompSpecs_ACG as acg3
 
 TestParams = namedtuple('TestParams', 'value test msg'.split())
@@ -603,6 +601,19 @@ class TestHelpers(unittest.TestCase):
         expected = len(specs)-1
         actual = len(declarations)
         self.assertEqual(expected, len(declarations), f'There should be {expected} declarations. There are {actual} declarations.')
+
+    def test_emit_declare_pointers_unsupported_type(self):
+        states = acg3.get_options({})[acg3.CONSTANTS][acg3.STATES]
+        STATE_, *_ = states
+        BASE_SPEC = {acg3.RANK: 3, acg3.STATE: STATE_}
+        good_spec = BASE_SPEC | {acg3.INTERNAL_NAME: 'GX'}
+        bad_spec = BASE_SPEC | {acg3.INTERNAL_NAME: 'BAD', acg3.TYPEKIND: 'X4'}
+        with self.assertRaises(RuntimeError) as cm:
+            acg3.emit_declare_pointers((good_spec, bad_spec), states)
+        message = str(cm.exception)
+        self.assertIn('BAD', message, 'Error message should identify the failing spec.')
+        self.assertIn('X4', message, 'Error message should include the unsupported typekind.')
+        self.assertNotIn("'GX'", message, 'Error message should not include valid specs.')
 
     def test_dict_mapping_lambda(self):
         """Test lambda function behavior for dict mappings.

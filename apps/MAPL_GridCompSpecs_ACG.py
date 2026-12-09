@@ -4,12 +4,11 @@ import sys
 from os.path import basename, splitext
 from os import linesep as LINESEP
 import csv
-from collections.abc import Sequence, Callable
+from collections.abc import Sequence, Callable, Iterable
 from functools import partial, reduce
 from operator import concat
 from re import compile
 from enum import Enum, Flag, auto
-from itertools import filterfalse
 import logging
 import io
 
@@ -368,7 +367,6 @@ def make_field_state_filter(states):
 def emit_declare_pointers(specs, states=None):
     """Emit pointer declarations from Iterable of spec instances."""
     def declaration(spec):
-        declaration = None
         try:
             return 0, emit_declare_pointer(spec)
         except RuntimeError as ex:
@@ -378,10 +376,10 @@ def emit_declare_pointers(specs, states=None):
 
     pairs = [declaration(spec) for spec in specs if f(spec)]
     declarations = [d for r, d in pairs if r == 0]
-    errors = [(spec, ex) for r, s in pairs if r != 0]
+    errors = [(s, r) for r, s in pairs if r != 0]
     if errors:
-        raise RuntimeError(f'Error pointer claration for:{linesep}' +
-            linesep.join(f'spec {spec} => {str(ex)}' for spec, ex in error))
+        raise RuntimeError(f'Error in pointer declaration for:{LINESEP}' +
+            LINESEP.join(f'spec {spec} => {str(ex)}' for spec, ex in errors))
     return DECLARE, declarations
         
 def emit_declare_pointer(spec):
@@ -851,7 +849,7 @@ def make_mapping(m, func_sequence=None, func_dict=None, flags=NOFLAG):
             f = lambda k: m.get(k, k if k in m.values() else None)
         # Fetch mapping based on index if there is a sequence of functions.
         case int() if valid_index(func_sequence, m):
-            f = func_sequence[n]
+            f = func_sequence[m]
         # Return None if m is empty list or tuple.
         case list() | tuple() if len(m) == 0:
             return None
