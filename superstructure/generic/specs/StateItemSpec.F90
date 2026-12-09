@@ -41,6 +41,10 @@ module mapl_StateItemSpec_mod
       ! Producer/consumer tracking (merged from StateItemExtension)
       type(ComponentDriverVector) :: consumers ! couplers that depend on this spec
       class(ComponentDriver), pointer :: producer => null() ! coupler that computes this spec
+
+      ! True for the primary spec of a variable that declares a callback
+      ! interface. The legacy connection layer leaves such a spec alone.
+      logical :: declares_callback = .false.
    contains
 
       procedure :: get_aspect_order ! as string vector
@@ -62,6 +66,8 @@ module mapl_StateItemSpec_mod
       procedure, non_overridable :: is_active
       procedure, non_overridable :: activate
       procedure, non_overridable :: has_deferred_aspects
+      procedure, non_overridable :: set_declares_callback
+      procedure, non_overridable :: has_callback_declaration
       procedure :: get_aspect_by_id
       generic :: get_aspect => get_aspect_by_id
       procedure :: get_aspects
@@ -115,6 +121,19 @@ contains
 
    end function new_StateItemSpec
 
+
+   subroutine set_declares_callback(this, declares_callback)
+      class(StateItemSpec), intent(inout) :: this
+      logical, intent(in) :: declares_callback
+
+      this%declares_callback = declares_callback
+   end subroutine set_declares_callback
+
+   logical function has_callback_declaration(this)
+      class(StateItemSpec), intent(in) :: this
+
+      has_callback_declaration = this%declares_callback
+   end function has_callback_declaration
 
    function new_StateItemSpecPtr(state_item) result(wrap)
       type(StateItemSpecPtr) :: wrap

@@ -55,11 +55,13 @@
 ! GRAPH_MODE_REGISTRY.
 !------------------------------------------------------------------------------
 module mapl_GraphBuilder_mod
-   use esmf, only: ESMF_Field, ESMF_FieldBundle, ESMF_Geom, ESMF_STATEINTENT_EXPORT, ESMF_StateIntent_Flag, ESMF_STATEINTENT_IMPORT, ESMF_StateItem_Flag, operator(==)
+   use esmf, only: ESMF_Field, ESMF_FieldBundle, ESMF_Geom, ESMF_State, ESMF_STATEINTENT_EXPORT, ESMF_StateIntent_Flag, ESMF_STATEINTENT_IMPORT, ESMF_StateItem_Flag, operator(==)
    use gFTL2_StringVector, only: StringVector
+   use mapl_CallbackContractReport_mod, only: format_callback_contract_report
+   use mapl_CallbackContractViolation_mod, only: CallbackContractViolation
    use mapl_CallbackInterface_mod, only: CallbackInterface
-   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
-   use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId, operator(==)
+   use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface, get_callback_interface_name
    use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
    use mapl_CallbackStateBinding_mod, only: CallbackStateBinding
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap
@@ -72,6 +74,7 @@ module mapl_GraphBuilder_mod
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
    use mapl_ExtensionMaterialization_mod, only: materialize_field_extension
+   use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
@@ -84,7 +87,9 @@ module mapl_GraphBuilder_mod
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent
    use mapl_PortId_mod, only: PortId
+   use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_EXPRESSION, MAPL_STATEITEM_FIELD, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_SERVICE, MAPL_STATEITEM_STATE, MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_WILDCARD
+   use mapl_StateItemKeyPrefix_mod, only: INTERNAL_ITEM_KEY_PREFIX
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_VariableSpec_mod, only: VariableSpec
@@ -97,12 +102,23 @@ module mapl_GraphBuilder_mod
 
    public :: GraphBuilder
    public :: item_key
+   ! Called from GraphBuilder_Advertising_smod.F90 and
+   ! GraphBuilder_CallbackWiring_smod.F90; public for the same gfortran
+   ! cross-submodule-linkage reason as is_self below.
+   public :: matching_internal_item_names
    ! Public because gfortran gives an ordinary (non-`module`) procedure in
    ! a private-by-default module internal linkage, so a separately
    ! compiled submodule cannot link to it (NAG does not have this
    ! limitation). Each is called from at least one submodule.
    public :: is_self
    public :: itemtype_name
+   ! Called from GraphBuilder_CallbackWiring_smod.F90 as well as its home
+   ! submodule; public for the same gfortran cross-submodule-linkage reason.
+   public :: materialize_extension_chain
+   ! Called from GraphBuilder_ImportExportPropagation_smod.F90 (reexport_one)
+   ! and resolve_callback_import's plain-name/merge lookups; public for the
+   ! same gfortran cross-submodule-linkage reason.
+   public :: find_export_port_node_ids
    ! Public so tests and other code that identify a geometry node need not
    ! duplicate the key format.
    public :: GEOMETRY_ITEM_NAME
@@ -113,10 +129,24 @@ module mapl_GraphBuilder_mod
    public :: QualifiedExportEntry
    public :: build_qualified_export_namespace
    public :: resolve_callback_import
+   public :: export_conforms_to_interface
    public :: materialize_callback_collection
    public :: build_callback_state_binding
    public :: build_callback_method_binding
+   public :: build_callback_bindings_for_match
+   public :: callback_method_binding_key
+   public :: callback_member_key
+   public :: extend_callback_collection
    public :: invoke_callback_method
+
+   ! Per-call Invoker-side handle/iterator over a collection node's bound
+   ! Handler members. Declared here, not a standalone module, so their
+   ! submodule implementation reaches invoke_callback_method/
+   ! callback_method_binding_key by host association with no new `use`
+   ! and no circularity.
+   public :: CallbackMemberHandle
+   public :: CallbackCollectionIterator
+   public :: begin_callback_collection
 
    ! Shared multi-level qualified-path resolution, used by callback and
    ! ordinary connection resolution. Public for the same gfortran
@@ -134,6 +164,10 @@ module mapl_GraphBuilder_mod
    public :: graphbuilder_run_export_propagate_hook
    public :: graphbuilder_run_reexport_hook
    public :: graphbuilder_allocate_internals
+   public :: graphbuilder_realize_callback_states
+   public :: graphbuilder_fill_callback_collections
+   public :: add_member_at_path
+   public :: check_callback_member_paths
 
    ! Stateless by design: every bound procedure still takes the
    ! OuterMetaComponent it operates on. All bindings are NOPASS, e.g.
@@ -165,6 +199,12 @@ module mapl_GraphBuilder_mod
       ! Completes and allocates this component's INTERNAL Fields at
       ! REALIZE_ACCEPTED (where legacy allocates them).
       procedure, nopass :: allocate_internals => graphbuilder_allocate_internals
+      procedure, nopass :: realize_callback_states => graphbuilder_realize_callback_states
+      ! Fills each callback-interface IMPORT's matched collection with a
+      ! named alias of every matched Handler's own composite ESMF_State,
+      ! then aliases the collection into import_state. The IMPORT-side
+      ! analog of realize_callback_states.
+      procedure, nopass :: fill_callback_collections => graphbuilder_fill_callback_collections
       procedure, nopass :: run_activate_hook => graphbuilder_run_activate_hook
       procedure, nopass :: run_connect_hook => graphbuilder_run_connect_hook
       ! Resolves an EXPRESSION item's named variable references against
@@ -273,6 +313,61 @@ module mapl_GraphBuilder_mod
       type(NodeId) :: node_id
    end type UnresolvedImportEntry
 
+   ! One matched Handler member, reached through
+   ! CallbackCollectionIterator%current(): the member's own composite
+   ! ESMF_State plus enough of the collection node's bound-method lookup
+   ! to invoke one by name. Only valid immediately after the %current()
+   ! call that produced it - see CallbackCollectionIterator's own doc
+   ! comment on the advance-first loop idiom. %execute() runs the
+   ! conformance check first when the State has not been checked yet;
+   ! %check_conformance() requests it explicitly.
+   type :: CallbackMemberHandle
+      type(ComponentGraph), pointer :: graph => null()
+      class(StateItemNode), pointer :: collection_node => null()
+      character(:), allocatable :: member_qualified_name
+      type(ESMF_State) :: member_state
+      ! The interface the Invoker's import declares: what a later
+      ! conformance check compares the handed State against.
+      type(CallbackInterfaceId) :: interface_id
+   contains
+      procedure :: execute => callback_member_handle_execute
+      procedure :: check_conformance => callback_member_handle_check_conformance
+      procedure :: get_state => callback_member_handle_get_state
+      procedure :: get_interface_id => callback_member_handle_get_interface_id
+      procedure :: get_member_qualified_name => callback_member_handle_get_member_qualified_name
+   end type CallbackMemberHandle
+
+   ! An Invoker's walk over one callback collection's matched Handler
+   ! members, in the order begin_callback_collection pre-collected them
+   ! (StateItemMemberMap iteration order is not guaranteed to be
+   ! declaration/resolution order). Advance-first, like a Fortran DO: a
+   ! freshly built iterator sits "before first" - call %advance() once
+   ! before trusting %done() or calling %current(). %current() called
+   ! before any %advance(), or once %done() is true, is a caller-ordering
+   ! bug and fails loudly rather than indexing past the collected name
+   ! list. collection_node is a raw pointer into the hierarchy's
+   ! ComponentGraph; callback execution only happens once the graph is
+   ! frozen (ComponentGraph%register_node asserts not finalized/frozen),
+   ! so no new node can appear while an iterator is alive and the
+   ! pointer stays valid for its whole lifetime. %check_all() checks every
+   ! member (once each) without moving the iterator.
+   type :: CallbackCollectionIterator
+      type(ComponentGraph), pointer :: graph => null()
+      class(StateItemNode), pointer :: collection_node => null()
+      ! Collected once at construction: the established idiom
+      ! (GraphBuilder_CallbackRealization_smod.F90) for walking a
+      ! StateItemMemberMap without holding a live map iterator across
+      ! intervening calls.
+      type(StringVector) :: member_names
+      integer :: position = 0
+      type(CallbackInterfaceId) :: interface_id
+   contains
+      procedure :: advance => callback_collection_iterator_advance
+      procedure :: done => callback_collection_iterator_done
+      procedure :: current => callback_collection_iterator_current
+      procedure :: check_all => callback_collection_iterator_check_all
+   end type CallbackCollectionIterator
+
    ! Matches mapl_MethodInvocation_mod's MAX_ARGUMENT_NAME_LEN.
    integer, parameter :: MAX_CALLBACK_ARGUMENT_NAME_LEN = 128
 
@@ -374,6 +469,26 @@ module mapl_GraphBuilder_mod
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
    end subroutine graphbuilder_allocate_internals
+   module subroutine graphbuilder_realize_callback_states(this, export_state, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ESMF_State), intent(inout) :: export_state
+      integer, optional, intent(out) :: rc
+   end subroutine graphbuilder_realize_callback_states
+   module subroutine graphbuilder_fill_callback_collections(this, import_state, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ESMF_State), intent(inout) :: import_state
+      integer, optional, intent(out) :: rc
+   end subroutine graphbuilder_fill_callback_collections
+   module subroutine add_member_at_path(collection_state, path, member_state, rc)
+      type(ESMF_State), intent(inout) :: collection_state
+      character(*), intent(in) :: path
+      type(ESMF_State), intent(in) :: member_state
+      integer, optional, intent(out) :: rc
+   end subroutine add_member_at_path
+   module subroutine check_callback_member_paths(member_names, rc)
+      type(StringVector), intent(in) :: member_names
+      integer, optional, intent(out) :: rc
+   end subroutine check_callback_member_paths
    module subroutine for_each_matching_import(dst_graph, dst_pt, op, rc)
       type(ComponentGraph), target, intent(in) :: dst_graph
       type(ConnectionPt), intent(in) :: dst_pt
@@ -389,7 +504,7 @@ module mapl_GraphBuilder_mod
 
    end subroutine check_match_connection_unsatisfied
     module subroutine graphbuilder_resolve_connections(this, unusable, unresolved_imports, &
-         unsupported_characteristics, connection_conflicts, connection_warnings, rc)
+         unsupported_characteristics, connection_conflicts, connection_warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(KE), optional, intent(in) :: unusable
       type(GraphResolutionEntryVector), optional, intent(out) :: unresolved_imports
@@ -402,16 +517,22 @@ module mapl_GraphBuilder_mod
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_conflicts
       ! Wired pairs with a tolerated mismatch (StateItemCharacteristic%match_warning).
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_warnings
+      ! When present, a callback destination whose wiring fails is recorded
+      ! here (reason = report text) and the pass continues, so the caller
+      ! can fail the phase with every report. When absent, the failure is
+      ! returned in rc.
+      type(GraphResolutionEntryVector), optional, intent(out) :: callback_failures
       integer, optional, intent(out) :: rc
 
     end subroutine graphbuilder_resolve_connections
-   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, rc)
+   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
       type(GraphResolutionEntryVector), intent(inout) :: unresolved
       type(GraphResolutionEntryVector), intent(inout) :: unsupported
       type(GraphResolutionEntryVector), intent(inout) :: conflicts
       type(GraphResolutionEntryVector), intent(inout) :: warnings
+      type(GraphResolutionEntryVector), optional, intent(inout) :: callback_failures
       integer, optional, intent(out) :: rc
 
    end subroutine resolve_match_connection
@@ -533,13 +654,14 @@ module mapl_GraphBuilder_mod
       ! Destination-kind resolvers implemented in
       ! GraphBuilder_ConnectionDestinations_smod.F90, called from
       ! GraphBuilder_ConnectionMatching_smod.F90's resolve_match_connection.
-   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, rc)
+   module subroutine resolve_callback_destination(this, src_pt, dst_pt, dst_short_name, expected_interface_id, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
       type(ConnectionPt), intent(in) :: dst_pt
       character(*), intent(in) :: dst_short_name
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
       type(StringVector), optional, intent(out) :: rejected
+      character(:), allocatable, optional, intent(out) :: failure_report
       integer, optional, intent(out) :: rc
 
    end subroutine resolve_callback_destination
@@ -572,6 +694,10 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine ensure_export_payload
+   ! Materializes every entry of intermediate_node_ids (in order), each from
+   ! that extension node's own descriptor - shared with callback argument
+   ! wiring (GraphBuilder_CallbackWiring_smod.F90), not only ordinary
+   ! connection resolution.
    module subroutine materialize_extension_chain(export_item, import_item, &
         intermediate_node_ids, graph, failure_reason, rc, name)
       type(StateItemDescriptor), intent(in) :: export_item
@@ -740,12 +866,11 @@ module mapl_GraphBuilder_mod
    end function graphbuilder_build_label_map
 
       ! Callback wiring procedures (GraphBuilder_CallbackWiring_smod.F90)
-   module function build_qualified_export_namespace(root, rc) result(entries)
+   module subroutine build_qualified_export_namespace(root, entries, rc)
       class(OuterMetaComponent), target, intent(inout) :: root
+      type(QualifiedExportEntry), allocatable, intent(out) :: entries(:)
       integer, optional, intent(out) :: rc
-      type(QualifiedExportEntry), allocatable :: entries(:)
-
-   end function build_qualified_export_namespace
+   end subroutine build_qualified_export_namespace
    recursive module subroutine collect_qualified_exports(owner, path_prefix, entries, rc)
       class(OuterMetaComponent), target, intent(inout) :: owner
       character(*), intent(in) :: path_prefix
@@ -753,6 +878,10 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine collect_qualified_exports
+   module subroutine append_qualified_export(entries, entry)
+      type(QualifiedExportEntry), allocatable, intent(inout) :: entries(:)
+      type(QualifiedExportEntry), intent(in) :: entry
+   end subroutine append_qualified_export
    module function resolve_descendant(root, comp_path, rc) result(meta)
       class(OuterMetaComponent), target, intent(inout) :: root
       character(*), intent(in) :: comp_path
@@ -768,10 +897,10 @@ module mapl_GraphBuilder_mod
       type(NodeId) :: node_id
 
    end function resolve_qualified_export_node_id
-   module function export_conforms_to_interface(var_spec, expected_iface, reason) result(conforms)
+   module function export_conforms_to_interface(var_spec, expected_iface, violations) result(conforms)
       type(VariableSpec), target, intent(in) :: var_spec
       type(CallbackInterface), target, intent(in) :: expected_iface
-      character(:), allocatable, intent(out) :: reason
+      type(CallbackContractViolation), allocatable, intent(out) :: violations(:)
       logical :: conforms
 
    end function export_conforms_to_interface
@@ -783,6 +912,14 @@ module mapl_GraphBuilder_mod
       type(NodeId) :: collection_id
 
    end function materialize_callback_collection
+   module subroutine extend_callback_collection(this, collection_id, src_pt, matches, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(NodeId), intent(in) :: collection_id
+      type(ConnectionPt), intent(in) :: src_pt
+      type(QualifiedExportEntry), intent(in) :: matches(:)
+      integer, optional, intent(out) :: rc
+
+   end subroutine extend_callback_collection
    module function build_callback_state_binding(this, src_component_name, entry, expected_interface_id, &
         expected_iface, rc) result(binding)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -794,44 +931,89 @@ module mapl_GraphBuilder_mod
       type(CallbackStateBinding) :: binding
 
    end function build_callback_state_binding
-   module function build_callback_method_binding(this, iface, method_name, state_binding, &
-        provider_get_ids, provider_put_ids, rc) result(binding)
+   module function build_callback_method_binding(this, iface, method_name, state_binding, rc) result(binding)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(CallbackInterface), intent(in) :: iface
       character(*), intent(in) :: method_name
       type(CallbackStateBinding), target, intent(in) :: state_binding
-      type(StateItemMemberMap), intent(in) :: provider_get_ids
-      type(StateItemMemberMap), intent(in) :: provider_put_ids
       integer, optional, intent(out) :: rc
       type(CallbackMethodBinding) :: binding
 
    end function build_callback_method_binding
-   module subroutine wire_callback_argument(graph, network_id, source_id, target_id, rc)
-      type(ComponentGraph), target, intent(inout) :: graph
-      type(DependencyNetworkId), intent(in) :: network_id
-      type(NodeId), intent(in) :: source_id
-      type(NodeId), intent(in) :: target_id
+   module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
+        expected_interface_id, iface, collection_node, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_component_name
+      character(*), intent(in) :: caller_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(CallbackInterfaceId), intent(in) :: expected_interface_id
+      type(CallbackInterface), intent(in) :: iface
+      class(StateItemNode), intent(inout) :: collection_node
       integer, optional, intent(out) :: rc
 
-   end subroutine wire_callback_argument
+   end subroutine build_callback_bindings_for_match
    module subroutine invoke_callback_method(graph, binding, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(CallbackMethodBinding), target, intent(in) :: binding
       integer, optional, intent(out) :: rc
 
    end subroutine invoke_callback_method
-   module subroutine pull_callback_get_arguments(graph, get_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: get_bindings
+
+      ! Callback execution procedures (GraphBuilder_CallbackExecution_smod.F90)
+   module function begin_callback_collection(this, import_short_name, rc) result(iter)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: import_short_name
+      integer, optional, intent(out) :: rc
+      type(CallbackCollectionIterator) :: iter
+
+   end function begin_callback_collection
+   module subroutine callback_collection_iterator_advance(this)
+      class(CallbackCollectionIterator), intent(inout) :: this
+
+   end subroutine callback_collection_iterator_advance
+   module function callback_collection_iterator_done(this) result(is_done)
+      class(CallbackCollectionIterator), intent(in) :: this
+      logical :: is_done
+
+   end function callback_collection_iterator_done
+   module function callback_collection_iterator_current(this, rc) result(handle)
+      class(CallbackCollectionIterator), intent(in) :: this
+      integer, optional, intent(out) :: rc
+      type(CallbackMemberHandle) :: handle
+
+   end function callback_collection_iterator_current
+   module subroutine callback_collection_iterator_check_all(this, rc)
+      class(CallbackCollectionIterator), intent(in) :: this
       integer, optional, intent(out) :: rc
 
-   end subroutine pull_callback_get_arguments
-   module subroutine advance_callback_put_arguments(graph, put_bindings, rc)
-      class(ComponentGraph), target, intent(in) :: graph
-      type(StateItemMemberMap), target, intent(in) :: put_bindings
+   end subroutine callback_collection_iterator_check_all
+   module subroutine callback_member_handle_check_conformance(this, rc)
+      class(CallbackMemberHandle), intent(in) :: this
       integer, optional, intent(out) :: rc
 
-   end subroutine advance_callback_put_arguments
+   end subroutine callback_member_handle_check_conformance
+   module subroutine callback_member_handle_execute(this, method, rc)
+      class(CallbackMemberHandle), intent(in) :: this
+      character(*), intent(in) :: method
+      integer, optional, intent(out) :: rc
+
+   end subroutine callback_member_handle_execute
+   module function callback_member_handle_get_state(this, rc) result(state)
+      class(CallbackMemberHandle), intent(in) :: this
+      integer, optional, intent(out) :: rc
+      type(ESMF_State) :: state
+
+   end function callback_member_handle_get_state
+   module function callback_member_handle_get_member_qualified_name(this) result(name)
+      class(CallbackMemberHandle), intent(in) :: this
+      character(:), allocatable :: name
+
+   end function callback_member_handle_get_member_qualified_name
+   module function callback_member_handle_get_interface_id(this) result(interface_id)
+      class(CallbackMemberHandle), intent(in) :: this
+      type(CallbackInterfaceId) :: interface_id
+
+   end function callback_member_handle_get_interface_id
 
       ! Ordinary-phase MethodGraphNode construction procedures (GraphBuilder_RunPhaseNode_smod.F90)
    module subroutine graphbuilder_build_run_phase_node(this, rc)
@@ -849,10 +1031,12 @@ module mapl_GraphBuilder_mod
       class(OuterMetaComponent), target, intent(inout) :: this
 
    end subroutine graphbuilder_run_activate_hook
-   module subroutine graphbuilder_run_connect_hook(this, fallback_warnings)
+   module subroutine graphbuilder_run_connect_hook(this, fallback_warnings, callback_failures)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(GraphResolutionEntryVector), optional, intent(out) :: &
            fallback_warnings
+      type(GraphResolutionEntryVector), optional, intent(out) :: &
+           callback_failures
 
    end subroutine graphbuilder_run_connect_hook
    module subroutine graphbuilder_fallback_unsupplied_deferred(this, &
@@ -894,6 +1078,34 @@ module mapl_GraphBuilder_mod
 
 contains
 
+   ! Every already-advertised INTERNAL item in graph whose own short name
+   ! matches pattern, via VirtualConnectionPt%matches' existing wildcard-
+   ! matching regex (the same mechanism already used for import names) -
+   ! reused here rather than a second regex path. Used by both
+   ! advertise_one's template expansion (builds the real nodes) and
+   ! collect_qualified_exports' (builds matching namespace entries for
+   ! connection/re-export lookup).
+   function matching_internal_item_names(graph, pattern) result(matched)
+      type(ComponentGraph), target, intent(in) :: graph
+      character(*), intent(in) :: pattern
+      type(StringVector) :: matched
+
+      type(StringVector) :: internal_names
+      type(VirtualConnectionPt) :: pattern_pt, candidate_pt
+      integer :: i
+
+      internal_names = graph%get_internal_item_names()
+      pattern_pt = VirtualConnectionPt(state_intent='internal', &
+           short_name=pattern)
+      do i = 1, internal_names%size()
+         candidate_pt = VirtualConnectionPt(state_intent='internal', &
+              short_name=internal_names%of(i))
+         if (pattern_pt%matches(candidate_pt)) then
+            call matched%push_back(internal_names%of(i))
+         end if
+      end do
+   end function matching_internal_item_names
+
    ! Advertised-item identity key: state intent + short name, unique
    ! within one component. Also the per-item lookup key when a component's
    ! items are read from a different component's ComponentGraph.
@@ -902,17 +1114,45 @@ contains
       character(*), intent(in) :: short_name
       character(:), allocatable :: key
 
-      character(:), allocatable :: intent_str
-
       if (state_intent == ESMF_STATEINTENT_IMPORT) then
-         intent_str = 'IMPORT'
+         key = 'IMPORT:' // short_name
       else if (state_intent == ESMF_STATEINTENT_EXPORT) then
-         intent_str = 'EXPORT'
+         key = 'EXPORT:' // short_name
       else
-         intent_str = 'INTERNAL'
+         key = INTERNAL_ITEM_KEY_PREFIX // short_name
       end if
-      key = intent_str // ':' // short_name
    end function item_key
+
+   ! Compound key for a callback collection node's CallbackMethodBindingMap
+   ! (StateItemNode%add_callback_method_binding/get_callback_method_binding):
+   ! one CallbackMethodBinding per (matched member, declared method) pair,
+   ! member identified by its callback_member_key (unique within one
+   ! collection), rather than a map-of-maps.
+   function callback_method_binding_key(member_qualified_name, method_name) result(key)
+      character(*), intent(in) :: member_qualified_name
+      character(*), intent(in) :: method_name
+      character(:), allocatable :: key
+
+      key = member_qualified_name // '::' // method_name
+   end function callback_method_binding_key
+
+   ! Name under which one matched Handler sits in its Invoker import's
+   ! collection (and the name its method bindings are keyed by). A Handler
+   ! found through another component carries that component's name in front,
+   ! so Handlers of the same name in different source components stay
+   ! distinct, and one collection can take several connections.
+   function callback_member_key(this, src_component_name, entry) result(key)
+      class(OuterMetaComponent), intent(in) :: this
+      character(*), intent(in) :: src_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      character(:), allocatable :: key
+
+      if (is_self(this, src_component_name)) then
+         key = entry%qualified_name
+      else
+         key = src_component_name // '/' // entry%qualified_name
+      end if
+   end function callback_member_key
 
    logical function is_self(this, comp_name) result(self_ref)
       class(OuterMetaComponent), intent(in) :: this
@@ -970,6 +1210,96 @@ contains
       _RETURN(_SUCCESS)
    end function resolve_qualified_component
 
+   ! Every NodeId registered under a port named `name` in graph's own
+   ! export-port table: 0 (name not exported), 1 (an ordinary export or a
+   ! single re-export), or more than 1 (a merged callback name - see
+   ! reexport_one). Read-only scan, mirrors find_export_node's loop but
+   ! collects every match instead of returning the first.
+   function find_export_port_node_ids(graph, name) result(node_ids)
+      type(ComponentGraph), target, intent(in) :: graph
+      character(*), intent(in) :: name
+      type(NodeId), allocatable :: node_ids(:)
+
+      type(PortIdNodeIdMap), target :: export_ports
+      type(PortIdNodeIdMapIterator) :: iter
+      type(NodeId), allocatable :: grown(:)
+      type(NodeId) :: candidate_id
+      class(GraphNode), pointer :: candidate_node
+      integer :: n
+
+      allocate(node_ids(0))
+      export_ports = graph%get_export_ports()
+      associate (e => export_ports%ftn_end())
+         iter = export_ports%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            if (graph%get_export_port_name(iter%first()) == name) then
+               candidate_id = iter%second()
+               ! Same StateItemNode filter find_export_node uses: a
+               ! non-StateItemNode port entry is not an export candidate.
+               candidate_node => graph%get_node(candidate_id)
+               if (.not. associated(candidate_node)) cycle
+               select type (candidate_node)
+               class is (StateItemNode)
+                  ! Grow via move_alloc; see append_qualified_export.
+                  n = size(node_ids)
+                  allocate(grown(n + 1))
+                  if (n > 0) grown(1:n) = node_ids
+                  grown(n + 1) = candidate_id
+                  call move_alloc(grown, node_ids)
+               class default
+                  ! Not a StateItemNode: not an export candidate; skip.
+               end select
+            end if
+         end do
+      end associate
+   end function find_export_port_node_ids
+
+   ! Same resolution as resolve_qualified_export_node_id, but found is
+   ! .false. (rather than a build-failing assertion) for an export not yet
+   ! advertised. resolve_callback_import's candidate search calls this on
+   ! every namespace entry while a merge is possible, including ones that
+   ! may not be this import's match and may not be advertised yet; only
+   ! resolve_qualified_export_node_id's own callers, downstream of an
+   ! already-decided match, need the hard failure.
+   function try_resolve_export_node_id(this, src_component_name, entry, node_id) result(found)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_component_name
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(NodeId), intent(out) :: node_id
+      logical :: found
+
+      integer :: status
+      character(:), allocatable :: full_path
+      type(ComponentGraph), pointer :: owner_graph
+      type(NodeId), pointer :: owner_item_id
+      type(OuterMetaComponent), pointer :: owner_meta
+
+      found = .false.
+
+      ! allocate(source=) rather than `=`: see resolve_qualified_export_node_id.
+      if (is_self(this, src_component_name)) then
+         allocate(full_path, source=entry%comp_path)
+      else if (len(entry%comp_path) == 0) then
+         allocate(full_path, source=src_component_name)
+      else
+         allocate(full_path, source=src_component_name // '/' // entry%comp_path)
+      end if
+
+      if (len(full_path) == 0) then
+         owner_meta => this
+      else
+         owner_meta => resolve_descendant(this, full_path, status)
+         if (status /= 0) return
+      end if
+      owner_graph => owner_meta%get_component_graph()
+      owner_item_id => owner_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, entry%var_spec%short_name))
+      if (.not. associated(owner_item_id)) return
+
+      node_id = owner_item_id
+      found = .true.
+   end function try_resolve_export_node_id
+
    ! Human-readable item-class name for unsupported-item-class failure
    ! messages; mirrors VariableSpec.F90's %itemType%ot select-case.
    function itemtype_name(item_type) result(name)
@@ -1001,17 +1331,47 @@ contains
    ! Expands the connection's source pattern (src_pt%v_pt)
    ! against the flattened qualified-export namespace rooted at
    ! src_pt%component_name, keeping only matches that implement the
-   ! CallbackInterface for expected_interface_id. rejected (optional)
-   ! collects a reason string per rejected match. Read-only (never
-   ! mutates a ComponentGraph), so safe from both the activate-time check
-   ! and connect-time resolution.
-   function resolve_callback_import(this, src_pt, expected_interface_id, rejected, rc) result(matches)
+   ! CallbackInterface for expected_interface_id. A literal (non-regex)
+   ! src_name matches:
+   !  - an export whose full qualified name equals src_name exactly (an
+   !    explicit path works at any depth; an unqualified src_name only
+   !    ever matches one of src_comp's own direct exports, since a
+   !    descendant's qualified_name always carries a comp_path prefix);
+   !  - one of src_comp's own direct exports whose declared callback name
+   !    (get_callback_declared_name) equals src_name, even when its
+   !    short_name differs;
+   !  - any export, at any depth, whose real NodeId is registered under a
+   !    port named src_name in src_comp's own export-port table - i.e.
+   !    every source merged under that name by a re-export
+   !    (reexport_one). There is no search of src_comp's descendants by
+   !    bare name: a descendant's export reaches a plain src_name only via
+   !    an explicit re-export.
+   ! A regex src_name matches only the exact-match case above, applied as
+   ! an anchored regex over the full subtree. rejected
+   ! (optional) collects a reason string per rejected candidate: a joined-
+   ! violation-codes string for an undeclared export that does not
+   ! conform, or 'declares_other_interface:<name>' for an export that
+   ! declares a *different* callback interface as its own
+   ! callback_interface_id - that export is never even checked against
+   ! expected_iface, since matching its shape by coincidence would not
+   ! make it a Handler of this interface. A match whose VariableSpec
+   ! declares expected_interface_id itself but does not conform is a
+   ! wiring error, not a rejected candidate: the Handler claimed this
+   ! interface, so a mismatch is reported in full
+   ! (callback_declaration_report) and fails the build rather than being
+   ! silently skipped. Read-only (never mutates a ComponentGraph), so
+   ! safe from both the activate-time check and connect-time resolution.
+   subroutine resolve_callback_import(this, src_pt, expected_interface_id, &
+        matches, rejected, failure_report, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ConnectionPt), intent(in) :: src_pt
       type(CallbackInterfaceId), intent(in) :: expected_interface_id
+      type(QualifiedExportEntry), allocatable, intent(out) :: matches(:)
       type(StringVector), optional, intent(out) :: rejected
+      ! Set to the full contract-violation report when a declared Handler
+      ! does not conform (the same text the failure raises).
+      character(:), allocatable, optional, intent(out) :: failure_report
       integer, optional, intent(out) :: rc
-      type(QualifiedExportEntry), allocatable :: matches(:)
 
       integer :: status
       class(OuterMetaComponent), pointer :: root_meta
@@ -1019,42 +1379,146 @@ contains
       type(VirtualConnectionPt) :: candidate_v_pt
       type(CallbackInterface) :: expected_iface
       type(StringVector) :: reject_reasons
-      integer :: i
-      integer :: n
+      integer :: i, j
       logical :: conforms
+      type(CallbackInterfaceId) :: declared_id
+      character(:), allocatable :: declared_name
+      type(CallbackContractViolation), allocatable :: violations(:)
       character(:), allocatable :: reason
-      type(QualifiedExportEntry), allocatable :: grown_matches(:)
+      character(:), allocatable :: report_message
+      logical :: is_candidate
+      logical :: is_own_declared_name_match
+      logical :: is_merged_under_src_name
+      type(NodeId), allocatable :: merged_node_ids(:)
+      type(NodeId) :: candidate_node_id
 
       allocate(matches(0))
 
       root_meta => resolve_qualified_component(this, src_pt%component_name, _RC)
-      namespace = build_qualified_export_namespace(root_meta, _RC)
+      call build_qualified_export_namespace(root_meta, namespace, _RC)
       expected_iface = get_callback_interface(expected_interface_id, _RC)
+
+      if (src_pt%v_pt%is_literal()) then
+         ! Every node src_comp itself exports under this literal name,
+         ! including every source a re-export merged under it. Looked up
+         ! once; namespace entries below are checked against it by NodeId.
+         merged_node_ids = find_export_port_node_ids(root_meta%get_component_graph(), src_pt%v_pt%get_full_name())
+      end if
 
       do i = 1, size(namespace)
          candidate_v_pt = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, namespace(i)%qualified_name)
-         if (.not. src_pt%v_pt%matches(candidate_v_pt)) cycle
+         declared_id = namespace(i)%var_spec%callback_interface_id
 
-         conforms = export_conforms_to_interface(namespace(i)%var_spec, expected_iface, reason)
+         if (src_pt%v_pt%is_literal()) then
+            ! Not gated on declares_expected: an own export whose declared
+            ! name matches but whose declared_id names a different
+            ! interface must still reach the declares_other_interface
+            ! rejection below, not fall through to an empty collection.
+            is_own_declared_name_match = (len(namespace(i)%comp_path) == 0) .and. &
+                 (namespace(i)%var_spec%get_callback_declared_name() == src_pt%v_pt%get_full_name())
+
+            is_merged_under_src_name = .false.
+            if (size(merged_node_ids) > 0) then
+               if (try_resolve_export_node_id(this, src_pt%component_name, namespace(i), candidate_node_id)) then
+                  do j = 1, size(merged_node_ids)
+                     if (merged_node_ids(j) == candidate_node_id) then
+                        is_merged_under_src_name = .true.
+                        exit
+                     end if
+                  end do
+               end if
+            end if
+
+            is_candidate = src_pt%v_pt%matches(candidate_v_pt) .or. is_own_declared_name_match .or. is_merged_under_src_name
+         else
+            is_candidate = src_pt%v_pt%matches(candidate_v_pt)
+         end if
+         if (.not. is_candidate) cycle
+
+         if (declared_id%is_valid() .and. .not. (declared_id == expected_interface_id)) then
+            ! declared_id is valid, so it came from lookup_callback_interface_id,
+            ! which already fails the build if it cannot find a registered name
+            ! for the id - this lookup cannot fail for a valid id.
+            declared_name = get_callback_interface_name(declared_id, _RC)
+            call reject_reasons%push_back(namespace(i)%qualified_name // &
+                 ':declares_other_interface:' // declared_name)
+            cycle
+         end if
+
+         conforms = export_conforms_to_interface(namespace(i)%var_spec, expected_iface, violations)
          if (.not. conforms) then
+            ! declared_id%is_valid() here implies declared_id ==
+            ! expected_interface_id, since the mismatched-declaration
+            ! case above already cycled past any other value.
+            if (declared_id%is_valid()) then
+               report_message = callback_declaration_report(expected_interface_id, expected_iface, &
+                    root_meta, namespace(i), violations, _RC)
+               if (present(failure_report)) failure_report = report_message
+               _FAIL(report_message)
+            end if
+            reason = join_violation_codes(violations)
             call reject_reasons%push_back(namespace(i)%qualified_name // ':' // reason)
             cycle
          end if
 
-         ! Classic ifort ICE on `matches = [matches, namespace(i)]`; see
-         ! collect_qualified_exports.
-         n = size(matches)
-         allocate(grown_matches(n + 1))
-         grown_matches(1:n) = matches
-         grown_matches(n + 1) = namespace(i)
-         call move_alloc(grown_matches, matches)
+         call append_qualified_export(matches, namespace(i))
       end do
 
       if (present(rejected)) rejected = reject_reasons
 
       _RETURN(_SUCCESS)
-   end function resolve_callback_import
+   end subroutine resolve_callback_import
 
+   ! Semicolon-joins every violation's short code (e.g.
+   ! "missing_member:tracers"), preserving each code as a substring for
+   ! callers (and tests) that search the combined reason string for one
+   ! of them.
+   function join_violation_codes(violations) result(joined)
+      type(CallbackContractViolation), intent(in) :: violations(:)
+      character(:), allocatable :: joined
 
+      integer :: i
+
+      joined = ''
+      do i = 1, size(violations)
+         if (i > 1) joined = joined // '; '
+         joined = joined // violations(i)%get_code()
+      end do
+   end function join_violation_codes
+
+   ! Full declaration-level hard-error report: resolves the Handler's own
+   ! name (the export's owning component, found the same way
+   ! resolve_qualified_export_node_id finds it) and the interface's
+   ! registered name, then hands both plus entry's short name and
+   ! violations to format_callback_contract_report.
+   function callback_declaration_report(interface_id, iface, root_meta, entry, violations, rc) result(message)
+      type(CallbackInterfaceId), intent(in) :: interface_id
+      type(CallbackInterface), intent(in) :: iface
+      class(OuterMetaComponent), target, intent(inout) :: root_meta
+      type(QualifiedExportEntry), intent(in) :: entry
+      type(CallbackContractViolation), intent(in) :: violations(:)
+      integer, optional, intent(out) :: rc
+      character(:), allocatable :: message
+
+      integer :: status
+      character(:), allocatable :: interface_name
+      class(OuterMetaComponent), pointer :: owner_meta
+      character(:), allocatable :: handler_name
+
+      message = ''
+      interface_name = get_callback_interface_name(interface_id, _RC)
+
+      if (len(entry%comp_path) == 0) then
+         owner_meta => root_meta
+      else
+         owner_meta => resolve_qualified_component(root_meta, entry%comp_path, _RC)
+      end if
+      handler_name = owner_meta%get_name(_RC)
+
+      message = format_callback_contract_report(interface_name, iface%get_version(), handler_name, &
+           entry%var_spec%short_name, violations)
+
+      _RETURN(_SUCCESS)
+   end function callback_declaration_report
 
 end module mapl_GraphBuilder_mod

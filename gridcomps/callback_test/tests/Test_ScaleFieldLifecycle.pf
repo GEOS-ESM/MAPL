@@ -1,0 +1,264 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! scale_field through the real lifecycle: the "request a computation"
+! pattern. A ScaleFieldHandler owns a 2-D field (initial value 3) and
+! attaches "apply", which multiplies the field by the State's factor. A
+! ScaleFieldInvoker executes "apply" on every Handler and never touches
+! the field, so the field changes only if the Handler's method ran.
+!
+! The GCM is built from YAML with graph mode on, the way
+! Test_TurbulentMixingLifecycle.pf does it.
+!   default factor (2):    3 -> 6
+!   Handler sets factor 5: 3 -> 15
+!   apply not attached:    3 -> 3, and the run reports no error
+module Test_ScaleFieldLifecycle
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE, &
+        GENERIC_RUN_USER, GENERIC_RUN_CLOCK_ADVANCE
+   use mapl_Generic_api, only: mapl_GenericSetServices
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, &
+        GRAPH_MODE_REGISTRY
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_CallbackRegistrationLoader_mod, &
+        only: load_callback_registration_file
+   use mapl_CallbackInterfaceRegistry_mod, &
+        only: reset_callback_registry_for_testing
+   use mapl_ScaleFieldInvoker_mod, only: get_apply_requests, &
+        reset_apply_requests
+   use ESMF_TestMethod_mod
+   use esmf
+   use funit
+   implicit none
+
+   real(ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
+   character(*), parameter :: SCALE_INTERFACES_FILE = &
+        'callback_interfaces_scale_field.yaml'
+
+   type :: Gcm
+      type(ESMF_GridComp) :: outer_gc
+      type(ESMF_Clock) :: clock
+      type(ESMF_State) :: import_state
+      type(ESMF_State) :: export_state
+   end type Gcm
+
+contains
+
+   ! Registers scale_field, turns graph mode on, and takes the GCM from
+   ! cap_file through the whole initialize sequence. No assertions: a test
+   ! calls stop_gcm before asserting, so a failure cannot leave the
+   ! process-wide settings changed for later suites.
+   subroutine start_gcm(cap_file, g, status)
+      character(*), intent(in) :: cap_file
+      type(Gcm), intent(out) :: g
+      integer, intent(out) :: status
+
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Config) :: config
+      type(ESMF_Time) :: start_time, stop_time
+      type(ESMF_TimeInterval) :: time_step
+      logical :: found
+      integer :: i, user_status
+
+      call reset_callback_registry_for_testing()
+      call load_callback_registration_file(SCALE_INTERFACES_FILE, found, &
+           rc=status)
+      if (status /= 0) return
+      if (.not. found) then
+         status = -1
+         return
+      end if
+      call reset_apply_requests()
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_materialize_extensions(.true.)
+      call set_graph_owns_user_states(.true.)
+
+      hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
+      if (status /= 0) return
+      config = ESMF_ConfigCreate(hconfig=hconfig, rc=status)
+      if (status /= 0) return
+
+      call ESMF_TimeSet(start_time, timeString='2000-04-03T21:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeSet(stop_time, timeString='2000-04-03T22:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeIntervalSet(time_step, s=1, rc=status)
+      if (status /= 0) return
+      g%clock = ESMF_ClockCreate(timeStep=time_step, startTime=start_time, &
+           stopTime=stop_time, refTime=start_time, rc=status)
+      if (status /= 0) return
+
+      g%outer_gc = ESMF_GridCompCreate(name='GCM', config=config, &
+           contextFlag=ESMF_CONTEXT_PARENT_VM, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompSetServices(g%outer_gc, mapl_GenericSetServices, &
+           userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      g%import_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+      g%export_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+
+      do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
+         call ESMF_GridCompInitialize(g%outer_gc, importState=g%import_state, &
+              exportState=g%export_state, &
+              clock=g%clock, phase=GENERIC_INIT_PHASE_SEQUENCE(i), &
+                   userRC=user_status, rc=status)
+         if (status /= 0) return
+         status = user_status
+         if (status /= 0) return
+      end do
+   end subroutine start_gcm
+
+   subroutine stop_gcm()
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.false.)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call reset_callback_registry_for_testing()
+   end subroutine stop_gcm
+
+   subroutine run_one_step(g, status)
+      type(Gcm), intent(inout) :: g
+      integer, intent(out) :: status
+
+      integer :: user_status
+
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, &
+           exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_USER, userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      call ESMF_ClockAdvance(g%clock, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, &
+           exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_CLOCK_ADVANCE, userRC=user_status, &
+                rc=status)
+      if (status /= 0) return
+      status = user_status
+   end subroutine run_one_step
+
+   ! No assertions, for the reason given at start_gcm.
+   subroutine read_owner_field(g, owner_name, field_name, value, &
+        same_everywhere, status)
+      type(Gcm), intent(in) :: g
+      character(*), intent(in) :: owner_name
+      character(*), intent(in) :: field_name
+      real(ESMF_KIND_R8), intent(out) :: value
+      logical, intent(out) :: same_everywhere
+      integer, intent(out) :: status
+
+      type(OuterMetaComponent), pointer :: root_meta, owner_meta
+      type(GriddedComponentDriver) :: owner_driver
+      type(ESMF_GridComp) :: root_gc, owner_gc
+      type(ESMF_State) :: internal_state
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R8), pointer :: data(:,:)
+
+      value = 0
+      same_everywhere = .false.
+      root_gc = g%outer_gc
+      root_meta => get_outer_meta(root_gc, rc=status)
+      if (status /= 0) return
+      owner_driver = root_meta%get_child(owner_name, rc=status)
+      if (status /= 0) return
+      owner_gc = owner_driver%get_gridcomp()
+      owner_meta => get_outer_meta(owner_gc, rc=status)
+      if (status /= 0) return
+      internal_state = owner_meta%get_internal_state()
+      call ESMF_StateGet(internal_state, field_name, field, rc=status)
+      if (status /= 0) return
+      call ESMF_FieldGet(field, farrayPtr=data, rc=status)
+      if (status /= 0) return
+
+      value = data(1,1)
+      same_everywhere = all(data == value)
+   end subroutine read_owner_field
+
+   subroutine run_and_read(cap_file, value, same_everywhere, num_requests, &
+        status)
+      character(*), intent(in) :: cap_file
+      real(ESMF_KIND_R8), intent(out) :: value
+      logical, intent(out) :: same_everywhere
+      integer, intent(out) :: num_requests
+      integer, intent(out) :: status(3)
+
+      type(Gcm) :: g
+
+      status = -1
+      value = 0
+      same_everywhere = .false.
+      call start_gcm(cap_file, g, status(1))
+      if (status(1) == 0) then
+         call run_one_step(g, status(2))
+         call read_owner_field(g, 'OWNER_S', 'SF001', value, same_everywhere, &
+              status(3))
+      end if
+      num_requests = get_apply_requests()
+      call stop_gcm()
+   end subroutine run_and_read
+
+   ! The Invoker only asks; the Handler's apply reads factor and scales
+   ! the field. The interface default (2) applies when the Handler sets
+   ! none; a factor the Handler sets replaces it.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_apply_scales_by_factor(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      real(ESMF_KIND_R8) :: default_value, set_value
+      logical :: default_same, set_same
+      integer :: default_requests, set_requests
+      integer :: default_status(3), set_status(3)
+
+      call run_and_read('lifecycle/cap_scale.yaml', default_value, &
+           default_same, default_requests, default_status)
+      call run_and_read('lifecycle/cap_scale_factor.yaml', set_value, &
+           set_same, set_requests, set_status)
+
+      @assertEqual([0, 0, 0], default_status, &
+           'default case: start, run or read failed')
+      @assertTrue(default_same, 'default case: the cells differ')
+      @assertEqual(6.0_ESMF_KIND_R8, default_value, tolerance=TOL)
+      @assertEqual(1, default_requests, &
+           'the Invoker asks once per Handler per step')
+
+      @assertEqual([0, 0, 0], set_status, 'set case: start, run or read failed')
+      @assertTrue(set_same, 'set case: the cells differ')
+      @assertEqual(15.0_ESMF_KIND_R8, set_value, tolerance=TOL)
+      @assertEqual(1, set_requests, &
+           'the Invoker asks once per Handler per step')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_apply_scales_by_factor
+
+   ! A Handler that never attached apply: the Invoker still executes it
+   ! (and gets a warning, not an error), and the field is unchanged.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unattached_apply_leaves_field_unchanged(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      real(ESMF_KIND_R8) :: value
+      logical :: same
+      integer :: num_requests, status(3)
+
+      call run_and_read('lifecycle/cap_scale_unattached.yaml', value, same, &
+           num_requests, status)
+
+      @assertEqual([0, 0, 0], status, 'start, run or read failed')
+      @assertTrue(same, 'the cells differ')
+      @assertEqual(3.0_ESMF_KIND_R8, value, tolerance=TOL)
+      @assertEqual(1, num_requests, &
+           'the Invoker asks once per Handler per step')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unattached_apply_leaves_field_unchanged
+
+end module Test_ScaleFieldLifecycle

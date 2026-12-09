@@ -130,6 +130,7 @@ module mapl_StateItemDescriptor_mod
            descriptor_add_expression_result_defaults
       procedure :: get_consumer_adopted_kinds => &
            descriptor_get_consumer_adopted_kinds
+      procedure :: copy_from => descriptor_copy_from
    end type StateItemDescriptor
 
 contains
@@ -158,6 +159,33 @@ contains
       if (present(declared_wins)) call move_alloc(wins, declared_wins)
       _RETURN(_SUCCESS)
    end subroutine descriptor_get_consumer_adopted_kinds
+
+   ! Independent copy, with the characteristic map rebuilt entry by entry
+   ! (gfortran leaves nested container storage shared when a polymorphic
+   ! container copies its element).
+   subroutine descriptor_copy_from(this, source)
+      class(StateItemDescriptor), intent(out) :: this
+      type(StateItemDescriptor), target, intent(in) :: source
+
+      type(StateItemCharacteristicMapIterator) :: iter
+
+      associate (e => source%characteristics%ftn_end())
+         iter = source%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            call this%characteristics%insert(iter%first(), iter%second())
+         end do
+      end associate
+
+      this%declared_item_type = source%declared_item_type
+      if (allocated(source%fill_value)) this%fill_value = source%fill_value
+      if (allocated(source%bracket_size)) this%bracket_size = source%bracket_size
+      if (allocated(source%vector_basis_kind)) this%vector_basis_kind = source%vector_basis_kind
+      if (allocated(source%vector_component_name_1)) &
+           allocate(this%vector_component_name_1, source=source%vector_component_name_1)
+      if (allocated(source%vector_component_name_2)) &
+           allocate(this%vector_component_name_2, source=source%vector_component_name_2)
+   end subroutine descriptor_copy_from
 
    ! -- characteristics --
 

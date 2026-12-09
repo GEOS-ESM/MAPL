@@ -370,7 +370,7 @@ holding helpers shared by more than one of the other five — see
 | `GraphBuilder_ExpressionResolution_smod.F90` | Expression names check (`run_expression_hook`, `check_expression_item`) and per-consumer evaluation (`build_expression_evaluation`) |
 | `GraphBuilder_Freeze_smod.F90` | Hierarchy-wide freeze and convergence check (`run_graph_freeze_hook`): freezes every component's graph, then the hierarchy's forward network once (`freeze_forward_network`, `GraphBuilder_Freeze_smod.F90:49-54`) |
 | `GraphBuilder_Geometry_smod.F90` | Geometry push/pull (`run_geometry_hook`); its edges go in the forward network. The push skips a component's own `FROM_CHILD` provider, which would close a cycle (`:300-306`) |
-| `GraphBuilder_CallbackWiring_smod.F90` | Wildcard/regex callback-argument wiring against the flattened qualified-export namespace. Get arguments join the forward network; each method gets its own put (write-back) network (`:384-427`) |
+| `GraphBuilder_CallbackWiring_smod.F90` | Wildcard/regex callback-argument wiring against the flattened qualified-export namespace. Matches are bound as members of a collection State and the Invoker works on them in place, so a callback has no put network |
 | `GraphBuilder_LifecycleHooks_smod.F90` | Wrappers called from `OuterMetaComponent` lifecycle sites: advertise, activate, connect, populate-state hooks; logs `GraphResolutionEntry` results |
 | `GraphBuilder_RunPhaseNode_smod.F90`, `GraphBuilder_RunPhasePull_smod.F90` | Dormant `MethodGraphNode` construction (no lifecycle hook builds the run-phase node; nothing reads or invokes it); run-phase pull and advance. `run_pull_hook` runs `ComponentGraph%update` on each of the component's own advertised imports before its user run, through the hierarchy's forward network, so it reaches a producer wherever the connection was declared; `run_advance_hook` advances the revision of its own advertised exports after a successful run. Both are no-ops outside `GRAPH` mode (`GraphBuilder_RunPhasePull_smod.F90:25-93`) |
 | `GraphBuilder_StatePopulation_smod.F90` | Populates the real `ESMF_State` from graph nodes (`graph` mode only; a no-op in `registry` and `both`). Optional `own_only` for advertise time; `populate_descendants` walks every descendant; `graphbuilder_populate_outer_state` fills the parent-visible outer states at realize_accepted (switch on) |
@@ -454,9 +454,9 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   the edge. Every `ComponentGraph` reports the same id from
   `get_forward_network_id`; there is no per-component default network and
   no `get_default_network_id`. A `ComponentGraph` owns only the
-  **write-back** networks it makes with `create_network` (the put side of a
-  callback method, the return edge of an inout borrower), and a pull never
-  follows one. `ComponentGraph%update(node_id, rc)` takes no network id.
+  **write-back** networks it makes with `create_network` (the return edge of
+  an inout borrower), and a pull never follows one.
+  `ComponentGraph%update(node_id, rc)` takes no network id.
   The transform `PortBindingTable` and the reuse index are shared the same
   way; the advertised-item resource index stays per component.
 - `add_dependency` into the forward network: an identical re-add is a
