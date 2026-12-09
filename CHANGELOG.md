@@ -13,18 +13,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Update `components.yaml`
-  - ESMA_cmake v4.51.0
-    - Make ESMA_cmake reentrant
-    - Fix issue with quad precision detection test
-    - Fixes for Flang and NVIDIA compilers
-- MAPLPy: add a method to retrieve the Fortran MPI communicator (as a flat `Fint`)
-- MAPLPy: add a `GetResource_Int64` alongside the 32bit one
-- griddedio/FieldBundleRead.F90: revise method when testing if varibles have levels (3D or 2D)
+- `griddedio/FieldBundleRead.F90`: revise method when testing if variables have levels (3D or 2D)
 
 ### Removed
 
 ### Deprecated
+
+## [2.74.2] - 2026-12-09
+
+### Fixed
+
+- Remove "default" in `ESMF_ConfigGetAttribute` to avoid hang
+
+## [2.74.1] - 2026-12-01
+
+### Fixed
+
+- Initialize `ExtDataTimeSample%exact` to `.false.` by default and in `ExtDataTimeSample%set_defaults()`, fixing uninitialized memory when an `ExtData2G` export omits `sample:`
+
+### Changed
+
+- Update `components.yaml`
+  - ESMA_env v5.28.0
+    - Update to Baselibs 8.34.0
+      - GFE v1.31.0
+          - fArgParse v1.12.0
+          - pFUnit v4.22.0
+          - yaFyaml v1.7.3
+          - pFlogger v1.19.1
+  - ESMA_cmake v4.54.0
+    - Fixes for Flang and NVIDIA compilers
+    - Add `USE_EXTERNAL_MAPL` option to allow use of MAPL installation in GEOSgcm, etc.
+    - Fixes for NVHPC ng compiler
+    - Add OS detection
+- Update CI to Baselibs 8.34.0
+
+## [2.74.0] - 2026-11-09
+
+### Fixed
+
+- Fixed `NC_ENAMEINUSE` in `MAPL_StateVarWriteNCPar`: for bundle fields with `::` in the name, the prefix is now removed before `<BundleName>_` is added, which matches the reader
+  - NOTE: When upstream code that needs this fix is updated, this could affect checkpoints. The actual fields would not change, but names could
+
+### Added
+
+- Added agent-oriented architecture documentation (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/decisions.md`, one `ARCHITECTURE.md` per source directory)
+
+## [2.73.0] - 2026-11-05
+
+### Fixed
+
+- `ExtData2G` `find_any_file` now accounts for the reference time when searching
+  for a file to read metadata from. The trial times are snapped onto the
+  `ref_time + n*freq` grid the files are actually written on, so collections
+  whose files are not aligned with the current time are found instead of
+  exhausting every trial. Also removed a leftover debug print.
+
+- Fixed possible deadlock and memory overrun in pFIO `DirectoryService`: the
+  shared-directory mutex is now always released before error checks, a
+  duplicate `publish` reports a correct error, and directory/local-port
+  capacity (`MAX_NUM_PORTS`) is checked. `MpiMutex` and directory get/put
+  routines now propagate errors via `rc`; replaced MPI-3-removed
+  `MPI_Type_extent` with `MPI_Type_get_extent`; added `Test_MpiMutex` (#5460)
+
+### Added
+
+- Add attribute `from_bundle` to fields in checkpoints that were in a bundle
+
+### Changed
+
+- Update `components.yaml`
+  - ESMA_cmake v4.52.0
+    - Make ESMA_cmake reentrant
+    - Fix issue with quad precision detection test
+    - Fixes for Flang and NVIDIA compilers
+    - Fixes for CMake builds
+  - ESMA_env v5.27.0
+    - Update to GEOSpyD 26.7.2
+- MAPLPy: add a method to retrieve the Fortran MPI communicator (as a flat `Fint`)
+- MAPLPy: add a `GetResource_Int64` alongside the 32bit one
 
 ## [2.72.0] - 2026-09-23
 
