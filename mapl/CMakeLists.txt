@@ -8,10 +8,15 @@ set (srcs
   CapDriver.F90
   )
 
+set (dependencies MAPL.superstructure MAPL.infrastructure MAPL.pfio MAPL.field MAPL.state MAPL.python_bridge MAPL.base MAPL.regridder_mgr MAPL.esmf MAPL.mp_utils MAPL.GeomIO ${EXTDATA_TARGET}
+                  ESMF::ESMF NetCDF::NetCDF_Fortran MPI::MPI_Fortran PFLOGGER::pflogger)
+if (MAPL_ENABLE_PYTHON)
+  list (APPEND dependencies MAPL.python_call)
+endif ()
+
 esma_add_library (${this}
   SRCS ${srcs}
-  DEPENDENCIES MAPL.superstructure MAPL.infrastructure MAPL.pfio MAPL.field MAPL.state MAPL.python_bridge MAPL.base MAPL.regridder_mgr MAPL.esmf MAPL.mp_utils MAPL.GeomIO ${EXTDATA_TARGET}
-               ESMF::ESMF NetCDF::NetCDF_Fortran MPI::MPI_Fortran PFLOGGER::pflogger
+  DEPENDENCIES ${dependencies}
   TYPE SHARED
   )
 
