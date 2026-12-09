@@ -71,6 +71,7 @@ set(scenarios_test_srcs
   Test_GraphBuilderEquivalence.pf
   Test_GraphEquivalenceHarness.pf
   Test_GraphModeDemonstration.pf
+  Test_GraphBuilder_ExternalEndToEnd.pf
 )
 
 add_pfunit_ctest(
@@ -199,6 +200,7 @@ set(components_test_srcs
   Test_CallbackRegistrationLoader.pf
   Test_CallbackConstants.pf
   Test_GraphBuilder_RunPhaseNode.pf
+  Test_GraphBuilder_External.pf
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf

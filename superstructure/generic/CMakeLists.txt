@@ -33,6 +33,7 @@ set(srcs
   GraphBuilder_CallbackRealization_smod.F90
   GraphBuilder_CallbackExecution_smod.F90
   GraphBuilder_RunPhaseNode_smod.F90
+  GraphBuilderExternal.F90
   GraphBuilder_LifecycleHooks_smod.F90
   OuterMetaComponentDriverResolver.F90
   GenericGridComp.F90

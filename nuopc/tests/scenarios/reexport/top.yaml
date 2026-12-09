@@ -1,0 +1,25 @@
+# child_A exports E_A1 and E_A2; the top component re-exports E_A1 as E_RE.
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 12
+      jm_world: 6
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 1
+  children:
+    child_A:
+      config_file: scenarios/reexport/child_A.yaml
+  connections:
+    - src_name: E_A1
+      dst_name: E_RE
+      src_intent: export
+      src_comp: child_A
+      dst_comp: <self>
+      dst_intent: export
+  states: {}
+  setServices:
+    sharedObj: libconfigurable_gridcomp
