@@ -15,11 +15,11 @@ and get the component-facing API.
 
 ## Build (`MAPL/CMakeLists.txt`)
 - Library `MAPL` (`esma_set_this()`), `TYPE ${MAPL_LIBRARY_TYPE}` (shared by default, option `BUILD_SHARED_MAPL`), source `MAPL.F90` only.
-- Dependencies: `MAPL.base MAPL.pfio MAPL_cfio_r4 MAPL.griddedio MAPL.field_utils MAPL.state_utils MAPL.vertical MAPL.oomph`, `ESMF::ESMF`, `NetCDF::NetCDF_Fortran`, `MPI::MPI_Fortran`, `FLAP::FLAP` when `BUILD_WITH_FLAP`; always also `MAPL.generic MAPL.gridcomps MAPL.orbit MAPL.python_bridge` and `${EXTDATA_TARGET}`.
-- Compile definition `BUILD_WITH_EXTDATA2G` when `USE_EXTDATA2G`. Note `MAPL.F90` itself has no `#ifdef`.
+- Dependencies: `MAPL.base MAPL.pfio MAPL_cfio_r4 MAPL.griddedio MAPL.field_utils MAPL.state_utils MAPL.vertical MAPL.oomph`, `ESMF::ESMF`, `NetCDF::NetCDF_Fortran`, `MPI::MPI_Fortran`, `FLAP::FLAP` when `BUILD_WITH_FLAP`; always also `MAPL.generic MAPL.gridcomps MAPL.orbit MAPL.python_bridge` and `${EXTDATA_TARGET}`; `MAPL.python_call` when `MAPL_ENABLE_PYTHON`.
+- Compile definition `BUILD_WITH_EXTDATA2G` when `USE_EXTDATA2G`. The only `#ifdef` in `MAPL.F90` is `MAPL_ENABLE_PYTHON`.
 
 ## What `use MAPL` brings in (`MAPL.F90`)
-Module `MAPL` contains exactly these `use` statements and `implicit none`:
+Module `MAPL` contains exactly these `use` statements (the last one under `#ifdef MAPL_ENABLE_PYTHON`) and `implicit none`:
 
 | Statement | Package (directory) |
 |---|---|
@@ -36,6 +36,7 @@ Module `MAPL` contains exactly these `use` statements and `implicit none`:
 | `use MAPL_FieldUtils` | field_utils (`../field_utils/ARCHITECTURE.md`) |
 | `use MAPL_StateUtils` | state (`../state/ARCHITECTURE.md`) |
 | `use MAPL_PythonBridge` | Python (`../Python/ARCHITECTURE.md`) |
+| `use mapl_PythonCall_api` | `Python/PythonCall` (`../docs/python_call-design.md`) |
 
 A second module in the same file, `MAPL_Mod`, only does `use MAPL`.
 

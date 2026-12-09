@@ -139,6 +139,9 @@ if (BUILD_WITH_FLAP)
   find_package(FLAP REQUIRED)
 endif ()
 
+# MAPL_PythonCall (Python/PythonCall) is built only when this is ON.
+option(MAPL_ENABLE_PYTHON "Build MAPL_PythonCall with an embedded Python interpreter (needs Python3, cffi and numpy)" OFF)
+
 ecbuild_declare_project()
 
 # We wish to add extra flags when compiling as Debug. We should only
@@ -172,6 +175,10 @@ if (BUILD_WITH_PFLOGGER)
   add_definitions(-DBUILD_WITH_PFLOGGER)
 else ()
   add_subdirectory (pflogger_stub)
+endif ()
+
+if (MAPL_ENABLE_PYTHON)
+  add_definitions(-DMAPL_ENABLE_PYTHON)
 endif ()
 
 add_definitions(-Dsys${CMAKE_SYSTEM_NAME})
