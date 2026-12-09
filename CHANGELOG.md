@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
+  explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
+  `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
+  its value from the provider it connects to, including on internal items; a
+  concrete conflict is an error. Bracket inputs of a `Derived` expression are
+  time-interpolated before the expression is evaluated. A provider's
+  horizontal regrid method and geometry are read back from its export.
+  Hierarchy-wide graph operations moved from `ComponentGraph` to
+  `HierarchyGraph`. Architecture documentation moved into on-demand skills
+  under `.opencode/skills/`. Legacy (registry) mode is unchanged.
 - Added callback contracts and a callback registry to the MAPL3 graph
   layer: a registration file of named callback interfaces
   (`callback_interfaces.yaml`), a frozen interface registry, conformance
