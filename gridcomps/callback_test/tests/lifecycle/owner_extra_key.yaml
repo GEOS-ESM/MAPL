@@ -1,0 +1,25 @@
+# A member key the interface does not declare: bottom_bondary.
+mapl:
+  states:
+    internal:
+      TRX: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: TRX, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: TRX
+  air_mass: 1.0
+  mix_like: heat
+  initial: [3.0, 0.0]
+  extra_attribute_name: bottom_bondary
+  extra_attribute_value: neumann
+  attach_methods: true

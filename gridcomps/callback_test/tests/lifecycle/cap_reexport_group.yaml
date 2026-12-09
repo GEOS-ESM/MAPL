@@ -1,0 +1,24 @@
+# Two owners under GROUP, which re-exports both Handlers under one name.
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 4
+      jm_world: 3
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  children:
+    GROUP: {config_file: lifecycle/group.yaml}
+    INVOKER: {config_file: lifecycle/invoker.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {src_comp: GROUP, src_name: MIXING_CB, src_intent: export, dst_comp: INVOKER, dst_name: MIXING_CB, dst_intent: import}

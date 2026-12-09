@@ -10,7 +10,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ImportExportPropagation_smod
-   use esmf, only: ESMF_State, ESMF_StateCreate, ESMF_StateGet, &
+   use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
@@ -218,6 +218,11 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_run_reexport_hook
 
+   ! Re-exports every node src_name names on src_meta (ordinarily one; more
+   ! than one when src_name is itself an already-merged callback name -
+   ! carries every source along, not only the first) to a port named
+   ! dst_name on this's own graph, merging into dst_name rather than
+   ! failing where callback_exports_mergeable allows it.
    subroutine reexport_one(this, conn, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
@@ -228,11 +233,9 @@ contains
       type(OuterMetaComponent), pointer :: src_meta
       type(ComponentGraph), pointer :: src_graph, this_graph
       type(NodeId), pointer :: internal_id
-      class(StateItemNode), pointer :: export_node
-      type(NodeId) :: src_node_id, existing_id
-      type(PortId) :: new_port_id
+      type(NodeId), allocatable :: src_node_ids(:)
       character(:), allocatable :: dst_name, src_name, msg
-      logical :: taken
+      integer :: k
 
       src_pt = conn%get_source()
       dst_pt = conn%get_destination()
@@ -248,52 +251,149 @@ contains
               item_key(ESMF_STATEINTENT_INTERNAL, src_name))
          msg = 'Re-export source does not exist: ' // src_name
          _ASSERT(associated(internal_id), msg)
-         src_node_id = internal_id
+         allocate(src_node_ids(1))
+         src_node_ids(1) = internal_id
       else
-         export_node => find_export_node(src_meta, src_name)
+         src_node_ids = find_export_port_node_ids(src_graph, src_name)
+         if (size(src_node_ids) == 0) then
+            ! src_name may be a declared name shared by several merged
+            ! or template-expanded callback exports: each such export's
+            ! own generated short name is never a literal port name, so
+            ! find_export_port_node_ids above cannot find it.
+            src_node_ids = find_export_ids_by_declared_name(src_meta, &
+                 src_name, _RC)
+         end if
          msg = 'Re-export source does not exist: ' // src_name
-         _ASSERT(associated(export_node), msg)
-         src_node_id = export_node%get_node_id()
+         _ASSERT(size(src_node_ids) > 0, msg)
       end if
 
-      call find_export_port_by_name(this_graph, dst_name, taken, existing_id)
-      if (taken) then
-         msg = 'Re-export destination already exists: ' // dst_name
-         _ASSERT(existing_id == src_node_id, msg)
-         _RETURN(_SUCCESS)
-      end if
-
-      new_port_id = this_graph%next_port_id(_RC)
-      call this_graph%add_export_port(new_port_id, src_node_id, status, &
-           qualified_name=dst_name)
-      _VERIFY(status)
+      do k = 1, size(src_node_ids)
+         call reexport_add_or_merge(this_graph, dst_name, src_node_ids(k), status)
+         ! Not a verify here: reexport_add_or_merge already raised
+         ! the one reportable exception for this failure; an extra check
+         ! here would raise a second, redundant 'status=1' on top of it.
+         if (status /= 0) then
+            rc = status
+            return
+         end if
+      end do
 
       _RETURN(_SUCCESS)
    end subroutine reexport_one
 
-   subroutine find_export_port_by_name(graph, name, found, node_id)
-      type(ComponentGraph), target, intent(in) :: graph
+   ! Declared-name fallback for reexport_one's literal src_name: every
+   ! direct export of src_meta itself (comp_path=='', including every
+   ! match a template declaration expands into) whose own
+   ! get_callback_declared_name equals name, resolved to its real
+   ! NodeId. Only tried when find_export_port_node_ids finds no literal
+   ! port by that name, so an ordinary (non-callback) export is
+   ! unaffected: its own declared name is its short_name, already
+   ! covered by that literal scan.
+   function find_export_ids_by_declared_name(meta, name, rc) result(node_ids)
+      class(OuterMetaComponent), target, intent(inout) :: meta
       character(*), intent(in) :: name
-      logical, intent(out) :: found
-      type(NodeId), intent(out) :: node_id
+      integer, optional, intent(out) :: rc
+      type(NodeId), allocatable :: node_ids(:)
 
-      type(PortIdNodeIdMap), target :: export_ports
-      type(PortIdNodeIdMapIterator) :: iter
+      integer :: status, i, n
+      type(QualifiedExportEntry), allocatable :: namespace(:)
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: found_id
+      type(NodeId), allocatable :: grown(:)
 
-      found = .false.
-      export_ports = graph%get_export_ports()
-      associate (e => export_ports%ftn_end())
-         iter = export_ports%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            if (graph%get_export_port_name(iter%first()) == name) then
-               found = .true.
-               node_id = iter%second()
-               return
-            end if
-         end do
-      end associate
-   end subroutine find_export_port_by_name
+      allocate(node_ids(0))
+      call build_qualified_export_namespace(meta, namespace, _RC)
+      graph => meta%get_component_graph()
+
+      do i = 1, size(namespace)
+         if (len(namespace(i)%comp_path) > 0) cycle
+         if (namespace(i)%var_spec%get_callback_declared_name() /= name) cycle
+         found_id => graph%get_resource_index( &
+              item_key(ESMF_STATEINTENT_EXPORT, &
+              namespace(i)%var_spec%short_name))
+         if (.not. associated(found_id)) cycle
+         n = size(node_ids)
+         allocate(grown(n + 1))
+         if (n > 0) grown(1:n) = node_ids
+         grown(n + 1) = found_id
+         call move_alloc(grown, node_ids)
+      end do
+
+      _RETURN(_SUCCESS)
+   end function find_export_ids_by_declared_name
+
+   ! Adds node_id as an export port named `name` on graph. A name already
+   ! taken by a different node fails ('Re-export destination already
+   ! exists'), unless both are callback exports declaring the same
+   ! callback_interface_id, in which case node_id is added as a second
+   ! source under the same name. A repeat of the same (name, node) pair is
+   ! a no-op.
+   subroutine reexport_add_or_merge(graph, name, node_id, rc)
+      type(ComponentGraph), intent(inout) :: graph
+      character(*), intent(in) :: name
+      type(NodeId), intent(in) :: node_id
+      integer, intent(out) :: rc
+
+      integer :: status
+      type(NodeId), allocatable :: existing_ids(:)
+      type(PortId) :: new_port_id
+      character(:), allocatable :: msg
+      integer :: j
+
+      existing_ids = find_export_port_node_ids(graph, name)
+
+      do j = 1, size(existing_ids)
+         if (existing_ids(j) == node_id) then
+            _RETURN(_SUCCESS)
+         end if
+      end do
+
+      if (size(existing_ids) > 0) then
+         msg = 'Re-export destination already exists: ' // name
+         _ASSERT(callback_exports_mergeable(graph, existing_ids(1), node_id), msg)
+      end if
+
+      new_port_id = graph%next_port_id(_RC)
+      call graph%add_export_port(new_port_id, node_id, status, &
+           qualified_name=name)
+      _VERIFY(status)
+
+      _RETURN(_SUCCESS)
+   end subroutine reexport_add_or_merge
+
+   ! True when id_a and id_b are both StateItemNodes that declare the same
+   ! valid callback_interface_id - the opt-in that lets a re-export add a
+   ! second source under an already-taken name instead of failing.
+   function callback_exports_mergeable(graph, id_a, id_b) result(mergeable)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: id_a
+      type(NodeId), intent(in) :: id_b
+      logical :: mergeable
+
+      class(GraphNode), pointer :: node_a, node_b
+      type(CallbackInterfaceId) :: iface_a, iface_b
+
+      mergeable = .false.
+      node_a => graph%get_node(id_a)
+      node_b => graph%get_node(id_b)
+      if (.not. (associated(node_a) .and. associated(node_b))) return
+
+      select type (node_a)
+      class is (StateItemNode)
+         iface_a = node_a%get_callback_interface_id()
+      class default
+         return
+      end select
+
+      select type (node_b)
+      class is (StateItemNode)
+         iface_b = node_b%get_callback_interface_id()
+      class default
+         return
+      end select
+
+      mergeable = iface_a%is_valid() .and. iface_b%is_valid() .and. (iface_a == iface_b)
+   end function callback_exports_mergeable
 
    ! Name a child's export-port entry carries once propagated into the
    ! parent's export-port table. Mirrors legacy propagate_exports_virtual_pt:

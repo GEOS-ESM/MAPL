@@ -77,6 +77,7 @@ module mapl_GraphStateItem_mod
       procedure :: state_members_ptr => stateitem_state_members_ptr
       procedure :: add_field_bundle_member => stateitem_add_field_bundle_member
       procedure :: add_state_member => stateitem_add_state_member
+      procedure :: copy_from => stateitem_copy_from
       ! Test-only backdoor: deliberately violates the at-most-one-allocated
       ! invariant, bypassing the `set` choke point, so the checked-defect path
       ! can be exercised. Production code MUST NOT call this.
@@ -399,6 +400,37 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine stateitem_add_state_member
+
+   ! Independent copy, with every member map rebuilt entry by entry. Registering
+   ! a node copies it through a polymorphic container, and gfortran leaves the
+   ! nested member map's storage shared with the original in that copy, so the
+   ! original's finalization would leave the copy dangling.
+   subroutine stateitem_copy_from(this, source)
+      class(GraphStateItem), intent(out) :: this
+      type(GraphStateItem), target, intent(in) :: source
+
+      if (allocated(source%esmf_field)) this%esmf_field = source%esmf_field
+      if (allocated(source%esmf_field_bundle)) this%esmf_field_bundle = source%esmf_field_bundle
+      if (allocated(source%esmf_state)) this%esmf_state = source%esmf_state
+      call copy_member_map(this%field_bundle_members_map, source%field_bundle_members_map)
+      call copy_member_map(this%state_members_map, source%state_members_map)
+   end subroutine stateitem_copy_from
+
+   subroutine copy_member_map(destination, source)
+      type(StateItemMemberMap), intent(inout) :: destination
+      type(StateItemMemberMap), target, intent(in) :: source
+
+      type(StateItemMemberMapIterator) :: iter
+      integer :: i
+
+      ! Counted rather than compared against ftn_end(), so this module needs
+      ! no iterator operator(/=).
+      iter = source%ftn_begin()
+      do i = 1, source%size()
+         call iter%next()
+         call destination%insert(iter%first(), iter%second())
+      end do
+   end subroutine copy_member_map
 
    ! Test-only: forces esmf_field and esmf_field_bundle both allocated at
    ! once, bypassing the `set` choke point, so the checked-defect path

@@ -88,6 +88,9 @@ contains
       do i = 1, dst_v_pts%size()
          dst_pattern => dst_v_pts%of(i)
 
+         ! Callbacks are wired by the graph alone.
+         if (dst_registry%declares_callback(dst_pattern)) cycle
+
          src_pattern = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, &
               dst_pattern%get_esmf_name(), comp_name=dst_pattern%get_comp_name())
 
@@ -144,6 +147,9 @@ contains
 
       do i = 1, dst_v_pts%size()
          dst_pattern => dst_v_pts%of(i)
+
+         ! Callbacks are wired by the graph alone.
+         if (dst_registry%declares_callback(dst_pattern)) cycle
 
          src_pattern = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, &
               dst_pattern%get_esmf_name(), comp_name=dst_pattern%get_comp_name())

@@ -1,0 +1,282 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! The legacy connection layer leaves callbacks to the graph: a connection
+! whose destination or source declares a callback interface does nothing
+! there, and every other connection behaves as before. A skipped
+! connection leaves the source family with its one primary spec (an
+! ordinary connection of these mismatched items adds an extension) and the
+! destination not active.
+module Test_CallbackLegacySkip
+   use mapl_StateItemSpec_mod
+   use mapl_StateRegistry_mod
+   use mapl_ConnectionPt_mod
+   use mapl_VirtualConnectionPt_mod
+   use mapl_ExtensionFamily_mod
+   use mapl_SimpleConnection_mod
+   use mapl_MatchConnection_mod
+   use mapl_ReexportConnection_mod
+   use MockAspect_mod
+   use ESMF_TestMethod_mod
+   use esmf
+   use funit
+   implicit none
+
+#define CP(x,y)  ConnectionPt(x,y)
+
+contains
+
+   ! Adds an export (R4) or import (R8) spec to registry, flagged when it
+   ! declares a callback. The spec goes in as the function result itself and
+   ! is flagged where the registry stores it: assigning a spec that holds an
+   ! aspect map skips the nested deep copy under gfortran.
+   subroutine add_spec(registry, v_pt, state_intent, typekind, declares_callback)
+      type(StateRegistry), intent(inout) :: registry
+      type(VirtualConnectionPt), intent(in) :: v_pt
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      logical, intent(in) :: declares_callback
+
+      type(StateItemSpec), pointer :: stored
+
+      call registry%add_primary_spec(v_pt, MockItemSpec(7, state_intent=state_intent, typekind=typekind, units='m'))
+      stored => registry%get_primary_spec(v_pt)
+      call stored%set_declares_callback(declares_callback)
+   end subroutine add_spec
+
+   ! A parent registry with children child_A (export 'ae') and child_B
+   ! (import with the given name).
+   subroutine make_registries(r, r_a, r_b, import_name, export_declares, import_declares)
+      type(StateRegistry), intent(inout) :: r
+      type(StateRegistry), target, intent(inout) :: r_a, r_b
+      character(*), intent(in) :: import_name
+      logical, intent(in) :: export_declares
+      logical, intent(in) :: import_declares
+
+      r = StateRegistry('P')
+      r_a = StateRegistry('child_A')
+      r_b = StateRegistry('child_B')
+      call r%add_subregistry(r_a)
+      call r%add_subregistry(r_b)
+
+      call add_spec(r_a, VirtualConnectionPt(state_intent='export', short_name='ae'), &
+           ESMF_STATEINTENT_EXPORT, ESMF_TYPEKIND_R4, export_declares)
+      call add_spec(r_b, VirtualConnectionPt(state_intent='import', short_name=import_name), &
+           ESMF_STATEINTENT_IMPORT, ESMF_TYPEKIND_R8, import_declares)
+   end subroutine make_registries
+
+   @test
+   subroutine test_declares_callback_follows_the_primary_spec()
+      type(StateRegistry), target :: r_a, r_b, r
+      type(VirtualConnectionPt) :: ae, ai, missing
+
+      call make_registries(r, r_a, r_b, 'ai', .true., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      ai = VirtualConnectionPt(state_intent='import', short_name='ai')
+      missing = VirtualConnectionPt(state_intent='import', short_name='missing')
+
+      @assert_that(r_a%declares_callback(ae), is(true()))
+      @assert_that(r_b%declares_callback(ai), is(false()))
+      @assert_that(r_b%declares_callback(missing), is(false()))
+   end subroutine test_declares_callback_follows_the_primary_spec
+
+   ! Same name on both sides, the destination declares a callback: nothing
+   ! is connected or activated.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_simple_skips_callback_destination(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae, ai
+      type(SimpleConnection) :: conn
+      type(ExtensionFamily), pointer :: family
+      type(StateItemSpec), pointer :: dst_spec
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ai', .false., .true.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      ai = VirtualConnectionPt(state_intent='import', short_name='ai')
+
+      conn = SimpleConnection(CP('child_A', ae), CP('child_B', ai))
+      call conn%activate(r, _RC)
+      call conn%connect(r, _RC)
+
+      family => r_a%get_extension_family(ae, _RC)
+      @assert_that(family%num_variants(), is(1))
+      dst_spec => r_b%get_primary_spec(ai, _RC)
+      @assert_that(dst_spec%is_active(), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_simple_skips_callback_destination
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_simple_skips_callback_source(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae, ai
+      type(SimpleConnection) :: conn
+      type(ExtensionFamily), pointer :: family
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ai', .true., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      ai = VirtualConnectionPt(state_intent='import', short_name='ai')
+
+      conn = SimpleConnection(CP('child_A', ae), CP('child_B', ai))
+      call conn%activate(r, _RC)
+      call conn%connect(r, _RC)
+
+      family => r_a%get_extension_family(ae, _RC)
+      @assert_that(family%num_variants(), is(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_simple_skips_callback_source
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_simple_still_connects_ordinary_items(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae, ai
+      type(SimpleConnection) :: conn
+      type(ExtensionFamily), pointer :: family
+      type(StateItemSpec), pointer :: dst_spec
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ai', .false., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      ai = VirtualConnectionPt(state_intent='import', short_name='ai')
+
+      conn = SimpleConnection(CP('child_A', ae), CP('child_B', ai))
+      call conn%activate(r, _RC)
+      call conn%connect(r, _RC)
+
+      family => r_a%get_extension_family(ae, _RC)
+      @assert_that(family%num_variants(), is(2))
+      dst_spec => r_b%get_primary_spec(ai, _RC)
+      @assert_that(dst_spec%is_active(), is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_simple_still_connects_ordinary_items
+
+   ! The import is named 'cb' and the only export 'ae': an ordinary match
+   ! finds no source, a callback destination is left to the graph.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_match_ignores_callback_destination_with_other_name(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(MatchConnection) :: conn
+      type(StateItemSpec), pointer :: dst_spec
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'cb', .false., .true.)
+
+      conn = MatchConnection(CP('child_A', VirtualConnectionPt(state_intent='export', short_name='^.*$')), &
+           CP('child_B', VirtualConnectionPt(state_intent='import', short_name='^.*$')))
+      call conn%activate(r, _RC)
+      call conn%connect(r, _RC)
+
+      dst_spec => r_b%get_primary_spec(VirtualConnectionPt(state_intent='import', short_name='cb'), _RC)
+      @assert_that(dst_spec%is_active(), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_match_ignores_callback_destination_with_other_name
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_match_still_requires_source_for_ordinary_import(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(MatchConnection) :: conn
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'cb', .false., .false.)
+
+      conn = MatchConnection(CP('child_A', VirtualConnectionPt(state_intent='export', short_name='^.*$')), &
+           CP('child_B', VirtualConnectionPt(state_intent='import', short_name='^.*$')))
+      call conn%activate(r, rc=status)
+      @assertTrue(catchMatch('No matching source found'), 'the missing source must be reported')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_match_still_requires_source_for_ordinary_import
+
+   ! A same-name pair where only the source is a callback export: the
+   ! MatchConnection hands the pair to a SimpleConnection, which skips it.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_match_skips_callback_source(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae
+      type(MatchConnection) :: conn
+      type(ExtensionFamily), pointer :: family
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ae', .true., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+
+      conn = MatchConnection(CP('child_A', VirtualConnectionPt(state_intent='export', short_name='^.*$')), &
+           CP('child_B', VirtualConnectionPt(state_intent='import', short_name='^.*$')))
+      call conn%activate(r, _RC)
+      call conn%connect(r, _RC)
+
+      family => r_a%get_extension_family(ae, _RC)
+      @assert_that(family%num_variants(), is(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_match_skips_callback_source
+
+   ! A re-export of a callback export puts nothing in the parent registry; an
+   ! ordinary one still does.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_reexport_skips_callback_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae, up
+      type(ReexportConnection) :: conn
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ai', .true., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      up = VirtualConnectionPt(state_intent='export', short_name='up')
+
+      conn = ReexportConnection(CP('child_A', ae), CP('<self>', up))
+      call conn%activate(r, _RC)
+      @assert_that(r%has_virtual_pt(up), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_skips_callback_export
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_reexport_still_reexports_ordinary(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(StateRegistry) :: r
+      type(StateRegistry), target :: r_a, r_b
+      type(VirtualConnectionPt) :: ae, up
+      type(ReexportConnection) :: conn
+      integer :: status
+
+      call make_registries(r, r_a, r_b, 'ai', .false., .false.)
+      ae = VirtualConnectionPt(state_intent='export', short_name='ae')
+      up = VirtualConnectionPt(state_intent='export', short_name='up')
+
+      conn = ReexportConnection(CP('child_A', ae), CP('<self>', up))
+      call conn%activate(r, _RC)
+      @assert_that(r%has_virtual_pt(up), is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_reexport_still_reexports_ordinary
+
+end module Test_CallbackLegacySkip

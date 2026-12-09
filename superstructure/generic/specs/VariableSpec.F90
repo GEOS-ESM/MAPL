@@ -48,6 +48,7 @@ module mapl_VariableSpec_mod
    use mapl_ValidationPolicy_mod, only: validation_is_strict, standard_name_warnings_suppressed, &
         standard_name_required
    use mapl_StandardNameCharacteristic_mod, only: UNKNOWN_STANDARD_NAME
+   use mapl_NonNegativeCharacteristic_mod, only: NON_NEGATIVE_FILL_COLUMN
    use mapl_StateRegistry_mod
    use mapl_StateItem_mod
    use mapl_AspectId_mod
@@ -66,6 +67,7 @@ module mapl_VariableSpec_mod
    use mapl_VariableSpecTag_mod, only: VariableSpecTag
    use mapl_VariableSpecMemberMap_mod
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
+   use mapl_CallbackInterfaceRegistry_mod, only: lookup_callback_interface_id
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
 
@@ -109,6 +111,9 @@ module mapl_VariableSpec_mod
       ! Set by a MAPL_STRING_MIRROR request; long_name stays unallocated.
       logical :: long_name_mirror = .false.
       type(RestartMode), allocatable :: restart_mode
+      ! Fill method of a field declared non-negative ('column'); unallocated
+      ! when not declared.
+      character(:), allocatable :: non_negative
       !---------------------
       ! Vector
       !---------------------
@@ -193,11 +198,25 @@ module mapl_VariableSpec_mod
       ! field's validity, not on itemType, since a callback-consuming
       ! import is still an ordinary composite STATE item otherwise
       ! (mirrors MAPL_STATEITEM_SERVICE's own "mark the item, not the
-      ! connection" precedent without overloading itemType itself). Set
-      ! via plain field assignment only (no make_VariableSpec keyword):
-      ! no ComponentSpecParser/YAML or SetServices-convenience entry
-      ! point exists for it, as for `members`, above.
+      ! connection" precedent without overloading itemType itself). The
+      ! same field on a STATE export marks it as a Handler of that
+      ! interface. Settable by plain field assignment, or by name
+      ! through the registry via the `callback_interface` keyword below
+      ! and the matching YAML key `callback_interface: <name>` (import
+      ! or STATE export); an unregistered name fails with
+      ! CallbackInterfaceRegistry's own lookup error.
       type(CallbackInterfaceId) :: callback_interface_id
+
+      !=====================
+      ! Callback declared name
+      !=====================
+      ! A Handler export's name for plain-name connection matching,
+      ! independent of its short_name (e.g. a template-expanded export's
+      ! instance-qualified short_name vs. the callback name it declares).
+      ! Default unallocated; get_callback_declared_name falls back to
+      ! short_name. Set via plain field assignment only, no
+      ! make_VariableSpec keyword, same as `state_item_variant`.
+      character(:), allocatable :: callback_declared_name
 
       !=====================
       ! Composite state variant
@@ -211,9 +230,10 @@ module mapl_VariableSpec_mod
       ! unallocated for an ordinary (non-tagged) composite or leaf -
       ! mapl_CompositeStateMaterialization_mod only calls MAPL_StateSet(state_item_variant=)
       ! when this is allocated, so every existing composite declaration
-      ! is unaffected. Mirrors `callback_interface_id`'s own precedent
-      ! exactly: "mark the item, not a new itemType," set via plain field
-      ! assignment only, no make_VariableSpec keyword -
+      ! is unaffected. Follows `callback_interface_id`'s own "mark the
+      ! item, not a new itemType" precedent; unlike that field,
+      ! state_item_variant is set via plain field assignment only, with
+      ! no make_VariableSpec keyword of its own -
       ! chosen over a polymorphic role-class hierarchy since no second
       ! composite role is anticipated yet and MAPL_StateItem_Flag already
       ! provides the needed vocabulary.
@@ -230,13 +250,38 @@ module mapl_VariableSpec_mod
       ! Default .false. for an ordinary (non-inout) import - GraphBuilder
       ! branches on this field, not on itemType, mirroring
       ! `callback_interface_id`'s own "mark the item, not a new itemType"
-      ! precedent exactly. The owner this borrower
+      ! precedent. The owner this borrower
       ! pairs with is identified through the existing `MatchConnection`
       ! mechanism already used for ordinary connections - no owner
       ! reference is stored on the borrower's own VariableSpec. Set via
       ! plain field assignment only, no make_VariableSpec keyword, same as
-      ! `callback_interface_id`/`state_item_variant`.
+      ! `state_item_variant`.
       logical :: is_inout_borrower = .false.
+
+      !=====================
+      ! Callback member alias
+      !=====================
+      ! A declare_member member only: an `alias:` view of one of the
+      ! Handler's own INTERNAL items, named by its short_name.
+      character(:), allocatable :: callback_member_alias
+
+      !=====================
+      ! Callback member template
+      !=====================
+      ! A declare_member member only, paired with callback_member_alias:
+      ! expands the one member declaration into one callback State per
+      ! matching INTERNAL item (expand_template_member), instead of a
+      ! single aliased view of one literal item. Default .false. Set via
+      ! plain field assignment only, no make_VariableSpec keyword, same
+      ! as callback_member_alias itself.
+      logical :: callback_member_template = .false.
+
+      !=====================
+      ! Callback unit placeholder binding
+      !=====================
+      ! A declare_member member only: binds a CallbackInterface unit
+      ! placeholder (this field, bare name) to a concrete value (`units`).
+      character(:), allocatable :: callback_unit_placeholder
 
       !=====================
       ! declared quantity-type/conservation/normalization
@@ -269,12 +314,17 @@ module mapl_VariableSpec_mod
       procedure :: make_ClassAspect
 
       procedure :: make_characteristics
+      procedure :: make_compatibility_characteristics
       procedure :: requests_mirror
 
       procedure :: declare_member
       procedure :: has_member
       procedure :: get_member
       procedure :: get_member_names
+
+      procedure :: get_callback_declared_name
+      procedure :: get_template_member
+      procedure :: expand_template_member
    end type VariableSpec
 
    interface
@@ -283,6 +333,12 @@ module mapl_VariableSpec_mod
          type(StateItemDescriptor), intent(inout) :: descriptor
          integer, optional, intent(out) :: rc
       end subroutine make_characteristics
+
+      module subroutine make_compatibility_characteristics(this, descriptor, rc)
+         class(VariableSpec), intent(in) :: this
+         type(StateItemDescriptor), intent(inout) :: descriptor
+         integer, optional, intent(out) :: rc
+      end subroutine make_compatibility_characteristics
    end interface
 
 contains
@@ -313,6 +369,8 @@ contains
         vector_basis_kind, &
         restart_mode, &
         quantity_type, &
+        non_negative, &
+        callback_interface, &
         rc) result(var_spec)
 
       type(VariableSpec) :: var_spec
@@ -344,6 +402,10 @@ contains
       character(*), optional, intent(in) :: vector_basis_kind
       type(RestartMode), optional, intent(in) :: restart_mode
       type(MAPL_QuantityType), optional, intent(in) :: quantity_type
+      character(*), optional, intent(in) :: non_negative
+      ! Resolved by name through CallbackInterfaceRegistry; an
+      ! unregistered name fails with that registry's own lookup error.
+      character(*), optional, intent(in) :: callback_interface
       integer, optional, intent(out) :: rc
 
 !#      type(ESMF_RegridMethod_Flag), allocatable :: regrid_method
@@ -395,11 +457,23 @@ contains
       _SET_OPTIONAL(mirror_vgrid)
       _SET_OPTIONAL(restart_mode)
       _SET_OPTIONAL(quantity_type)
+      _SET_OPTIONAL(non_negative)
+
+      if (present(callback_interface)) then
+         var_spec%callback_interface_id = lookup_callback_interface_id(callback_interface, _RC)
+      end if
 
       reason = intent_rule_violation(state_intent, var_spec%itemType, var_spec%requests_mirror())
       _ASSERT(len(reason) == 0, reason // ': ' // short_name)
 
       call check_standard_name_required_(var_spec, _RC)
+
+      if (present(non_negative)) then
+         reason = 'non_negative can only be specified for a field: ' // short_name
+         _ASSERT(var_spec%itemType == MAPL_STATEITEM_FIELD, reason)
+         reason = 'non_negative fill must be column, not <' // non_negative // '>: ' // short_name
+         _ASSERT(non_negative == NON_NEGATIVE_FILL_COLUMN, reason)
+      end if
 
       var_spec%vector_basis_kind = MAPL_VECTOR_BASIS_KIND_NS
       if (present(vector_basis_kind)) then
@@ -697,6 +771,7 @@ contains
       aspects = this%make_aspects(registry, component_geom, component_geom_id, vertical_grid, _RC)
       dependencies = this%make_dependencies(_RC)
       spec = new_StateItemSpec(this%state_intent, aspects, dependencies=dependencies)
+      call spec%set_declares_callback(this%callback_interface_id%is_valid())
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
@@ -1057,6 +1132,88 @@ contains
 
       _RETURN(_SUCCESS)
    end function get_member
+
+   ! The name a plain-name callback connection matches against this
+   ! export: callback_declared_name when set, short_name otherwise.
+   function get_callback_declared_name(this) result(name)
+      class(VariableSpec), intent(in) :: this
+      character(:), allocatable :: name
+
+      if (allocated(this%callback_declared_name)) then
+         name = this%callback_declared_name
+      else
+         name = this%short_name
+      end if
+   end function get_callback_declared_name
+
+   ! True when `this` is a template declaration: exactly one declared
+   ! member, with both an alias pattern and the template flag set.
+   ! member_name/pattern are allocated only when the result is .true.
+   function get_template_member(this, member_name, pattern) result(is_template)
+      class(VariableSpec), target, intent(in) :: this
+      character(:), allocatable, intent(out) :: member_name
+      character(:), allocatable, intent(out) :: pattern
+      logical :: is_template
+
+      type(StringVector) :: names
+      type(VariableSpec) :: member
+      integer :: status
+
+      is_template = .false.
+      names = this%get_member_names()
+      if (names%size() /= 1) return
+
+      member = this%get_member(names%of(1), rc=status)
+      if (status /= 0) return
+      if (.not. allocated(member%callback_member_alias)) return
+      if (.not. member%callback_member_template) return
+
+      member_name = names%of(1)
+      pattern = member%callback_member_alias
+      is_template = .true.
+   end function get_template_member
+
+   ! One expansion of a template member (get_template_member):
+   ! short_name becomes <this%short_name>_<matched_name> (one
+   ! ESMF_State cannot hold two same-named items), callback_declared_name
+   ! becomes this's own short_name so a connection or re-export naming
+   ! the template's declared name finds every expansion (several merged
+   ! callback exports can share one declared name), and member_name's own
+   ! member is re-pointed at matched_name as a literal (no longer
+   ! template) alias. Every other declared member is copied unchanged.
+   function expand_template_member(this, member_name, matched_name, rc) &
+        result(clone)
+      class(VariableSpec), intent(in) :: this
+      character(*), intent(in) :: member_name
+      character(*), intent(in) :: matched_name
+      integer, optional, intent(out) :: rc
+      type(VariableSpec) :: clone
+
+      integer :: status
+      type(StringVector) :: names
+      type(VariableSpecMemberMap) :: empty_members
+      type(VariableSpec) :: member
+      character(:), allocatable :: name_i
+      integer :: i
+
+      clone = this
+      clone%short_name = this%short_name // '_' // matched_name
+      clone%callback_declared_name = this%short_name
+      clone%members = empty_members
+
+      names = this%get_member_names()
+      do i = 1, names%size()
+         name_i = names%of(i)
+         member = this%get_member(name_i, _RC)
+         if (name_i == member_name) then
+            member%callback_member_alias = matched_name
+            member%callback_member_template = .false.
+         end if
+         call clone%declare_member(name_i, member, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end function expand_template_member
 
    function get_member_names(this) result(names)
       class(VariableSpec), target, intent(in) :: this
