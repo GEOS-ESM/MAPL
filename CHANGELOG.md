@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
+## [2.74.2] - 2026-12-09
+
+### Fixed
+
+- Remove "default" in `ESMF_ConfigGetAttribute` to avoid hang
+
 ## [2.74.1] - 2026-12-01
 
 ### Fixed
