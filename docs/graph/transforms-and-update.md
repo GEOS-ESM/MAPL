@@ -62,8 +62,8 @@ Q3): bindings are stored externally in `ComponentGraph`'s
 for the (common) single-network case. The network id in the key
 is the hierarchy's one forward network for a connection-resolution
 Transform (`bind_port` accepts the forward network or a network this
-component created, `ComponentGraph.F90:647`); a callback put network is the
-other kind of network a binding can name. Code that walks bindings never
+component created, `ComponentGraph.F90:647`); an inout borrower's return
+network is the other kind of network a binding can name. Code that walks bindings never
 branches on "on-node vs. external storage" per node kind.
 
 `PortBindingTable` itself knows nothing about ownership or declared

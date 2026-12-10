@@ -37,9 +37,9 @@ or node-kind knowledge lives here; this type is pure adjacency.
   predecessor within this network** (producer uniqueness, REQ-DEP-008).
   This is a *per-network* check — the same `StateItemNode` can
   legitimately have different producers in different networks (e.g. the
-  forward network vs. a callback's put network). The stronger cross-network
-  "never written twice in one update pass" rule is enforced at
-  `GraphBuilder`/`ComponentGraph` construction time, not here (see
+  forward network vs. an inout borrower's return network). The stronger
+  cross-network "never written twice in one update pass" rule is enforced
+  at `GraphBuilder`/`ComponentGraph` construction time, not here (see
   `open-questions.md`, formerly Q4).
 - `get_referenced_ids()` (`:166`) — public wrapper used by
   `ComponentGraph%validate()` to build its own per-call allowance set
@@ -74,6 +74,6 @@ end do
 
 One `DependencyNetwork` instance per logical wiring purpose per
 hierarchy or component — e.g. the hierarchy's one forward network, plus a
-put (write-back) network per callback method attachment. Instances are owned and keyed
-by `DependencyNetworkId` inside the shared `HierarchyGraph`
+write-back network for each inout borrower's return edge. Instances are
+owned and keyed by `DependencyNetworkId` inside the shared `HierarchyGraph`
 (`hierarchy-and-component-graph.md`), not inside this module.

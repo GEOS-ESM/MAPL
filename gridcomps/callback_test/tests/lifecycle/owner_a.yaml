@@ -1,0 +1,26 @@
+# A dust-like owner: no dry_deposition_velocity, bottom_boundary left at
+# the interface default (neumann_homogeneous), adds a source of 1 to its
+# tracer every step, and attaches both callback methods.
+mapl:
+  states:
+    internal:
+      DU001: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: DU001, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: DU001
+  air_mass: 1.0
+  mix_like: heat
+  initial: [3.0, 0.0]
+  source: 1.0
+  attach_methods: true

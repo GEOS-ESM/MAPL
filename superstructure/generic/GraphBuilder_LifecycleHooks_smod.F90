@@ -54,10 +54,14 @@ contains
    ! because per-component freezing is unsafe when imports/exports can
    ! be mirrored from a child not yet visited in this ACCEPT_TRANSFER
    ! pass.
-    module subroutine graphbuilder_run_connect_hook(this, fallback_warnings)
+    module subroutine graphbuilder_run_connect_hook(this, fallback_warnings, callback_failures)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(GraphResolutionEntryVector), optional, intent(out) :: &
            fallback_warnings
+      ! Callback wiring failures, returned for the caller to fail the phase
+      ! on; every other step here still only warns.
+      type(GraphResolutionEntryVector), optional, intent(out) :: &
+           callback_failures
 
       integer :: status
       type(GraphResolutionEntryVector) :: unsupported, conflicts, warnings
@@ -93,7 +97,8 @@ contains
       end do
 
       call graphbuilder_resolve_connections(this, unsupported_characteristics=unsupported, &
-           connection_conflicts=conflicts, connection_warnings=warnings, rc=status)
+           connection_conflicts=conflicts, connection_warnings=warnings, &
+           callback_failures=callback_failures, rc=status)
       call report_if_failed(this, 'resolve_connections', status)
 
       do i = 1, unsupported%size()

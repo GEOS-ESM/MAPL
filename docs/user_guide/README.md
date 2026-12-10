@@ -45,6 +45,8 @@ It:
 
 ### 3.11 [Field Dictionary](docs/field_dictionary.md)
 
+### 3.12 [Callback Registration File](docs/callback_registration_file.md)
+
 <!--
 ## 4 [Demos](../tutorial/README.md)
 -->

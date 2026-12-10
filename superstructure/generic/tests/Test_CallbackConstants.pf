@@ -1,0 +1,87 @@
+! Tests for mapl_ToyScalingConstants_mod: each hand-written constant must
+! name something that actually exists in the interface loaded from the
+! real shipped registration file, catching drift between the constants
+! and callback_interfaces_test.yaml. Reuses the same shipped-file fixture
+! Test_CallbackRegistrationLoader.pf's test_shipped_toy_scaling_file_loads
+! loads (the file is staged into this ctest working directory by this
+! directory's CMakeLists.txt).
+module Test_CallbackConstants
+   use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
+   use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface_by_name
+   use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
+   use mapl_CallbackInterface_mod, only: CallbackInterface
+   use mapl_CallbackAttributeSpec_mod, only: CallbackAttributeSpec
+   use gFTL2_StringVector, only: StringVector
+   use mapl_ToyScalingConstants_mod, only: TOY_SCALING_INTERFACE_NAME, &
+        TOY_SCALING_ARGUMENT_QUANTITY, TOY_SCALING_ARGUMENT_OFFSET_VALUE, &
+        TOY_SCALING_METHOD_GET, TOY_SCALING_METHOD_PUT, &
+        TOY_SCALING_ATTRIBUTE_OPERATION, TOY_SCALING_ATTRIBUTE_FACTOR, &
+        TOY_SCALING_OPERATION_SCALE, TOY_SCALING_OPERATION_OFFSET
+   use funit
+   implicit none
+
+contains
+
+   ! True when name appears somewhere in names (gFTL2_StringVector has no
+   ! built-in membership test).
+   logical function string_vector_contains(names, name) result(found)
+      type(StringVector), intent(in) :: names
+      character(*), intent(in) :: name
+
+      integer :: i
+
+      found = .false.
+      do i = 1, names%size()
+         if (names%of(i) == name) then
+            found = .true.
+            return
+         end if
+      end do
+   end function string_vector_contains
+
+   @test
+   subroutine test_toy_scaling_constants_match_loaded_interface()
+      character(len=*), parameter :: FILENAME = 'callback_interfaces_test.yaml'
+      type(CallbackInterface) :: iface
+      type(CallbackAttributeSpec) :: operation_spec
+      type(StringVector) :: allowed_operations
+      logical :: found
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      call load_callback_registration_file(FILENAME, found, rc=status)
+      @assertEqual(0, status, 'the shipped callback_interfaces_test.yaml must load')
+      @assertTrue(found, 'callback_interfaces_test.yaml must be staged in this working directory')
+
+      iface = get_callback_interface_by_name(TOY_SCALING_INTERFACE_NAME, rc=status)
+      @assertEqual(0, status, &
+           'TOY_SCALING_INTERFACE_NAME must name a registered interface')
+
+      @assertTrue(iface%is_argument(TOY_SCALING_ARGUMENT_QUANTITY), &
+           'TOY_SCALING_ARGUMENT_QUANTITY must name a declared argument')
+      @assertTrue(iface%is_argument(TOY_SCALING_ARGUMENT_OFFSET_VALUE), &
+           'TOY_SCALING_ARGUMENT_OFFSET_VALUE must name a declared argument')
+
+      @assertTrue(iface%is_method(TOY_SCALING_METHOD_GET), &
+           'TOY_SCALING_METHOD_GET must name a declared method')
+      @assertTrue(iface%is_method(TOY_SCALING_METHOD_PUT), &
+           'TOY_SCALING_METHOD_PUT must name a declared method')
+
+      @assertTrue(iface%is_attribute(TOY_SCALING_ATTRIBUTE_OPERATION), &
+           'TOY_SCALING_ATTRIBUTE_OPERATION must name a declared attribute')
+      @assertTrue(iface%is_attribute(TOY_SCALING_ATTRIBUTE_FACTOR), &
+           'TOY_SCALING_ATTRIBUTE_FACTOR must name a declared attribute')
+
+      operation_spec = iface%get_attribute(TOY_SCALING_ATTRIBUTE_OPERATION, rc=status)
+      @assertEqual(0, status, 'operation must be a retrievable attribute spec')
+      allowed_operations = operation_spec%get_allowed_strings(rc=status)
+      @assertEqual(0, status, 'operation must declare an allowed-string set')
+
+      @assertTrue(string_vector_contains(allowed_operations, TOY_SCALING_OPERATION_SCALE), &
+           'TOY_SCALING_OPERATION_SCALE must be one of operation''s allowed values')
+      @assertTrue(string_vector_contains(allowed_operations, TOY_SCALING_OPERATION_OFFSET), &
+           'TOY_SCALING_OPERATION_OFFSET must be one of operation''s allowed values')
+   end subroutine test_toy_scaling_constants_match_loaded_interface
+
+end module Test_CallbackConstants

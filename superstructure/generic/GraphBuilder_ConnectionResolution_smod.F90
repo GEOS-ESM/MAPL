@@ -21,7 +21,7 @@
 ! characteristics are read off each already-advertised StateItemNode, never
 ! re-derived from a VariableSpec.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
-   use esmf, only: ESMF_State, ESMF_StateCreate, ESMF_StateGet, &
+   use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
@@ -160,7 +160,7 @@ contains
       wildcard_v_pt = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, node%get_short_name())
 
       root_meta => resolve_qualified_component(owner, src_component_name, _RC)
-      namespace = build_qualified_export_namespace(root_meta, _RC)
+      call build_qualified_export_namespace(root_meta, namespace, _RC)
 
       do i = 1, size(namespace)
          candidate_v_pt = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, namespace(i)%qualified_name)
@@ -172,6 +172,25 @@ contains
 
       _RETURN(_SUCCESS)
    end function wildcard_import_has_match
+
+   ! The empty-collection exception applies only to a PLAIN
+   ! (unqualified) src_name: a bare connection name with zero
+   ! resolve_callback_import matches and zero rejected candidates means
+   ! src_comp has no Handler of its own under that plain name at all, so it
+   ! resolves to an empty collection rather than staying unresolved. An
+   ! explicit '/'-qualified path or a regex src_name keeps the ordinary rule:
+   ! zero matches there is a real failure (a typo'd path, say), not "no
+   ! Handler". Used by source_satisfies_import so every "already
+   ! resolved?" caller applies the same exception.
+   function callback_zero_match_is_empty(src_pt, callback_rejected) result(is_empty)
+      type(ConnectionPt), intent(in) :: src_pt
+      type(StringVector), intent(in) :: callback_rejected
+      logical :: is_empty
+
+      is_empty = src_pt%v_pt%is_literal() .and. &
+           index(src_pt%v_pt%get_full_name(), '/') == 0 .and. &
+           callback_rejected%size() == 0
+   end function callback_zero_match_is_empty
 
    ! The one loop over a component's declared connections for ordinary
    ! resolution. Only MatchConnection and SimpleConnection reach op; other
@@ -229,6 +248,7 @@ contains
       type(ConnectionPt) :: src_pt
       type(CallbackInterfaceId) :: callback_interface_id
       type(QualifiedExportEntry), allocatable :: callback_matches(:)
+      type(StringVector) :: callback_rejected
       type(StateItemDescriptor), pointer :: node_descriptor
       class(OuterMetaComponent), pointer :: lookup_meta
 
@@ -240,9 +260,16 @@ contains
       ! NAG rejects `f()%method()` on a function result; use a local temporary.
       callback_interface_id = node%get_callback_interface_id()
       if (callback_interface_id%is_valid()) then
-         callback_matches = resolve_callback_import(owner, src_pt, callback_interface_id, rc=status)
+         call resolve_callback_import(owner, src_pt, callback_interface_id, &
+              callback_matches, rejected=callback_rejected, rc=status)
          _VERIFY(status)
-         satisfied = (size(callback_matches) > 0)
+         ! A plain src_name with zero matches and zero rejected candidates
+         ! resolves with an empty collection (the Invoker loops zero times),
+         ! not bubbled up as unresolved. Any other zero-match case (a
+         ! rejected candidate, an explicit path, or a regex src_name) stays
+         ! unresolved.
+         satisfied = (size(callback_matches) > 0) .or. &
+              callback_zero_match_is_empty(src_pt, callback_rejected)
          _RETURN(_SUCCESS)
       end if
 

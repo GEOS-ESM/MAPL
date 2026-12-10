@@ -90,6 +90,14 @@ contains
       _ASSERT(associated(src_registry), 'Unknown source registry')
       _ASSERT(associated(dst_registry), 'Unknown destination registry')
 
+      ! Callbacks are wired by the graph alone.
+      if (dst_registry%declares_callback(dst_pt%v_pt)) then
+         _RETURN(_SUCCESS)
+      end if
+      if (src_registry%declares_callback(src_pt%v_pt)) then
+         _RETURN(_SUCCESS)
+      end if
+
       error_message = "Unknown destination v_pt '" // dst_pt%v_pt%get_full_name() // &
            "' for component '" // dst_pt%component_name // "'"
       _ASSERT(dst_registry%has_virtual_pt(dst_pt%v_pt), error_message)
@@ -130,12 +138,23 @@ contains
       _RETURN_IF(this%consumed)
 
       src_pt = this%get_source()
+      dst_pt = this%get_destination()
+
+      ! Callbacks are wired by the graph alone. Checked first because a
+      ! callback source may be absent from its registry (a skipped
+      ! re-export), which the deferred check below would reject.
+      if (declares_callback_at(registry, dst_pt)) then
+         _RETURN(_SUCCESS)
+      end if
+      if (declares_callback_at(registry, src_pt)) then
+         _RETURN(_SUCCESS)
+      end if
+
       src_registry => registry%get_subregistry(src_pt)
 
       is_deferred = src_registry%item_is_deferred(src_pt%v_pt, _RC)
       _RETURN_IF(is_deferred)
 
-      dst_pt = this%get_destination()
       dst_registry => registry%get_subregistry(dst_pt)
 
       _ASSERT(associated(src_registry), 'Unknown source registry')
@@ -199,6 +218,24 @@ contains
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
    end subroutine connect_sibling
+
+   ! True when pt names a registry reachable from registry and its virtual
+   ! point there declares a callback. False, without an error, for an
+   ! unknown registry or point.
+   logical function declares_callback_at(registry, pt) result(declares)
+      type(StateRegistry), target, intent(in) :: registry
+      type(ConnectionPt), intent(in) :: pt
+
+      type(StateRegistry), pointer :: sub
+
+      declares = .false.
+      if (pt%component_name /= registry%get_name() .and. pt%component_name /= '<self>') then
+         if (.not. registry%has_subregistry(pt%component_name)) return
+      end if
+      sub => registry%get_subregistry(pt)
+      if (.not. associated(sub)) return
+      declares = sub%declares_callback(pt%v_pt)
+   end function declares_callback_at
 
    ! This activates _within_ the user gridcomp.   Some exports may require
    ! other exports to be computed even when no external connection is made to those

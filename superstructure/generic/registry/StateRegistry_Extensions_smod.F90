@@ -11,6 +11,7 @@
 ! - get_extension_family: Get the family for a virtual point
 ! - get_extensions: Get all extensions for a virtual point
 ! - extend: Recursively extend family to match goal spec
+! - declares_callback: Check if a virtual point holds a callback declaration
 ! - item_is_deferred: Check if item is deferred
 
 submodule (mapl_StateRegistry_mod) StateRegistry_Extensions_smod
@@ -188,6 +189,28 @@ contains
 
       _RETURN(_SUCCESS)
    end function get_specs
+
+   module function declares_callback(this, virtual_pt) result(declares)
+      logical :: declares
+      class(StateRegistry), target, intent(in) :: this
+      type(VirtualConnectionPt), intent(in) :: virtual_pt
+
+      type(ExtensionFamily), pointer :: family
+      type(StateItemSpec), pointer :: spec
+      integer :: i, status
+
+      declares = .false.
+      if (.not. this%has_virtual_pt(virtual_pt)) return
+      family => this%family_map%at(virtual_pt, rc=status)
+      if (status /= 0) return
+      do i = 1, family%num_variants()
+         spec => family%get_spec(i)
+         if (spec%has_callback_declaration()) then
+            declares = .true.
+            return
+         end if
+      end do
+   end function declares_callback
 
    ! Repeatedly extend family at v_pt until extension can directly
    ! connect to goal_spec.
