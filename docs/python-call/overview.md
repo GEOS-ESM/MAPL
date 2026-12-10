@@ -197,7 +197,9 @@ end program driver
 
 ### Arrays
 
-- `MAPL_PythonAddArg` stores the array's **address**, not a copy. Arrays must be `target`, contiguous, and stay allocated, at the same address, from `MAPL_PythonAddArg` until the last `MAPL_PythonCall` that uses them.
+- `MAPL_PythonAddArg` stores the array's **address**, not a copy. Arrays must stay allocated, at the same address, from `MAPL_PythonAddArg` until the last `MAPL_PythonCall` that uses them.
+- Declare them with the `target` attribute, as in the example: `real(REAL32), allocatable, target :: u(:,:,:)`. A `pointer` array or a fixed-size array with `target` also works.
+- They must also be contiguous. Whole allocatable arrays are; an array section such as `a(:,2,:)` may not be, and a non-contiguous argument gives an error.
 - An array that is reallocated (like `t_step` above) can move, so clear the arguments and add them again.
 - A Fortran array `u(im, jm, lm)` arrives in Python as a numpy array of shape `(im, jm, lm)` **in Fortran order**. Index 0 in Python is always the first element, whatever the Fortran lower bounds, so Fortran `u(2,3,4)` is Python `u[1, 2, 3]`.
 - A model that wants another axis order can transpose; a transpose is a view, not a copy.
