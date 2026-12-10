@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `griddedio/FieldBundleRead.F90`: revise method when testing if variables have levels (3D or 2D)
 - Update `components.yaml`
-  - ESMA_env v5.30.0
-    - Update to ISSM `geos/1.0.6`
+  - ESMA_env v5.31.0
+    - Update to ISSM `geos/1.0.7`
     - Use `hpe-libfabric/2.3.1` on Athena
     - Exclude bucy from GMAO.desktop
   - ESMA_cmake v4.56.0
