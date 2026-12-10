@@ -1,10 +1,10 @@
 # `MAPL_PythonCall`: calling Python from Fortran (design and implementation)
 
-**Status:** implemented in `Python/PythonCall/`; built with ifx (Debug) with `MAPL_ENABLE_PYTHON=ON`, and `MAPL.python_call.tests` and `MAPL.python_call.pytest` pass.
+**Status:** implemented in `python/PythonCall/`. Built with ifx (Debug) in the GEOSgcm tree, where `MAPL.python_call.tests` and `MAPL.python_call.pytest` passed, before `API.F90` and the opaque `MAPL_PythonArgs` were added; those later changes have not been built or tested.
 
 Not done, or to look into:
 
-- Build with `MAPL_ENABLE_PYTHON` OFF.
+- Build and test `API.F90` and the opaque `MAPL_PythonArgs` (`MAPL_PythonAddArg`, `MAPL_PythonClearArgs`).
 - A `mapl_install_python_package(...)` helper that installs a component's Python package.
 - Optionally, a procedure that adds the fields named in a list from a state, fetched with `MAPL_StateGetPointer`.
 - Change pyMLINC and gtFV3 to use `MAPL_PythonCall` (see "First users").
@@ -57,6 +57,13 @@ def run(u, dtdt, comm=None):
 - A string arrives as a Python `str` (a copy, with trailing blanks removed), e.g. for a configuration path or a scheme name. It is copied into the item, and its address is taken only at call time, because growing the item list copies the items.
 - The name `comm` and duplicate names are rejected.
 
+### Why only intrinsic types
+
+Derived types are not passed; a Python object such as a dataclass of inputs is built on the Python side, in a small wrapper that takes the named arrays and calls the package.
+
+- Simpler: one generic `MAPL_PythonAddArg` covers every function, because each argument is a name, a dtype, a shape and an address. Fortran has no reflection, so a derived type would need its own add routine or a `bind(c)` mirror with a matching struct in C and Python, and a `bind(c)` type cannot have `allocatable` or `pointer` components, which model fields usually are.
+- Less fragile: mirroring a Python class in a Fortran type means keeping two definitions in step by hand, and a mismatch in field order or kind would go unnoticed. Named arguments are matched by name and checked against the `@mapl_function` declaration (see "Argument checking"), and a change to the Python class touches only the wrapper, not Fortran.
+
 ### Optional arguments of `MAPL_PythonCall`
 
 `MAPL_PythonCheck` takes none of these.
@@ -97,13 +104,13 @@ The generic `MAPL_PythonAddArg` rejects an unsupported dtype or rank at compile 
 - Each module is imported once and cached in `_bridge._modules`, so the module and everything it imports stay loaded, and module-level state (globals, caches, a loaded model, memory held by torch's allocator) persists from one call to the next for the life of the process. A function that is expensive to set up can therefore do it once and keep it at module level.
 - The array arguments are views of the Fortran memory, valid only during the call. Python must not keep a reference to one after the function returns; it copies (`np.array(x)`) what it needs to keep.
 - Because the interpreter is not finalized, Python `atexit` handlers and `__del__` methods do not run at exit, and output left in `sys.stdout` or `sys.stderr` buffers can be lost (in a batch job stdout is usually block-buffered); print with `flush=True` where it matters.
-- If a user needs those, a `MAPL_PythonFinalize` could flush `sys.stdout` and `sys.stderr` and run `atexit._run_exitfuncs()`, without `Py_Finalize`, and do nothing if the interpreter was never started. It would be called once per process by whatever owns the process lifetime: `MAPL_Cap`'s `finalize_mpi` (`gridcomps/Cap/MAPL_Cap.F90`) before `MAPL_Finalize` in the model, and the program itself in a standalone executable. A component's Finalize is the wrong place, because components share the interpreter. It is not implemented; no current user needs it.
+- If a user needs those, a `MAPL_PythonFinalize` could flush `sys.stdout` and `sys.stderr` and run `atexit._run_exitfuncs()`, without `Py_Finalize`, and do nothing if the interpreter was never started. It would be called once per process by whatever owns the process lifetime: `MaplFramework`'s `finalize` (`mapl/MaplFramework.F90`, reached from `MAPL_Finalize`) in the model, and the program itself in a standalone executable. A component's Finalize is the wrong place, because components share the interpreter. It is not implemented; no current user needs it.
 
 ## Build
 
-The CMake option `MAPL_ENABLE_PYTHON` (default OFF) turns the feature on. It is defined in the top `CMakeLists.txt`, not in `Python/PythonCall/CMakeLists.txt`, because `MAPL/` is added before `Python/` and must see it on the first configure. It is independent of `BUILD_PYTHONBRIDGE`: neither turns the other on, and `MAPL.python_call` uses only `MAPL.shared`, not `MAPL_PythonBridge`.
+The CMake option `MAPL_ENABLE_PYTHON` (default OFF) turns the feature on. It is defined in the top `CMakeLists.txt`, not in `python/PythonCall/CMakeLists.txt`, because `mapl/` is added before `python/` and must see it on the first configure. It is independent of `BUILD_PYTHONBRIDGE`: neither turns the other on, and `MAPL.python_call` uses only `MAPL.utils`, not `MAPL_PythonBridge`.
 
-When it is OFF, nothing of `MAPL_PythonCall` is built or installed: no `MAPL.python_call`, no cffi library, no tests, no `MAPL_PythonCall` Python package, and the `MAPL` module has no `MAPL_PythonArgs`, `MAPL_PythonAddArg`, `MAPL_PythonClearArgs`, `MAPL_PythonCall` or `MAPL_PythonCheck`. A component that calls them therefore fails to compile against a MAPL built without the option, and needs its own guard (for example its own CMake option, or a test of `MAPL_ENABLE_PYTHON` in its CMake). The preprocessor macro `MAPL_ENABLE_PYTHON` is set with `add_definitions` in MAPL's top directory, so it is defined for every MAPL source (only `MAPL/MAPL.F90` tests it) and not for components outside the MAPL tree. *Unverified:* whether the CMake variable `MAPL_ENABLE_PYTHON` is visible to a component built against an installed (external) MAPL; it is a cache variable of the same build when MAPL is built in the GEOSgcm tree.
+When it is OFF, nothing of `MAPL_PythonCall` is built or installed: no `MAPL.python_call`, no cffi library, no tests, no `MAPL_PythonCall` Python package, and the `MAPL` module has no `MAPL_PythonArgs`, `MAPL_PythonAddArg`, `MAPL_PythonClearArgs`, `MAPL_PythonCall` or `MAPL_PythonCheck`. A component that calls them therefore fails to compile against a MAPL built without the option, and needs its own guard (for example its own CMake option, or a test of `MAPL_ENABLE_PYTHON` in its CMake). The preprocessor macro `MAPL_ENABLE_PYTHON` is set with `add_definitions` in MAPL's top directory, so it is defined for every MAPL source (only `mapl/MAPL.F90` tests it) and not for components outside the MAPL tree. *Unverified:* whether the CMake variable `MAPL_ENABLE_PYTHON` is visible to a component built against an installed (external) MAPL; it is a cache variable of the same build when MAPL is built in the GEOSgcm tree.
 
 When it is ON:
 
@@ -116,32 +123,32 @@ When it is ON:
 
 All of these exist only with `MAPL_ENABLE_PYTHON=ON`.
 
-Build tree (`<bin>` is the binary directory of `Python/PythonCall`):
+Build tree (`<bin>` is the binary directory of `python/PythonCall`):
 
 | Artifact | When | Notes |
 |---|---|---|
-| `libMAPL.python_call.so` in the build's `lib` directory | always | From `esma_add_library` (`TYPE SHARED`). |
-| `mapl_pythoncall_mod.mod` and `mapl_pythoncall_api.mod` in `${esma_include}/MAPL.python_call` | always | `Fortran_MODULE_DIRECTORY` set by `esma_add_library`. *Unverified:* the module file names (case depends on the compiler). |
+| `libMAPL.python_call.so` in the build's `lib` directory | always | From `esma_add_library` (`TYPE SHARED`); seen in the ifx build. |
+| `mapl_pythoncall_mod.mod` and `mapl_pythoncall_api.mod` in `${esma_include}/MAPL.python_call` | always | `Fortran_MODULE_DIRECTORY` set by `esma_add_library`. Lower-case `mapl_pythoncall_mod.mod` seen in the ifx build; *Inferred:* `mapl_pythoncall_api.mod`, which has not been built yet. |
 | `<bin>/cffi/libmapl_python_call_cffi.so` (`.dylib` on macOS) | always | Plus the generated C source and object files that cffi leaves in `<bin>/cffi`. |
-| `MAPL.python_call.tests` executable and the Fortran generated from `Test_PythonCall.pf` in `<bin>/tests` | `PFUNIT_FOUND`, built by `build-tests` (the directory is `EXCLUDE_FROM_ALL`) | Names from `add_pfunit_ctest`. Test modules (`test_pythoncall.mod`, `wraptest_pythoncall.mod`, `loader.mod`) go to `${esma_include}/MAPL.python_call/tests`. |
-| `__pycache__/` in the source tree | when the tests run | By-product of importing from the source tree; gitignored by `Python/.gitignore`. |
-| `.pytest_cache/` | when `MAPL.python_call.pytest` runs | Placed in pytest's rootdir, not the working directory, which can be outside the MAPL repository. pytest writes a `.gitignore` into it, so git ignores it. |
+| `MAPL.python_call.tests` executable and the Fortran generated from `Test_PythonCall.pf` in `<bin>/tests` | `PFUNIT_FOUND`, built by `build-tests` (the directory is `EXCLUDE_FROM_ALL`) | Names from `add_pfunit_ctest`; seen in the ifx build. Test modules (`test_pythoncall.mod`, `wraptest_pythoncall.mod`, `loader.mod`) go to `${esma_include}/MAPL.python_call/tests`. |
+| `__pycache__/` in the source tree | when the tests run | By-product of importing from the source tree; gitignored by `python/.gitignore`. |
+| `.pytest_cache/` | when `MAPL.python_call.pytest` runs | Placed in pytest's rootdir, not the working directory. In the GEOSgcm tree it was found at the fixture root, outside the MAPL repository (*Unverified:* why pytest chose that rootdir). pytest writes a `.gitignore` into it, so git ignores it. |
 
 Install tree:
 
 | Artifact | Notes |
 |---|---|
-| `lib/libMAPL.python_call.so`, `include/MAPL.python_call/mapl_pythoncall_mod.mod` and `mapl_pythoncall_api.mod` | Installed by `esma_add_library`. |
+| `lib/libMAPL.python_call.so`, `include/MAPL.python_call/mapl_pythoncall_mod.mod` and `mapl_pythoncall_api.mod` | Installed by `esma_add_library`; seen in the ifx install except `mapl_pythoncall_api.mod` (not built yet). |
 | `lib/libmapl_python_call_cffi.so` | |
 | `lib/Python/MAPL_PythonCall/` (`__init__.py`, `_bridge.py`, `dtypes.py`, `signature.py`) | Without `__pycache__`. |
 
-Tests are not installed; only an empty `include/MAPL.python_call/tests` directory is. The installed `libMAPL.python_call.so` needs `libmapl_python_call_cffi.so`. *Unverified:* that its `RUNPATH` has `$ORIGIN/../lib`, so that it finds the cffi library in `lib` without `LD_LIBRARY_PATH`.
+Tests are not installed; only an empty `include/MAPL.python_call/tests` directory is. The installed `libMAPL.python_call.so` needs `libmapl_python_call_cffi.so` and has `$ORIGIN/../lib` in its `RUNPATH` (`readelf -d` of the ifx install), so it finds the cffi library in `lib` without `LD_LIBRARY_PATH`.
 
 ## Testing
 
 The tests exist only with `MAPL_ENABLE_PYTHON=ON` and `PFUNIT_FOUND`. Both ctests are labelled `ESSENTIAL` and run with `PYTHONPATH` set to the source tree.
 
-`MAPL.python_call.tests` runs all of `Python/PythonCall/tests/Test_PythonCall.pf` (pFUnit, serial, run without `mpirun`, without MPI or mpi4py, so `comm=` itself is not tested). It calls the functions in `tests/pycall_testpkg/funcs.py`, covering:
+`MAPL.python_call.tests` runs all of `python/PythonCall/tests/Test_PythonCall.pf` (pFUnit, serial, run without `mpirun`, without MPI or mpi4py, so `comm=` itself is not tested). It calls the functions in `tests/pycall_testpkg/funcs.py`, covering:
 
 - a Python change to an array showing up in Fortran;
 - each dtype and rank;
@@ -165,16 +172,16 @@ All paths are relative to the MAPL repository.
 
 | File | Contents |
 |---|---|
-| `Python/PythonCall/PythonCall.F90` | Module `mapl_PythonCall_mod`: `PythonArgs` (opaque), `PythonAddArg`, `PythonClearArgs`, `PythonCall`, `PythonCheck`; the `bind(c)` types `PythonArgC` and `PythonResultC`; the `bind(c)` interfaces. |
-| `Python/PythonCall/API.F90` | Module `mapl_PythonCall_api`: re-exports those five names with the `MAPL_` prefix. |
-| `Python/PythonCall/PythonArgs_add_array.H` | Template for the 20 array specifics of `PythonAddArg` (5 dtypes, ranks 1 to 4), included once per specific with the macros `_SUB`, `_TYPE`, `_DTYPE`, `_RANK`, `_DIMS`, `_FIRST`, `_BITS`. The 5 scalar specifics and the string specific are written out. |
-| `Python/PythonCall/mapl_python_call.h` | C declarations: `mapl_python_arg_t`, `mapl_python_result_t`, `mapl_python_initialize`, `mapl_python_call`, the dtype codes. |
-| `Python/PythonCall/mapl_python_call_build.py` | cffi build script: `python mapl_python_call_build.py <header> <output_dir>` writes `libmapl_python_call_cffi.so` (`.dylib` on macOS) with a soname and an rpath to `libpython`. |
-| `Python/PythonCall/MAPL_PythonCall/` | Python package: `_bridge.py` (implementation of the two C functions), `signature.py` (`mapl_function`, `arg`, `ArgumentError`, the checks), `dtypes.py` (dtype codes). |
-| `Python/PythonCall/CMakeLists.txt` | Added only with `MAPL_ENABLE_PYTHON`. Target `MAPL.python_call` (shared, depends on `MAPL.shared`), the custom command that runs the build script, installation of the cffi library to `lib` and of the package to `lib/Python`. |
-| `Python/PythonCall/tests/` | `Test_PythonCall.pf`, `pycall_testpkg/funcs.py`, `test_signature.py`, `test_device.py`, `CMakeLists.txt` (ctests `MAPL.python_call.tests` and `MAPL.python_call.pytest`, both labelled `ESSENTIAL`). |
+| `python/PythonCall/PythonCall.F90` | Module `mapl_PythonCall_mod`: `PythonArgs` (opaque), `PythonAddArg`, `PythonClearArgs`, `PythonCall`, `PythonCheck`; the `bind(c)` types `PythonArgC` and `PythonResultC`; the `bind(c)` interfaces. |
+| `python/PythonCall/API.F90` | Module `mapl_PythonCall_api`: re-exports those five names with the `MAPL_` prefix. |
+| `python/PythonCall/PythonArgs_add_array.H` | Template for the 20 array specifics of `PythonAddArg` (5 dtypes, ranks 1 to 4), included once per specific with the macros `_SUB`, `_TYPE`, `_DTYPE`, `_RANK`, `_DIMS`, `_FIRST`, `_BITS`. The 5 scalar specifics and the string specific are written out. |
+| `python/PythonCall/mapl_python_call.h` | C declarations: `mapl_python_arg_t`, `mapl_python_result_t`, `mapl_python_initialize`, `mapl_python_call`, the dtype codes. |
+| `python/PythonCall/mapl_python_call_build.py` | cffi build script: `python mapl_python_call_build.py <header> <output_dir>` writes `libmapl_python_call_cffi.so` (`.dylib` on macOS) with a soname and an rpath to `libpython`. |
+| `python/PythonCall/MAPL_PythonCall/` | Python package: `_bridge.py` (implementation of the two C functions), `signature.py` (`mapl_function`, `arg`, `ArgumentError`, the checks), `dtypes.py` (dtype codes). |
+| `python/PythonCall/CMakeLists.txt` | Added only with `MAPL_ENABLE_PYTHON`. Target `MAPL.python_call` (shared, depends on `MAPL.utils`), the custom command that runs the build script, installation of the cffi library to `lib` and of the package to `lib/Python`. |
+| `python/PythonCall/tests/` | `Test_PythonCall.pf`, `pycall_testpkg/funcs.py`, `test_signature.py`, `test_device.py`, `CMakeLists.txt` (ctests `MAPL.python_call.tests` and `MAPL.python_call.pytest`, both labelled `ESSENTIAL`). |
 
-Changed files: the top `CMakeLists.txt` (option `MAPL_ENABLE_PYTHON` and, when it is ON, `add_definitions(-DMAPL_ENABLE_PYTHON)`), `Python/CMakeLists.txt` (`add_subdirectory(PythonCall)` when the option is ON), `MAPL/CMakeLists.txt` (`MAPL` depends on `MAPL.python_call` when the option is ON), `MAPL/MAPL.F90` (`use mapl_PythonCall_api` under `#ifdef MAPL_ENABLE_PYTHON`), `docs/ARCHITECTURE.md`, `MAPL/ARCHITECTURE.md`, `Python/ARCHITECTURE.md`, `CHANGELOG.md`. The existing `MAPL_PythonBridge` is not changed.
+Changed files: the top `CMakeLists.txt` (option `MAPL_ENABLE_PYTHON` and, when it is ON, `add_definitions(-DMAPL_ENABLE_PYTHON)`), `python/CMakeLists.txt` (`add_subdirectory(PythonCall)` when the option is ON), `mapl/CMakeLists.txt` (`MAPL` depends on `MAPL.python_call` when the option is ON), `mapl/MAPL.F90` (`use mapl_PythonCall_api` under `#ifdef MAPL_ENABLE_PYTHON`), `MAPL_Public_API.md`, `docs/ARCHITECTURE.md`, `mapl/ARCHITECTURE.md`, `CHANGELOG.md`. The existing `MAPL_PythonBridge` is not changed.
 
 ## Implementation notes
 
