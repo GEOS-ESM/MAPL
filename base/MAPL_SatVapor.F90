@@ -76,9 +76,12 @@ module MAPL_SatVaporMod
 
 ! Physical parameters
 
-  real(kind = REAL64), parameter :: MINPFAC = 2.0
-  real(kind = REAL64), parameter :: MAX_RS  = 1.0/(MINPFAC-1.0)
-  real(kind = REAL64), parameter :: MAX_QS  = MAX_RS/(1.0+MAX_RS)
+! Specific humidity guard/clamp matches GEOS_QSAT (guard PP > es, clamp to 1.0).
+! Mixing-ratio mode keeps the MINPFAC = 2.0 guard and MAX_RS = 1.0 clamp.
+  real(kind = REAL64), parameter :: MINPFAC_QS = 1.0
+  real(kind = REAL64), parameter :: MAX_QS     = 1.0
+  real(kind = REAL64), parameter :: MINPFAC    = 2.0
+  real(kind = REAL64), parameter :: MAX_RS     = 1.0/(MINPFAC-1.0)
 
 ! Table parameters
 
@@ -433,8 +436,9 @@ contains
 !   $\frac{M_v}{M_d} = \frac{18.01}{28.97} \approx 0.622$.
 ! \newline
 
-!   At low pressures ($p < 2 e_s(T)$), the saturation mixing ratio is capped at 1 and the
-!   saturation specific humidity at $\frac{1}{2}$. In either case the derivative is set to zero.
+!   At low pressures ($p \le e_s(T)$), the saturation specific humidity is capped at 1
+!   (matching `GEOS_QSAT`). In mixing-ratio mode, at $p \le 2 e_s(T)$, the saturation
+!   mixing ratio is capped at 1. In either case the derivative is set to zero.
 ! \newline
 !
 
@@ -454,7 +458,7 @@ contains
 
 
     real(kind=REAL32) :: TI,W
-    real(kind=REAL32) :: DD, TT, EF
+    real(kind=REAL32) :: DD, TT, EF, PFAC
     real(kind=REAL32) :: DDQ
     integer           :: IT
     logical           :: OverLqu
@@ -505,7 +509,7 @@ contains
 
 
     real(kind=REAL64) :: TI,W
-    real(kind=REAL64) :: DD, TT, EF
+    real(kind=REAL64) :: DD, TT, EF, PFAC
     real(kind=REAL64) :: DDQ
     integer           :: IT
     logical           :: OverLqu
@@ -566,7 +570,7 @@ contains
 
     integer           :: I
     real(kind=REAL32) :: TI,W
-    real(kind=REAL32) :: DD, TT, EF
+    real(kind=REAL32) :: DD, TT, EF, PFAC
     real(kind=REAL32) :: DDQ
     integer           :: IT
     logical           :: OverLqu
@@ -621,7 +625,7 @@ contains
     integer           :: I
     real(kind=REAL64) :: TI,W
     real(kind=REAL64) :: DDQ
-    real(kind=REAL64) :: DD, TT, EF
+    real(kind=REAL64) :: DD, TT, EF, PFAC
     integer           :: IT
     logical           :: OverLqu
 
@@ -685,7 +689,7 @@ contains
     integer           :: I, J
     real(kind=REAL32) :: TI,W
     real(kind=REAL32) :: DDQ
-    real(kind=REAL32) :: DD, TT, EF
+    real(kind=REAL32) :: DD, TT, EF, PFAC
     integer           :: IT
     logical           :: OverLqu
 
@@ -741,7 +745,7 @@ contains
     integer           :: I, J
     real(kind=REAL64) :: TI,W
     real(kind=REAL64) :: DDQ
-    real(kind=REAL64) :: DD, TT, EF
+    real(kind=REAL64) :: DD, TT, EF, PFAC
     integer           :: IT
     logical           :: OverLqu
 
@@ -807,7 +811,7 @@ contains
     integer           :: I, J, K
     real(kind=REAL32) :: TI,W
     real(kind=REAL32) :: DDQ
-    real(kind=REAL32) :: DD, TT, EF
+    real(kind=REAL32) :: DD, TT, EF, PFAC
     integer           :: IT
     logical           :: OverLqu
 
@@ -865,7 +869,7 @@ contains
     integer           :: I, J, K
     real(kind=REAL64) :: TI,W
     real(kind=REAL64) :: DDQ
-    real(kind=REAL64) :: DD, TT, EF
+    real(kind=REAL64) :: DD, TT, EF, PFAC
     integer           :: IT
     logical           :: OverLqu
 
