@@ -97,7 +97,7 @@ id). Extdata has no dependency on history.
 - A rule is chosen by simulation time; rule changes call `update_export_spec`
   during `run`.
 - Exports are field bundles (a bracket of time records), not plain fields; the
-  weights are set on the bundle (`set_weights`).
+  weights `[offset, scale, alpha]` are set on the bundle (`set_weights`); the time-interpolation transforms evaluate `(L + alpha*(R-L))*scale + offset`.
 - `realize_provided` is guarded to run once.
 
 ## 8. Decisions
