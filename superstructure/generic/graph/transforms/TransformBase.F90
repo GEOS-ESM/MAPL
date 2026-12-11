@@ -42,7 +42,7 @@ module mapl_TransformBase_mod
    ! operator(==)/operator(/=) re-export: PortSpecMapIterator's own
    ! comparison operators (gFTL map template, from the wildcard `use
    ! mapl_PortSpecMap_mod` above) - mapl_TransformGraphNode_mod and its
-   ! own clients (e.g. mapl_ComponentGraph_DemandDrivenUpdate_smod)
+   ! own clients (e.g. mapl_HierarchyGraph_DemandDrivenUpdate_smod)
    ! iterate a PortSpecMap reached transitively through this type's own
    ! get_input_ports()/get_output_ports() and need the merged generic to
    ! compare iterators, matching mapl_Transform_mod's own pre-split

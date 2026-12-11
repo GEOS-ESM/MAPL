@@ -311,6 +311,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed three small cleanups from the MAPL3 graph work (#5625):
+  `Test_TimeVariance.pf` is now built and run by `MAPL.statistics.tests`;
+  `Test_AspectMap.pf` `test_copy` no longer calls `ftn_end` on a
+  non-target map; source comments name `HierarchyGraph_DemandDrivenUpdate`
+  instead of the old `ComponentGraph_DemandDrivenUpdate`.
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and

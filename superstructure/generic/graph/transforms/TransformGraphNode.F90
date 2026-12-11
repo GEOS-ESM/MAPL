@@ -18,7 +18,7 @@
 ! has_run()/needs_execution()/record_run(), exposed as methods per
 ! the "expose via methods, not raw field access" pattern,
 ! already established by StateItemNode's own revision accessors.
-! ComponentGraph%update() (mapl_ComponentGraph_DemandDrivenUpdate_smod)
+! ComponentGraph%update() (mapl_HierarchyGraph_DemandDrivenUpdate_smod)
 ! is a thin traversal/orchestration layer with no persistent state of
 ! its own; this node carries all of its own execution-history state.
 !
@@ -44,7 +44,7 @@ module mapl_TransformGraphNode_mod
    public :: TransformGraphNode
 
    ! Re-exported so that a client (e.g.
-   ! mapl_ComponentGraph_DemandDrivenUpdate_smod) importing
+   ! mapl_HierarchyGraph_DemandDrivenUpdate_smod) importing
    ! PortSpecMapIterator/PortNameRevisionMapIterator from this module can
    ! also compare iterators with ftn_end() - the comparison operators are
    ! merged generics (multiple specific implementations under one shared
@@ -232,7 +232,7 @@ contains
    ! caller-supplied, already-resolved bound input/output values
    ! unchanged into compute(). Does not itself touch any input/output NodeId or advance
    ! any revision - that orchestration is ComponentGraph%update()'s job
-   ! (mapl_ComponentGraph_DemandDrivenUpdate_smod), which calls this only
+   ! (mapl_HierarchyGraph_DemandDrivenUpdate_smod), which calls this only
    ! after needs_execution() reports true and advances outputs / records
    ! the baseline only after this succeeds. `inputs`/`outputs` are
    ! supplied by that same caller, exactly as `needs_execution`/
