@@ -67,20 +67,33 @@ tests under `gridcomps/callback_test/` show a complete working example.
 
 ## Where the file is and how it is found
 
-- The file is named `callback_interfaces.yaml` and is read from the **current
-  working directory** of the run. There is no setting that names another
-  path.
+- Name the file with the `callback_interfaces` key in the `mapl:` section of
+  the framework configuration:
+
+  ```yaml
+  mapl:
+    callback_interfaces: /path/to/install/etc/geos_callback_interfaces.yaml
+  ```
+
+  A relative path is relative to the current working directory of the run.
+  **A configured file that does not exist stops the run at start-up**:
+  *Callback registration file not found at configured path (mapl:
+  callback_interfaces): "`<path>`"*.
+- Without the key, the file is `callback_interfaces.yaml` in the **current
+  working directory** of the run.
 - It is read during MAPL initialization (`MaplFramework%initialize`), before
   any component is created, in every MAPL program, a unit-test executable
   included.
-- **No file is not an error.** The program runs normally. The error comes only
-  when a component first looks an interface up: *no
+- **Without the key, no file is not an error.** The program runs normally.
+  The error comes only when a component first looks an interface up: *no
   callback_interfaces.yaml found in `<directory>`*.
-- MAPL installs no registration file. GEOS keeps its own in the GEOS
-  repository, and a run directory uses it by copying or linking it as
-  `callback_interfaces.yaml`, the way experiment scripts stage the field
-  dictionary. A file you edited is a different file: the checksum in the
-  start-up report (below) tells you which one a run used.
+- GEOS keeps its file, `geos_callback_interfaces.yaml`, in the
+  GEOS_FieldDictionary repository next to the field dictionary, and MAPL
+  installs it to `etc/` the way it installs `geos_field_dictionary.yaml`.
+  Name the installed file with `callback_interfaces`, or copy or link it into
+  the run directory as `callback_interfaces.yaml`. A file you edited is a
+  different file: the checksum in the start-up report (below) tells you which
+  one a run used.
 - Under the MAPL Cap, the registry is **frozen** after loading and before any
   component's `SetServices` runs. A component cannot register an interface in
   code. (A program without the Cap, such as a unit test, still can.)
@@ -135,7 +148,8 @@ What the words mean:
 This is the `turbulent_mixing` entry of
 `gridcomps/callback_test/callback_interfaces_geos.yaml`. It is the test copy
 of a contract GEOS owns, used here to exercise the machinery. Your GEOS
-registration file is the one in the GEOS repository:
+registration file is `geos_callback_interfaces.yaml` in the
+GEOS_FieldDictionary repository (installed to `etc/`):
 
 ```yaml
 turbulent_mixing:
@@ -354,6 +368,8 @@ Messages are quoted as MAPL prints them. `<file>` is the path that was read.
 
 | Message | Meaning and fix |
 |---|---|
+| `Callback registration file not found at configured path (mapl: callback_interfaces): "<path>"` | the file named by `mapl: callback_interfaces` does not exist; fix the path or install the file |
+| `mapl: callback_interfaces must be a file path` | the key's value is not a single string |
 | `<file>: could not parse YAML` | the file exists but is not valid YAML |
 | `<file>: interface toy_scaling: argument quantity: unknown key optinal; legal keys: kind, dims, optional, extensive, weight_for, units, description` | a misspelled or unsupported key; the message lists the legal ones for that level (entry, argument, method argument, attribute, call scalar, rule) |
 | `<file>: interface X: missing required key version` | `version`, `summary`, `arguments` and `methods` are required in every entry (and `type`, `written_by`, `when`, `requires`, `access` where listed above) |
@@ -376,7 +392,7 @@ at a time.
 
 | Message | Meaning and fix |
 |---|---|
-| `... lookup_callback_interface_id - no callback_interfaces.yaml found in <directory>` | no file in the run directory, and nothing registered by other means. Stage the file |
+| `... lookup_callback_interface_id - no callback_interfaces.yaml found in <directory>` | no `mapl: callback_interfaces` key, no file in the run directory, and nothing registered by other means. Name the file with the key or stage it |
 | `... lookup_callback_interface_id - service name 'x' not registered; registered: a, b` | `callback_interface: x` is not in the file; the message lists the names that are |
 
 ### Connecting components (initialize)

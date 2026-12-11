@@ -20,7 +20,7 @@ module mapl_MaplFramework_mod
    use mapl_ModelVerticalGrid_mod
     use mapl_FieldDictionary_mod, only: load_field_dictionary
     use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config
-    use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
+    use mapl_CallbackRegistrationLoader_mod, only: load_configured_callback_registration_file
     use mapl_GraphModeConfig_mod, only: graph_mode_from_hconfig, &
          configure_graph_mode
     use mapl_GraphMode_mod, only: GRAPH_MODE_BOTH
@@ -1266,23 +1266,22 @@ contains
       _RETURN(_SUCCESS)
    end subroutine initialize_field_dictionary
 
-   ! Loads ./callback_interfaces.yaml (relative to the current working
-   ! directory) into the shared CallbackInterfaceRegistry, so every
-   ! MAPL program shares one load path regardless of entry point. A
-   ! missing file is not an error (see load_callback_registration_file);
-   ! the registry is marked accordingly and lookups fail later with a
-   ! message naming the missing file.
+   ! Loads the callback registration file into the shared
+   ! CallbackInterfaceRegistry, so every MAPL program shares one load path
+   ! regardless of entry point. The path comes from the mapl: key
+   ! callback_interfaces; a configured file that is missing is an error.
+   ! With no key, ./callback_interfaces.yaml is read and a missing file is
+   ! not an error: the registry is marked "no file" and lookups fail later
+   ! with a message naming the missing file.
    subroutine initialize_callback_registry(this, rc)
       class(MaplFramework), intent(in) :: this
       integer, optional, intent(out) :: rc
 
       integer :: status
-      logical :: found
 
-      call load_callback_registration_file('./callback_interfaces.yaml', found, _RC)
+      call load_configured_callback_registration_file(this%mapl_hconfig, _RC)
 
       _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
    end subroutine initialize_callback_registry
 
    ! Graph mode and its two companion settings must be coherent before any

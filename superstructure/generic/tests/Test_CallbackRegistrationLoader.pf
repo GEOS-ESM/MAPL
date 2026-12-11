@@ -4,6 +4,8 @@
 ! does not have one, so they live here (see Test_CallbackInterfaceMessages.pf).
 module Test_CallbackRegistrationLoader
    use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
+   use mapl_CallbackRegistrationLoader_mod, only: load_configured_callback_registration_file
+   use ESMF, only: ESMF_HConfig, ESMF_HConfigCreate, ESMF_HConfigDestroy
    use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface_by_name
    use mapl_CallbackInterfaceRegistry_mod, only: list_callback_interface_names
    use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
@@ -1128,5 +1130,110 @@ contains
       @assertTrue(index(lines%of(1), 'Callback registration: no callback_interfaces.yaml found in ') == 1, &
            'a missing file clears the file-loaded mark')
    end subroutine test_file_load_clears_no_file_mark
+
+   !--------------------------------------------------------------------
+   ! The mapl: callback_interfaces key
+   !--------------------------------------------------------------------
+
+   @test
+   subroutine test_configured_path_is_loaded()
+      character(len=*), parameter :: FILENAME = 'callback_interfaces_test.yaml'
+      type(ESMF_HConfig) :: mapl_hconfig
+      type(StringVector) :: lines
+      character(len=:), allocatable :: names(:), checksum
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      mapl_hconfig = ESMF_HConfigCreate(content='{callback_interfaces: ' // FILENAME // '}', rc=status)
+      @assertEqual(0, status)
+
+      call load_configured_callback_registration_file(mapl_hconfig, rc=status)
+      @assertEqual(0, status)
+
+      names = list_callback_interface_names()
+      @assertEqual(1, size(names))
+      @assertEqual('toy_scaling', trim(names(1)))
+      @assertFalse(is_callback_registry_no_file())
+
+      checksum = CRC32Hex(CRC32File(FILENAME, rc=status))
+      @assertEqual(0, status)
+      lines = make_callback_registry_report(rc=status)
+      @assertEqual(0, status)
+      @assertEqual('Callback registration file ' // FILENAME // ', CRC-32 ' // checksum // &
+           ', 1 interface(s) registered', lines%of(1))
+
+      call ESMF_HConfigDestroy(mapl_hconfig, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_configured_path_is_loaded
+
+   @test
+   subroutine test_configured_path_missing_is_an_error()
+      character(len=*), parameter :: FILENAME = 'no_such_configured_callback_interfaces.yaml'
+      type(ESMF_HConfig) :: mapl_hconfig
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      mapl_hconfig = ESMF_HConfigCreate(content='{callback_interfaces: ' // FILENAME // '}', rc=status)
+      @assertEqual(0, status)
+
+      call load_configured_callback_registration_file(mapl_hconfig, rc=status)
+      @assertExceptionRaised('Callback registration file not found at configured path ' // &
+           '(mapl: callback_interfaces): "' // FILENAME // '"')
+      @assertEqual(0, size(list_callback_interface_names()))
+      @assertFalse(is_callback_registry_no_file(), &
+           'a missing configured file is an error, not the tolerated "no file" case')
+
+      call ESMF_HConfigDestroy(mapl_hconfig, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_configured_path_missing_is_an_error
+
+   ! This directory stages no ./callback_interfaces.yaml (see CMakeLists.txt),
+   ! so the default path is missing and must be tolerated.
+   @test
+   subroutine test_default_path_missing_is_tolerated()
+      type(ESMF_HConfig) :: mapl_hconfig
+      type(StringVector) :: lines
+      character(len=:), allocatable :: cwd
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      mapl_hconfig = ESMF_HConfigCreate(content='{}', rc=status)
+      @assertEqual(0, status)
+
+      call load_configured_callback_registration_file(mapl_hconfig, rc=status)
+      @assertEqual(0, status, 'a missing default file is not an error')
+      @assertEqual(0, size(list_callback_interface_names()))
+      @assertTrue(is_callback_registry_no_file())
+
+      cwd = GetCurrentWorkingDirectory(rc=status)
+      @assertEqual(0, status)
+      lines = make_callback_registry_report(rc=status)
+      @assertEqual(0, status)
+      @assertEqual('Callback registration: no callback_interfaces.yaml found in ' // cwd // &
+           ', 0 interface(s) registered', lines%of(1))
+
+      call ESMF_HConfigDestroy(mapl_hconfig, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_default_path_missing_is_tolerated
+
+   @test
+   subroutine test_configured_path_must_be_a_string()
+      type(ESMF_HConfig) :: mapl_hconfig
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+
+      mapl_hconfig = ESMF_HConfigCreate(content='{callback_interfaces: {path: x.yaml}}', rc=status)
+      @assertEqual(0, status)
+
+      call load_configured_callback_registration_file(mapl_hconfig, rc=status)
+      @assertExceptionRaised('mapl: callback_interfaces must be a file path')
+
+      call ESMF_HConfigDestroy(mapl_hconfig, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_configured_path_must_be_a_string
 
 end module Test_CallbackRegistrationLoader
