@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Hierarchy-wide graph operations moved from `ComponentGraph` to
   `HierarchyGraph`. Architecture documentation moved into on-demand skills
   under `.opencode/skills/`. Legacy (registry) mode is unchanged.
+- Added `docs/graph/INVARIANTS.md`: the rules of the MAPL3 graph architecture
+  that a design or a PR must not break, each with its reason, and which of
+  them are transition rules that end when legacy is retired.
 - Added callback contracts and a callback registry to the MAPL3 graph
   layer: a registration file of named callback interfaces
   (`callback_interfaces.yaml`), a frozen interface registry, conformance
