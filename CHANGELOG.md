@@ -600,7 +600,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
-
+- Fix bugs in ACG that generated AddSpec calls without arguments.
 ### Removed
 
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/

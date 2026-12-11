@@ -44,6 +44,18 @@ Repo-level instructions for coding agents working in this MAPL3 checkout.
   Launch subagents with the model tier named in their description
   (`model-for <tier>`; see the global AGENTS.md "Model tiers").
 
+## ACG (`apps/MAPL_GridCompSpecs_ACG.py`)
+
+- The ACG unit tests use only the Python standard library; they need
+  no build and no compiler stack. Run them first, directly:
+  `cd apps/tests/acg3 && python3 -m unittest -v acg3_unittests`.
+  Iterate on edits until they pass.
+- Only then run the ACG compile test, which checks that the generated
+  headers compile. Build just its target, not `build-tests`:
+  `with-nag cmake --build nag -j 10 --target MAPL.Apps.tests.acg3 > nag/build.log 2>&1; tail -3 nag/build.log`.
+- Do not select the ACG tests with `ctest -R`; that triggers a full
+  serial `build-tests` build.
+
 ## Graph architecture work (`docs/graph/`, `openspec/`)
 
 If your task names `ComponentGraph`, `HierarchyGraph`, `GraphBuilder*.F90`,
