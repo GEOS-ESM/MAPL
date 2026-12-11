@@ -18,6 +18,7 @@ target_sources(MAPL.generic PRIVATE
   StateItemDescriptor.F90
   StateItemNode.F90
   GeomProxyField.F90
+  UnownedGeom.F90
 
   PortSpec.F90
   containers/PortSpecMap.F90
@@ -62,8 +63,9 @@ target_sources(MAPL.generic PRIVATE
   HierarchyRegistry.F90
 
   ComponentGraph.F90
-  ComponentGraph_DemandDrivenUpdate.F90
+  HierarchyGraph_DemandDrivenUpdate.F90
   GraphExport.F90
+  StateItemNodeWalk.F90
 
   transforms/UnitsConverterTransform.F90
   transforms/TypeKindConverterTransform.F90
@@ -79,6 +81,7 @@ target_sources(MAPL.generic PRIVATE
   transforms/ConservativeColumnFillTransform.F90
   ExtensionResolution.F90
   GraphOwnsUserStates.F90
+  ItemClassPredicates.F90
   GraphModeConfig.F90
   ExtensionMaterialization.F90
 

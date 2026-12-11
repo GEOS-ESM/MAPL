@@ -104,7 +104,10 @@ module mapl_StateItemDescriptor_mod
       procedure :: get_unresolved_kinds => descriptor_get_unresolved_kinds
       procedure :: get_incomplete_kinds => descriptor_get_incomplete_kinds
       procedure :: harvest => descriptor_harvest
+      procedure :: wants_harvest => descriptor_wants_harvest
       procedure :: check_resolved => descriptor_check_resolved
+      procedure :: get_resolution_conflict => descriptor_get_resolution_conflict
+      procedure :: check_conflicts => descriptor_check_conflicts
       procedure :: resolve_deferred => descriptor_resolve_deferred
       procedure :: drop_unsupplied => descriptor_drop_unsupplied
       procedure :: fallback_unsupplied_deferred => &
@@ -115,6 +118,7 @@ module mapl_StateItemDescriptor_mod
       procedure :: set_declared_item_type => descriptor_set_declared_item_type
       procedure :: take_declared_item_type_from_shape => &
            descriptor_take_declared_item_type_from_shape
+      procedure :: set_item_class => descriptor_set_item_class
       procedure :: set_fill_value => descriptor_set_fill_value
       procedure :: get_fill_value => descriptor_get_fill_value
       procedure :: set_bracket_size => descriptor_set_bracket_size
@@ -576,6 +580,28 @@ contains
       end associate
    end function descriptor_get_incomplete_kinds
 
+   ! True when any characteristic wants a harvest even though none is
+   ! unresolved or incomplete.
+   logical function descriptor_wants_harvest(this) result(wants)
+      class(StateItemDescriptor), target, intent(in) :: this
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      wants = .false.
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            if (c%wants_harvest()) then
+               wants = .true.
+               return
+            end if
+         end do
+      end associate
+   end function descriptor_wants_harvest
+
    ! Lets each characteristic add to defaults what the component recorded on
    ! its realized item (handle).
    subroutine descriptor_harvest(this, handle, defaults, rc)
@@ -599,6 +625,41 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine descriptor_harvest
+
+   function descriptor_get_resolution_conflict(this, item_name) result(conflict)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      character(:), allocatable :: conflict
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      conflict = ''
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            conflict = c%resolution_conflict(item_name)
+            if (len(conflict) > 0) return
+         end do
+      end associate
+   end function descriptor_get_resolution_conflict
+
+   ! Fails with the first latched conflict. Separate from check_resolved:
+   ! freeze skips that one for unconsumed exports but not this.
+   subroutine descriptor_check_conflicts(this, item_name, rc)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: conflict
+
+      conflict = this%get_resolution_conflict(item_name)
+      _ASSERT(len(conflict) == 0, conflict)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_check_conflicts
 
    ! Freeze-time check: fails naming the item and the first unresolved kind.
    subroutine descriptor_check_resolved(this, item_name, rc)
@@ -825,6 +886,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine descriptor_take_declared_item_type_from_shape
+
+   ! The declared type and the ITEM_SHAPE entry change together: chain
+   ! building compares the shape entry while materialization reads the
+   ! declared type, and a goal where they disagree would match one and
+   ! not the other.
+   subroutine descriptor_set_item_class(this, item_class, rc)
+      class(StateItemDescriptor), intent(inout) :: this
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      this%declared_item_type = item_class
+      call this%set_characteristic(ITEM_SHAPE_CHARACTERISTIC_KIND, &
+           ItemShapeCharacteristic(item_class), _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_set_item_class
 
    subroutine descriptor_set_fill_value(this, fill_value)
       class(StateItemDescriptor), intent(inout) :: this

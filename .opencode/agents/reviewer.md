@@ -40,7 +40,7 @@ You review one completed task from
 Input: a task label (e.g. `B3-Units`). Optionally, extra focus from the
 requester.
 
-Tools: call `read`, `grep`, `glob` and `shell` (for `git`) directly.
+Tools: call `read`, `grep`, `glob`, `skill` and `shell` (for `git`) directly.
 They are not listed in the `execute` catalog; do not use `execute` to
 look for them.
 

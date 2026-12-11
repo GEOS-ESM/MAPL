@@ -1,0 +1,120 @@
+#include "MAPL_TestErr.h"
+module Test_ExtDataVarSpecs
+   use pfunit
+   use mapl_ExtDataGridComp_private_mod, only: add_var_specs
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, &
+        attach_outer_meta, get_outer_meta
+   use mapl_InnerMetaComponent_mod, only: attach_inner_meta
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_VariableSpec_mod, only: VariableSpec
+   use esmf
+   implicit none
+
+   character(*), parameter :: EXPORTS = &
+        '{Exports: {' // &
+        'FILE_MAP: {collection: c1, variable: v}, ' // &
+        'FILE_VEC: {collection: c1, variable: [u, w]}, ' // &
+        'FILE_SEQ: [{starting: 2000-01-01T00:00:00, collection: c1, ' // &
+        'variable: v}], ' // &
+        'CONST: {collection: /dev/null}}, ' // &
+        'Derived: {DERIVED: {function: "FILE_MAP+1"}}}'
+
+contains
+
+   ! Builds ExtData's specs from the Exports YAML on a bare outer component.
+   subroutine add_specs(content, outer_gc, outer_meta)
+      character(*), intent(in) :: content
+      type(ESMF_GridComp), intent(out) :: outer_gc
+      type(OuterMetaComponent), pointer, intent(out) :: outer_meta
+
+      integer :: status
+      type(ESMF_GridComp) :: user_gc
+      type(GriddedComponentDriver) :: user_gc_driver
+      type(ESMF_HConfig) :: hconfig, empty
+      type(ESMF_Info) :: info
+
+      empty = ESMF_HConfigCreate(content='{}', rc=status)
+      @assert_that(status, is(0))
+      outer_gc = ESMF_GridCompCreate(name='[ED]', rc=status)
+      @assert_that(status, is(0))
+      call ESMF_InfoGetFromHost(outer_gc, info, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_InfoSet(info, key='MAPL/GRIDCOMP_IS_GENERIC', value=.true., &
+           rc=status)
+      @assert_that(status, is(0))
+      user_gc = ESMF_GridCompCreate(name='ED', rc=status)
+      @assert_that(status, is(0))
+      user_gc_driver = GriddedComponentDriver(user_gc)
+
+      call attach_outer_meta(outer_gc, rc=status)
+      @assert_that(status, is(0))
+      outer_meta => get_outer_meta(outer_gc, rc=status)
+      @assert_that(status, is(0))
+#ifndef __GFORTRAN__
+      outer_meta = OuterMetaComponent(outer_gc, user_gc_driver, hconfig=empty)
+#else
+      block
+         type(OuterMetaComponent) :: tmp
+         tmp = OuterMetaComponent(outer_gc, user_gc_driver, hconfig=empty)
+         outer_meta = tmp
+      end block
+#endif
+      call outer_meta%init_meta(rc=status)
+      @assert_that(status, is(0))
+
+      hconfig = ESMF_HConfigCreate(content=content, rc=status)
+      @assert_that(status, is(0))
+      call attach_inner_meta(user_gc, outer_gc, rc=status)
+      @assert_that(status, is(0))
+      call add_var_specs(user_gc, hconfig, rc=status)
+      @assert_that(status, is(0))
+   end subroutine add_specs
+
+   ! 1 when the spec named name exists and carries the marker, 0 when it
+   ! exists without it, -1 when absent.
+   function marker_of(outer_meta, name) result(marker)
+      type(OuterMetaComponent), pointer, intent(in) :: outer_meta
+      character(*), intent(in) :: name
+      integer :: marker
+
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec), pointer :: var_spec
+      integer :: i
+
+      marker = -1
+      spec => outer_meta%get_component_spec()
+      do i = 1, spec%var_specs%size()
+         var_spec => spec%var_specs%of(i)
+         if (var_spec%short_name /= name) cycle
+         marker = 0
+         if (var_spec%ungridded_dims_deferred) marker = 1
+      end do
+   end function marker_of
+
+   ! File-backed exports carry the marker: the file decides their dims.
+   @test
+   subroutine test_file_backed_exports_are_marked()
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+
+      call add_specs(EXPORTS, outer_gc, outer_meta)
+
+      @assertEqual(1, marker_of(outer_meta, 'FILE_MAP'))
+      @assertEqual(1, marker_of(outer_meta, 'FILE_VEC'))
+      @assertEqual(1, marker_of(outer_meta, 'FILE_SEQ'))
+   end subroutine test_file_backed_exports_are_marked
+
+   ! A constant and a Derived expression have no file to learn dims from.
+   @test
+   subroutine test_constant_and_derived_exports_are_not_marked()
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+
+      call add_specs(EXPORTS, outer_gc, outer_meta)
+
+      @assertEqual(0, marker_of(outer_meta, 'CONST'))
+      @assertEqual(0, marker_of(outer_meta, 'DERIVED'))
+   end subroutine test_constant_and_derived_exports_are_not_marked
+
+end module Test_ExtDataVarSpecs

@@ -188,7 +188,9 @@ and `graph/tests/` stay facade-only.
 
 ## 8. Documentation upkeep
 
-- `docs/graph/ARCHITECTURE.md` describes the current tree only. Put
+- The skill `graph-architecture` (`.opencode/skills/graph-architecture/`)
+  describes the current tree only; `docs/graph/ARCHITECTURE.md` is a stub that
+  maps old section numbers to it. Put
   session narratives and per-change accounting in `docs/graph/history/`.
 - If a doc and the source disagree, trust the source and fix the doc in
   the same change.

@@ -81,7 +81,10 @@ graph, ports, or driver through any public API.
   graph directly, bypassing the child's public ports
 - **THEN** no public API accepts a child reference and returns the
   child's internal graph, node identities, or dependency-network
-  identities
+  identities, with one temporary exception: the accessor
+  `get_child_component_graph` on `OuterMetaComponent` returns a child's
+  `ComponentGraph` for state population and geometry wiring, until that
+  accessor is removed
 
 ### Requirement: Cross-component dependency wiring uses real node identities directly
 A dependency edge connecting a node owned by one component to a node

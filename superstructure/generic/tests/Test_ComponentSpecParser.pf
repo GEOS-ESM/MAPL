@@ -14,6 +14,7 @@ module Test_ComponentSpecParser
    use mapl_ChildSpec_mod
    use mapl_ChildSpecMap_mod
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_UngriddedDims_mod, only: operator(==)
    use mapl_QuantityType_mod, only: QUANTITY_UNKNOWN, QUANTITY_TEMPERATURE, &
         QUANTITY_MIXING_RATIO, operator(==)
    use mapl_VariableSpecVector_mod, only: VariableSpecVector, VariableSpecVectorIterator, operator(/=)
@@ -317,6 +318,286 @@ contains
 
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_vertical_grid_mirror
+
+   ! Each deferred key sets its own marker and no other; the legacy fields
+   ! hold what an omitted key gives.
+   @test
+   subroutine test_parse_var_specs_deferred_keys()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: var_spec
+      integer :: rc, status
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'U: {typekind: R4, ungridded_dims: deferred},' // &
+           'G: {typekind: R4, vertical_grid: deferred},' // &
+           'S: {typekind: R4, vertical_dim_spec: deferred},' // &
+           'A: {typekind: R4, vertical_alignment: deferred},' // &
+           'P: {typekind: R4}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
+      @assertEqual(5, var_specs%size())
+
+      var_spec => var_specs%of(1)
+      @assertEqual('U', var_spec%short_name)
+      @assertTrue(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%vertical_grid_deferred)
+      @assertFalse(var_spec%vertical_stagger_deferred)
+      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertEqual(0, var_spec%ungridded_dims%get_num_ungridded())
+
+      var_spec => var_specs%of(2)
+      @assertEqual('G', var_spec%short_name)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertTrue(var_spec%vertical_grid_deferred)
+      @assertFalse(var_spec%vertical_stagger_deferred)
+      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(allocated(var_spec%vertical_grid))
+
+      var_spec => var_specs%of(3)
+      @assertEqual('S', var_spec%short_name)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%vertical_grid_deferred)
+      @assertTrue(var_spec%vertical_stagger_deferred)
+      @assertFalse(var_spec%vertical_alignment_deferred)
+
+      var_spec => var_specs%of(4)
+      @assertEqual('A', var_spec%short_name)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%vertical_grid_deferred)
+      @assertFalse(var_spec%vertical_stagger_deferred)
+      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertFalse(allocated(var_spec%vertical_alignment))
+
+      var_spec => var_specs%of(5)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%vertical_grid_deferred)
+      @assertFalse(var_spec%vertical_stagger_deferred)
+      @assertFalse(var_spec%vertical_alignment_deferred)
+
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_deferred_keys
+
+   ! A marked key hands the legacy fields exactly what the omitted key gives,
+   ! and the value is case-insensitive.
+   @test
+   subroutine test_parse_var_specs_deferred_legacy_fields_equal_omitted()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: marked, plain
+      integer :: rc, status
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'M: {typekind: R4, ungridded_dims: Deferred, ' // &
+           'vertical_dim_spec: DEFERRED, vertical_alignment: deferred, ' // &
+           'vertical_grid: deferred},' // &
+           'P: {typekind: R4}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
+      @assertEqual(2, var_specs%size())
+      marked => var_specs%of(1)
+      plain => var_specs%of(2)
+
+      @assertTrue(marked%ungridded_dims_deferred)
+      @assertTrue(marked%vertical_stagger_deferred)
+      @assertTrue(marked%vertical_alignment_deferred)
+      @assertTrue(marked%vertical_grid_deferred)
+
+      @assertTrue(marked%ungridded_dims == plain%ungridded_dims)
+      @assertEqual(allocated(plain%vertical_stagger), &
+           allocated(marked%vertical_stagger))
+      @assertEqual(plain%vertical_stagger%to_string(), &
+           marked%vertical_stagger%to_string())
+      @assertEqual(allocated(plain%vertical_alignment), &
+           allocated(marked%vertical_alignment))
+      @assertEqual(allocated(plain%vertical_grid), &
+           allocated(marked%vertical_grid))
+      @assertEqual(plain%mirror_vgrid, marked%mirror_vgrid)
+
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_deferred_legacy_fields_equal_omitted
+
+   ! A concrete ungridded_dims sequence still parses, with no marker.
+   @test
+   subroutine test_parse_var_specs_concrete_ungridded_dims_has_no_marker()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: var_spec
+      integer :: rc, status
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'U: {typekind: R4, ungridded_dims: [{extent: 3}]}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
+      var_spec => var_specs%of(1)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertEqual(1, var_spec%ungridded_dims%get_num_ungridded())
+
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_concrete_ungridded_dims_has_no_marker
+
+   ! Every key is rejected on an import, naming the key and the item.
+   @test
+   subroutine test_parse_var_specs_rejects_deferred_on_import()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      integer :: rc, status
+      character(*), parameter :: WHY = &
+           ': deferred is only valid on a plain export or an internal ' // &
+           '(not an import or an expression): A'
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'A: {ungridded_dims: deferred}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('ungridded_dims' // WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'A: {vertical_grid: deferred}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('vertical_grid' // WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'A: {vertical_dim_spec: deferred}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('vertical_dim_spec' // WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {import: {' // &
+           'A: {vertical_alignment: deferred}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('vertical_alignment' // WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_rejects_deferred_on_import
+
+   ! Every key is accepted on an internal item.
+   @test
+   subroutine test_parse_var_specs_accepts_deferred_on_internal()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: var_spec
+      integer :: rc, status
+
+      config = ESMF_HConfigCreate(content='{states: {internal: {' // &
+           'A: {ungridded_dims: deferred, vertical_grid: deferred, ' // &
+           'vertical_dim_spec: deferred, vertical_alignment: deferred}}}}', &
+           _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, var_specs%size())
+      var_spec => var_specs%of(1)
+      @assertTrue(var_spec%ungridded_dims_deferred)
+      @assertTrue(var_spec%vertical_grid_deferred)
+      @assertTrue(var_spec%vertical_stagger_deferred)
+      @assertTrue(var_spec%vertical_alignment_deferred)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_accepts_deferred_on_internal
+
+   @test
+   subroutine test_parse_var_specs_rejects_deferred_on_expression_export()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      integer :: rc, status
+      character(*), parameter :: WHY = &
+           'vertical_dim_spec: deferred is only valid on a plain export ' // &
+           'or an internal (not an import or an expression): A'
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {expression: "B + C", vertical_dim_spec: deferred}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised(WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_rejects_deferred_on_expression_export
+
+   ! The grid marker excludes vertical_grid_mirror.
+   @test
+   subroutine test_parse_var_specs_deferred_vertical_grid_with_mirror()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      integer :: rc, status
+      character(*), parameter :: WHY = &
+           'vertical_grid: deferred conflicts with a concrete value ' // &
+           'or a mirror request: A'
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {vertical_grid: deferred, vertical_grid_mirror: true}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised(WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_deferred_vertical_grid_with_mirror
+
+   ! The YAML route to a concrete item grid is the item's geometry section;
+   ! the marker excludes it.
+   @test
+   subroutine test_parse_var_specs_deferred_vertical_grid_with_item_geometry()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      integer :: rc, status
+      character(*), parameter :: WHY = &
+           'vertical_grid: deferred conflicts with a concrete value ' // &
+           'or a mirror request: A'
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {vertical_grid: deferred, geometry: {vertical_grid: ' // &
+           '{class: basic, num_levels: 3}}}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised(WHY)
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_deferred_vertical_grid_with_item_geometry
+
+   ! deferred is the only scalar ungridded_dims and the item-level vertical_grid
+   ! take; each error names the item.
+   @test
+   subroutine test_parse_var_specs_rejects_bad_scalar_for_deferred_keys()
+      type(ESMF_HConfig) :: config
+      type(StateRegistry) :: registry
+      type(VariableSpecVector) :: var_specs
+      integer :: rc, status
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {ungridded_dims: bogus}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('ungridded_dims must be a sequence or ' // &
+           'deferred, not <bogus>: A')
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {vertical_grid: bogus}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('vertical_grid on an item must be deferred, ' // &
+           'not <bogus>: A')
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {vertical_grid: [a, b]}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('vertical_grid on an item must be the scalar ' // &
+           'deferred: A')
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+
+      config = ESMF_HConfigCreate(content='{states: {export: {' // &
+           'A: {vertical_dim_spec: bogus}}}}', _RC)
+      call parse_var_specs(config, registry, 'TEST', var_specs, rc=status)
+      @assertExceptionRaised('Unsupported vertical_dim_spec <bogus>: A')
+      @assertEqual(1, status)
+      call ESMF_HConfigDestroy(config, _RC)
+   end subroutine test_parse_var_specs_rejects_bad_scalar_for_deferred_keys
 
    ! "<mirror>" for standard_name or long_name sets the mirror flag and is not
    ! stored; an item that omits it keeps its declared values.

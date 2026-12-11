@@ -71,10 +71,18 @@ module Test_StateItemCharacteristicSubclasses
         FixedLevelsVerticalGridSpec
    use mapl_ModelVerticalGrid_mod, only: ModelVerticalGrid
    use mapl_vertical_grid_api, only: mapl_VerticalGrid, &
-        mapl_BasicVerticalGrid, mapl_BasicVerticalGridSpec
+        mapl_BasicVerticalGrid, mapl_BasicVerticalGridSpec, &
+        mapl_VerticalGridManager, mapl_get_vertical_grid_manager
+   use mapl_VerticalAlignment_mod, only: VALIGN_UP, VALIGN_DOWN
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use StateItemTestSupport_mod, only: make_latlon_geom
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
+   use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_FieldEmptyCreate, &
+        ESMF_FieldBundleCreate, ESMF_FieldBundleAdd, ESMF_Info, &
+        ESMF_InfoDestroy
+   use mapl_field_api, only: MAPL_FieldSet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_GraphStateItem_mod, only: GraphStateItem
    use ESMF, only: ESMF_REGRIDMETHOD_PATCH
    use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
    use mapl_BracketTimeInterpolationTransform_mod, only: BracketTimeInterpolationTransform
@@ -98,7 +106,8 @@ module Test_StateItemCharacteristicSubclasses
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config, &
         get_field_dictionary_config
 
-   use mapl_UngriddedDims_mod, only: UngriddedDims
+   use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
+   use mapl_UngriddedDim_mod, only: UngriddedDim
    use mapl_QuantityType_mod, only: QUANTITY_MIXING_RATIO, QUANTITY_TEMPERATURE, QUANTITY_UNKNOWN, &
                                      BASIS_WET_MASS, BASIS_DRY_MASS, BASIS_NONE, operator(==)
    use mapl_ConservationMetadata_mod, only: ConservationMetadata, new_ConservationMetadata_mirror
@@ -564,6 +573,267 @@ contains
       call center%build_transform(edge, transformer, rc=status)
       @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
    end subroutine test_vertical_stagger_build_transform_unsupported
+
+   @test
+   subroutine test_vertical_stagger_marked_fills_from_memberless_bundle()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vert_stagger())
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_CENTER%to_string(), held%to_string())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_marked_fills_from_memberless_bundle
+
+   @test
+   subroutine test_vertical_stagger_marked_fills_from_field()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_EDGE, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_EDGE%to_string(), held%to_string())
+   end subroutine test_vertical_stagger_marked_fills_from_field
+
+   @test
+   subroutine test_vertical_stagger_marked_never_takes_component_none()
+      type(VerticalStaggerCharacteristic) :: marked, plain
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_vert_stagger())
+
+      call defaults%set_component_scope()
+      call marked%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call plain%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = plain%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_NONE%to_string(), held%to_string())
+   end subroutine test_vertical_stagger_marked_never_takes_component_none
+
+   @test
+   subroutine test_vertical_stagger_declared_differs_from_recorded()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      character(:), allocatable :: expected
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalStaggerCharacteristic(VERTICAL_STAGGER_NONE)
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_NONE%to_string(), held%to_string())
+      expected = 'vertical stagger: item A:X declares ' // &
+           VERTICAL_STAGGER_NONE%to_string() // &
+           ' but its provider recorded ' // &
+           VERTICAL_STAGGER_CENTER%to_string() // &
+           "; declare 'vertical_dim_spec: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_declared_differs_from_recorded
+
+   @test
+   subroutine test_vertical_stagger_declared_equal_or_unrecorded_passes()
+      type(VerticalStaggerCharacteristic) :: equal, unrecorded
+      type(CharacteristicDefaults) :: defaults, none_recorded
+      type(ESMF_Field) :: field, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+      equal = VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER)
+      call equal%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call equal%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', equal%resolution_conflict('A:X'))
+
+      bare = ESMF_FieldEmptyCreate(name='g', rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+      unrecorded = VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER)
+      call unrecorded%harvest(bare_handle, none_recorded, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(none_recorded%has_vert_stagger())
+      call unrecorded%resolve_deferred(none_recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', unrecorded%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_declared_equal_or_unrecorded_passes
+
+   ! The component's NONE is a default, not a declaration to check against.
+   @test
+   subroutine test_vertical_stagger_component_default_never_conflicts()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: component, recorded
+      integer :: status
+
+      call component%set_component_scope()
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(entry%wants_harvest())
+
+      call recorded%set_vert_stagger(VERTICAL_STAGGER_CENTER)
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_component_default_never_conflicts
+
+   ! The graph writes the declared stagger on a bundle's Info; the provider's
+   ! record is on the members, and must not be masked by that Info.
+   @test
+   subroutine test_vertical_stagger_populated_bundle_reads_member()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: member
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      member = ESMF_FieldEmptyCreate(name='m', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(member, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldBundleAdd(bundle, [member], rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalStaggerCharacteristic(VERTICAL_STAGGER_NONE)
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           'recorded ' // VERTICAL_STAGGER_CENTER%to_string()) > 0)
+   end subroutine test_vertical_stagger_populated_bundle_reads_member
+
+   ! What a marked entry took is the provider's value: a later, different
+   ! record neither conflicts with it nor replaces it.
+   @test
+   subroutine test_vertical_stagger_marked_entry_is_filled_once()
+      type(VerticalStaggerCharacteristic) :: entry
+      type(CharacteristicDefaults) :: first, second
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(VerticalStaggerLoc) :: held
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      call entry%harvest(handle, first, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(first, rc=status)
+      @assertEqual(0, status)
+
+      call MAPL_FieldSet(field, vert_staggerloc=VERTICAL_STAGGER_EDGE, &
+           rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%wants_harvest())
+      call entry%harvest(handle, second, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(second%has_vert_stagger())
+      call second%set_vert_stagger(VERTICAL_STAGGER_EDGE)
+      call entry%resolve_deferred(second, rc=status)
+      @assertEqual(0, status)
+
+      held = entry%get_vertical_stagger()
+      @assertEqual(VERTICAL_STAGGER_CENTER%to_string(), held%to_string())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_stagger_marked_entry_is_filled_once
 
    ! --- VerticalOrientationCharacteristic ---
 
@@ -1602,6 +1872,279 @@ contains
       @assertTrue(a%get_signature() /= b%get_signature())
    end subroutine test_ungridded_dims_get_signature_distinguishes_values
 
+   ! A DEFERRED entry takes the dims the provider recorded on its Field and
+   ! becomes SPECIFIED.
+   @test
+   subroutine test_ungridded_dims_deferred_fills_from_field()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_ungridded_dims())
+      @assertTrue(defaults%get_ungridded_dims() == UngriddedDims([2]))
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2]))
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_deferred_fills_from_field
+
+   @test
+   subroutine test_ungridded_dims_deferred_fills_from_bundle()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           ungridded_dims=UngriddedDims([2, 3]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%get_ungridded_dims() == UngriddedDims([2, 3]))
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2, 3]))
+   end subroutine test_ungridded_dims_deferred_fills_from_bundle
+
+   ! Recorded empty dims are a value (a 2-D file): the DEFERRED entry takes
+   ! them and is settled, unlike nothing recorded.
+   @test
+   subroutine test_ungridded_dims_deferred_takes_recorded_empty()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(UngriddedDims) :: held
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims(), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_ungridded_dims())
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_ungridded_dims()
+      @assertEqual(0, held%get_num_ungridded())
+   end subroutine test_ungridded_dims_deferred_takes_recorded_empty
+
+   ! Nothing recorded (the item reads back as mirror) never fills a DEFERRED
+   ! entry and never conflicts with a SPECIFIED one.
+   @test
+   subroutine test_ungridded_dims_nothing_recorded_changes_nothing()
+      type(UngriddedDimsCharacteristic) :: deferred, declared
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call deferred%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call deferred%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_ungridded_dims())
+      call deferred%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(deferred%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+
+      declared = UngriddedDimsCharacteristic(UngriddedDims([3]))
+      call declared%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_ungridded_dims())
+      call declared%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(declared%get_ungridded_dims() == UngriddedDims([3]))
+      @assertEqual('', declared%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_nothing_recorded_changes_nothing
+
+   ! A declared entry is read too, so that a provider that records other
+   ! dims is caught: the declared value stays and the conflict names the
+   ! item and both values.
+   @test
+   subroutine test_ungridded_dims_declared_differs_from_recorded()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims([3]))
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_ungridded_dims())
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([3]))
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           'ungridded dims: item A:X declares [') == 1)
+      @assertTrue(index(entry%resolution_conflict('A:X'), &
+           "'ungridded_dims: deferred' to take the provider's") > 0)
+      @assertTrue(entry%resolution_conflict('A:X') /= &
+           'ungridded dims: item A:X declares [] but its provider recorded []')
+   end subroutine test_ungridded_dims_declared_differs_from_recorded
+
+   ! A declared none is a concrete value too: a provider that records dims
+   ! conflicts with it, and one that records none matches it.
+   @test
+   subroutine test_ungridded_dims_declared_none_vs_recorded()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, recorded_empty
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      character(:), allocatable :: expected
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      expected = 'ungridded dims: item A:X declares [] but its provider ' // &
+           'recorded [NONE:2(NONE)]; declare ' // &
+           "'ungridded_dims: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims())
+      call recorded_empty%set_ungridded_dims(UngriddedDims())
+      call entry%resolve_deferred(recorded_empty, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_declared_none_vs_recorded
+
+   ! Dims that print alike but differ in coordinates are a conflict whose
+   ! message says so.
+   @test
+   subroutine test_ungridded_dims_conflict_in_coordinates()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: recorded
+      character(:), allocatable :: expected
+      integer :: status
+
+      entry = UngriddedDimsCharacteristic( &
+           UngriddedDims([UngriddedDim([1., 2.])]))
+      call recorded%set_ungridded_dims( &
+           UngriddedDims([UngriddedDim([1., 3.])]))
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+
+      expected = 'ungridded dims: item A:X declares [NONE:2(NONE)] but ' // &
+           'its provider recorded [NONE:2(NONE)] (the printed dims are ' // &
+           'equal; dimension 1 differs in coordinates); declare ' // &
+           "'ungridded_dims: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_conflict_in_coordinates
+
+   ! The same value recorded as declared passes.
+   @test
+   subroutine test_ungridded_dims_declared_equals_recorded()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = UngriddedDimsCharacteristic(UngriddedDims([2]))
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2]))
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_declared_equals_recorded
+
+   ! A MIRRORED entry takes nothing from the provider: it is filled from its
+   ! export, so it neither asks for a harvest nor holds the dims after one.
+   @test
+   subroutine test_ungridded_dims_mirrored_takes_nothing_from_harvest()
+      type(UngriddedDimsCharacteristic) :: entry
+      type(UngriddedDims) :: held
+      type(CharacteristicDefaults) :: defaults, from_field
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      integer :: status
+
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, ungridded_dims=UngriddedDims([2]), rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_MIRRORED)
+      @assertFalse(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_ungridded_dims())
+
+      call from_field%set_ungridded_dims(UngriddedDims([2]))
+      call entry%resolve_deferred(from_field, rc=status)
+      @assertEqual(0, status)
+      held = entry%get_ungridded_dims()
+      @assertEqual(0, held%get_num_ungridded())
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_MIRRORED)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_ungridded_dims_mirrored_takes_nothing_from_harvest
+
    ! --- build_transform/get_signature for the four real, moved
    ! implementations - ports
    ! Test_Characteristic.pf's/Test_GeomCharacteristic.pf's own
@@ -1791,6 +2334,150 @@ contains
       @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_both_params_incompatible
+
+   ! The regrid method a provider recorded on its Field is read back when
+   ! the entry declares none, and is used by the regrid.
+   @test
+   subroutine test_geometry_harvest_reads_param_from_field()
+      type(GeometryCharacteristic) :: provider, entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: param
+      integer :: status
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call set_param_on_field(field, param)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1')
+      @assertTrue(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_regridder_param())
+      @assertTrue(defaults%get_regridder_param() == param)
+
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%has_regridder_param())
+      @assertFalse(entry%wants_harvest())
+
+      ! A Field with no note leaves the defaults without a param.
+      defaults = CharacteristicDefaults()
+      field = ESMF_FieldEmptyCreate(name='g', rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      provider = GeometryCharacteristic(geom_id='1')
+      call provider%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_regridder_param())
+   end subroutine test_geometry_harvest_reads_param_from_field
+
+   @test
+   subroutine test_geometry_harvest_reads_param_from_bundle()
+      type(GeometryCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: param
+      type(ESMF_Info), allocatable :: info
+      integer :: status
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      info = param%make_info(rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, regridder_param_info=info, rc=status)
+      @assertEqual(0, status)
+      call ESMF_InfoDestroy(info, rc=status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1')
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_regridder_param())
+      @assertTrue(defaults%get_regridder_param() == param)
+   end subroutine test_geometry_harvest_reads_param_from_bundle
+
+   ! A param the entry declares is not replaced by the provider's note.
+   @test
+   subroutine test_geometry_declared_param_not_overwritten_by_harvest()
+      type(GeometryCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, from_field
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      type(EsmfRegridderParam) :: declared, noted, kept
+      integer :: status
+
+      declared = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_PATCH)
+      noted = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call set_param_on_field(field, noted)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = GeometryCharacteristic(geom_id='1', regridder_param=declared)
+      @assertFalse(entry%wants_harvest())
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(defaults%has_regridder_param())
+
+      ! Even defaults that carry a param (another entry's harvest) are ignored.
+      call from_field%set_regridder_param(noted)
+      call entry%resolve_deferred(from_field, rc=status)
+      @assertEqual(0, status)
+      call entry%get_regridder_param(kept, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(kept == declared)
+   end subroutine test_geometry_declared_param_not_overwritten_by_harvest
+
+   ! A read-back param on both sides is incompatible at build_transform,
+   ! as for two declared ones.
+   @test
+   subroutine test_geometry_read_back_param_on_both_sides_incompatible()
+      type(GeometryCharacteristic) :: src, dst
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Geom) :: src_geom, dst_geom
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      src_geom = make_latlon_geom(12, 13, status)
+      @assertEqual(0, status)
+      dst_geom = make_latlon_geom(6, 7, status)
+      @assertEqual(0, status)
+      call defaults%set_regridder_param( &
+           EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE))
+      src = GeometryCharacteristic(geom_id='1', geom=src_geom)
+      dst = GeometryCharacteristic(geom_id='2', geom=dst_geom, &
+           regridder_param=EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_PATCH))
+
+      call src%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      call src%build_transform(dst, transformer, rc=status)
+
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+   end subroutine test_geometry_read_back_param_on_both_sides_incompatible
+
+   subroutine set_param_on_field(field, param)
+      type(ESMF_Field), intent(inout) :: field
+      type(EsmfRegridderParam), intent(in) :: param
+
+      type(ESMF_Info), allocatable :: info
+      integer :: status
+
+      info = param%make_info(rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, regridder_param_info=info, rc=status)
+      @assertEqual(0, status)
+      call ESMF_InfoDestroy(info, rc=status)
+   end subroutine set_param_on_field
 
    ! A FIELD tip gets the Field regrid, a VECTOR or BRACKET tip the bundle
    ! regrid. Every other item shape is unsupported and builds nothing.
@@ -2220,5 +2907,427 @@ contains
       call set_field_dictionary_config(FieldDictionaryConfig(node))
       call ESMF_HConfigDestroy(node)
    end subroutine use_validation
+
+   ! A grid a provider records is read through the vertical grid manager,
+   ! so the tests register theirs there.
+   function registered_basic_grid(num_levels) result(vgrid)
+      integer, intent(in) :: num_levels
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=num_levels), rc=status)
+      @assertEqual(0, status)
+   end function registered_basic_grid
+
+   function registered_fixed_grid(levels) result(vgrid)
+      real, intent(in) :: levels(:)
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      type(FixedLevelsVerticalGrid) :: fixed
+      integer :: status
+
+      call fixed%initialize(FixedLevelsVerticalGridSpec('pressure', levels, &
+           'hPa'), rc=status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid(fixed, rc=status)
+      @assertEqual(0, status)
+   end function registered_fixed_grid
+
+   function recorded_defaults() result(defaults)
+      type(CharacteristicDefaults) :: defaults
+
+      call defaults%set_harvest_scope()
+   end function recorded_defaults
+
+   @test
+   subroutine test_vertical_grid_marked_fills_from_memberless_bundle()
+      type(VerticalGridCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      class(mapl_VerticalGrid), allocatable :: held
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, vgrid=recorded, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vgrid())
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(defaults))
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      held = entry%get_vgrid()
+      @assertEqual(recorded%get_id(), held%get_id())
+      @assertEqual(3, held%get_num_layers())
+      @assertFalse(entry%wants_harvest())
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_vertical_grid_marked_fills_from_memberless_bundle
+
+   ! Component scope: a marked entry neither takes the component's grid nor
+   ! is dropped for the lack of one; an unmarked entry does both.
+   @test
+   subroutine test_vertical_grid_marked_ignores_component_grid()
+      type(VerticalGridCharacteristic) :: marked, plain
+      type(CharacteristicDefaults) :: with_grid, without_grid
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_basic_grid(91, 5, component_grid)
+      with_grid = CharacteristicDefaults(vgrid=component_grid)
+      call with_grid%set_component_scope()
+      call without_grid%set_component_scope()
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(marked%has_vgrid())
+      @assertFalse(marked%drop_if_unsupplied(without_grid))
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(plain%drop_if_unsupplied(without_grid))
+      call plain%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(plain%wants_harvest())
+   end subroutine test_vertical_grid_marked_ignores_component_grid
+
+   ! Harvest scope: an unmarked DEFERRED entry is the component's to settle,
+   ! so a recorded grid neither fills nor drops it.
+   @test
+   subroutine test_vertical_grid_unmarked_ignores_recorded_grid()
+      type(VerticalGridCharacteristic) :: plain
+      type(CharacteristicDefaults) :: defaults, empty
+      class(mapl_VerticalGrid), allocatable :: recorded
+      integer :: status
+
+      call make_basic_grid(92, 3, recorded)
+      defaults = CharacteristicDefaults(vgrid=recorded)
+      call defaults%set_harvest_scope()
+      empty = recorded_defaults()
+
+      call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(plain%wants_harvest())
+      call plain%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(plain%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(plain%drop_if_unsupplied(empty))
+   end subroutine test_vertical_grid_unmarked_ignores_recorded_grid
+
+   @test
+   subroutine test_vertical_grid_declared_differs_from_recorded()
+      type(VerticalGridCharacteristic) :: differs, same_shape
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      class(mapl_VerticalGrid), allocatable :: declared, declared_3
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call make_basic_grid(93, 5, declared)
+      differs = VerticalGridCharacteristic(vgrid=declared)
+      @assertTrue(differs%wants_harvest())
+      defaults = recorded_defaults()
+      call differs%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call differs%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           'vertical grid: item A:X declares a grid of 5 layers') == 1)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           'but its provider recorded a grid of 3 layers') > 0)
+      @assertTrue(index(differs%resolution_conflict('A:X'), &
+           "declare 'vertical_grid: deferred'") > 0)
+
+      ! Another Basic grid of the same level count matches (legacy rule).
+      call make_basic_grid(94, 3, declared_3)
+      same_shape = VerticalGridCharacteristic(vgrid=declared_3)
+      defaults = recorded_defaults()
+      call same_shape%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call same_shape%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', same_shape%resolution_conflict('A:X'))
+   end subroutine test_vertical_grid_declared_differs_from_recorded
+
+   ! A provider that records a NONE stagger and no grid says the item has no
+   ! vertical dimension: the marked entry goes. With nothing recorded it
+   ! waits.
+   @test
+   subroutine test_vertical_grid_marked_dropped_when_none_recorded()
+      type(VerticalGridCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, nothing
+      type(ESMF_FieldBundle) :: bundle, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+      bare = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+
+      nothing = recorded_defaults()
+      call entry%harvest(bare_handle, nothing, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(nothing, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(nothing))
+
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%drop_if_unsupplied(defaults))
+   end subroutine test_vertical_grid_marked_dropped_when_none_recorded
+
+   @test
+   subroutine test_orientation_marked_takes_recorded_basic_grid()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, vgrid=recorded, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(defaults%has_vert_direction())
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(defaults))
+
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UNSPECIFIED)
+      @assertTrue(entry%is_directionless())
+      @assertFalse(entry%wants_harvest())
+   end subroutine test_orientation_marked_takes_recorded_basic_grid
+
+   ! An explicit recorded alignment is taken even on a Basic grid, which
+   ! has no direction of its own (the entry stays directionless).
+   @test
+   subroutine test_orientation_marked_takes_recorded_alignment()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      integer :: status
+
+      recorded => registered_basic_grid(3)
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, vert_alignment=VALIGN_UP, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UP)
+      @assertTrue(entry%is_directionless())
+   end subroutine test_orientation_marked_takes_recorded_alignment
+
+   ! Component scope: a marked entry does not take the component grid's
+   ! direction and is not dropped for the lack of a grid.
+   @test
+   subroutine test_orientation_marked_ignores_component_grid()
+      type(VerticalOrientationCharacteristic) :: marked
+      type(CharacteristicDefaults) :: with_grid, without_grid
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_fixed_grid(95, [10., 20., 30.], component_grid)
+      with_grid = CharacteristicDefaults(vgrid=component_grid)
+      call with_grid%set_component_scope()
+      call without_grid%set_component_scope()
+
+      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call marked%set_waits_for_provider()
+      call marked%resolve_deferred(with_grid, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertFalse(marked%drop_if_unsupplied(without_grid))
+   end subroutine test_orientation_marked_ignores_component_grid
+
+   @test
+   subroutine test_orientation_declared_differs_from_recorded()
+      type(VerticalOrientationCharacteristic) :: entry, basic_side
+      type(CharacteristicDefaults) :: defaults
+      type(ESMF_Field) :: field
+      type(GraphStateItem) :: handle
+      class(mapl_VerticalGrid), pointer :: recorded
+      character(:), allocatable :: expected
+      integer :: status
+
+      recorded => registered_fixed_grid([30., 20., 10.])
+      field = ESMF_FieldEmptyCreate(name='f', rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldSet(field, vgrid=recorded, vert_alignment=VALIGN_DOWN, &
+           rc=status)
+      @assertEqual(0, status)
+      call handle%set(field, rc=status)
+      @assertEqual(0, status)
+
+      entry = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP)
+      @assertTrue(entry%wants_harvest())
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_UP)
+      expected = 'vertical orientation: item A:X declares upward but ' // &
+           'its provider recorded downward; declare ' // &
+           "'vertical_alignment: deferred' to take the provider's"
+      @assertEqual(expected, entry%resolution_conflict('A:X'))
+
+      ! A directionless (Basic) side orders no data, so nothing conflicts.
+      basic_side = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP, &
+           directionless=.true.)
+      defaults = recorded_defaults()
+      call basic_side%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call basic_side%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', basic_side%resolution_conflict('A:X'))
+   end subroutine test_orientation_declared_differs_from_recorded
+
+   ! The direction an entry took from its component's grid is a default.
+   @test
+   subroutine test_orientation_component_default_never_conflicts()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: component, recorded
+      class(mapl_VerticalGrid), allocatable :: component_grid
+      integer :: status
+
+      call make_fixed_grid(96, [10., 20., 30.], component_grid)
+      component = CharacteristicDefaults(vgrid=component_grid)
+      call component%set_component_scope()
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%resolve_deferred(component, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(entry%wants_harvest())
+
+      recorded = recorded_defaults()
+      call recorded%set_vert_direction(VCOORD_DIRECTION_DOWN, .false.)
+      call entry%resolve_deferred(recorded, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_orientation_component_default_never_conflicts
+
+   @test
+   subroutine test_orientation_declared_equal_to_recorded_passes()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults
+      integer :: status
+
+      entry = VerticalOrientationCharacteristic(VCOORD_DIRECTION_DOWN)
+      defaults = recorded_defaults()
+      call defaults%set_vert_direction(VCOORD_DIRECTION_DOWN, .false.)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_direction() == VCOORD_DIRECTION_DOWN)
+      @assertEqual('', entry%resolution_conflict('A:X'))
+   end subroutine test_orientation_declared_equal_to_recorded_passes
+
+   @test
+   subroutine test_orientation_marked_dropped_when_none_recorded()
+      type(VerticalOrientationCharacteristic) :: entry
+      type(CharacteristicDefaults) :: defaults, nothing
+      type(ESMF_FieldBundle) :: bundle, bare
+      type(GraphStateItem) :: handle, bare_handle
+      integer :: status
+
+      bundle = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(bundle, &
+           vert_staggerloc=VERTICAL_STAGGER_NONE, rc=status)
+      @assertEqual(0, status)
+      call handle%set(bundle, rc=status)
+      @assertEqual(0, status)
+      bare = ESMF_FieldBundleCreate(multiflag=.true., rc=status)
+      @assertEqual(0, status)
+      call bare_handle%set(bare, rc=status)
+      @assertEqual(0, status)
+
+      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_waits_for_provider()
+
+      nothing = recorded_defaults()
+      call entry%harvest(bare_handle, nothing, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(nothing, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(entry%drop_if_unsupplied(nothing))
+
+      defaults = recorded_defaults()
+      call entry%harvest(handle, defaults, rc=status)
+      @assertEqual(0, status)
+      call entry%resolve_deferred(defaults, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%drop_if_unsupplied(defaults))
+   end subroutine test_orientation_marked_dropped_when_none_recorded
 
 end module Test_StateItemCharacteristicSubclasses

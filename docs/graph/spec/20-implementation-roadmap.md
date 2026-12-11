@@ -757,7 +757,7 @@ as follows, rather than filing one proposal spanning all three.
   trigger (§16.1's "after borrower execution" step) is not implemented -
   `ComponentGraph`'s demand-driven `update()` only does active work for a
   `TransformGraphNode` frame (confirmed by reading
-  `ComponentGraph_DemandDrivenUpdate.F90` directly), and the real trigger
+  `HierarchyGraph_DemandDrivenUpdate.F90` directly), and the real trigger
   event (the borrower's own GridComp run / `MethodGraphNode` invocation
   completing) has no invocation-completion hook in the codebase yet for
   ordinary (non-callback) components - building one is Phase 4
