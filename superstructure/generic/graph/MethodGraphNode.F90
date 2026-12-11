@@ -18,7 +18,7 @@
 ! ComponentGraph%bind_port() used for TransformGraphNode ports.
 ! MethodGraphNode is permanently excluded from
 ! ComponentGraph's demand-driven dispatch (a no-op class
-! default branch in mapl_ComponentGraph_DemandDrivenUpdate_smod), so no shared
+! default branch in mapl_HierarchyGraph_DemandDrivenUpdate_smod), so no shared
 ! traversal code needs a per-node-kind binding-storage branch.
 !
 ! Import/export as one conceptual method-argument state, and no separate

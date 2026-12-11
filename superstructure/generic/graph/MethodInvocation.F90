@@ -19,7 +19,7 @@
 ! NodeRevision, so it is testable on a synthetic graph.
 !
 ! Collect-then-process, not one combined loop (same gfortran-safety posture
-! as ComponentGraph_DemandDrivenUpdate.F90 and DependencyNetwork.F90, where
+! as HierarchyGraph_DemandDrivenUpdate.F90 and DependencyNetwork.F90, where
 ! recursive procedures corrupted locals under gfortran).
 ! collect_bound_names() keeps the StateItemMemberMap iterator loop to
 ! iteration and plain array-element assignment, with no call to any other
