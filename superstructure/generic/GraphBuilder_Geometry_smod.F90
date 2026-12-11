@@ -6,22 +6,28 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Geometry_smod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
-   use mapl_GraphNode_mod, only: GraphNode
-   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
+   use mapl_StateItemNodeWalk_mod, only: for_each_state_item_node
    use mapl_GeometrySpec_mod, only: GEOMETRY_FROM_CHILD, GEOMETRY_FROM_PARENT
    use mapl_GeomId_mod, only: GeomId
    use mapl_GeomProxyField_mod, only: new_geom_proxy_item, &
         add_geom_proxy_identity
+   use mapl_UnownedGeom_mod, only: get_unowned_geom
    use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_MultiState_mod, only: MultiState
    use mapl_geom_api, only: MAPL_GeomGetId
    use mapl_field_api, only: MAPL_FieldGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleGet
    use esmf, only: ESMF_StateGet, ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_FieldStatus_Flag, ESMF_FieldGet, ESMF_FieldIsCreated, ESMF_FieldBundleIsCreated, ESMF_FieldBundleGet, &
         operator(==), ESMF_FIELDSTATUS_GRIDSET, ESMF_FIELDSTATUS_COMPLETE
    use mapl_ErrorHandling_mod
    implicit none(type, external)
+
+   ! Which way wire_geometry adds the edge: PULL from a child into this
+   ! component, PUSH from this component into a child.
+   integer, parameter :: GEOMETRY_PULL = 1
+   integer, parameter :: GEOMETRY_PUSH = 2
 
 contains
 
@@ -95,10 +101,6 @@ contains
       type(ESMF_Geom) :: geom
       class(VerticalGrid), pointer :: vgrid
       type(ComponentGraph), pointer :: graph
-      type(NodeIdSet), target :: node_ids
-      type(NodeIdSetIterator) :: iter
-      class(GraphNode), pointer :: node
-      type(StateItemDescriptor), pointer :: descriptor
 
       if (this%has_geom()) then
          geom = this%get_geom(_RC)
@@ -109,72 +111,81 @@ contains
       call defaults%set_component_scope()
 
       graph => this%get_component_graph()
-      node_ids = graph%get_node_ids()
-      associate (e => node_ids%ftn_end())
-         iter = node_ids%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            node => graph%get_node(iter%of())
-            if (.not. associated(node)) cycle
-            select type (node)
-            class is (StateItemNode)
-               descriptor => node%get_descriptor()
-               call descriptor%resolve_deferred(defaults, _RC)
-               call descriptor%drop_unsupplied(defaults, _RC)
-            end select
-         end do
-      end associate
+      call for_each_state_item_node(graph, resolve_one, _RC)
 
       _RETURN(_SUCCESS)
+   contains
+
+      subroutine resolve_one(node, rc)
+         class(StateItemNode), target, intent(inout) :: node
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         type(StateItemDescriptor), pointer :: descriptor
+
+         descriptor => node%get_descriptor()
+         call descriptor%resolve_deferred(defaults, _RC)
+         call descriptor%drop_unsupplied(defaults, _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine resolve_one
+
    end subroutine graphbuilder_resolve_deferred
 
    ! Fills still-DEFERRED characteristics, and settled ones still missing a
    ! creation value, from what the component's own phase put on the item's
-   ! field or bundle (a component with no default geom supplies it there).
-   ! Walks the subtree.
-   module recursive subroutine graphbuilder_harvest_deferred(this, rc)
+   ! field or bundle (a component with no default geom supplies it there),
+   ! and reads back the regrid method a provider recorded. Walks the subtree.
+   module subroutine graphbuilder_harvest_deferred(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
 
-      integer :: status, i
-      type(ComponentGraph), pointer :: graph
-      type(NodeIdSet), target :: node_ids
-      type(NodeIdSetIterator) :: iter
-      class(GraphNode), pointer :: node
-      type(StateItemDescriptor), pointer :: descriptor
-      type(OuterMetaComponent), pointer :: child_meta
-      type(GriddedComponentDriver), pointer :: driver
+      integer :: status
       type(MultiState) :: states
-      character(:), allocatable :: child_name
 
-      driver => this%get_user_gc_driver()
-      states = driver%get_states()
-
-      graph => this%get_component_graph()
-      node_ids = graph%get_node_ids()
-      associate (e => node_ids%ftn_end())
-         iter = node_ids%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            node => graph%get_node(iter%of())
-            if (.not. associated(node)) cycle
-            select type (node)
-            class is (StateItemNode)
-               descriptor => node%get_descriptor()
-               if (size(descriptor%get_unresolved_kinds()) == 0 .and. &
-                    size(descriptor%get_incomplete_kinds()) == 0) cycle
-               call fill_deferred_from_handle(states, node, descriptor, _RC)
-            end select
-         end do
-      end associate
-
-      do i = 1, this%get_num_children()
-         child_name = this%get_child_name(i, _RC)
-         child_meta => this%get_child_outer_meta(child_name, _RC)
-         call graphbuilder_harvest_deferred(child_meta, _RC)
-      end do
+      call for_each_descendant(this, harvest_one, _RC)
 
       _RETURN(_SUCCESS)
+   contains
+
+      subroutine harvest_one(meta, descend, rc)
+         class(OuterMetaComponent), target, intent(inout) :: meta
+         logical, intent(out) :: descend
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         type(ComponentGraph), pointer :: graph
+         type(GriddedComponentDriver), pointer :: driver
+
+         descend = .true.
+         driver => meta%get_user_gc_driver()
+         states = driver%get_states()
+
+         graph => meta%get_component_graph()
+         call for_each_state_item_node(graph, harvest_node, _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine harvest_one
+
+      ! Per-node op for harvest_one; states is the component's, set there.
+      subroutine harvest_node(node, rc)
+         class(StateItemNode), target, intent(inout) :: node
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         type(StateItemDescriptor), pointer :: descriptor
+
+         descriptor => node%get_descriptor()
+         if (size(descriptor%get_unresolved_kinds()) == 0 .and. &
+              size(descriptor%get_incomplete_kinds()) == 0 .and. &
+              .not. descriptor%wants_harvest()) then
+            _RETURN(_SUCCESS)
+         end if
+         call fill_deferred_from_handle(states, node, descriptor, _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine harvest_node
+
    end subroutine graphbuilder_harvest_deferred
 
    logical function status_has_geom(field_status) result(has_geom)
@@ -184,9 +195,26 @@ contains
            field_status == ESMF_FIELDSTATUS_COMPLETE
    end function status_has_geom
 
+   ! The member count, and for a memberless bundle the geom its Info records
+   ! (unallocated when none).
+   subroutine get_bundle_geom_if_recorded(bundle, field_count, geom, rc)
+      type(ESMF_FieldBundle), intent(in) :: bundle
+      integer, intent(out) :: field_count
+      type(ESMF_Geom), allocatable, intent(out) :: geom
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
+      if (field_count == 0) call MAPL_FieldBundleGet(bundle, geom=geom, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine get_bundle_geom_if_recorded
+
    ! Reads the geom off the component's field or bundle of that name (the
    ! handle's, if already bound), lets each characteristic harvest its own
-   ! recorded value, and offers both to the node's characteristics.
+   ! recorded value, and offers both to the node's characteristics. Without
+   ! a geom, only a node that wants a harvest goes on, with no geom offered.
    ! Read-only: the handle is not bound here. An item the component has not
    ! realized yet is left alone: a later pass finds it.
    subroutine fill_deferred_from_handle(states, node, descriptor, rc)
@@ -203,13 +231,15 @@ contains
       type(ESMF_FieldBundle) :: bundle
       type(ESMF_FieldStatus_Flag) :: field_status
       type(ESMF_Geom), allocatable :: geom
+      type(ESMF_Geom) :: bundle_geom
+      type(ESMF_Geom), allocatable :: memberless_geom
       type(CharacteristicDefaults) :: defaults
       type(GeomId) :: geom_id
       logical :: has_id
       integer :: field_count
       character(:), allocatable :: name
       type(GraphStateItem) :: realized
-      logical :: payload_has_geom
+      logical :: payload_has_geom, have_geom
 
       _RETURN_UNLESS(node%has_short_name())
       name = node%get_short_name()
@@ -230,15 +260,16 @@ contains
       end if
 
       ! Likewise a bundle only created at advertise. Members are the reliable
-      ! source of a bundle's geom (ESMF has no status query for it); a
-      ! memberless bundle's geom, if any, came from the descriptor, which
-      ! therefore already has it.
+      ! source of a bundle's geom (ESMF has no status query for it). A
+      ! memberless bundle has a geom only if its Info records one, which a
+      ! provider that fills the bundle itself (ExtData) sets.
       if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
          bundle = handle%get_field_bundle(_RC)
-         call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
-         payload_has_geom = field_count > 0
+         call get_bundle_geom_if_recorded(bundle, field_count, memberless_geom, _RC)
+         payload_has_geom = field_count > 0 .or. allocated(memberless_geom)
       end if
 
+      have_geom = payload_has_geom
       if (.not. payload_has_geom) then
          call states%get_state(state, node%get_state_intent(), _RC)
          call ESMF_StateGet(state, itemName=name, itemType=item_kind, _RC)
@@ -246,33 +277,46 @@ contains
             call ESMF_StateGet(state, itemName=name, field=field, _RC)
             _RETURN_UNLESS(ESMF_FieldIsCreated(field))
             call ESMF_FieldGet(field, status=field_status, _RC)
-            _RETURN_UNLESS(status_has_geom(field_status))
+            have_geom = status_has_geom(field_status)
          else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
             call ESMF_StateGet(state, itemName=name, fieldbundle=bundle, _RC)
             _RETURN_UNLESS(ESMF_FieldBundleIsCreated(bundle))
-            call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
-            _RETURN_UNLESS(field_count > 0)
+            call get_bundle_geom_if_recorded(bundle, field_count, memberless_geom, _RC)
+            have_geom = field_count > 0 .or. allocated(memberless_geom)
          else
             _RETURN(_SUCCESS)
          end if
+         ! With no geom there may still be a note to read back (the regrid
+         ! method), so a characteristic that wants one keeps the node.
+         _RETURN_UNLESS(have_geom .or. descriptor%wants_harvest())
       end if
 
-      ! A bundle's geom is read from ESMF: MAPL_FieldBundleGet returns it
+      ! A bundle's geom is read from ESMF: ESMF_FieldBundleGet returns it
       ! only when the bundle Info records one, and members are the source
-      ! here (see above).
-      if (item_kind == ESMF_STATEITEM_FIELD) then
-         call MAPL_FieldGet(field, geom=geom, _RC)
+      ! here (see above). The node keeps this geom and derived fields share
+      ! it, so the bundle's own wrapper, freed when it empties, is replaced.
+      if (.not. have_geom) then
+         defaults = CharacteristicDefaults()
       else
-         allocate(geom)
-         call ESMF_FieldBundleGet(bundle, geom=geom, _RC)
-      end if
+         if (item_kind == ESMF_STATEITEM_FIELD) then
+            call MAPL_FieldGet(field, geom=geom, _RC)
+         else if (allocated(memberless_geom)) then
+            allocate(geom)
+            call get_unowned_geom(memberless_geom, geom, _RC)
+         else
+            call ESMF_FieldBundleGet(bundle, geom=bundle_geom, _RC)
+            allocate(geom)
+            call get_unowned_geom(bundle_geom, geom, _RC)
+         end if
 
-      geom_id = MAPL_GeomGetId(geom, isPresent=has_id)
-      if (has_id) then
-         defaults = CharacteristicDefaults(geom=geom, geom_id=geom_id)
-      else
-         defaults = CharacteristicDefaults(geom=geom)
+         geom_id = MAPL_GeomGetId(geom, isPresent=has_id)
+         if (has_id) then
+            defaults = CharacteristicDefaults(geom=geom, geom_id=geom_id)
+         else
+            defaults = CharacteristicDefaults(geom=geom)
+         end if
       end if
+      call defaults%set_harvest_scope()
       if (item_kind == ESMF_STATEITEM_FIELD) then
          call realized%set(field, _RC)
       else
@@ -280,6 +324,7 @@ contains
       end if
       call descriptor%harvest(realized, defaults, _RC)
       call descriptor%resolve_deferred(defaults, _RC)
+      call descriptor%drop_unsupplied(defaults, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine fill_deferred_from_handle
@@ -333,90 +378,46 @@ contains
       character(*), intent(in) :: provider_name
       integer, optional, intent(out) :: rc
 
-      integer :: status
-      type(ComponentGraph), pointer :: this_graph
-      type(ComponentGraph), pointer :: child_graph
-      type(DependencyNetworkId) :: net_id
-      type(NodeId), pointer :: existing
-      type(NodeId) :: this_own_id
-      type(NodeId) :: child_own_id
-      type(NodeId) :: final_id
-      type(NodeId), allocatable :: intermediate_ids(:)
-      type(OuterMetaComponent), pointer :: child_meta
-      type(StateItemCharacteristicMap), target :: this_map, child_map
-      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
-      character(:), allocatable :: unsupported
-      character(:), allocatable :: assertion_message
-      type(GeomId) :: this_own_geom_id
-      type(GeomId) :: provider_geom_id
-
-      this_graph => this%get_component_graph()
-      net_id = this_graph%get_forward_network_id(_RC)
-      existing => this_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, GEOMETRY_ITEM_NAME))
-      _ASSERT(associated(existing), 'GraphBuilder: resolve_geometry_from_child called before this component advertised its own geometry')
-      this_own_id = existing
-
-      child_meta => this%get_child_outer_meta(provider_name, _RC)
-      child_graph => child_meta%get_component_graph()
-      existing => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, GEOMETRY_ITEM_NAME))
-      assertion_message = 'GraphBuilder: resolve_geometry_from_child - child "' // provider_name // &
-           '" has not advertised its own geometry yet'
-      _ASSERT(associated(existing), assertion_message)
-      child_own_id = existing
-
-      ! `this%get_geom_id()%get_value()` is not a valid designator
-      ! (NAG rejects it); bind the intermediate result first.
-      this_own_geom_id = this%get_geom_id()
-      provider_geom_id = child_meta%get_geom_id()
-      call add_geom_proxy_identity(child_map, provider_geom_id)
-      call add_geom_proxy_identity(this_map, this_own_geom_id)
-
-      ! Same dispatch shape as resolve_one: direct edge on
-      ! exact match, else extension chain. A mismatch should be
-      ! unreachable given GeometrySpec's exclusive resolution, but goes
-      ! through the real path rather than being assumed away.
-      mismatched = find_mismatched_characteristics(child_map, this_map, _RC)
-      if (size(mismatched) == 0) then
-         call this_graph%add_dependency(net_id, child_own_id, this_own_id, _RC)
-         _RETURN(_SUCCESS)
-      end if
-
-      call find_or_build_extension_chain(this_graph, net_id, child_own_id, &
-           child_map, this_map, mismatched, final_id, intermediate_ids, unsupported, _RC)
-      assertion_message = 'GraphBuilder: geometry from child ' // provider_name // &
-            ' does not match the receiving component own resolved geometry (unsupported: ' // &
-            unsupported // ') - should be unreachable given GeometrySpec own exclusive resolution'
-      _ASSERT(unsupported == '', assertion_message)
-      ! No materialize_extension_chain call: component-level entries hold
-      ! only a geom id, so the geometry build_transform reports unsupported
-      ! and `unsupported` is never '' in practice. The assertion above flags
-      ! this site if that changes.
-
-      call this_graph%add_dependency(net_id, final_id, this_own_id, _RC)
-
-      _RETURN(_SUCCESS)
+      ! Pass rc through unwrapped so this wrapper adds no exception layer.
+      call wire_geometry(this, provider_name, GEOMETRY_PULL, rc=rc)
    end subroutine resolve_geometry_from_child
 
    ! Push direction: adds a dependency edge, in the forward network, from
    ! this (parent)'s geometry NodeId to the named child's, through the
-   ! CHILD's graph via the framework-internal get_child_component_graph()
-   ! carve-out.
+   ! CHILD's graph.
    module subroutine push_geometry_to_child(this, child_name, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: child_name
       integer, optional, intent(out) :: rc
 
+      ! Pass rc through unwrapped so this wrapper adds no exception layer.
+      call wire_geometry(this, child_name, GEOMETRY_PUSH, rc=rc)
+   end subroutine push_geometry_to_child
+
+   ! Adds the geometry edge between this component and the named child.
+   ! The edge, and any extension chain, goes on the graph that owns the
+   ! destination node: this_graph for PULL, the child's graph for PUSH
+   ! (add_dependency admits the other side as a cross-component endpoint).
+   subroutine wire_geometry(this, child_name, direction, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: child_name
+      integer, intent(in) :: direction
+      integer, optional, intent(out) :: rc
+
       integer :: status
       type(ComponentGraph), pointer :: this_graph
       type(ComponentGraph), pointer :: child_graph
-      type(DependencyNetworkId) :: child_net_id
+      type(ComponentGraph), pointer :: owner_graph
+      type(DependencyNetworkId) :: net_id
       type(NodeId), pointer :: existing
       type(NodeId) :: this_own_id
       type(NodeId) :: child_own_id
+      type(NodeId) :: source_id, dest_id
       type(NodeId) :: final_id
       type(NodeId), allocatable :: intermediate_ids(:)
       type(OuterMetaComponent), pointer :: child_meta
       type(StateItemCharacteristicMap), target :: this_map, child_map
+      type(StateItemCharacteristicMap), pointer :: source_map, dest_map
       type(StateItemCharacteristicKind), allocatable :: mismatched(:)
       character(:), allocatable :: unsupported
       character(:), allocatable :: assertion_message
@@ -425,46 +426,80 @@ contains
 
       this_graph => this%get_component_graph()
       existing => this_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, GEOMETRY_ITEM_NAME))
-      _ASSERT(associated(existing), 'GraphBuilder: push_geometry_to_child called before this component advertised its own geometry')
+      if (direction == GEOMETRY_PULL) then
+         assertion_message = 'GraphBuilder: resolve_geometry_from_child called before this component advertised its own geometry'
+      else
+         assertion_message = 'GraphBuilder: push_geometry_to_child called before this component advertised its own geometry'
+      end if
+      _ASSERT(associated(existing), assertion_message)
       this_own_id = existing
 
-      child_graph => this%get_child_component_graph(child_name, _RC)
+      ! Same ComponentGraph that get_child_component_graph() returns.
       child_meta => this%get_child_outer_meta(child_name, _RC)
-
+      child_graph => child_meta%get_component_graph()
       existing => child_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, GEOMETRY_ITEM_NAME))
-      assertion_message = 'GraphBuilder: child "' // child_name // &
-            '" has no geometry to receive into - has it run its own advertise_geometry yet?'
+      if (direction == GEOMETRY_PULL) then
+         assertion_message = 'GraphBuilder: resolve_geometry_from_child - child "' // child_name // &
+              '" has not advertised its own geometry yet'
+      else
+         assertion_message = 'GraphBuilder: child "' // child_name // &
+              '" has no geometry to receive into - has it run its own advertise_geometry yet?'
+      end if
       _ASSERT(associated(existing), assertion_message)
       child_own_id = existing
 
-      ! Bind intermediates first; see resolve_geometry_from_child.
+      ! `this%get_geom_id()%get_value()` is not a valid designator
+      ! (NAG rejects it); bind the intermediate result first.
       this_geom_id = this%get_geom_id()
       child_geom_id = child_meta%get_geom_id()
       call add_geom_proxy_identity(this_map, this_geom_id)
       call add_geom_proxy_identity(child_map, child_geom_id)
 
-      ! Same dispatch shape as resolve_geometry_from_child. Any chain is
-      ! registered through the CHILD's graph because the receiving node is
-      ! a child_graph node; add_dependency admits this_own_id as a
-      ! cross-component endpoint.
-      child_net_id = child_graph%get_forward_network_id(_RC)
-      mismatched = find_mismatched_characteristics(this_map, child_map, _RC)
+      if (direction == GEOMETRY_PULL) then
+         owner_graph => this_graph
+         source_id = child_own_id
+         source_map => child_map
+         dest_id = this_own_id
+         dest_map => this_map
+      else
+         owner_graph => child_graph
+         source_id = this_own_id
+         source_map => this_map
+         dest_id = child_own_id
+         dest_map => child_map
+      end if
+      net_id = owner_graph%get_forward_network_id(_RC)
+
+      ! Same dispatch shape as resolve_one: direct edge on
+      ! exact match, else extension chain. A mismatch should be
+      ! unreachable given GeometrySpec's exclusive resolution, but goes
+      ! through the real path rather than being assumed away.
+      mismatched = find_mismatched_characteristics(source_map, dest_map, _RC)
       if (size(mismatched) == 0) then
-         call child_graph%add_dependency(child_net_id, this_own_id, child_own_id, _RC)
+         call owner_graph%add_dependency(net_id, source_id, dest_id, _RC)
          _RETURN(_SUCCESS)
       end if
 
-      call find_or_build_extension_chain(child_graph, child_net_id, this_own_id, &
-           this_map, child_map, mismatched, final_id, intermediate_ids, unsupported, _RC)
-      assertion_message = 'GraphBuilder: parent geometry does not match child ' // child_name // &
-            ' own resolved geometry (unsupported: ' // unsupported // &
-            ') - should be unreachable given GeometrySpec own exclusive resolution'
+      call find_or_build_extension_chain(owner_graph, net_id, source_id, &
+           source_map, dest_map, mismatched, final_id, intermediate_ids, unsupported, _RC)
+      if (direction == GEOMETRY_PULL) then
+         assertion_message = 'GraphBuilder: geometry from child ' // child_name // &
+               ' does not match the receiving component own resolved geometry (unsupported: ' // &
+               unsupported // ') - should be unreachable given GeometrySpec own exclusive resolution'
+      else
+         assertion_message = 'GraphBuilder: parent geometry does not match child ' // child_name // &
+               ' own resolved geometry (unsupported: ' // unsupported // &
+               ') - should be unreachable given GeometrySpec own exclusive resolution'
+      end if
       _ASSERT(unsupported == '', assertion_message)
-      ! No materialization; see resolve_geometry_from_child.
+      ! No materialize_extension_chain call: component-level entries hold
+      ! only a geom id, so the geometry build_transform reports unsupported
+      ! and `unsupported` is never '' in practice. The assertion above flags
+      ! this site if that changes.
 
-      call child_graph%add_dependency(child_net_id, final_id, child_own_id, _RC)
+      call owner_graph%add_dependency(net_id, final_id, dest_id, _RC)
 
       _RETURN(_SUCCESS)
-   end subroutine push_geometry_to_child
+   end subroutine wire_geometry
 
 end submodule GraphBuilder_Geometry_smod

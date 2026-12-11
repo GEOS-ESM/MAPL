@@ -1,0 +1,25 @@
+mapl:
+
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 6
+      jm_world: 7
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: fixed_levels
+      levels: [25., 15.]
+      units: hPa
+      physical_dimension: pressure
+
+  states:
+    import:
+      I_B:
+        standard_name: E_A  # matches connected Export A's declared name (was I_B - disagrees under STRICT)
+        units: m
+        vertical_dim_spec: center
+    export: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp

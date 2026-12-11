@@ -70,7 +70,8 @@ module Test_GraphBuilder_ConnectionResolution
         VerticalStaggerCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
-        VERTICAL_STAGGER_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND
+        VERTICAL_STAGGER_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND, &
+        ITEM_SHAPE_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: &
         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_MIRRORED
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_EDGE
@@ -5307,6 +5308,163 @@ contains
       _UNUSED_DUMMY(b_graph)
    end subroutine test_wildcard_import_fans_out_into_composite_members
 
+   ! The export node named short_name in meta's graph; null (with a failed
+   ! assertion) if absent.
+   function find_own_export_node(meta, short_name) result(node)
+      type(OuterMetaComponent), target, intent(inout) :: meta
+      character(*), intent(in) :: short_name
+      class(StateItemNode), pointer :: node
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: found
+
+      node => null()
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, short_name))
+      @assertTrue(associated(id), 'export ' // short_name // ' not advertised')
+      if (.not. associated(id)) return
+      found => graph%get_node(id)
+      if (.not. associated(found)) return
+      select type (found)
+      class is (StateItemNode)
+         node => found
+      end select
+   end function find_own_export_node
+
+   ! Marks the export's TYPE_KIND characteristic DEFERRED.
+   subroutine defer_export_type_kind(node, rc)
+      class(StateItemNode), target, intent(inout) :: node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: type_kind
+
+      descriptor => node%get_descriptor()
+      call descriptor%get_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, type_kind, _RC)
+      call type_kind%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call descriptor%set_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, type_kind, _RC)
+      _RETURN(_SUCCESS)
+   end subroutine defer_export_type_kind
+
+   ! Marks the export's ITEM_SHAPE characteristic DEFERRED; a STATE item
+   ! (a callback Handler) carries no TYPE_KIND.
+   subroutine defer_export_item_shape(node, rc)
+      class(StateItemNode), target, intent(inout) :: node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: item_shape
+
+      descriptor => node%get_descriptor()
+      call descriptor%get_characteristic(ITEM_SHAPE_CHARACTERISTIC_KIND, item_shape, _RC)
+      call item_shape%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call descriptor%set_characteristic(ITEM_SHAPE_CHARACTERISTIC_KIND, item_shape, _RC)
+      _RETURN(_SUCCESS)
+   end subroutine defer_export_item_shape
+
+   ! Resolves one all-exports -> dst connection over the wildcard hierarchy
+   ! (pattern 'A/E_A.*': A's E_A1 and E_A2 are members; E1_A0 and B's exports
+   ! are not).
+   subroutine connect_wildcard_hierarchy(name_suffix, root_meta, a_meta, b_meta, dst_meta, rc)
+      character(*), intent(in) :: name_suffix
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta, a_meta, b_meta, dst_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: root_gc
+      type(ComponentSpec), pointer :: root_spec
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      type(GraphBuilder) :: gb
+
+      call build_wildcard_hierarchy(name_suffix, 'A/E_A.*', root_gc, root_meta, a_meta, b_meta, dst_meta, _RC)
+      conn = MatchConnection( &
+           ConnectionPt('<self>', VirtualConnectionPt(state_intent='export', short_name='^.*$')), &
+           ConnectionPt('dst', VirtualConnectionPt(state_intent='import', short_name='^.*$')))
+      root_spec => root_meta%get_component_spec()
+      call root_spec%add_connection(conn)
+      call gb%resolve_connections(root_meta, unresolved_imports=unresolved, _RC)
+      @assertEqual(0, unresolved%size())
+      _RETURN(_SUCCESS)
+   end subroutine connect_wildcard_hierarchy
+
+   ! An export consumed only through a WILDCARD import is subscribed; one the
+   ! pattern does not match is not.
+   @test(npes=[0])
+   subroutine test_wildcard_members_have_subscribers(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: root_meta, a_meta, b_meta, dst_meta
+      class(StateItemNode), pointer :: node
+      integer :: status
+
+      call connect_wildcard_hierarchy('subs', root_meta, a_meta, b_meta, dst_meta, _RC)
+
+      node => find_own_export_node(a_meta, 'E_A1')
+      if (.not. associated(node)) return
+      @assertTrue(node%has_subscribers(), 'A/E_A1 is a wildcard member')
+      node => find_own_export_node(a_meta, 'E_A2')
+      if (.not. associated(node)) return
+      @assertTrue(node%has_subscribers(), 'A/E_A2 is a wildcard member')
+      node => find_own_export_node(a_meta, 'E1_A0')
+      if (.not. associated(node)) return
+      @assertFalse(node%has_subscribers(), 'A/E1_A0 does not match the pattern')
+      node => find_own_export_node(b_meta, 'E_B1')
+      if (.not. associated(node)) return
+      @assertFalse(node%has_subscribers(), 'B/E_B1 does not match the pattern')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wildcard_members_have_subscribers
+
+   ! A wildcard member whose characteristic is still DEFERRED fails the
+   ! freeze check even though no ordinary connection pairs it.
+   @test(npes=[0])
+   subroutine test_wildcard_member_deferred_export_fails_freeze(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: root_meta, a_meta, b_meta, dst_meta
+      class(StateItemNode), pointer :: node
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call connect_wildcard_hierarchy('frzmember', root_meta, a_meta, b_meta, dst_meta, _RC)
+
+      node => find_own_export_node(a_meta, 'E_A1')
+      if (.not. associated(node)) return
+      call defer_export_type_kind(node, _RC)
+
+      call gb%run_graph_freeze_hook(root_meta)
+      @assertExceptionRaised('StateItemDescriptor: item ' // a_meta%get_name() // ':E_A1 has characteristic TYPE_KIND still DEFERRED at freeze')
+      @assertExceptionRaised('GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wildcard_member_deferred_export_fails_freeze
+
+   ! An export the wildcard pattern does not match is unsubscribed, so its
+   ! DEFERRED characteristic does not fail the freeze check.
+   @test(npes=[0])
+   subroutine test_wildcard_nonmember_deferred_export_passes_freeze(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: root_meta, a_meta, b_meta, dst_meta
+      class(StateItemNode), pointer :: node
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call connect_wildcard_hierarchy('frznonmember', root_meta, a_meta, b_meta, dst_meta, _RC)
+
+      node => find_own_export_node(a_meta, 'E1_A0')
+      if (.not. associated(node)) return
+      call defer_export_type_kind(node, _RC)
+
+      call gb%run_graph_freeze_hook(root_meta)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_wildcard_nonmember_deferred_export_passes_freeze
+
    ! a pattern matching exactly one export (degenerate N=1) resolves through
    ! the identical code path as the N>=2 case above - no separate single-match
    ! branch exists in resolve_wildcard_ destination (confirmed here by direct
@@ -6259,6 +6417,91 @@ contains
       _UNUSED_DUMMY(chem_meta)
       _UNUSED_DUMMY(ss_meta)
    end subroutine test_callback_qualified_source_expands_against_its_exports
+
+   ! Connects CHEM/DU's Handler (only DU's, not SS's) to DYN's callback
+   ! import, so DU/tracer_callback is consumed only through the collection.
+   subroutine connect_du_tracer_callback(service_name, root_meta, du_meta, ss_meta, rc)
+      character(*), intent(in) :: service_name
+      type(OuterMetaComponent), pointer, intent(out) :: root_meta
+      type(OuterMetaComponent), pointer, intent(out) :: du_meta
+      type(OuterMetaComponent), pointer, intent(out) :: ss_meta
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: chem_meta, dyn_meta
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(ComponentSpec), pointer :: root_spec
+      type(MatchConnection) :: conn
+      type(GraphResolutionEntryVector) :: unresolved
+      type(GraphBuilder) :: gb
+
+      call build_tracer_hierarchy(service_name, root_gc, root_meta, chem_meta, du_meta, ss_meta, &
+           dyn_meta, iface, interface_id, _RC)
+      call add_dyn_tracers_import(dyn_meta, interface_id, _RC)
+      call gb%advertise(dyn_meta, _RC)
+
+      conn = MatchConnection( &
+           ConnectionPt('CHEM/DU', VirtualConnectionPt(state_intent='export', short_name='tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt(state_intent='import', short_name='tracers')))
+      root_spec => root_meta%get_component_spec()
+      call root_spec%add_connection(conn)
+      call gb%resolve_connections(root_meta, unresolved_imports=unresolved, _RC)
+      @assertEqual(0, unresolved%size())
+
+      _RETURN(_SUCCESS)
+   end subroutine connect_du_tracer_callback
+
+   ! A Handler consumed only through a callback collection is checked at
+   ! freeze: its DEFERRED characteristic fails the freeze check.
+   @test(npes=[0])
+   subroutine test_callback_member_deferred_export_fails_freeze(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: root_meta, du_meta, ss_meta
+      class(StateItemNode), pointer :: node
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call connect_du_tracer_callback('svc-frzmember', root_meta, du_meta, ss_meta, _RC)
+
+      node => find_own_export_node(du_meta, 'tracer_callback')
+      if (.not. associated(node)) return
+      @assertTrue(node%has_subscribers())
+      call defer_export_item_shape(node, _RC)
+
+      call gb%run_graph_freeze_hook(root_meta)
+      @assertExceptionRaised('StateItemDescriptor: item ' // du_meta%get_name() // ':tracer_callback has characteristic ITEM_SHAPE still DEFERRED at freeze')
+      @assertExceptionRaised('GraphBuilder: characteristics unresolved at freeze')
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(ss_meta)
+   end subroutine test_callback_member_deferred_export_fails_freeze
+
+   ! The unconnected Handler is unsubscribed, so its DEFERRED characteristic
+   ! does not fail the freeze check.
+   @test(npes=[0])
+   subroutine test_callback_nonmember_deferred_export_passes_freeze(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: root_meta, du_meta, ss_meta
+      class(StateItemNode), pointer :: node
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call connect_du_tracer_callback('svc-frznonmember', root_meta, du_meta, ss_meta, _RC)
+
+      node => find_own_export_node(ss_meta, 'tracer_callback')
+      if (.not. associated(node)) return
+      @assertFalse(node%has_subscribers())
+      call defer_export_item_shape(node, _RC)
+
+      call gb%run_graph_freeze_hook(root_meta)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(du_meta)
+   end subroutine test_callback_nonmember_deferred_export_passes_freeze
 
    ! Two connections into one callback import (CHEM/DU and CHEM/SS, which
    ! export a Handler of the same name) fill one collection holding both
