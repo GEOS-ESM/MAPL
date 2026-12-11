@@ -539,7 +539,10 @@ contains
          just_name = name(slash_pos+1:)
       end if
 
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'sum_'//just_name, fill_value=0.0, itemtype=item_type, _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'sum_'//just_name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
 
       _RETURN(_SUCCESS)
    end subroutine advertise_time_accumulate_internal_fields

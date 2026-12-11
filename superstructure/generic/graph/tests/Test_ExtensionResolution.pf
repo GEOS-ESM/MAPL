@@ -54,6 +54,7 @@ module Test_ExtensionResolution
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
    use ESMF, only: ESMF_REGRIDMETHOD_PATCH
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
+   use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_StandardNameCharacteristic_mod, only: StandardNameCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         TYPE_KIND_CHARACTERISTIC_KIND, &
@@ -950,12 +951,15 @@ contains
    ! shape import_class that differ in geometry (and so in shape when the
    ! classes differ). Test helper: the graph and the ids stay with the caller.
    subroutine build_shaped_geometry_chain(graph, export_class, import_class, &
-        final_id, intermediate_ids, unsupported, conflict)
+        final_id, intermediate_ids, unsupported, conflict, export_note)
       type(ComponentGraph), target, intent(inout) :: graph
       type(ESMF_StateItem_Flag), intent(in) :: export_class, import_class
       type(NodeId), intent(out) :: final_id
       type(NodeId), allocatable, intent(out) :: intermediate_ids(:)
       character(:), allocatable, intent(out) :: unsupported, conflict
+      ! The regrid method the provider recorded on its export, read back at
+      ! harvest.
+      type(EsmfRegridderParam), optional, intent(in) :: export_note
 
       type(DependencyNetworkId) :: net_id
       type(NodeId) :: export_id
@@ -965,6 +969,8 @@ contains
       type(StateItemCharacteristicMap) :: export_map, import_map
       type(StateItemCharacteristicKind), allocatable :: mismatched(:)
       type(ESMF_Geom) :: src_geom, dst_geom
+      type(CharacteristicDefaults) :: harvested
+      class(StateItemCharacteristic), pointer :: export_geometry
       integer :: status
 
       graph = ComponentGraph()
@@ -985,6 +991,13 @@ contains
            ItemShapeCharacteristic(import_class))
       call import_map%insert(GEOMETRY_CHARACTERISTIC_KIND, &
            GeometryCharacteristic(geom_id='2', geom=dst_geom))
+      if (present(export_note)) then
+         call harvested%set_regridder_param(export_note)
+         export_geometry => export_map%at(GEOMETRY_CHARACTERISTIC_KIND, rc=status)
+         @assertEqual(0, status)
+         call export_geometry%resolve_deferred(harvested, rc=status)
+         @assertEqual(0, status)
+      end if
       mismatched = find_mismatched_characteristics(export_map, import_map)
 
       call find_or_build_extension_chain(graph, net_id, export_id, &
@@ -1117,6 +1130,39 @@ contains
       @assertTrue(first_is_bracket)
       @assertTrue(second_is_field)
    end subroutine test_bracket_geometry_mismatch_builds_regrid_then_interpolation
+
+   ! The regrid method a provider recorded on its BRACKET export reaches the
+   ! bundle regrid of the chain.
+   @test
+   subroutine test_bracket_export_note_sets_regrid_method()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported, conflict
+      class(Transform), pointer :: transformer
+      type(EsmfRegridderParam) :: used
+      logical :: conservative
+
+      call build_shaped_geometry_chain(graph, MAPL_STATEITEM_BRACKET, &
+           MAPL_STATEITEM_FIELD, final_id, intermediate_ids, unsupported, &
+           conflict, export_note=EsmfRegridderParam( &
+           regridmethod=ESMF_REGRIDMETHOD_CONSERVE))
+      @assertEqual('', unsupported)
+      @assertEqual('', conflict)
+      @assertEqual(2, size(intermediate_ids))
+
+      call producer_of(graph, intermediate_ids(1), transformer)
+      @assertTrue(associated(transformer))
+      conservative = .false.
+      select type (transformer)
+      type is (HorizontalBundleRegridTransform)
+         used = transformer%get_regridder_param()
+         conservative = used%is_conservative()
+      class default
+         @assertTrue(.false., 'expected a HorizontalBundleRegridTransform')
+      end select
+      @assertTrue(conservative)
+   end subroutine test_bracket_export_note_sets_regrid_method
 
    ! A plain FIELDBUNDLE has no regrid: GEOMETRY is unsupported and nothing
    ! is wired.

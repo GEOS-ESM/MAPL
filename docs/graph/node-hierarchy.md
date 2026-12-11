@@ -22,7 +22,7 @@ GraphNode (abstract, data-free)
   (`dependency-network.md`).
 - `OperationGraphNode` (`OperationGraphNode.F90:1`): pure stub, adds
   nothing. Exists only to distinguish "runs" nodes from `StateItemNode`'s
-  "value" nodes for dispatch purposes (see `ComponentGraph%update()`,
+  "value" nodes for dispatch purposes (see `HierarchyGraph%update()`,
   `transforms-and-update.md`).
 
 ## StateItemNode
@@ -77,11 +77,11 @@ the node never branches on which. Holds exactly one
 - Named argument declarations + bindings are stored **on-node**
   (`ArgumentSpecMap` + `StateItemMemberMap`), unlike `TransformGraphNode`'s
   externally-stored port bindings — deliberately different: a
-  `MethodGraphNode` is permanently excluded from `ComponentGraph`'s
+  `MethodGraphNode` is permanently excluded from `HierarchyGraph`'s
   demand-driven dispatch (see below), so there's no shared traversal
   code that would need a per-node-kind branch for binding storage.
-- **Never scheduled by `ComponentGraph%update()`** — a `class default`
-  no-op branch in `ComponentGraph_DemandDrivenUpdate.F90` explicitly
+- **Never scheduled by `HierarchyGraph%update()`** — a `class default`
+  no-op branch in `HierarchyGraph_DemandDrivenUpdate.F90` explicitly
   skips any `GraphNode` kind that isn't `StateItemNode`/
   `TransformGraphNode`. Methods are invoked explicitly by
   `GriddedComponentDriver`/callback machinery, not pulled by the graph.

@@ -46,71 +46,44 @@ Repo-level instructions for coding agents working in this MAPL3 checkout.
 
 ## Graph architecture work (`docs/graph/`, `openspec/`)
 
-If your task touches the explicit dependency-graph architecture
-(`ComponentGraph`, `GraphBuilder`, `NodeId`, `StateItemNode`,
-`HierarchyGraph`, `StateItemCharacteristic`, or
-`superstructure/generic/graph/`), **read `docs/graph/ARCHITECTURE.md`
-and `docs/graph/CONVENTIONS.md` first.** `docs/graph/GLOSSARY.md` maps
-legacy terms (Aspect, StateRegistry, ExtensionTransform, ...) to graph
-terms. ARCHITECTURE.md describes the current tree only and covers:
+If your task names `ComponentGraph`, `HierarchyGraph`, `GraphBuilder*.F90`,
+`NodeId`, `StateItemNode`, `StateItemCharacteristic` (or a `build_transform`),
+an extension chain, the forward network, callbacks, or route handles, or
+touches `superstructure/generic/graph/`: **load the skill
+`graph-architecture`** (`.opencode/skills/graph-architecture/`) before
+reading or editing, and read `docs/graph/CONVENTIONS.md` before editing
+source. `docs/graph/GLOSSARY.md` maps legacy terms to graph terms.
+Scenario, `graph_ready` and rules-matrix questions: skill
+`graph-scenarios-and-rules`. Topic files: `docs/graph/README.md`; do not read
+all of `docs/graph/spec/` or all of `GraphBuilder.F90` and its submodules.
 
-- which module owns what, and the hard layering rule
-  (`ComponentGraph` must never depend on `OuterComponent`/
-  `StateRegistry`)
-- `NodeId` hierarchy-wide scoping, import mirroring and export
-  propagation, and the lifecycle call-site order in `OuterMetaComponent/`
-- which characteristics have a real `build_transform` and which are
-  stubs, and which item classes (Bracket, Expression, Wildcard, ...)
-  the graph path resolves
-- known limitations (for example no vertical regrid from or to a model grid,
-  and no stagger repair)
-- build/test commands and the `MAPL.generic.*` ctest target names
-  (this repo uses `superstructure/generic/`, not `generic3g`)
-
-No openspec change is active. `openspec/changes/archive/` is removed from
-the tree; read an archived change with
+Authority if the skill disagrees: (1) the source (`superstructure/generic/`,
+`.../graph/`); (2) `openspec/specs/graph/*/spec.md`; (3)
+`docs/graph/spec/*.md` (can lag); (4) the skill `graph-architecture`.
+No openspec change is active and `openspec/changes/archive/` is removed:
+read an archived change with
 `git show graph-phase-5-archive:openspec/changes/archive/<date>-<name>/design.md`
-(for example `2026-11-11-hierarchy-wide-forward-network`;
-`git ls-tree -d graph-phase-5-archive:openspec/changes/archive/` lists the names).
-The archived changes include `characteristic-separation-of-concerns`
-(the design for Phase B of `docs/graph/plans/separation-of-concerns.md`)
-and `hierarchy-wide-forward-network` (one forward dependency network per
-hierarchy). Session narratives are in `docs/graph/history/`.
-
-Do not re-derive this context by reading all of `docs/graph/spec/` (20
-files) or all of `GraphBuilder.F90` and its 11 submodules (about 6,200
-lines) unless ARCHITECTURE.md is insufficient or has drifted from the
-source.
-
-**Source of truth, in order of authority, if `ARCHITECTURE.md`
-disagrees with any of these:**
-1. The actual source files (`superstructure/generic/`,
-   `superstructure/generic/graph/`)
-2. `openspec/specs/graph/*/spec.md` (landed, machine-checkable
-   requirement/scenario specs)
-3. `docs/graph/spec/*.md` (narrative design specification; can lag
-   implementation, `[RE-EVALUATED]` marks amended sections)
-4. `docs/graph/ARCHITECTURE.md` (this summary)
+(`git ls-tree -d graph-phase-5-archive:openspec/changes/archive/` lists
+names; session narratives are in `docs/graph/history/`).
+`docs/graph/ARCHITECTURE.md` is a stub mapping its old section numbers to the
+skill's files.
 
 ## Generic layer work (`docs/generic/`, `superstructure/generic/` excluding `graph/`)
 
-If your task touches `superstructure/generic/` but **not**
-`superstructure/generic/graph/` — e.g. `OuterMetaComponent`,
-`StateRegistry`, `Connection`/`SimpleConnection`/`MatchConnection`, the
-`specs/` spec/aspect hierarchy (`ComponentSpec`, `VariableSpec`,
-`StateItemSpec`, `ClassAspect`, `StateItemAspect`),
-`ComponentSpecParser`, `transforms/`, or `vertical/` — **read
-`superstructure/generic/AGENTS.md` and `docs/generic/ARCHITECTURE.md`
-first.** That doc set is scoped to this legacy component-hierarchy/
-coupler layer and the integration seam with the graph-native layer
-above; it is distinct from, and complements, this file and
-`docs/graph/`.
+If your task names `OuterMetaComponent`, `StateRegistry`, `Connection`,
+`ComponentSpec`/`VariableSpec`/`StateItemSpec`, `ClassAspect`/
+`StateItemAspect`, `ComponentSpecParser`, `ExtensionTransform`, `vertical/`
+or `GRAPH_MODE_*`, or touches `superstructure/generic/` outside `graph/`:
+**load the skill `generic-layer-architecture`**
+(`.opencode/skills/generic-layer-architecture/`) and read
+`superstructure/generic/AGENTS.md`. `docs/generic/README.md` is the topic map;
+`docs/generic/ARCHITECTURE.md` is a stub like the graph one.
 
 ## General build/test
 
 See `.opencode/skills/mapl-build`, `.opencode/skills/mapl-testing`, and
 `.opencode/skills/compiler-switching` — but prefer the commands in
-`docs/graph/ARCHITECTURE.md` §4, since the generic skills reference a
+`.opencode/skills/graph-architecture/references/build-and-test.md`, since the generic skills reference a
 `generic3g` directory name that does not exist in this checkout and
 older `module load` instructions that the `with-nag`/`with-gfortran`
 wrappers replace.
@@ -138,7 +111,7 @@ Parent: the GEOSgcm architecture document (`../../../docs/ARCHITECTURE.md` in th
 
 ### Documents
 - Repository: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/decisions.md](docs/decisions.md), [MAPL_Public_API.md](MAPL_Public_API.md).
-- Superstructure: [superstructure/ARCHITECTURE.md](superstructure/ARCHITECTURE.md); generic layer: [docs/generic/README.md](docs/generic/README.md), [docs/generic/ARCHITECTURE.md](docs/generic/ARCHITECTURE.md), and the scoped agent guide `superstructure/generic/AGENTS.md`.
+- Superstructure: [superstructure/ARCHITECTURE.md](superstructure/ARCHITECTURE.md); generic layer: [docs/generic/README.md](docs/generic/README.md), [docs/generic/ARCHITECTURE.md](docs/generic/ARCHITECTURE.md) (a stub; the content is in the skill `generic-layer-architecture`), and the scoped agent guide `superstructure/generic/AGENTS.md`.
 - Infrastructure: [infrastructure/ARCHITECTURE.md](infrastructure/ARCHITECTURE.md), [infrastructure/geom/ARCHITECTURE.md](infrastructure/geom/ARCHITECTURE.md).
 - Gridcomps: [gridcomps/ARCHITECTURE.md](gridcomps/ARCHITECTURE.md), [cap](gridcomps/cap/ARCHITECTURE.md), [history](gridcomps/history/ARCHITECTURE.md), [extdata](gridcomps/extdata/ARCHITECTURE.md).
 - Libraries: [base/](base/ARCHITECTURE.md), [pfio/](pfio/ARCHITECTURE.md), [utils/](utils/ARCHITECTURE.md), [mp_utils/](mp_utils/ARCHITECTURE.md), [mapl/](mapl/ARCHITECTURE.md).
@@ -148,10 +121,10 @@ Parent: the GEOSgcm architecture document (`../../../docs/ARCHITECTURE.md` in th
 
 ### Rules for agents
 - Note bugs in the relevant document's Observations section; do not fix them unless asked.
-- Keep the documents current when you change the code they describe; update the "Verified against" line.
+- Keep the documents (and the skill reference files in `.opencode/skills/`) current when you change the code they describe; update the "Verified against" line.
 - The code wins over guides; note a disagreement (for example `README.md`'s directory list).
 - Cite files and routines, never line numbers.
-- Work inside `superstructure/generic/` follows its own `superstructure/generic/AGENTS.md`; work on the graph layer follows "Graph architecture work" above and `docs/graph/`.
+- Work inside `superstructure/generic/` follows its own `superstructure/generic/AGENTS.md`; work on the graph layer follows "Graph architecture work" above, the skill `graph-architecture` and `docs/graph/`.
 - Markdown links stay inside this repository (CI runs a link checker, `.github/workflows/markup-link-checker.yml`).
 
 ### Build and test facts

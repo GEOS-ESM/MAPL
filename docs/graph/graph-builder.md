@@ -94,10 +94,10 @@ resource index (`resolve_qualified_export_node_id`,
 `GraphBuilder_CallbackWiring_smod.F90:125-160`). No proxy node is created
 (`spec/02-component-hierarchy.md` §2.3), and
 `ComponentGraph%add_dependency` accepts an id issued by another component
-(`allowed_foreign_node`, `ComponentGraph.F90:439-447`; see
+(`allowed_foreign_node`; see
 `hierarchy-and-component-graph.md`). The dependency edge lands in the
 hierarchy's single forward network, shared by every component
-(`HierarchyGraph.F90:14-20`).
+(see `HierarchyGraph.F90`).
 
 ## GraphMode: the legacy/graph-native switch
 

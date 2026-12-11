@@ -35,6 +35,7 @@ set(test_srcs
   Test_ComponentGraph.pf
   Test_RegisterNodeCopy.pf
   Test_ForwardNetwork.pf
+  Test_HierarchyRegistry.pf
   Test_ComponentGraph_Enumeration.pf
   Test_TransformGraphNode.pf
   Test_ComponentGraph_PortBindings.pf
@@ -47,6 +48,7 @@ set(test_srcs
   Test_MethodGraphNode.pf
   Test_MethodInvocation.pf
   Test_GraphExport.pf
+  Test_StateItemNodeWalk.pf
   Test_ExtensionResolution.pf
   Test_ExtensionMaterialization.pf
   Test_UnitsConverterTransform.pf
@@ -55,6 +57,7 @@ set(test_srcs
   Test_ExpressionTransform.pf
   Test_HorizontalRegridTransform.pf
   Test_HorizontalBundleRegridTransform.pf
+  Test_BundleMemberSupport.pf
   Test_VerticalColumnRegridTransform.pf
   Test_SnapshotTransform.pf
   Test_WeightedDeltaBackTransform.pf

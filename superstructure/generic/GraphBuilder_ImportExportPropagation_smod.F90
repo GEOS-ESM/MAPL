@@ -58,7 +58,7 @@ contains
    ! GENERIC_INIT_ADVERTISE (and so this hook) more than once per component;
    ! unguarded, it hangs under gfortran and re-logs warnings. A NodeId already
    ! present as a VALUE in this import-port table is skipped
-   ! (already_mirrored); a repeat call re-derives the same set, so that check
+   ! (has_import_port_value); a repeat call re-derives the same set, so that check
    ! is sufficient.
    module subroutine graphbuilder_run_propagate_hook(this)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -89,7 +89,7 @@ contains
          if (status /= 0) cycle
 
          do j = 1, size(unresolved)
-            if (already_mirrored(this_graph, unresolved(j)%node_id)) cycle
+            if (this_graph%has_import_port_value(unresolved(j)%node_id)) cycle
 
             port_id = this_graph%next_port_id(status)
             call report_if_failed(this, 'run_propagate_hook:next_port_id', status)
@@ -99,35 +99,6 @@ contains
          end do
       end do
    end subroutine graphbuilder_run_propagate_hook
-
-   ! Idempotency helper for graphbuilder_run_propagate_hook above: does
-   ! graph's own import-port table already contain target_id as a
-   ! VALUE (not a key - PortId keys are always freshly minted, so a key
-   ! check would never match)? A plain linear scan - this table is
-   ! bounded by one component's own import count, not hierarchy-wide.
-   function already_mirrored(graph, target_id) result(found)
-      type(ComponentGraph), target, intent(in) :: graph
-      type(NodeId), intent(in) :: target_id
-      logical :: found
-
-      type(PortIdNodeIdMap), target :: import_ports
-      type(PortIdNodeIdMapIterator) :: iter
-      type(NodeId) :: candidate
-
-      found = .false.
-      import_ports = graph%get_import_ports()
-      associate (e => import_ports%ftn_end())
-         iter = import_ports%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            candidate = iter%second()
-            if (candidate == target_id) then
-               found = .true.
-               return
-            end if
-         end do
-      end associate
-   end function already_mirrored
 
    ! For each direct child C of `this`, propagates every export-port entry of
    ! C into `this`'s export-port table under C's own NodeId, with the
@@ -175,7 +146,7 @@ contains
                qualified_name = qualify_exported_name(child_graph, child_port_id, child_name)
                if (len(qualified_name) == 0) cycle
 
-               if (already_exported(this_graph, export_node_id, qualified_name)) cycle
+               if (this_graph%has_export_port(export_node_id, qualified_name)) cycle
 
                new_port_id = this_graph%next_port_id(status)
                call report_if_failed(this, 'run_export_propagate_hook:next_port_id', status)
@@ -218,11 +189,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine graphbuilder_run_reexport_hook
 
-   ! Re-exports every node src_name names on src_meta (ordinarily one; more
-   ! than one when src_name is itself an already-merged callback name -
-   ! carries every source along, not only the first) to a port named
-   ! dst_name on this's own graph, merging into dst_name rather than
-   ! failing where callback_exports_mergeable allows it.
+   ! src_name may already be a merged callback name with several sources;
+   ! every source is carried along, not only the first.
    subroutine reexport_one(this, conn, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
@@ -281,14 +249,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine reexport_one
 
-   ! Declared-name fallback for reexport_one's literal src_name: every
-   ! direct export of src_meta itself (comp_path=='', including every
-   ! match a template declaration expands into) whose own
-   ! get_callback_declared_name equals name, resolved to its real
-   ! NodeId. Only tried when find_export_port_node_ids finds no literal
-   ! port by that name, so an ordinary (non-callback) export is
-   ! unaffected: its own declared name is its short_name, already
-   ! covered by that literal scan.
+   ! Template-expanded callback exports have generated short names, so a
+   ! re-export by declared name never matches a literal port name.
    function find_export_ids_by_declared_name(meta, name, rc) result(node_ids)
       class(OuterMetaComponent), target, intent(inout) :: meta
       character(*), intent(in) :: name
@@ -422,42 +384,5 @@ contains
          qualified_name = child_name // '/' // own_name
       end if
    end function qualify_exported_name
-
-   ! Idempotency helper for graphbuilder_run_export_propagate_hook, symmetric
-   ! to already_mirrored: is (target_id, target_name) already present in
-   ! graph's export-port table? Both must be checked: in a diamond-shaped
-   ! hierarchy one export NodeId can legitimately appear under several
-   ! qualified names; only an identical pair indicates a repeat ADVERTISE
-   ! call.
-   function already_exported(graph, target_id, target_name) result(found)
-      type(ComponentGraph), target, intent(in) :: graph
-      type(NodeId), intent(in) :: target_id
-      character(*), intent(in) :: target_name
-      logical :: found
-
-      type(PortIdNodeIdMap), target :: export_ports
-      type(PortIdNodeIdMapIterator) :: iter
-      type(PortId) :: candidate_port_id
-      type(NodeId) :: candidate_id
-      character(:), allocatable :: candidate_name
-
-      found = .false.
-      export_ports = graph%get_export_ports()
-      associate (e => export_ports%ftn_end())
-         iter = export_ports%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            candidate_port_id = iter%first()
-            candidate_id = iter%second()
-            if (.not. (candidate_id == target_id)) cycle
-            candidate_name = graph%get_export_port_name(candidate_port_id)
-            if (len(candidate_name) == 0) cycle
-            if (candidate_name == target_name) then
-               found = .true.
-               return
-            end if
-         end do
-      end associate
-   end function already_exported
 
 end submodule GraphBuilder_ImportExportPropagation_smod

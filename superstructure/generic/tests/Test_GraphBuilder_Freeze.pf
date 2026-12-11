@@ -88,7 +88,7 @@ contains
       call graph%add_dependency(forward_net_id, a_id, t_id, _RC)
       call graph%add_dependency(forward_net_id, b_id, t_id, rc=status)
       @assertExceptionRaised( &
-           'ComponentGraph: forward network item "T" already has a different producer')
+           'HierarchyGraph: forward network item "T" already has a different producer')
       @assert_that(status, is(not(equal_to(0))))
 
       call gb%freeze(outer_meta, status)

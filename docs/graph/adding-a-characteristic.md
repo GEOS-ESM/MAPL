@@ -172,6 +172,7 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%ungridded_dims`) | Shape | Entry |
 |---|---|---|
+| `ungridded_dims_deferred` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
 | `is_mirror()` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | anything else, including the empty default | same | SPECIFIED with the dims |
 | any | every other flag (STATE, SERVICE, WILDCARD, ...) | none |
@@ -183,17 +184,45 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
   (task 3.12) widened `has_field_metadata` to include EXPRESSION, closing
   a gap where an EXPRESSION export had no UNGRIDDED_DIMS entry and so
   silently matched an import that declared ungridded dims.
-- Never DEFERRED: `VariableSpec%ungridded_dims` always has a value (empty
-  by default).
+- DEFERRED only with the explicit marker (`ungridded_dims: deferred` in
+  YAML, `ungridded_dims_deferred=` on `make_VariableSpec` and
+  `MAPL_GridCompAddSpec`); otherwise the value is as declared (empty by
+  default, and an empty declaration is a concrete "none").
 - Legacy absent-means-mirror: `UngriddedDimsAspect()` with no argument is
   mirror, but `make_UngriddedDimsAspect` always passes
   `this%ungridded_dims` (non-mirror default), so only an explicit
-  `UngriddedDims(is_mirror=.true.)` reaches it. None reproduced.
+  `UngriddedDims(is_mirror=.true.)` reaches it. No "absent means mirror"
+  default is reproduced. The other legacy path, `update_from_payload`
+  (reads the dims back from the realized Field or bundle), is reproduced
+  only in part: see the read-back bullet below.
 - The value constructor stores whatever it is given; the factory turns a
   mirror `UngriddedDims` into MIRRORED status, so a MIRRORED instance
   holds an empty `UngriddedDims` and never carries `is_mirror`.
 - `is_structural()` is `.true.`; `write_info` writes `ungridded_dims=`
   through `MAPL_FieldSet`/`MAPL_FieldBundleSet`. MIRRORED never reaches it.
+- Read-back (a provider that learns the dims at realize time, ExtData for a
+  file variable with an extra dimension, records them on its export):
+  `harvest` reads the dims from the realized Field or bundle Info into
+  `CharacteristicDefaults`; `wants_harvest` is true for a DEFERRED and for a
+  SPECIFIED entry (the second so a conflict can be checked), so the harvest
+  visits every such node. A DEFERRED entry takes the recorded dims,
+  including recorded-empty dims (a 2-D file), and becomes SPECIFIED. A
+  SPECIFIED entry whose value differs from the recorded one keeps its value
+  and latches a conflict, `resolution_conflict(item_name)`. "Differs" is the
+  full `UngriddedDims /=`: the mirror flag, the number and order of
+  dimensions, and for each dimension its type, name, units, extent and
+  coordinates. The message prints `name:extent(units)` per dimension and,
+  when those forms are equal, says that the dimension type or the
+  coordinates differ. `descriptor%check_conflicts` raises it at freeze for
+  every node, consumed or not (connect only logs the failure of the
+  harvest), naming the item and both values and pointing at the marker.
+  Nothing recorded (the read-back is a mirror) never fills and never
+  conflicts; MIRRORED entries take nothing. A DEFERRED entry nobody fills
+  fails freeze like any other DEFERRED kind, but that check covers only
+  exports that something consumes. The item's structural write after the
+  connect-time harvest keeps what was recorded: the harvest runs in the
+  connect hook, before the full state population writes the descriptor onto
+  the created item.
 - `StateItemDescriptor` no longer has an `ungridded_dims` component or
   `get/set_ungridded_dims`. Materialization writes the value through
   `write_info`.
@@ -344,6 +373,7 @@ A structural kind with a DEFERRED value and no built-in default.
 |---|---|---|
 | CENTER, EDGE or an explicit NONE | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | SPECIFIED |
 | `VERTICAL_STAGGER_MIRROR` | same | MIRRORED (mirror only on an import or expression export: generic rule, A21) |
+| `vertical_stagger_deferred` (explicit marker, `vertical_dim_spec: deferred`; plain exports and internals) | same | DEFERRED, no value, never takes the component's NONE |
 | unallocated or `VERTICAL_STAGGER_INVALID`, with `mirror_vgrid` | same | MIRRORED |
 | unallocated or `VERTICAL_STAGGER_INVALID`, otherwise | same | DEFERRED |
 | nothing declared | EXPRESSION | MIRRORED (the §2.4 allowlist case) |
@@ -354,20 +384,32 @@ A structural kind with a DEFERRED value and no built-in default.
   `vertical_dim_spec`; the factory treats that as undeclared.
 - `CharacteristicDefaults` carries `component_scope` (set by GEOM_B, so
   "no vertical grid" means the component has none, not that it is unknown)
-  and `vert_stagger` (harvested from a completed Field, or a bundle's first
-  member, that recorded `vert_staggerloc`; `MAPL_FieldGet` returns
-  `VERTICAL_STAGGER_INVALID` for a field that never recorded one). `resolve_deferred` takes the
-  harvested value first; otherwise a component-scope default with no
-  vertical grid gives SPECIFIED NONE; otherwise the entry stays DEFERRED
-  until harvested, or freeze fails. `drop_if_unsupplied` is not
+  and `vert_stagger` (harvested from a Field, or a bundle, that recorded
+  `vert_staggerloc`: a populated bundle is read from its first member, a
+  memberless one from its own Info, as ExtData fills it; `MAPL_FieldGet` and
+  `MAPL_FieldBundleGet` return `VERTICAL_STAGGER_INVALID` for one that never
+  recorded it).
+  `resolve_deferred` takes the harvested value first; otherwise, for an
+  entry without the marker, a component-scope default with no vertical grid
+  gives SPECIFIED NONE (a default, not a declaration); otherwise the entry
+  stays DEFERRED until harvested, or freeze fails. `drop_if_unsupplied` is not
   overridden: a DEFERRED stagger is never dropped.
 - An explicit NONE stays SPECIFIED NONE even though VerticalGrid has no
   entry for it, so a 2D export still mismatches a 3D import.
 - `needs_extension_for` compares `to_string()` values because
   `VerticalStaggerLoc`'s `==` treats MIRROR as a wildcard.
 - `write_info` writes `vert_staggerloc=` in the STRUCTURAL phase only.
-- `harvest` reads the stagger from a realized field into a DEFERRED
-  entry. A SPECIFIED NONE needs no harvest.
+- `wants_harvest` is true for a DEFERRED entry and for a declared
+  SPECIFIED one (not for the NONE a component default gave, and not for a
+  marked entry once filled: what it took is the provider's value, kept
+  after the first fill, so a later different record neither conflicts nor
+  replaces it). A declared
+  entry that differs from the recorded stagger keeps its value and latches
+  a conflict (`resolution_conflict`), raised at freeze by
+  `StateItemDescriptor%check_conflicts` for every node, consumed or not:
+  "vertical stagger: item <comp>:<item> declares X but its provider
+  recorded Y; declare 'vertical_dim_spec: deferred' to take the provider's".
+  Nothing recorded (INVALID) never fills or conflicts.
 - Test fixtures that build a `VariableSpec` by hand must set
   `vertical_stagger` for the item to settle in a component with a grid.
 
@@ -755,8 +797,10 @@ value, writes only its own Info key, and has no Transform.
   `make_QuantityTypeAspect` still ignores the value. Nothing makes an
   undeclared quantity type DEFERRED yet: the factory still gives SPECIFIED
   `QUANTITY_UNKNOWN`, so the harvest only reaches a hand-built DEFERRED
-  entry. The harvest keeps the geometry gate (a non-geometry DEFERRED kind is
-  not harvested until the item's geom exists).
+  entry. The harvest visits a node that still has an unresolved or
+  incomplete kind, or whose characteristic reports `wants_harvest`, and it
+  carries on when the item records no geom yet (empty defaults). So a
+  QuantityType can be harvested from a Field or bundle that has no geom.
 - Reading back: `MAPL_FieldGet` returns a mirror metadata object for an
   absent quantity-type or normalization key but asserts that the conservation
   key exists, so a test of "not written" seeds the key first.
@@ -883,7 +927,19 @@ value, writes only its own Info key, and has no Transform.
   `StateItemDescriptor%get_incomplete_kinds` and `check_materializable`
   (`incomplete_characteristic:<KIND>`) and the harvest loop.
 - `harvest(handle, defaults)` (default no-op) fills the characteristic
-  from a realized field; `VerticalStagger` and `QuantityType` override.
+  from a realized field; `VerticalStagger`, `QuantityType`, `Geometry`
+  (the regrid method a provider recorded) and `UngriddedDims` (the dims a
+  provider recorded) override.
+- `wants_harvest()` (default `.false.`) makes the harvest visit a node whose
+  kinds are all resolved and complete, so a settled entry can still take a
+  recorded value. `Geometry` returns true while a compared entry holds no
+  regridder param; `UngriddedDims` while an entry is DEFERRED or SPECIFIED.
+  Such a kind takes the value in its own `resolve_deferred` (which the
+  descriptor calls for SPECIFIED entries too) and keeps a value the entry
+  declared; UngriddedDims latches a conflict instead.
+- `resolution_conflict(item_name)` (default `''`) is an error a kind found
+  while taking a component-supplied value; `check_conflicts` raises the first
+  one at freeze.
 - `descriptor%get_expression` returns the expression string;
   `add_expression_result_defaults` adds the creation defaults for an
   expression result.

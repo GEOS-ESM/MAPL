@@ -120,7 +120,7 @@ esma_add_fortran_submodules(
           write_restart.F90 read_restart.F90 get_name.F90 get_gridcomp.F90
           set_geom.F90 propagate_geom_to_children.F90 set_vertical_grid.F90 get_vertical_grid.F90 get_registry.F90
           get_component_spec.F90 get_internal_state.F90 get_logger.F90
-          get_component_graph.F90
+          get_component_graph.F90 get_hierarchy_graph.F90
           get_run_phase_method_node_id.F90 set_run_phase_method_node_id.F90 connections_resolved.F90
           get_child_component_spec.F90 get_child_component_graph.F90 get_child_outer_meta.F90
           get_user_gc_driver.F90 get_child_driver.F90 connect_all.F90 set_entry_point.F90
