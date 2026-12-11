@@ -17,6 +17,7 @@ module mapl_OuterMetaComponent_mod
    use mapl_GriddedComponentDriverMap_mod, only: operator(/=)
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_HierarchyId_mod, only: HierarchyId
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_NodeId_mod, only: NodeId, INVALID_NodeId
    use mapl_NodeIdSet_mod, only: NodeIdSet
    use mapl_VerticalGrid_mod
@@ -78,23 +79,11 @@ module mapl_OuterMetaComponent_mod
       ! returned as a plain value, never allocatable/pointer.
       type(NodeId) :: run_phase_method_node_id = INVALID_NodeId
 
-      ! idempotency gate - set once that procedure completes real
-      ! resolution for this component. Replaces the former
-      ! graph%is_frozen() gate (GraphBuilder_ConnectionResolution_
-      ! smod.F90's own prior header comment), which stopped being a
-      ! valid "has this component's own connect()-time resolution
-      ! already run" signal once freeze moved off the per-component
-      ! GENERIC_INIT_ACCEPT_TRANSFER call site entirely (freeze now
-      ! happens once, hierarchy-wide, at the new, later
-      ! GENERIC_INIT_GRAPH_FREEZE phase - this component's own graph is
-      ! therefore still MUTABLE across both GENERIC_INIT_ACCEPT_TRANSFER
-      ! passes of the fixed realize/accept/realize schedule,
-      ! GenericPhases.F90, so `is_frozen()` can never again serve as this
-      ! guard). A plain, private boolean (not a NodeId-shaped sentinel
-      ! like run_phase_method_node_id above) because there is no
-      ! existing value this procedure produces whose own "unset" state
-      ! could double as the flag.
-      ! could double as the flag.
+      ! Set once graphbuilder_resolve_connections completes real resolution
+      ! for this component. A plain flag: freeze happens once, hierarchy-wide,
+      ! after both accept-transfer passes, so is_frozen() cannot tell whether
+      ! this component's own resolution has run, and no value that procedure
+      ! produces has an "unset" state to use instead.
       logical :: connections_resolved = .false.
       ! Imports whose connection has reached a final outcome, so a later
       ! connect pass skips them. An import whose pair has a DEFERRED side is
@@ -133,15 +122,14 @@ module mapl_OuterMetaComponent_mod
       procedure :: get_geom_id
       procedure :: get_registry
       procedure :: get_component_graph
+      procedure :: get_hierarchy_graph
       ! NodeId of the run-phase MethodGraphNode. Set only by
       ! graphbuilder_build_run_phase_node, which no lifecycle hook calls,
       ! and read by nothing.
       procedure :: get_run_phase_method_node_id
       procedure :: set_run_phase_method_node_id
-      ! 9: accessor/mark-done pair for connections_resolved above - used
-      ! only by graphbuilder_resolve_connections's own replacement
-      ! idempotency gate (GraphBuilder_ConnectionResolution_smod.F90).
-      ! idempotency gate (GraphBuilder_ConnectionResolution_smod.F90).
+      ! accessor/mark-done pair for connections_resolved above; used only by
+      ! graphbuilder_resolve_connections's idempotency gate
       procedure :: connections_already_resolved
       procedure :: mark_connections_resolved
       procedure :: is_import_settled
@@ -179,7 +167,6 @@ module mapl_OuterMetaComponent_mod
       ! for the full "why a new phase, why non-recursive" rationale.
       ! Deliberately NOT given a `recursive` qualifier the way every
       ! other initialize_* phase handler here is - see that file for
-      ! why.
       ! why.
       procedure :: initialize_graph_freeze
       procedure :: initialize_read_restart
@@ -280,7 +267,6 @@ module mapl_OuterMetaComponent_mod
       ! own hierarchy_id explicitly, so every component in one
       ! hierarchy's own local_graph resolves against the same shared
       ! HierarchyGraph.
-      ! HierarchyGraph.
       module subroutine init_meta(this, hierarchy_id, rc)
          class(OuterMetaComponent), intent(inout) :: this
          type(HierarchyId), optional, intent(in) :: hierarchy_id
@@ -370,7 +356,6 @@ module mapl_OuterMetaComponent_mod
       ! var_spec%units/vertical_grid%get_id() - this is the geometry
       ! analog, sourced from OuterMetaComponent since geometry, unlike
       ! units/vertical_grid, has no per-item VariableSpec of its own).
-      ! units/vertical_grid, has no per-item VariableSpec of its own).
       module function get_geom_id(this) result(geom_id)
          type(GeomId) :: geom_id
          class(OuterMetaComponent), intent(in) :: this
@@ -456,7 +441,6 @@ module mapl_OuterMetaComponent_mod
       ! 9: NOT `recursive` - see initialize_graph_freeze.F90's own
       ! module header for why this phase handler must not call
       ! recurse() the way every other init-phase handler in this
-      ! interface block does.
       ! interface block does.
       module subroutine initialize_graph_freeze(this, rc)
           class(OuterMetaComponent), target, intent(inout) :: this
@@ -649,13 +633,16 @@ module mapl_OuterMetaComponent_mod
          class(OuterMetaComponent), target, intent(in) :: this
       end function get_component_graph
 
-      ! field-declaration comment above (run_phase_method_node_id).
-      ! Returns by value, not a pointer - a NodeId is a tiny value
-      ! type, not something worth guarding against the target
-      ! changing underneath a held pointer (CallbackMethodBinding%
-      ! get_method_node_id's own precedent). "Unset" is reported via
-      ! NodeId%is_valid(), not an association test.
-      ! NodeId%is_valid(), not an association test.
+      ! The one HierarchyGraph shared by every component in this hierarchy.
+      ! The pointer is valid within one routine; do not store it (see
+      ! mapl_HierarchyRegistry_mod).
+      module function get_hierarchy_graph(this) result(hierarchy_graph)
+         type(HierarchyGraph), pointer :: hierarchy_graph
+         class(OuterMetaComponent), intent(in) :: this
+      end function get_hierarchy_graph
+
+      ! Returns by value, not a pointer: a NodeId is a small value type.
+      ! "Unset" is reported via NodeId%is_valid(), not an association test.
       module function get_run_phase_method_node_id(this) result(node_id)
          type(NodeId) :: node_id
          class(OuterMetaComponent), intent(in) :: this
@@ -667,9 +654,7 @@ module mapl_OuterMetaComponent_mod
          integer, optional, intent(out) :: rc
       end subroutine set_run_phase_method_node_id
 
-      ! 9: see connections_resolved's own field-declaration comment
-      ! above.
-      ! above.
+      ! See the connections_resolved field comment above.
       module function connections_already_resolved(this) result(resolved)
          logical :: resolved
          class(OuterMetaComponent), intent(in) :: this

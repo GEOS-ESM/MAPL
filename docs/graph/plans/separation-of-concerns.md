@@ -103,14 +103,17 @@ Preferences stated in discussion, not obvious from the rest of the plan:
   new rows. The table is the checklist for switching legacy off.
 - Per-task doc updates are limited (owner, 2026-11-04): Status (see the
   header), design.md decisions the task makes, delta specs for changed
-  requirements, and docs the task owns. `ARCHITECTURE.md`, `GLOSSARY.md`
-  and `rules-review.md` are not updated per task; the meta session
+  requirements, and docs the task owns. The skill reference files
+  (`.opencode/skills/graph-architecture/references/` and
+  `.opencode/skills/generic-layer-architecture/references/`),
+  `GLOSSARY.md` and `rules-review.md` are not updated per task; the meta session
   batches them every few landings (from the commits since the last
   batch), or runs a small doc task. A task brief names the docs to update.
 - No `CHANGELOG.md` entries per task: one entry when the graph work is
   complete, pointing at the documentation. Owner (2026-11-11): add it at
   the merge into `develop`, short (a summary of the change plus references
-  to the in-source documentation: `docs/graph/ARCHITECTURE.md`,
+  to the in-source documentation: the skill `graph-architecture`
+  (`.opencode/skills/graph-architecture/`),
   `superstructure/generic/AGENTS.md`), nothing verbose. Merge checklist
   item.
 - Fix-as-needed beats speculative completeness (e.g. `MAPL_StateSet` is
@@ -139,9 +142,12 @@ Preferences stated in discussion, not obvious from the rest of the plan:
 
 ## Context every task prompt should include
 
-- Read root `AGENTS.md`, `docs/graph/ARCHITECTURE.md`,
-  `docs/generic/ARCHITECTURE.md` (after A0 lands: also
-  `docs/graph/CONVENTIONS.md`).
+- Root `AGENTS.md` is auto-loaded. Load the skill `graph-architecture`
+  (graph tasks) and/or `generic-layer-architecture` (legacy-layer tasks)
+  with the `skill` tool, and read `docs/graph/CONVENTIONS.md` before
+  editing source. `docs/graph/ARCHITECTURE.md` and
+  `docs/generic/ARCHITECTURE.md` are stubs that map old section numbers
+  to the skills' reference files.
 - Graph layer: `superstructure/generic/graph/` + `superstructure/generic/GraphBuilder*.F90`.
   Legacy layer: `superstructure/generic/registry/`, `specs/*Aspect.F90`,
   `transforms/`.
@@ -1920,7 +1926,30 @@ affected scenarios to ready (unless masked: M3).
     not gate the merge (the merge-date estimate drops by about 1.5 days).
     Until then the user-states switch cannot be turned on for a component
     with a SERVICE item.
-  - **Status:** not started (after the develop merge)
+  - Owner decision (2026-12-04, GEOS survey `ServiceSurvey`): the graph
+    gets a LIMITED SERVICE, because every SERVICE use in the ported GEOS
+    components is uniform (same grid and levels, in-place update, rank-3
+    consumers, five services: `TRADV`, `TRDIFF`, `MTR`, `TRCHEM`,
+    `TRANA`). It stays small, isolated and retirable (one new
+    `GraphBuilder` submodule, no change to other characteristics or
+    callbacks), because if all GEOS uses are ported to callbacks before
+    MAPL v3.0.0 is released, SERVICE is dropped then with no backward
+    compatibility concern. Limits: a geometry or vertical mismatch, a
+    duplicate member name, or an unsplit ungridded field is an error at
+    connect (SERVICE never mixes characteristics); `service_with_geom`
+    (commented out since #4931) becomes the mismatch test. DU and SS
+    aerosol fields with extra bins are split into one member per bin in
+    the SERVICE bundle (as MAPL2 `PutFieldInBundle__`); the callback
+    conformance rule has no equivalent, and the callback design excludes
+    ungridded split/batch, so dropping SERVICE before v3.0.0 also needs a
+    bin mechanism for callbacks or separate GEOS fields. Many former
+    service items should become explicit imports (as in the TURB port;
+    `TRCHEM` may have been missed). `both` mode: the graph logs a
+    mismatch and the legacy path decides; a component may not subscribe
+    to its own service. The `AERO` state methods (optics, activation) and
+    the CICE surface coupling stay callbacks, after the callback PR.
+  - **Status:** not started (after the develop merge; briefed after the
+    callback PR merges)
 - Owner decisions for `C2-alias-owner` and `C2-alias-nonfield`
   (2026-11-09, from the preflight): one author, two commits (R1, then R2),
   separate reviews. A SERVICE pair is aliased like any bundle (no special
@@ -2468,6 +2497,104 @@ path uses yet. Owner decisions:
   the three connection passes, and `source_satisfies_import` the one read-only
   source check (callback, wildcard, exact); `resolve_one_pair`'s head left as is.
   One test's `status=1` count changed (+2 frames); resolution vectors identical.
+  **Status:** R3 done (in-house, not outsourced, 486e3826e): new module
+  `mapl_StateItemNodeWalk_mod` (`for_each_state_item_node(graph, op)`), using
+  the internal-procedure callback idiom of `for_each_connection_pair` and
+  `for_each_descendant`. Replaces the skip-if-null-or-not-a-StateItemNode
+  `graph%get_node_ids()` loop in five routines: `graphbuilder_resolve_deferred`,
+  the per-component op in `graphbuilder_harvest_deferred`,
+  `graphbuilder_fallback_unsupplied_deferred`, the freeze-time
+  unresolved-characteristics accumulator (its op reports success even when
+  `check_resolved` fails, so every node is still visited) and
+  `graphbuilder_run_expression_hook`. New `Test_StateItemNodeWalk` covers skip,
+  visit order, early return on a failing callback, and empty/finalized graphs.
+  No behavior change. ESSENTIAL NAG 72/72 and gfortran 72/72.
+  **Status:** R4 done (in-house, not outsourced, PR #5536, 3e37f6698): new
+  `for_each_child(parent, op, ...)` and pre-order `for_each_descendant(meta,
+  op, ...)` in `GraphBuilder.F90`, same internal-procedure callback idiom; the
+  op can clear its `descend` flag to skip a subtree (freeze uses this when a
+  graph fails to freeze). Replaces six routines' own
+  `get_num_children`/`get_child_name`/`get_child_outer_meta` loop and
+  recursion: `freeze_subtree_`, `collect_unresolved_subtree_` (reports each
+  failed child lookup as `graph_freeze:...` and skips that child), the
+  unresolved-characteristics and unsupported-pairs accumulators (now internal
+  procedures of their only callers; a failed lookup is skipped silently),
+  `graphbuilder_harvest_deferred` and `fallback_unsupplied_deferred_tree` (a
+  failed lookup or op stops the walk). Visit order, failure handling and
+  messages unchanged. Both helpers are public for the same gfortran
+  cross-submodule linkage reason as `is_self`. ESSENTIAL NAG 72/72 and
+  gfortran 72/72.
+  **Status:** R5 done (in-house, not outsourced, a54a70236): three new
+  `ComponentGraph` methods scan the private port tables in place instead of
+  deep-copying them through `get_export_ports`/`get_import_ports` and
+  scanning by hand: `find_export_port(name, node_id)` (first match in PortId
+  order, skips `''` names and non-StateItemNode targets, `.false.` when
+  finalized or name is `''`), `has_export_port(id, name)` (exact (id, name)
+  pair, the diamond case) and `has_import_port_value(node_id)` (NodeId match
+  on the import-port values). `find_export_node` is now a thin wrapper over
+  `find_export_port` (same signature, was the hot path copying the table
+  twice per call). The module-private `find_export_port_by_name`,
+  `already_exported` and `already_mirrored` are deleted; their callers use
+  the new methods. `get_export_ports`/`get_import_ports` are unchanged; the
+  three other copy-and-scan import-port walks (`resolve_inout_destination`,
+  `for_each_matching_import`, `graphbuilder_unresolved_import_node_ids`) are
+  deliberately untouched. New unit tests in `Test_ComponentHierarchyGraph.pf`
+  cover found/not found, empty name, propagated name, first-match-wins,
+  finalized graph, the diamond pair match, and `has_import_port_value`. Pure
+  refactor, no behavior change. ESSENTIAL NAG 72/72 and gfortran 72/72.
+  **Status:** R7 done (outsourced, @weiyuan-jiang, PR #5529, landed 61cda0c08):
+  `resolve_geometry_from_child` (pull) and `push_geometry_to_child` (push) in
+  `GraphBuilder_Geometry_smod.F90` folded into one direction-parameterized
+  `wire_geometry`; the two entry points stay as thin wrappers, `rc` passed
+  through unwrapped so the pFUnit exception chain depth is unchanged. No test
+  changes; every `_ASSERT` message kept verbatim per direction; ESSENTIAL NAG
+  72/72 and gfortran 72/72 (meta's own run, on the merged commit). One narrow,
+  untested behavior wrinkle noted by review: the PULL direction now fetches
+  the owner graph's forward-network id after the advertise/mismatch checks
+  (matching what PUSH already did), instead of before; this only changes which
+  error is reported when a network-id failure coincides with one of those
+  checks, a defensive path `graphbuilder_run_geometry_hook` logs as a warning
+  either way. Accepted as in scope for this refactor.
+  **Status:** R6 done (outsourced, @weiyuan-jiang, PR #5512, landed
+  1bd119ffc): `export_graph_dot` and `export_graph_json` in
+  `GraphExport.F90` each resolved `include_revisions`, built the node-id
+  set, and walked every network's edges separately; folded into one
+  private `collect_graph` returning `ExportNode`/`ExportEdge` record
+  arrays (private to this file) that both exporters format from. Pure
+  refactor: DOT and JSON output byte-identical; no test changes;
+  ESSENTIAL NAG 72/72 and gfortran 72/72 (meta's own runs, on the merged
+  commit).
+  **Status:** R8 done (in-house, not outsourced): in
+  `GraphBuilder_StatePopulation_smod.F90`, `collect_spec_entries` (returning
+  an array of the private `SpecEntry` type: var_spec pointer plus node-id
+  pointer) folds the four var_spec intent-filter loops in
+  `graphbuilder_populate_state`, `graphbuilder_populate_outer_state`,
+  `populate_descendants` and `graphbuilder_allocate_internals`; `insert_alias`
+  folds the alias add-or-replace, `alias_handle%set` and `sync_alias_info`
+  sequence at the two call sites in `populate_one` and
+  `populate_export_port`. Pure refactor, no behavior change, no test changes.
+  The file got about 30 lines longer (the helpers and the new type cost more
+  than the duplicated blocks they replace). ESSENTIAL NAG 72/72 and gfortran
+  72/72 (meta's own runs, on the tree as committed, after the review nits:
+  comment placement, keyword arguments at the `collect_spec_entries` calls,
+  and a continuation-line indentation fix a second review pass caught).
+  **Status:** R9 done (in-house, not outsourced): the new module
+  `graph/ItemClassPredicates.F90` (`mapl_ItemClassPredicates_mod`, added to
+  `graph/CMakeLists.txt`) holds `is_graph_creatable_class(item_class)`, true
+  for FIELD, VECTOR or BRACKET. It folds the four identical allowlist tests in
+  `GraphBuilder_PayloadMaterialization_smod.F90`: the chain-input gate in
+  `ensure_export_payload`, the export and import checks in
+  `check_materializable`, and the chain-link check in
+  `materialize_extension_chain`; each site keeps its own failure message and
+  control flow. Not folded, because they are different rules: `is_bundle_class`
+  in `ExtensionMaterialization.F90` (VECTOR or BRACKET, excluding FIELD) and
+  `advertise_one` in `GraphBuilder_Advertising_smod.F90` (BRACKET only for an
+  export); both untouched. The function is not `pure`, because ESMF's `==` on
+  `ESMF_StateItem_Flag` is not. The stale `check_materializable` comment that
+  said a BRACKET import is admitted only as the export passed as its own
+  import was corrected (the code admits it unconditionally). Pure refactor, no
+  behavior change, no test changes. ESSENTIAL NAG 72/72 and gfortran 72/72
+  (the author's own runs).
 - Keep the callback stack and the inout borrower (they are the base of
   the SERVICE-to-callbacks migration). The run-phase `MethodGraphNode`
   (built at every connect, never invoked) is under a follow-up check in
@@ -2488,9 +2615,14 @@ path uses yet. Owner decisions:
   landed `component-graph`/`component-hierarchy` specs and docs. Kept
   `graphbuilder_freeze`, `check_unsupported_pairs`, `resolve_descendant`.
   ESSENTIAL 71/71 on NAG and gfortran; `openspec validate --specs` 31 passed.
-- `F3-FinalizeLifecycle` (owner leans to b): call `ComponentGraph%finalize`
-  at the end of initialize so the 16 FINALIZED asserts catch late
-  mutation; a separate task after the merge (a small behavior change).
+- `F3-FinalizeLifecycle` (re-scoped, owner 2026-11-29): finalize at
+  teardown (component finalize or `release_hierarchy`), as part of
+  `F4b-ComponentIdOwnerMap` when lifecycle becomes hierarchy-wide. Not at
+  the end of initialize: after `graph_finalize`, `get_resource_index`,
+  `get_node`, `get_port_binding` and the port getters return null or
+  empty, so `graphbuilder_run_pull_hook` would skip every import and
+  graph-mode pull and export advance would silently stop. Late structural
+  change after initialize is already rejected by the frozen state.
 - Left alone (owner confirmed): SetSharedCharacteristic, MethodInvocation
   and ReferenceCharacteristic node-id paths until the History sampler
   design is fixed; the `build_transform` stubs keep the deferred binding
@@ -2542,6 +2674,232 @@ wildcard), and a parity row if anything differs.
   (`MAPL.generic.components`): explicit source/destination name, match-all,
   wildcard and literal patterns that differ only in case do not connect, with
   two exact-case controls. ESSENTIAL 72/72 on NAG and gfortran (combined tree).
+
+**F4-ComponentNamespace** (owner, 2026-11-29; analysis in
+`~/.opencode/plan/reports/ComponentGraph-consolidation.md`, section 4.B).
+`ComponentGraph` becomes a small per-component type (port tables, resource
+index, port id generator), renamed `ComponentNamespace`; everything
+hierarchy-wide moves to `HierarchyGraph`. Owner decisions: end state B
+(not B-minus, A or C); a new opaque component id type is introduced; the
+`HierarchyRegistry` pointer rule is "a pointer from
+`get_hierarchy_resources` is valid within one routine", after first
+checking that gFTL map entries are address-stable (if they are not, make
+registry entries address-stable). Steps, each passing ESSENTIAL:
+- `F4a-ComponentGraphForwarders` (steps 1-3): delete the no-op `owns_node`
+  branch in `add_import_port`/`add_export_port`; move `add_dependency`,
+  `forward_producer_conflict`, `bind_port` validation,
+  `validate_network`/`classify_nodes`, `freeze_forward_network` and
+  `update` into `HierarchyGraph` (ComponentGraph keeps forwarders, no
+  caller changes); settle pointer stability and add
+  `OuterMetaComponent%get_hierarchy_graph()`.
+- `F4b-ComponentIdOwnerMap` (steps 4-5, includes F3): `ComponentId` and the
+  node owner map; delete `own_node_ids`; move write-back networks and
+  lifecycle to the hierarchy (one hierarchy freeze; finalize at teardown).
+  After the callback branch merges.
+- `F4c-MigrateCallers` (step 6): move callers from forwarders to the
+  hierarchy graph (the five graph-neutral helpers first, then one or two
+  GraphBuilder submodules per commit); delete forwarders as their last
+  caller goes. After F4b.
+- `F4d-ComponentNamespaceRename` (step 7): rename, openspec change, docs,
+  GLOSSARY; with or right after C4-b.
+Ordering: F4a can start now (touches only ComponentGraph/HierarchyGraph
+internals); do F4b-F4c after the callback branch merges; do F4a-F4c before
+C4-b's implementation so C4-b is designed against the namespace/hierarchy
+API. The ownership assert in `add_resource_index` stays. Doc drift to fix
+with this work: `docs/graph/hierarchy-and-component-graph.md` (PortBindingTable
+per component; line-number citations), the `component-graph` spec scenario
+"Transform port binding requires graph-owned identities", the
+`component-hierarchy` spec scenario "Parent cannot see child's internal
+graph" (C4-b carve-out), the duplicated comment in `OuterMetaComponent.F90`
+(`connections_resolved`), the `GraphExport.F90` comment before
+`graph%get_node_ids()`, and the `HierarchyRegistry.F90` header.
+- **Status:** F4a done on the working tree (gfortran and ifx ESSENTIAL:
+  100% tests passed out of 75 each; NAG not run); F4b-F4d not started. New
+  tests: `Test_HierarchyRegistry` (pointer rule) and
+  `test_components_share_one_hierarchy_graph`. gFTL map entries are address-stable (each
+  entry has its own tree node; rebalancing moves node allocations), so the
+  "valid within one routine" rule needed no registry change. Moved
+  assertions now start with `HierarchyGraph:` (two tests that assert the
+  forward-producer text were updated); `update` on a finalized graph now
+  fails with "update called after finalize".
+
+### Phase H - Provider read-back and deferred markers (owner, 2026-12-02/03)
+
+Goal: a provider such as ExtData records an export's shape and regrid method
+at realize time; the graph reads it back (legacy:
+`update_from_payload`). Owner decisions: the spec says explicitly
+`deferred` per characteristic (`ungridded_dims`, `vertical_dim_spec`,
+`vertical_grid`, `vertical_alignment`: `deferred`); a deferred entry takes
+the provider's record; any concrete setting that differs from a concrete
+record is an error naming both values (declared "none" included); the
+marker is valid on plain exports and on internal items (the component is
+its own provider; `F2-internal-marker`); a
+marked entry never takes a component-level grid; freeze checks only
+consumed exports for an unfilled DEFERRED entry (develop #5581) but
+raises a conflict on every export. ExtData and History depend on the
+generic transforms by design; plain FIELDBUNDLE gets no transforms
+(as the legacy `StateClassAspect`); SERVICE and STATE are replaced by
+callbacks; id-only geometry pairs stay unsupported.
+- `HorizRegrid-ab`: the regrid method (CONSERVE etc.) and a memberless
+  bundle's geom are read back. **Status:** done (`daf33749f`; gfortran, ifx
+  75/75; NAG all pass at `669b2f45b`).
+- `HorizRegrid-cd`: `extdata_bracket_conserve` and four FIELD chain
+  scenarios. **Status:** done (`f310de815`).
+- `HorizRegrid-f` (ungridded dims, first version): **Status:** done
+  (`40d3b86bf`), replaced by F2-2.
+- `ExtDataDerived-legacyfix`: a legacy expression input's extension Field
+  is allocated. **Status:** done (`75deb3596`); the graph still refuses
+  non-Field expression inputs (task `ExtDataDerived-graph`: interpolate
+  each bracket input first, then evaluate, as legacy).
+- `F2-0-MergeDevelop`: develop merged into the main line. **Status:** done
+  (`6b40acbdd`, `669b2f45b`).
+- `F2-1-DeferredMarkerPlumbing`: spec and YAML marker, no graph behaviour.
+  **Status:** done (`b0105123d`).
+- `F2-2-UngriddedDeferred`: the graph acts on the ungridded marker;
+  conflicts raised at freeze; ExtData marks its file-backed exports.
+  **Status:** done (`ddf6a2a8f`; gfortran and ifx ESSENTIAL 75/75; NAG
+  not run). Known follow-up: the Statistics gridcomps declare INTERNAL
+  items with concrete empty dims and record the input's dims at run time
+  (`F2-internal-marker`).
+- `F2-internal-marker`: the four deferred markers are allowed on INTERNAL
+  items (owner, 2026-12-03); the Statistics gridcomps mark their internal
+  items `ungridded_dims_deferred`. **Status:** authored, in review.
+- `F2-3` stagger read-back for memberless bundles. **Status:** authored
+  (gfortran ESSENTIAL 75/75; ifx see the commit message; NAG not run).
+  The marked entry starts DEFERRED and never takes the component's NONE;
+  `harvest` reads the stagger from a Field, a bundle's own Info or its first
+  member; a declared entry that differs from the record latches a conflict
+  raised at freeze. The NONE a component without a vertical grid gives an
+  undeclared entry is a default and never conflicts (conflicting on it broke
+  the history and statistics scenarios, where the component records CENTER).
+  ExtData `add_var_specs` is not marked (see the F2-3 report).
+- `F2-4` vertical grid and orientation, turning `extdata_bracket_3d` on.
+  **Status:** authored (gfortran and ifx ESSENTIAL, see the commit
+  message; NAG not run). `vertical_grid: deferred` and
+  `vertical_alignment: deferred` make the entries DEFERRED and waiting for
+  the provider: at GEOM_B they neither take the component's grid or
+  direction nor are dropped for the lack of one. `harvest` reads the grid
+  (Field, memberless bundle Info, or a populated bundle's first member,
+  through the vertical grid manager) and the orientation (a recorded
+  up/down alignment, else the recorded grid's direction; a Basic grid is
+  directionless); a marked entry is dropped when its provider records NONE
+  and no grid. Harvest-time defaults carry a harvest scope, so the drop and
+  the component-grid fill stay with GEOM_B for unmarked entries. A
+  declared grid that does not match the record (the legacy
+  `grids_match`: same id, or `VerticalGrid%matches`) and a declared up/down
+  direction opposite to a recorded one (neither directionless) latch
+  conflicts raised at freeze; values taken from the component are defaults
+  and never conflict. The proto's `setservices_3d` marks both; ExtData
+  `add_var_specs` and the Statistics gridcomps are not changed (no test
+  needs it; see the F2-4 report).
+- `F2-5` docs sweep. **Status:** not started.
+
+### Phase G - `select type` antipattern cleanup (owner, 2026-11-24)
+
+Source: a two-stage survey of the full non-build source tree,
+`~/.opencode/plan/select-type-antipattern-assessment.md` (haiku-tier
+cataloging + opus-tier clustering/ranking, ~330 occurrences). Premise:
+`select type` used to discover a polymorphic value's concrete type to
+decide behavior is usually a missing virtual/deferred method; `class(*)`
+type-erasure boundaries (NetCDF/ESMF/C interop) and same-type binary
+methods (no Fortran multiple dispatch) are the genuine exceptions and
+are left alone (assessment §3). Read the assessment's clusters (§2) for
+the full pattern/alternative/blast-radius for each task below; this
+plan only carries the task split and scheduling.
+
+Parallel-safety follows the existing main-line-files rule (see
+"Working with the owner" above): a task touching only
+`superstructure/generic/graph/` and/or `GraphBuilder*.F90` is main-line
+and serializes with whatever B/C/D-phase task is active there; every
+other task below touches none of those files and may run in a worktree
+alongside main-line work now, without waiting for a lull.
+
+Landing target (owner, 2026-11-24): every Phase G task lands as its own
+PR directly onto `develop`, not merged into `feature/#5286-graph-phase-6`
+first. Several of these (G3, G4, G6) change public API shape and may
+need an owner decision on breaking backward compatibility for client
+code (GEOSgcm, GEOSadas, ...), independent of the graph-phase-6
+feature's own merge timing. Worktrees for these tasks branch from and
+target `develop`, not the feature branch.
+
+- `G1-Connection` (assessment §2.3; main-line, graph-layer files):
+  `Connection` subtype logic parked in `GraphBuilder_ConnectionResolution_smod.F90`/
+  `GraphBuilder_ImportExportPropagation_smod.F90` instead of on
+  `Connection` itself (`effective_source_name`, the Simple/Match/Reexport
+  filters). Cheapest main-line item; coordinate with whatever B/C/D task
+  currently owns those files before starting.
+  - **Status:** not started
+- `G2-ProfilerMeter` (assessment §2.4; parallel-safe, `mp_utils/profiler/`):
+  lift the statistics interface (`get_min_cycle`, `get_max_cycle`,
+  `get_mean_cycle`, `get_num_cycles`, `get_standard_deviation`,
+  `get_relative_deviation`) onto `AbstractMeter`; `DistributedProfiler%reduce`
+  becomes a virtual method with a no-op default. Removes several silent
+  `print*,'error handling here'` default branches. Self-contained
+  library, no public-interface impact.
+  - **Status:** not started
+- `G3-GeomFactory` (assessment §2.2; parallel-safe but touches public
+  geometry API, `infrastructure/geom/`, `infrastructure/vertical/`):
+  add deferred `make_geom`/`make_file_metadata`/`make_gridded_dims`/
+  `make_variable_attributes` to `GeomSpec` (and `make_grid()` to
+  `VerticalGridSpec`), bodies mostly re-homed from existing `typesafe_*`
+  helpers; drop `supports_spec` from `GeomFactory` outright (owner,
+  2026-11-26: no out-of-tree-repo survey first — MAPL owns the concrete
+  geometry types that matter; other orgs providing their own
+  `GeomFactory`/`GeomSpec` subclass accept source breakage same as any
+  public-API change). Owner flagged a standing philosophical concern,
+  to be addressed by the change itself, not just stated here: `GeomSpec`
+  was meant to be data, `GeomFactory` construction, and moving
+  `make_geom`/etc. onto `GeomSpec` blurs that — the task must come back
+  as "owner review" (not auto-landed) so he can judge whether the result
+  stays clean enough to accept despite that shift.
+  - **Status:** not started
+- `G4-GraphNodeInterface` (assessment §2.1; main-line, graph-layer
+  files; highest payoff): `GraphNode` has no useful interface, so ~43
+  sites across ~15 files downcast to `StateItemNode`. Two parts per the
+  assessment's Group A/B split:
+  - `G4a`: Group A, real missing virtual methods (`GraphExport`'s
+    `kind_label`; `ComponentGraph`'s `is_producer()`/`role()`;
+    `DemandDrivenUpdate`'s `finish_update` as a deferred method with an
+    empty `BaseGraphNode` default; `advance_revision`/`get_revision` as
+    base-class defaults).
+  - `G4b`: Group B, typed accessors (e.g.
+    `graph%get_state_item_node(id, rc)` returning `type(StateItemNode),
+    pointer`, cast and `_RC` failure centralized once) replacing the
+    remaining ~40 copies of the cast; reconciles the inconsistent
+    `class default` policy (assert vs. skip vs. caller's problem) along
+    the way. Land one file (or related group) at a time, same staging
+    discipline as D1. Separate per-node-kind stores (the assessment's
+    option ii) are not in scope here; revisit only if G4b's accessor
+    approach proves insufficient.
+  - **Status:** not started
+- `G5-PfioServers` (assessment §2.5; defer): mixed-message-queue
+  type-filtering duplicated across `BaseServer`/`MultiCommServer`/
+  `MultiGroupServer` (real issue is the duplication, not the construct);
+  one genuine single-dispatch fix inside it (`BaseServer%get_dmessage`
+  picking Done vs. Dummy reply by socket type). High risk (MPI/RDMA
+  paths, thin test cover, mostly `PERFORMANCE`-labeled). Do only
+  bundled with other planned pfio work, not standalone.
+  - **Status:** not started (deferred)
+- `G6-OneOffs` (assessment §2.6; parallel-safe, scattered small fixes,
+  D3-style accumulating batch): `GenericCoupler.F90`'s
+  `mapl_CouplerAddConsumer` wrong dummy-argument type; `ChildSpec%dump`'s
+  cast to `DsoSetServices` (use `UserSetServices`'s existing
+  `write_formatted`); `FileMetadata.F90`'s `is_coordinate_variable` (add
+  virtual `Variable%is_coordinate()`); `VerticalGridAspect/make_transform.F90`'s
+  cast to `ModelVerticalGrid` (optional `coupler` output on the base
+  `get_coordinate_field`; note in passing, not yet filed: the field is
+  currently computed twice there); one typed `ITEM_SHAPE` accessor
+  shared by `GeometryCharacteristic`, `VerticalGridAspect` and
+  `StateItemDescriptor`. Check each site's file against the main-line
+  rule above before batching (most are legacy `specs/`/`pfio/`, not
+  graph-layer).
+  - **Status:** not started
+
+Not scheduled (assessment's own recommendation): §2.7 (Aspects layer
+binary methods) — legacy counterpart of `StateItemCharacteristic`, being
+replaced anyway, any investment belongs on the characteristic side
+instead; everything in assessment §3 (genuine type-erasure/binary-method
+uses) is left alone, not a task.
 
 Author = writes the task and leaves it uncommitted. Reviewer = the
 read-only `reviewer` subagent (`.opencode/agents/reviewer.md`):
@@ -2691,6 +3049,21 @@ it may author D1/A4/B5 with sonnet review.
 | E2-TeamWalkthrough | opus | sonnet | after the develop merge; slide deck for the owner's team; scope questions first |
 | E3-ESMFDestroy | sonnet | sonnet | after the develop merge on GitHub; new ESMF release; destroy breaks only scenario shards |
 | rebase-case-sensitive | sonnet | sonnet | right after the next develop rebase/merge (PR #5501) |
+| F4a-ComponentGraphForwarders | sonnet | sonnet | can start now; touches only ComponentGraph/HierarchyGraph internals |
+| F4b-ComponentIdOwnerMap | opus | sonnet | after the callback branch merges; design-bearing (owner map, lifecycle, finalize at teardown) |
+| F4c-MigrateCallers | sonnet | sonnet | after F4b; one or two GraphBuilder submodules per commit |
+| F4d-ComponentNamespaceRename | sonnet | sonnet | with or after C4-b |
+| F2-3-StaggerReadBack | sonnet | gpt-sol | after F2-2 |
+| F2-4-VerticalDeferred | opus | gpt-sol | design-bearing; subtle component scope vs harvest scope in `drop_if_unsupplied` |
+| F2-internal-marker | sonnet | gpt-sol | after F2-2; owner question open (marker on INTERNAL items; Statistics gridcomps) |
+| ExtDataDerived-graph | sonnet | gpt-sol | interpolate bracket inputs first, then evaluate (legacy order) |
+| G1-Connection | sonnet | sonnet | main-line; coordinate with active B/C/D graph-layer task |
+| G2-ProfilerMeter | sonnet | sonnet | self-contained library, no public-interface impact |
+| G3-GeomFactory | sonnet | opus | public geometry API shape change; owner review (owner, 2026-11-26: spec-vs-factory concern, see task text) |
+| G4a-GraphNodeInterface | opus | sonnet | design-bearing; real missing virtual methods |
+| G4b-GraphNodeInterface | sonnet | opus | main-line; mechanical once G4a lands, land one file/group at a time like D1 |
+| G5-PfioServers | sonnet | opus | defer; bundle with other planned pfio work only |
+| G6-OneOffs | sonnet | sonnet | scattered small fixes, D3-style batch; check each site against main-line rule |
 
 `(sonnet?)`/`(haiku?)` = move to that model only if it passes calibration.
 Always opus regardless: B0, B2, B3-Units, B3-ItemShape, A1-diagnosis,

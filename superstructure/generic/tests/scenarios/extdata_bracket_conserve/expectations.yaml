@@ -1,0 +1,20 @@
+# A provider with no geometry records its file's geom and a CONSERVE regrid
+# method on its bracket export in its own INIT_REALIZE_PROVIDED phase. The
+# consumer on a 6x7 grid gets a bundle regrid with that method, then time
+# interpolation to a Field. A constant survives either regrid method, so
+# `conservative` checks the method the chain's regrid step holds. The
+# scenario runs two steps; the provider updates its bracket on the first
+# only, so the second skips the regrid.
+
+- component: B/<user>
+  import:
+    I_ED: {status: complete, typekind: R4, rank: 2, value: 3., tolerance: 0.001}
+
+- component: B
+  import:
+    I_ED: {status: complete, typekind: R4, rank: 2, value: 3., tolerance: 0.001}
+
+- component: <root>
+  graph:
+    connections:
+      - {export: A/E_ED, import: B/I_ED, chain: [geometry, item_shape], conservative: true}

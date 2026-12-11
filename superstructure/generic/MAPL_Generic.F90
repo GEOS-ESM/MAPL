@@ -644,6 +644,10 @@ contains
         horizontal_dims_spec, &
         mirror_geom, &
         mirror_vgrid, &
+        ungridded_dims_deferred, &
+        vertical_grid_deferred, &
+        vertical_stagger_deferred, &
+        vertical_alignment_deferred, &
         vector_basis_kind, &
         restart_mode, &
 
@@ -678,6 +682,10 @@ contains
       type(HorizontalDimsSpec), optional, intent(in) :: horizontal_dims_spec
       logical, optional, intent(in) :: mirror_geom
       logical, optional, intent(in) :: mirror_vgrid
+      logical, optional, intent(in) :: ungridded_dims_deferred
+      logical, optional, intent(in) :: vertical_grid_deferred
+      logical, optional, intent(in) :: vertical_stagger_deferred
+      logical, optional, intent(in) :: vertical_alignment_deferred
       character(*), optional, intent(in) :: vector_basis_kind
       type(RestartMode), optional, intent(in) :: restart_mode
 
@@ -737,6 +745,10 @@ contains
               horizontal_dims_spec=horizontal_dims_spec_, &
               mirror_geom=mirror_geom, &
               mirror_vgrid=mirror_vgrid, &
+              ungridded_dims_deferred=ungridded_dims_deferred, &
+              vertical_grid_deferred=vertical_grid_deferred, &
+              vertical_stagger_deferred=vertical_stagger_deferred, &
+              vertical_alignment_deferred=vertical_alignment_deferred, &
               vector_basis_kind=vector_basis_kind, &
               restart_mode=restart_mode, &
               _RC)

@@ -19,18 +19,23 @@ source, then fix the doc in the same change.
 ## How to use these docs
 
 1. Start here to see which area you need.
-2. Read `ARCHITECTURE.md` — it is one file (not split into per-topic
+2. Load the skill `generic-layer-architecture`
+   (`.opencode/skills/generic-layer-architecture/`): `SKILL.md` has the
+   scope and the routing table, and `references/` holds the module map, the
+   interfaces to the graph layer, the build/test facts and the decisions. It replaces the old
+   `docs/generic/ARCHITECTURE.md`, which is now a stub with an
+   old-section-to-new-file table. (The content is not split into per-topic
    files like `docs/graph/`, because this layer is stable/legacy, not
-   under active phase-based development — there is less churn to track
-   per-topic).
+   under active phase-based development.)
 3. If your task touches `superstructure/generic/graph/` or
    `GraphBuilder*.F90` internals, go to `docs/graph/README.md` instead
    — this doc only covers those files' existence and call-site shape
-   (`ARCHITECTURE.md` §1.1, §2.4), not their internals.
+   (skill `generic-layer-architecture`, `references/module-map-core.md` and
+   `references/interfaces-and-graph-seam.md`), not their internals.
 4. Follow the file/line references into real source for exact
    signatures.
 
-## Topic map (all in `ARCHITECTURE.md`)
+## Topic map (all in the skill `generic-layer-architecture`; section numbers are the old `ARCHITECTURE.md` numbers, see the stub for the file of each)
 
 | Section | Covers |
 |---|---|
@@ -79,9 +84,9 @@ source, then fix the doc in the same change.
 - Per-aspect connection compatibility is decided one axis at a time
   (`StateItemAspect%can_connect_to`/`matches`), dispatched through an
   `AspectMap`, not by one monolithic comparison — see
-  `ARCHITECTURE.md` §2.2 and `specs/StateItemAspect.F90`'s own header
+  skill `generic-layer-architecture` (`references/interfaces-and-graph-seam.md`, §2.2) and `specs/StateItemAspect.F90`'s own header
   comment table before changing any aspect's compatibility rule.
 - `esma_add_fortran_submodules()` (not plain `target_sources`) is used
   for `OuterMetaComponent/` and `ComponentSpecParser/` specifically to
   avoid same-filename collisions across submodule subdirectories — see
-  `ARCHITECTURE.md` §3.
+  skill `generic-layer-architecture` (`references/build-and-test.md`, §3).

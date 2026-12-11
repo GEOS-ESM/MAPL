@@ -210,6 +210,9 @@ contains
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.false.)
       _ASSERT(len(reason) == 0, reason // ': ' // spec%short_name)
 
+      reason = spec%deferred_violation()
+      _ASSERT(len(reason) == 0, reason)
+
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.true.)
       _RETURN_IF(len(reason) == 0)
 
@@ -287,10 +290,11 @@ contains
    end subroutine make_typekind_characteristic
 
    ! An explicitly mirrored UngriddedDims is MIRRORED (the import adopts the
-   ! matched export's). Anything else, including the empty default, is
-   ! SPECIFIED; it is never DEFERRED. An EXPRESSION gets an entry from its own
-   ! declaration too (the empty default if it declares none), so an EXPRESSION
-   ! export mismatches a FIELD import that declares ungridded dims.
+   ! matched export's). The deferred marker makes it DEFERRED. Anything else,
+   ! including the empty default, is SPECIFIED. An EXPRESSION gets an entry
+   ! from its own declaration too (the empty default if it declares none), so
+   ! an EXPRESSION export mismatches a FIELD import that declares ungridded
+   ! dims.
    subroutine make_ungridded_dims_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -301,7 +305,9 @@ contains
 
       _RETURN_UNLESS(has_field_metadata(spec%itemType))
 
-      if (spec%ungridded_dims%is_mirror()) then
+      if (spec%ungridded_dims_deferred) then
+         call ungridded_dims%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      else if (spec%ungridded_dims%is_mirror()) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else
          ungridded_dims = UngriddedDimsCharacteristic(spec%ungridded_dims)
@@ -384,6 +390,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_horizontal_dims_spec_characteristic
 
+   ! The deferred marker makes the entry DEFERRED, waiting for the grid its
+   ! provider records; the component's grid neither fills nor drops it.
    ! A vertical grid declared on the item is SPECIFIED. mirror_vgrid, or an
    ! EXPRESSION with no grid, is MIRRORED. Otherwise the component supplies
    ! it at GEOM_B (DEFERRED); where it has none the entry is dropped, so a
@@ -411,7 +419,10 @@ contains
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
 
-      if (allocated(spec%vertical_grid)) then
+      if (spec%vertical_grid_deferred) then
+         call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call vertical_grid_char%set_waits_for_provider()
+      else if (allocated(spec%vertical_grid)) then
          vertical_grid_char = VerticalGridCharacteristic(vgrid=spec%vertical_grid)
       else if (spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -477,7 +488,9 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_attributes_characteristic
 
-   ! A real stagger (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
+   ! The deferred marker makes the entry DEFERRED, and it never takes the
+   ! component's default: it waits for the provider's record. A real stagger
+   ! (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
    ! VERTICAL_STAGGER_MIRROR is MIRRORED (see check_intent_rules for where
    ! that is allowed). Undeclared (unallocated, or the
    ! INVALID that the YAML parser passes for an omitted vertical_dim_spec) is
@@ -505,7 +518,10 @@ contains
          real_stagger = declared .and. .not. spec%vertical_stagger%is_mirror()
       end if
 
-      if (real_stagger) then
+      if (spec%vertical_stagger_deferred) then
+         call stagger_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call stagger_char%set_waits_for_provider()
+      else if (real_stagger) then
          stagger_char = VerticalStaggerCharacteristic(spec%vertical_stagger)
       else if (declared .or. spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call stagger_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -518,6 +534,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_vertical_stagger_characteristic
 
+   ! The deferred marker makes the entry DEFERRED, waiting for the direction
+   ! its provider records; the component's grid neither fills nor drops it.
    ! vertical_alignment 'upward' or 'downward' is SPECIFIED. 'mirror' is
    ! MIRRORED (see check_intent_rules for where that is allowed). Absent or
    ! 'with_grid' follows the grid: SPECIFIED with the item grid's direction
@@ -562,7 +580,10 @@ contains
          directionless = .not. spec%vertical_grid%carries_direction()
       end if
 
-      if (is_mirror) then
+      if (spec%vertical_alignment_deferred) then
+         call orientation_char%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+         call orientation_char%set_waits_for_provider()
+      else if (is_mirror) then
          call orientation_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else if (alignment == VALIGN_UP) then
          orientation_char = VerticalOrientationCharacteristic( &

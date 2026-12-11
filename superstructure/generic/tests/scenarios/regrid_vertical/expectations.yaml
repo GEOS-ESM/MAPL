@@ -1,0 +1,14 @@
+# 15 m on a 12x13 grid with three pressure levels into a 6x7 grid with two:
+# horizontal regrid, then vertical regrid.
+- component: A
+  export:
+    E_A: {status: complete, typekind: R4, rank: 3, value: 15.}
+
+- component: B
+  import:
+    I_B: {status: complete, typekind: R4, rank: 3, value: 15., tolerance: 0.01}
+
+- component: <root>
+  graph:
+    connections:
+      - {export: A/E_A, import: B/I_B, chain: [geometry, vertical]}
