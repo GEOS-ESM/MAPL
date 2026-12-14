@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Temporary Markdown-only CI verification for main; do not merge.
 - Skip FORD pull request builds for Markdown changes unrelated to FORD.
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
