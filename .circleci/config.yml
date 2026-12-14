@@ -1,4 +1,5 @@
 version: 2.1
+# Choose the continuation before provisioning the expensive build containers.
 setup: true
 
 parameters:
@@ -35,6 +36,7 @@ jobs:
             else
               cp .circleci/continue.yml /tmp/circleci-continue.yml
             fi
+            # Preserve release publishing without passing a conflicting API parameter.
             python3 -c 'import json, os; json.dump({"ci_event": os.environ["GHA_EVENT"]}, open("/tmp/circleci-params.json", "w"))'
       - continuation/continue:
           configuration_path: /tmp/circleci-continue.yml

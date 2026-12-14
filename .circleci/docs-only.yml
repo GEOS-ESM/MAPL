@@ -18,14 +18,17 @@ parameters:
     default: ""
 
 jobs:
-  required:
+  # Match the distinct full-workflow status names; CircleCI can omit workflow prefixes.
+  gcm-required:
+    type: no-op
+  ldas-required:
     type: no-op
 
 # These match the gate contexts in the full workflows without starting build containers.
 workflows:
   build-and-run-GEOSgcm:
     jobs:
-      - required
+      - gcm-required
   build-GEOSldas:
     jobs:
-      - required
+      - ldas-required
