@@ -141,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Build CI reports a build gate even when builds are skipped for Markdown-only,
+  OpenSpec-only, or OpenCode-only changes.
 - `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
   `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
   `get_standard_deviation` and `get_relative_deviation` as deferred
