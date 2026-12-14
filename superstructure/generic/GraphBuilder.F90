@@ -410,6 +410,14 @@ module mapl_GraphBuilder_mod
 
    end subroutine advertise_one
 
+      ! Temporary SERVICE support (GraphBuilder_ServicePort_smod.F90)
+   module subroutine service_port_create_bundle(graph, node_id, name, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: node_id
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+   end subroutine service_port_create_bundle
+
       ! Ordinary connection resolution procedures, split by concern:
       ! GraphBuilder_ConnectionMatching_smod.F90 (match-connection resolution,
       ! most procedures below), GraphBuilder_ImportExportPropagation_smod.F90
