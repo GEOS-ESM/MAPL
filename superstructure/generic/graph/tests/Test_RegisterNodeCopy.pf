@@ -23,6 +23,7 @@ module Test_RegisterNodeCopy
         operator(/=)
    use mapl_NodeRevision_mod, only: NodeRevision, operator(==)
    use mapl_NodeId_mod, only: NodeId, operator(==)
+   use gFTL2_StringVector, only: StringVector
    use ESMF, only: ESMF_State, ESMF_StateCreate, ESMF_FieldBundle, ESMF_FieldBundleCreate, &
         ESMF_StateIntent_Flag, ESMF_STATEINTENT_EXPORT, ESMF_STATEITEM_STATE, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_StateItem_Flag, ESMF_KIND_R4, operator(==)
@@ -50,6 +51,7 @@ contains
       type(StateItemNode), target :: node
       type(StateItemDescriptor), pointer :: descriptor
       type(CallbackInterfaceIdGenerator) :: interface_generator
+      type(StringVector) :: service_items
       integer :: i, status
 
       state = ESMF_StateCreate(rc=status)
@@ -80,6 +82,9 @@ contains
       call descriptor%set_fill_value(1.5_ESMF_KIND_R4)
       call descriptor%set_bracket_size(7)
       call descriptor%set_vector_component_names('uwind', 'vwind')
+      call service_items%push_back('Q')
+      call service_items%push_back('QLLS')
+      call descriptor%set_service_items(service_items)
       call node%set_has_subscribers()
 
       method_id = graph%next_node_id(rc=status)
@@ -194,6 +199,7 @@ contains
       type(NodeRevision) :: fresh, expected
       type(ESMF_StateItem_Flag) :: item_kind
       character(:), allocatable :: name_1, name_2
+      type(StringVector) :: service_items
       real(ESMF_KIND_R4) :: fill_value
       integer :: bracket_size, status
       logical :: found
@@ -241,6 +247,10 @@ contains
          @assertTrue(found)
          @assertEqual('uwind', name_1)
          @assertEqual('vwind', name_2)
+         service_items = descriptor%get_service_items()
+         @assertEqual(2, int(service_items%size()))
+         @assertEqual('Q', service_items%of(1))
+         @assertEqual('QLLS', service_items%of(2))
 
          binding => stored%get_callback_method_binding(METHOD_KEY)
          @assertTrue(associated(binding))

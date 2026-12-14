@@ -56,6 +56,7 @@ module Test_GraphBuilder_Advertising
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
    use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_SERVICE
    use mapl_enums_api, only: MAPL_VectorBasisKind, MAPL_VECTOR_BASIS_KIND_GRID, &
         MAPL_FieldBundleType_Flag, MAPL_FIELDBUNDLETYPE_VECTOR, &
         MAPL_FIELDBUNDLETYPE_BRACKET, MAPL_StateItemAllocation, &
@@ -1074,6 +1075,58 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_advertise_records_bundle_member_attributes
+
+   ! A SERVICE import keeps its declared `items:` on its descriptor, in
+   ! declaration order.
+   @test(npes=[0])
+   subroutine test_advertise_records_service_items(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: comp_spec
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id_ptr
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(VariableSpec) :: var_spec
+      type(StringVector) :: items, recorded
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call make_outer_meta('comp_adv_service_items', outer_gc, meta, &
+           rc=status)
+      @assertEqual(0, status)
+      comp_spec => meta%get_component_spec()
+      var_spec = make_var(ESMF_STATEINTENT_IMPORT, 'S')
+      var_spec%itemType = MAPL_STATEITEM_SERVICE
+      call items%push_back('Z_A1')
+      call items%push_back('Z_A2')
+      var_spec%service_items = items
+      call comp_spec%add_var_spec(var_spec)
+      call gb%advertise(meta, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      id_ptr => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, 'S'))
+      @assertTrue(associated(id_ptr))
+      node => graph%get_node(id_ptr)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+         recorded = descriptor%get_service_items()
+      class default
+         @assertTrue(.false., 'S is not a StateItemNode')
+      end select
+      @assertEqual(2, int(recorded%size()))
+      @assertEqual('Z_A1', recorded%of(1))
+      @assertEqual('Z_A2', recorded%of(2))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_advertise_records_service_items
 
    ! Harvesting deferred values must pass over a created bundle that has no
    ! geom yet (the component has not realized the item).

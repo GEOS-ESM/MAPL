@@ -135,8 +135,8 @@ contains
    end subroutine make_compatibility_characteristics
 
    ! What the graph needs to create the members of a VECTOR or BRACKET
-   ! export. Plain attributes, not characteristics: the component names are
-   ! only used to name the members and are not compared at connect.
+   ! export, or to gather those of a SERVICE import. Plain attributes, not
+   ! characteristics: they only name or shape members, never compared.
    subroutine record_bundle_member_attributes(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -160,6 +160,8 @@ contains
                call descriptor%set_vector_component_names(name_1, name_2)
             end if
          end if
+      else if (spec%itemType == MAPL_STATEITEM_SERVICE) then
+         call descriptor%set_service_items(spec%service_items)
       end if
 
       _RETURN(_SUCCESS)
