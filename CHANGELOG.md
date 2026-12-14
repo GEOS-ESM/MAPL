@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Temporary Markdown-only CircleCI gate verification.
+- Temporary Markdown-only CircleCI gate verification after opening the PR.
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
 - CircleCI skips expensive build and run jobs for Markdown-only pull requests,
