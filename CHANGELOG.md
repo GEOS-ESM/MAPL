@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mode, which is now selected with the `mapl: graph_mode` configuration key.
   Without a registration file nothing changes. See
   `docs/graph/callbacks.md` and `docs/user_guide/docs/callback_registration_file.md`.
-- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python_call-design.md`.
+- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python-call/design.md`.
 - Added `app_provenance` to component yaml files, first set in the cap
   gridcomp yaml (`file:` naming a flat key/value yaml and/or inline
   `attributes:`). Every component inherits the flattened map; a child's own
@@ -141,6 +141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Build CI reports a build gate even when builds are skipped for Markdown-only,
+  OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting a required workflow gate.
 - `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
   `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
   `get_standard_deviation` and `get_relative_deviation` as deferred
