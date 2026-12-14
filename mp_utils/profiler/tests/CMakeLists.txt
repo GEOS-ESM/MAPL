@@ -2,6 +2,7 @@ set(MODULE_DIRECTORY "${esma_include}/MAPL.profiler/tests")
 
 set (TEST_SRCS
   test_AdvancedMeter.pf
+  test_MallocGauge.pf
   test_NameColumn.pf
   test_ExclusiveColumn.pf
   test_MinCycleColumn.pf
@@ -24,6 +25,11 @@ add_pfunit_ctest (
   MAX_PES 8
   )
 set_target_properties(MAPL.profiler.tests PROPERTIES Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY})
+if (MAPL_HAVE_MALLINFO2)
+  target_compile_definitions(MAPL.profiler.tests PRIVATE MAPL_HAVE_MALLINFO2)
+elseif (MAPL_HAVE_MALLINFO)
+  target_compile_definitions(MAPL.profiler.tests PRIVATE MAPL_HAVE_MALLINFO)
+endif ()
 target_include_directories(MAPL.profiler.tests PRIVATE
   ${esma_include}/MAPL.pfunit
   ${esma_include}/MAPL.profiler
