@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting required workflow gates.
 
 ### Removed
 
