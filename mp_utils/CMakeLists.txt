@@ -99,6 +99,22 @@ target_link_libraries (${this} PRIVATE OpenMP::OpenMP_Fortran)
 
 target_compile_definitions (${this} PRIVATE MAPL_MODE)
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include (CheckSymbolExists)
+  check_symbol_exists (mallinfo2 "malloc.h" MAPL_HAVE_MALLINFO2)
+  if (MAPL_HAVE_MALLINFO2)
+    target_compile_definitions (${this} PRIVATE MAPL_HAVE_MALLINFO2)
+  else ()
+    check_symbol_exists (mallinfo "malloc.h" MAPL_HAVE_MALLINFO)
+    if (MAPL_HAVE_MALLINFO)
+      message (WARNING "mallinfo2 is unavailable; malloc profiling may overflow above 2 GB")
+      target_compile_definitions (${this} PRIVATE MAPL_HAVE_MALLINFO)
+    else ()
+      message (WARNING "Neither mallinfo2 nor mallinfo is available; malloc profiling returns zero")
+    endif ()
+  endif ()
+endif ()
+
 target_include_directories (${this} PUBLIC $<BUILD_INTERFACE:${MAPL_SOURCE_DIR}/include>)
 target_include_directories (${this} PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>)
 
