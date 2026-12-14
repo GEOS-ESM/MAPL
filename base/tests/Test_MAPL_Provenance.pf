@@ -1,0 +1,136 @@
+module Test_MAPL_Provenance
+   use pfunit
+   use ESMF
+   use gFTL_StringStringMap
+   use pFIO_FileMetadataMod, only: FileMetadata
+   use MAPL_ProvenanceMod
+   implicit none
+
+   character(len=*), parameter :: RC_FILE = 'test_provenance.rc'
+
+contains
+
+   subroutine load_config(lines, config)
+      character(len=*), intent(in) :: lines(:)
+      type(ESMF_Config), intent(out) :: config
+
+      integer :: unit, i, status
+
+      open(newunit=unit, file=RC_FILE, status='replace', form='formatted')
+      do i = 1, size(lines)
+         write(unit, '(a)') trim(lines(i))
+      end do
+      close(unit)
+
+      config = ESMF_ConfigCreate(rc=status)
+      @assert_that(status, is(0))
+      call ESMF_ConfigLoadFile(config, RC_FILE, rc=status)
+      @assert_that(status, is(0))
+
+      open(newunit=unit, file=RC_FILE)
+      close(unit, status='delete')
+   end subroutine load_config
+
+   @test
+   subroutine test_read_no_provenance()
+      type(ESMF_Config) :: config
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call load_config([character(len=64) :: 'NX: 4', 'NY: 24'], config)
+      call MAPL_ProvenanceRead(config, provenance, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(int(provenance%size()), is(0))
+      call ESMF_ConfigDestroy(config)
+   end subroutine test_read_no_provenance
+
+   @test
+   subroutine test_read_values()
+      type(ESMF_Config) :: config
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call load_config([character(len=64) :: &
+           'NX: 4', &
+           'PROVENANCE.experiment: e5303', &
+           '   PROVENANCE.model_tag:   GEOSgcm v11.7 Jason ', &
+           'PROVENANCE.quoted: "a # b"', &
+           'PROVENANCE.url: https://gmao.gsfc.nasa.gov', &
+           '# PROVENANCE.commented: no', &
+           'NY: 24'], config)
+      call MAPL_ProvenanceRead(config, provenance, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(int(provenance%size()), is(4))
+      @assertEqual('e5303', provenance%at('experiment'))
+      @assertEqual('GEOSgcm v11.7 Jason', provenance%at('model_tag'))
+      @assertEqual('a # b', provenance%at('quoted'))
+      @assertEqual('https://gmao.gsfc.nasa.gov', provenance%at('url'))
+      call ESMF_ConfigDestroy(config)
+   end subroutine test_read_values
+
+   @test
+   subroutine test_read_bad_name()
+      type(ESMF_Config) :: config
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call load_config([character(len=64) :: 'PROVENANCE._bad: x'], config)
+      call MAPL_ProvenanceRead(config, provenance, rc=status)
+      @assertExceptionRaised('invalid provenance attribute name "_bad"; must match [A-Za-z][A-Za-z0-9_]*')
+      @assertFalse(status == 0)
+      call ESMF_ConfigDestroy(config)
+   end subroutine test_read_bad_name
+
+   @test
+   subroutine test_read_empty_value()
+      type(ESMF_Config) :: config
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call load_config([character(len=64) :: 'PROVENANCE.empty:'], config)
+      call MAPL_ProvenanceRead(config, provenance, rc=status)
+      @assertExceptionRaised('provenance attribute "empty" has an empty value')
+      @assertFalse(status == 0)
+      call ESMF_ConfigDestroy(config)
+   end subroutine test_read_empty_value
+
+   @test
+   subroutine test_read_duplicate()
+      type(ESMF_Config) :: config
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call load_config([character(len=64) :: 'PROVENANCE.x: 1', 'PROVENANCE.x: 2'], config)
+      call MAPL_ProvenanceRead(config, provenance, rc=status)
+      @assertExceptionRaised('provenance attribute "x" is defined more than once')
+      @assertFalse(status == 0)
+      call ESMF_ConfigDestroy(config)
+   end subroutine test_read_duplicate
+
+   @test
+   subroutine test_add_to_metadata()
+      type(FileMetadata) :: metadata
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call provenance%insert('experiment', 'e5303')
+      call metadata%add_attribute('Title', 'test')
+      call MAPL_ProvenanceAddToMetadata(metadata, provenance, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(metadata%has_attribute('experiment'))
+   end subroutine test_add_to_metadata
+
+   @test
+   subroutine test_add_to_metadata_clash()
+      type(FileMetadata) :: metadata
+      type(StringStringMap) :: provenance
+      integer :: status
+
+      call provenance%insert('Title', 'mine')
+      call metadata%add_attribute('Title', 'test')
+      call MAPL_ProvenanceAddToMetadata(metadata, provenance, rc=status)
+      @assertExceptionRaised('provenance attribute "Title" clashes with an existing global attribute')
+      @assertFalse(status == 0)
+   end subroutine test_add_to_metadata_clash
+
+end module Test_MAPL_Provenance

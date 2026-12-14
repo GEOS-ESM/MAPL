@@ -27,6 +27,7 @@ module MAPL_TileGridIOMod
   use MAPL_DataCollectionManagerMod
   use gFTL_StringVector
   use gFTL_StringStringMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceAddToMetadata
   use MAPL_FileMetadataUtilsMod
   use MAPL_DownbitMod
   use, intrinsic :: ISO_C_BINDING
@@ -103,7 +104,7 @@ module MAPL_TileGridIOMod
         TileIO%read_collection_id = read_collection_id
      end function
 
-     subroutine CreateFileMetaData(this,items,bundle,timeInfo,vdata,ogrid,global_attributes,rc)
+     subroutine CreateFileMetaData(this,items,bundle,timeInfo,vdata,ogrid,global_attributes,provenance,rc)
         class (MAPL_TileGridIO), target, intent(inout) :: this
         type(GriddedIOitemVector), target, intent(inout) :: items
         type(ESMF_FieldBundle), intent(inout) :: bundle
@@ -111,6 +112,7 @@ module MAPL_TileGridIOMod
         type(VerticalData), intent(inout), optional :: vdata
         type (ESMF_Grid), intent(inout), pointer, optional :: ogrid
         type(StringStringMap), target, intent(in), optional :: global_attributes
+        type(StringStringMap), target, intent(in), optional :: provenance
         integer, intent(out), optional :: rc
 
         type(ESMF_Grid) :: input_grid, output_grid
@@ -201,6 +203,10 @@ module MAPL_TileGridIOMod
               call this%metadata%add_attribute(attr_name,attr_val,_RC)
               call s_iter%next()
            enddo
+        end if
+
+        if (present(provenance)) then
+           call MAPL_ProvenanceAddToMetadata(this%metadata, provenance, _RC)
         end if
 
         _RETURN(_SUCCESS)

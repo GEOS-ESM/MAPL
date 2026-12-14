@@ -15,6 +15,7 @@
   * [4.4 Output variables in Bundles](#44-output-variables-in-bundles)
   * [4.5 Splitting 4-D fields to 3-D and 3-D Fields to 2-D](#45-splitting-4-d-fields-to-3-d-and-3-d-fields-to-2-d)
   * [4.6 Outputting monthly data](#46-outputting-monthly-data)
+  * [4.7 Provenance global attributes](#47-provenance-global-attributes)
 - [5 Tips for `History`](#5-tips-for--history-)
 
 <!-- mlc-disable-next-line -->
@@ -166,6 +167,15 @@ A collection can have an option called `splitField`.
 This is effectively a dimensionality reducer/splitter for fields. Basically any 4D dimensional fields with a trailing dimension of `N` will be split into `N` 3D fields (the names of the fields will be appended with the index number). Likewise any 3D fields with a trailing dimension of of `N` will be split into `N` 2D fields.
 
 ## 4.6 Outputting monthly data
+
+## 4.7 Provenance global attributes
+Key/value pairs given in the root resource file (`ROOT_CF`, `AGCM.rc` in GEOS), not in `HISTORY.rc`, are written as global attributes of every collection file (and of every `pnc4` checkpoint file):
+```
+PROVENANCE.experiment: e5303
+PROVENANCE.model_tag:  GEOSgcm v11.7 Jason
+PROVENANCE.run_by:     "Jane Doe"
+```
+The attribute name is the text after `PROVENANCE.`; the value is the rest of the line, written as a string (surrounding quotes are removed; a `#` outside quotes starts a comment). Names must match `[A-Za-z][A-Za-z0-9_]*`. An empty value, a name given twice, or a name that is already a global attribute of the file (for example `Title` or `Gridname`) stops the run. The mask, station, trajectory and swath samplers do not write these attributes.
 
 # 5 Tips for `History`
 * Unless you are interpolating to a set of levels, you can not mix variables that are defined on the center and edge in the vertical in a collection as only one vertical coordinate may be defined in the output. **If you want to output both center and edge variables on the native levels, you must write two collections**.

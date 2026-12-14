@@ -28,6 +28,8 @@ module NCIOMod
   !use pFIO_ClientManagerMod
   use gFTL_StringIntegerMap
   use gFTL_StringVector
+  use gFTL_StringStringMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceAddToMetadata
   use, intrinsic :: ISO_C_BINDING
   use, intrinsic :: iso_fortran_env
   use mpi
@@ -3530,13 +3532,14 @@ contains
   _RETURN(ESMF_SUCCESS)
   end subroutine MAPL_ArrayReadNCpar_3d
 
-  subroutine MAPL_BundleWriteNCPar(Bundle, arrdes, CLOCK, filename, clobber, oClients, rc)
+  subroutine MAPL_BundleWriteNCPar(Bundle, arrdes, CLOCK, filename, clobber, oClients, global_attributes, rc)
     type(ESMF_FieldBundle), intent(inout)   :: Bundle
     type(ArrDescr), intent(inout)           :: arrdes
     type(ESMF_Clock), intent(in)            :: CLOCK
     character(len=*), intent(in  )         :: filename
     logical, intent(in)                    :: clobber
     type (ClientManager), optional, intent(inout) :: oClients
+    type(StringStringMap), optional, intent(in) :: global_attributes
     integer, optional, intent(out)          :: rc
 
 
@@ -4162,6 +4165,13 @@ contains
        end if
        deallocate(ungrid_dims)
 
+       if (present(global_attributes)) then
+          call MAPL_ProvenanceAddToMetadata(cf, global_attributes, _RC)
+          if (arrdes%split_checkpoint) then
+             _ASSERT(global_attributes%count('Split_Cubed_Sphere') == 0, 'provenance attribute "Split_Cubed_Sphere" clashes with an existing global attribute')
+          end if
+       end if
+
        call MPI_Info_create(info,STATUS)
        _VERIFY(STATUS)
        call MPI_Info_set(info,"romio_cb_write", trim(arrdes%romio_cb_write),STATUS)
@@ -4340,7 +4350,7 @@ contains
 
   end subroutine MAPL_BundleWriteNCPar
 
-  subroutine MAPL_StateVarWriteNCPar(filename, STATE, ARRDES, CLOCK, NAME, forceWriteNoRestart, clobber, oClients, RC)
+  subroutine MAPL_StateVarWriteNCPar(filename, STATE, ARRDES, CLOCK, NAME, forceWriteNoRestart, clobber, oClients, global_attributes, RC)
     character(len=*)            , intent(IN   ) :: filename
     type (ESMF_State)           , intent(IN   ) :: STATE
     type(ArrDescr)              , intent(INOUT) :: ARRDES
@@ -4349,6 +4359,7 @@ contains
     logical,            optional, intent(IN   ) :: forceWriteNoRestart
     logical,            optional, intent(in  ) :: clobber
     type (ClientManager), optional, intent(inout) :: oClients
+    type(StringStringMap), optional, intent(in) :: global_attributes
     integer,            optional, intent(  OUT) :: RC
 
 ! Local vars
@@ -4540,7 +4551,7 @@ contains
        call ESMF_AttributeSet(bundle_write, name="MAPL_GridCapture", value=isGridCapture, _RC)
     end if
 
-    call MAPL_BundleWriteNCPar(Bundle_Write, arrdes, CLOCK, filename, clobber=local_clobber, oClients=oClients, rc=status)
+    call MAPL_BundleWriteNCPar(Bundle_Write, arrdes, CLOCK, filename, clobber=local_clobber, oClients=oClients, global_attributes=global_attributes, rc=status)
     _VERIFY(STATUS)
 
     _RETURN(ESMF_SUCCESS)

@@ -12,6 +12,7 @@ set (TEST_SRCS
     Test_SphericalToCartesian.pf
     Test_LatLon_Corners.pf
     Test_MAPL_Config.pf
+    Test_MAPL_Provenance.pf
     test_DirPath.pf
     test_TimeStringConversion.pf
     test_MAPL_NetCDF.pf

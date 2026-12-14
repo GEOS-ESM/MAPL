@@ -28,6 +28,8 @@ module MAPL_CapGridCompMod
   use MAPL_GridManagerMod
   use pFIO
   use gFTL_StringVector
+  use gFTL_StringStringMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
   use pflogger, only: logging, Logger
   use MAPL_TimeUtilsMod, only: is_valid_time, is_valid_date
   use MAPL_ExternalGCStorage
@@ -225,6 +227,7 @@ contains
     class(Logger), pointer :: lgr
     type(ESMF_Clock) :: cap_clock
     logical :: use_extdata2g
+    type(StringStringMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)
@@ -427,6 +430,11 @@ contains
 
     cap%cf_root = ESMF_ConfigCreate(_RC )
     call ESMF_ConfigLoadFile(cap%cf_root, ROOT_CF, _RC )
+
+    ! PROVENANCE.<name>: labels in ROOT_CF become global attributes of
+    ! History and checkpoint files; children inherit them in MAPL_AddChild.
+    call MAPL_ProvenanceRead(cap%cf_root, provenance, _RC)
+    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
 
     call ESMF_ConfigGetAttribute(cap%cf_root, value=RUN_DT, Label="RUN_DT:", rc=status)
     if (STATUS == ESMF_SUCCESS) then

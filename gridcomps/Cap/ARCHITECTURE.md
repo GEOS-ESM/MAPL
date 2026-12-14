@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on the MAPL driver (`MAPL_Cap`), the Cap gridded component and the NUOPC wrapper.
 **Describes:** the MAPL2 line, branch `release/v2`.
-**Verified against:** `MAPL` @ `aea13cf6` (2026-11-06).
+**Verified against:** `MAPL` @ `f7bff6b4` (2026-12-14).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `0f2e0fb`): key `MAPL`, checked out at `src/Shared/@MAPL`; this directory is `gridcomps/Cap/`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -136,7 +136,11 @@ Cap writes `NX:`, `NY:`, `EXPID:` into the ExtData config.
 1. read the keys above, create `cap%clock` (`MAPL_ClockInit`; start time from
    `cap_restart` when the file exists, see below) and a copy `clock_hist`
    used for History and checkpoints;
-2. load `ROOT_CF`, `HIST_CF`; `MAPL_AddChild` the root (by `set_services`
+2. load `ROOT_CF`, `HIST_CF`; read the `PROVENANCE.<name>: value` labels of
+   `ROOT_CF` (`MAPL_ProvenanceRead`, `base/MAPL_Provenance.F90`) and store
+   them in Cap's `MAPL_MetaComp` (`MAPL_Set(..., provenance=)`) before any
+   child is added, so every child inherits them (`AddChild_preamble`);
+   `MAPL_AddChild` the root (by `set_services`
    or DSO `setservices_`), then `HIST` (`HIST_SetServices`, History
    [document](../History/ARCHITECTURE.md)), then load `EXTDATA_CF` and add
    `EXTDATA` (`ExtData2G_SetServices` if `USE_EXTDATA2G` else
@@ -192,6 +196,10 @@ option) on the root rank.
   `*_CHECKPOINT_FILE:` labels) whether to write.
   *Unverified:* whether a final checkpoint is written inside the root's
   finalize; not read for this document.
+- Provenance: `pnc4` checkpoints written by `MAPL_ESMFStateWriteToFile` get
+  the component's inherited provenance pairs as string global attributes
+  (passed as `global_attributes` to `MAPL_VarWriteNCPar`); binary
+  checkpoints do not.
 
 ## 6. NUOPC wrapper
 

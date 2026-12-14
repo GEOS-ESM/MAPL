@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on GEOS gridded components and on MAPL.
 **Describes:** the MAPL2 line, branch `release/v2`.
-**Verified against:** `MAPL` @ `aea13cf6` (2026-11-06).
+**Verified against:** `MAPL` @ `f7bff6b4` (2026-12-14).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `0f2e0fb`): key `MAPL`, checked out at `src/Shared/@MAPL`; this directory is `generic/`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -225,7 +225,9 @@ classes of section 12) is held as an ESMF user internal state named
 `MAPL_GenericInternalState`. Fields of interest: `compname`, `full_name`,
 `cf`, `HEARTBEAT`, `t_profiler`, `connectList`, `CCS/CCcreated` (couplers),
 `phase_init/run/final/record/coldstart/refresh`, `ALARM(0:LAST_ALARM)`,
-`CLOCK`, `ORBIT`, `LOCSTREAM`, `RECORD`, plus child accessors
+`CLOCK`, `ORBIT`, `LOCSTREAM`, `RECORD`, `provenance` (a `StringStringMap`
+copied from the parent in `AddChild_preamble`; written as global attributes
+of `pnc4` checkpoints by `MAPL_ESMFStateWriteToFile`), plus child accessors
 (`get_child_gridcomp`, `get_child_import_state`, ...).
 
 - `MAPL_GetObjectFromGC(GC, MAPL, rc)` (`MAPL_InternalStateGet`): get it;
@@ -234,10 +236,10 @@ classes of section 12) is held as an ESMF user internal state named
 - `MAPL_InternalStateRetrieve` / `MAPL_InternalStateCreate`: get-or-create.
 - `MAPL_Get(MAPL, IM=, JM=, LM=, grid=, LONS=, LATS=, CF=, RUNALARM=,
   ORBIT=, HEARTBEAT=, INTERNAL_ESMF_STATE=, IMPORTspec=, EXPORTspec=,
-  INTERNALspec=, GCS=, GIM=, GEX=, childrens_*=, ...)`
+  INTERNALspec=, GCS=, GIM=, GEX=, childrens_*=, PROVENANCE=, ...)`
   (`MAPL_GenericStateGet`): read-only accessor with optional outputs.
   `MAPL_Set` (`...StateSet`, `...SetFromGC`): set `ORBIT`, `LM`,
-  `RUNALARM`, `CHILDINIT`, etc.
+  `RUNALARM`, `CHILDINIT`, `PROVENANCE` (`...StateSet` only), etc.
 - Other public helpers: `MAPL_GetLogger`, `MAPL_StateAlarmAdd/Get`,
   `MAPL_ReadForcing`, `MAPL_GetChildLocstream`, `MAPL_FriendlyGet`,
   `MAPL_ChildAddAttribToImportSpec`, `MAPL_StatePrintSpecCSV`,

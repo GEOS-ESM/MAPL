@@ -11,6 +11,8 @@ module ExtData_DriverGridCompMod
   use MAPL_HistoryGridCompMod, only : Hist_SetServices => SetServices
   use MAPL_Profiler, only : get_global_time_profiler, BaseProfiler
   use mpi
+  use gFTL_StringStringMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
 
   implicit none
   private
@@ -149,6 +151,7 @@ contains
     logical :: use_extdata2g
     integer :: useShmem
     type(ESMF_StateItem_Flag) :: item_type
+    type(StringStringMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)
@@ -254,6 +257,8 @@ contains
     _VERIFY(STATUS)
     call ESMF_ConfigLoadFile(cap%cf_root, ROOT_CF, rc=STATUS )
     _VERIFY(STATUS)
+    call MAPL_ProvenanceRead(cap%cf_root, provenance, _RC)
+    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
     call ESMF_ConfigGetAttribute(cap%config, value=HEARTBEAT_DT, Label="HEARTBEAT_DT:", default=900, rc=status)
     call ESMF_ConfigGetAttribute(cap%cf_root, value=run_dt, Label="RUN_DT:", default=heartbeat_dt, rc=status)
     call MAPL_ConfigSetAttribute(cap%cf_root, value=run_dt, Label="RUN_DT:", rc=status)
