@@ -1,0 +1,28 @@
+version: 2.1
+
+parameters:
+  GHA_Actor:
+    type: string
+    default: ""
+  GHA_Action:
+    type: string
+    default: ""
+  GHA_Event:
+    type: string
+    default: ""
+  GHA_Meta:
+    type: string
+    default: ""
+  ci_event:
+    type: string
+    default: ""
+
+jobs:
+  # Match the full-workflow status name without starting a build container.
+  gcm-required:
+    type: no-op
+
+workflows:
+  build-GEOSgcm:
+    jobs:
+      - gcm-required
