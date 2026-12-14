@@ -19,12 +19,14 @@ def is_docs_only(sha, branch, pr_url):
     match = re.fullmatch(r"https://github\.com/GEOS-ESM/MAPL/pull/([0-9]+)", pr_url)
     if not match or not re.fullmatch(r"[0-9a-f]{40}", sha):
         return False
+    # Stale PR metadata must not skip builds on protected branches.
     if branch in ("main", "release/v2", "develop"):
         return False
 
     prs = get_json(f"/commits/{sha}/pulls?per_page=100")
     if len(prs) >= 100:
         return False
+    # A commit associated with multiple open PRs can have different diffs.
     open_prs = [pr for pr in prs if pr["state"] == "open" and pr["head"]["sha"] == sha]
     if len(open_prs) != 1 or open_prs[0]["number"] != int(match.group(1)):
         return False
@@ -34,6 +36,7 @@ def is_docs_only(sha, branch, pr_url):
     count = pr["changed_files"]
     if pr["state"] != "open" or pr["head"]["sha"] != sha or pr["head"]["ref"] != branch:
         return False
+    # GitHub's PR files endpoint returns at most 3000 files.
     if not isinstance(count, int) or count < 1 or count > 3000:
         return False
 
@@ -42,6 +45,7 @@ def is_docs_only(sha, branch, pr_url):
         files.extend(get_json(f"/pulls/{number}/files?per_page=100&page={page}"))
     if len(files) != count:
         return False
+    # The base or head can change while the file list is being fetched.
     latest = get_json(f"/pulls/{number}")
     if (
         latest["state"] != "open"
@@ -52,6 +56,7 @@ def is_docs_only(sha, branch, pr_url):
         return False
     return all(
         file["filename"].endswith(".md")
+        # A renamed source file must not disappear behind a Markdown extension.
         and (file["status"] != "renamed" or file["previous_filename"].endswith(".md"))
         for file in files
     )

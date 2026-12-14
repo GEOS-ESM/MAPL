@@ -13,6 +13,7 @@ parameters:
   GHA_Meta:
     type: string
     default: ""
+  # A separate name avoids conflicts when the original event is supplied via the API.
   ci_event:
     type: string
     default: ""
@@ -27,7 +28,10 @@ orbs:
   ci: geos-esm/circleci-tools@5
 
 jobs:
-  required:
+  # Distinct names keep CircleCI's commit statuses from colliding across workflows.
+  gcm-required:
+    type: no-op
+  ldas-required:
     type: no-op
 
 workflows:
@@ -116,7 +120,7 @@ workflows:
           bcs_version: *bcs_version
           gcm_ocean_type: MOM6
           change_layout: false
-      - required:
+      - gcm-required:
           requires:
             - build-GEOSgcm-on-gfortran
             - build-GEOSgcm-on-ifort
@@ -140,7 +144,7 @@ workflows:
           checkout_fixture: true
           fixture_branch: develop
           checkout_mapl_branch: true
-      - required:
+      - ldas-required:
           requires:
             - build-GEOSldas-on-gfortran
             - build-GEOSldas-on-ifort
