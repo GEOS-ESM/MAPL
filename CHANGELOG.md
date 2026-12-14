@@ -143,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting a required workflow gate.
 - `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
   `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
   `get_standard_deviation` and `get_relative_deviation` as deferred
