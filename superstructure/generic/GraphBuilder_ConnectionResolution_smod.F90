@@ -389,9 +389,8 @@ contains
 
       _RETURN(_SUCCESS)
    end function resolve_local_node_id
-   ! Does this import have a graph-native resolution path? SERVICE does not:
-   ! its resolution lives entirely in StateRegistry, never in the
-   ! ComponentGraph import-port table.
+   ! Does this import propagate to an ancestor as unresolved? SERVICE does
+   ! not: no ancestor connection can resolve an unconnected SERVICE import.
    ! graphbuilder_unresolved_import_node_ids must exclude such an import
    ! BEFORE treating it as unresolved-and-propagatable: propagating it would
    ! expose it to an ancestor connection (e.g. all_unsatisfied) that can

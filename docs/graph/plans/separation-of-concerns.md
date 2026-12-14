@@ -1948,8 +1948,8 @@ affected scenarios to ready (unless masked: M3).
     mismatch and the legacy path decides; a component may not subscribe
     to its own service. The `AERO` state methods (optics, activation) and
     the CICE surface coupling stay callbacks, after the callback PR.
-  - **Status:** not started (after the develop merge; briefed after the
-    callback PR merges)
+  - **Status:** not started; GitHub issue #5597. Both prerequisites are on
+    `develop`: the develop merge (PR #5594) and the callback PR (#5587).
 - Owner decisions for `C2-alias-owner` and `C2-alias-nonfield`
   (2026-11-09, from the preflight): one author, two commits (R1, then R2),
   separate reviews. A SERVICE pair is aliased like any bundle (no special
@@ -2739,7 +2739,8 @@ consumed exports for an unfilled DEFERRED entry (develop #5581) but
 raises a conflict on every export. ExtData and History depend on the
 generic transforms by design; plain FIELDBUNDLE gets no transforms
 (as the legacy `StateClassAspect`); SERVICE and STATE are replaced by
-callbacks; id-only geometry pairs stay unsupported.
+callbacks (SERVICE gets temporary graph support first,
+`C2-service-exports`); id-only geometry pairs stay unsupported.
 - `HorizRegrid-ab`: the regrid method (CONSERVE etc.) and a memberless
   bundle's geom are read back. **Status:** done (`daf33749f`; gfortran, ifx
   75/75; NAG all pass at `669b2f45b`).

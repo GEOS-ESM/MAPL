@@ -15,7 +15,9 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   have no bundle Transform. Status of each unsupported case (owner
   decisions, 2026-12-02):
   - **Not planned:** FIELDBUNDLE (a plain bundle gets no transforms, as
-    legacy `StateClassAspect`); SERVICE and STATE (replaced by callbacks);
+    legacy `StateClassAspect`); SERVICE and STATE (replaced by callbacks;
+    under the temporary SERVICE support planned in `C2-service-exports`, a
+    SERVICE geometry mismatch is an error at connect, not a regrid);
     an id-only geometry pair (no geom to regrid between). They stay
     reported unsupported by design.
   - **Planned:** VECTORBRACKET horizontal regrid and time interpolation (the
@@ -40,8 +42,9 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   aliasing the bundle legacy put in the user export state (`graphbuilder-integration.md`, "Aliasing the legacy export"), and
   `check_materializable` reports an unaliased one
   `unsupported_item_class:SERVICE`. So the `service_*` scenarios do not set
-  the user-state switch (plan task C2-service-exports). SERVICE is not
-  planned for the graph: callbacks replace it.
+  the user-state switch (plan task C2-service-exports). SERVICE is being
+  retired in favor of callbacks; until then the graph gets temporary,
+  limited SERVICE support (`C2-service-exports`, #5597), not built yet.
 - A VECTOR or BRACKET export is created by the graph (`extension-chains-and-materialization.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
   user that reads the members of a chain-tip import bundle at init sees
   none until the first compute: chain links are memberless. A BRACKET
