@@ -174,8 +174,22 @@ Key/value pairs given in the root resource file (`ROOT_CF`, `AGCM.rc` in GEOS), 
 PROVENANCE.experiment: e5303
 PROVENANCE.model_tag:  GEOSgcm v11.7 Jason
 PROVENANCE.run_by:     "Jane Doe"
+PROVENANCE.version:    "11.7"
+PROVENANCE.npes:       96
+PROVENANCE.dt:         450.0
+PROVENANCE.levels:     10 20 30
 ```
-The attribute name is the text after `PROVENANCE.`; the value is the rest of the line, written as a string (surrounding quotes are removed; a `#` outside quotes starts a comment). Names must match `[A-Za-z][A-Za-z0-9_]*`. An empty value, a name given twice, or a name that is already a global attribute of the file (for example `Title` or `Gridname`) stops the run. The mask, station, trajectory and swath samplers do not write these attributes.
+The attribute name is the text after `PROVENANCE.`; the value is the rest of the line (a `#` outside quotes starts a comment). The value keeps its type:
+
+| Value | Attribute type | Example |
+|---|---|---|
+| quoted text | string, quotes removed | `"11.7"`, `'001'` |
+| `[+-]digits` | int32 (int64 if outside the int32 range) | `96`, `-3`, `3000000000` |
+| decimal number with `.` and/or an exponent | real64 | `450.0`, `.5`, `1e3` |
+| several numbers separated by blanks | 1-D int32, int64 or real64 (real64 if any is a real) | `10 20 30`, `0.5 1 1.5` |
+| anything else | string | `e5303`, `GEOSgcm v11.7 Jason`, `true` |
+
+Quote a value that looks like a number but must stay text (version numbers, zero-padded codes). Names must match `[A-Za-z][A-Za-z0-9_]*`. An empty value, a name given twice, or a name that is already a global attribute of the file (for example `Title` or `Gridname`) stops the run. The mask, station, trajectory and swath samplers do not write these attributes.
 
 # 5 Tips for `History`
 * Unless you are interpolating to a set of levels, you can not mix variables that are defined on the center and edge in the vertical in a collection as only one vertical coordinate may be defined in the output. **If you want to output both center and edge variables on the native levels, you must write two collections**.

@@ -28,7 +28,7 @@ module NCIOMod
   !use pFIO_ClientManagerMod
   use gFTL_StringIntegerMap
   use gFTL_StringVector
-  use gFTL_StringStringMap
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
   use MAPL_ProvenanceMod, only: MAPL_ProvenanceAddToMetadata
   use, intrinsic :: ISO_C_BINDING
   use, intrinsic :: iso_fortran_env
@@ -3539,7 +3539,7 @@ contains
     character(len=*), intent(in  )         :: filename
     logical, intent(in)                    :: clobber
     type (ClientManager), optional, intent(inout) :: oClients
-    type(StringStringMap), optional, intent(in) :: global_attributes
+    type(StringAttributeMap), optional, intent(in) :: global_attributes
     integer, optional, intent(out)          :: rc
 
 
@@ -4359,7 +4359,7 @@ contains
     logical,            optional, intent(IN   ) :: forceWriteNoRestart
     logical,            optional, intent(in  ) :: clobber
     type (ClientManager), optional, intent(inout) :: oClients
-    type(StringStringMap), optional, intent(in) :: global_attributes
+    type(StringAttributeMap), optional, intent(in) :: global_attributes
     integer,            optional, intent(  OUT) :: RC
 
 ! Local vars

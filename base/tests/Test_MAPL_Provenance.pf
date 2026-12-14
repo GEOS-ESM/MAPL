@@ -1,9 +1,11 @@
 module Test_MAPL_Provenance
    use pfunit
    use ESMF
-   use gFTL_StringStringMap
+   use pFIO_AttributeMod, only: Attribute
+   use pFIO_StringAttributeMapMod
    use pFIO_FileMetadataMod, only: FileMetadata
    use MAPL_ProvenanceMod
+   use, intrinsic :: iso_fortran_env, only: INT32, INT64, REAL64
    implicit none
 
    character(len=*), parameter :: RC_FILE = 'test_provenance.rc'
@@ -31,10 +33,34 @@ contains
       close(unit, status='delete')
    end subroutine load_config
 
+   subroutine check_string(attr, expected)
+      type(Attribute), intent(in) :: attr
+      character(len=*), intent(in) :: expected
+
+      @assert_that(size(attr%get_shape()), is(0))
+      @assertEqual(expected, attr%get_string())
+   end subroutine check_string
+
+   subroutine check_int32(attr, expected)
+      type(Attribute), target, intent(in) :: attr
+      integer(INT32), intent(in) :: expected
+
+      class(*), pointer :: value
+
+      @assert_that(size(attr%get_shape()), is(0))
+      value => attr%get_value()
+      select type (value)
+      type is (integer(INT32))
+         @assert_that(value, is(expected))
+      class default
+         @assertTrue(.false., 'expected int32')
+      end select
+   end subroutine check_int32
+
    @test
    subroutine test_read_no_provenance()
       type(ESMF_Config) :: config
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
       call load_config([character(len=64) :: 'NX: 4', 'NY: 24'], config)
@@ -47,7 +73,7 @@ contains
    @test
    subroutine test_read_values()
       type(ESMF_Config) :: config
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
       call load_config([character(len=64) :: &
@@ -56,22 +82,121 @@ contains
            '   PROVENANCE.model_tag:   GEOSgcm v11.7 Jason ', &
            'PROVENANCE.quoted: "a # b"', &
            'PROVENANCE.url: https://gmao.gsfc.nasa.gov', &
+           'PROVENANCE.levels: 72', &
            '# PROVENANCE.commented: no', &
            'NY: 24'], config)
       call MAPL_ProvenanceRead(config, provenance, rc=status)
       @assert_that(status, is(0))
-      @assert_that(int(provenance%size()), is(4))
-      @assertEqual('e5303', provenance%at('experiment'))
-      @assertEqual('GEOSgcm v11.7 Jason', provenance%at('model_tag'))
-      @assertEqual('a # b', provenance%at('quoted'))
-      @assertEqual('https://gmao.gsfc.nasa.gov', provenance%at('url'))
+      @assert_that(int(provenance%size()), is(5))
+      call check_string(provenance%at('experiment'), 'e5303')
+      call check_string(provenance%at('model_tag'), 'GEOSgcm v11.7 Jason')
+      call check_string(provenance%at('quoted'), 'a # b')
+      call check_string(provenance%at('url'), 'https://gmao.gsfc.nasa.gov')
+      call check_int32(provenance%at('levels'), 72_INT32)
       call ESMF_ConfigDestroy(config)
    end subroutine test_read_values
 
    @test
+   subroutine test_parse_strings()
+      call check_string(MAPL_ProvenanceParseValue('"11.7"'), '11.7')
+      call check_string(MAPL_ProvenanceParseValue("'001'"), '001')
+      call check_string(MAPL_ProvenanceParseValue('true'), 'true')
+      call check_string(MAPL_ProvenanceParseValue('1 abc'), '1 abc')
+      call check_string(MAPL_ProvenanceParseValue('1.5d0'), '1.5d0')
+      call check_string(MAPL_ProvenanceParseValue('1e'), '1e')
+      call check_string(MAPL_ProvenanceParseValue('.'), '.')
+      call check_string(MAPL_ProvenanceParseValue('+'), '+')
+      call check_string(MAPL_ProvenanceParseValue('1.2.3'), '1.2.3')
+      call check_string(MAPL_ProvenanceParseValue('nan'), 'nan')
+      call check_string(MAPL_ProvenanceParseValue('99999999999999999999'), '99999999999999999999')
+   end subroutine test_parse_strings
+
+   @test
+   subroutine test_parse_int32()
+      call check_int32(MAPL_ProvenanceParseValue('42'), 42_INT32)
+      call check_int32(MAPL_ProvenanceParseValue('-7'), -7_INT32)
+      call check_int32(MAPL_ProvenanceParseValue('+7'), 7_INT32)
+      call check_int32(MAPL_ProvenanceParseValue('007'), 7_INT32)
+      call check_int32(MAPL_ProvenanceParseValue('2147483647'), huge(0_INT32))
+      call check_int32(MAPL_ProvenanceParseValue('-2147483648'), -huge(0_INT32)-1_INT32)
+   end subroutine test_parse_int32
+
+   @test
+   subroutine test_parse_int64()
+      type(Attribute), target :: attr
+      class(*), pointer :: value
+
+      attr = MAPL_ProvenanceParseValue('2147483648')
+      value => attr%get_value()
+      select type (value)
+      type is (integer(INT64))
+         @assert_that(value, is(2147483648_INT64))
+      class default
+         @assertTrue(.false., 'expected int64')
+      end select
+   end subroutine test_parse_int64
+
+   @test
+   subroutine test_parse_real64()
+      type(Attribute), target :: attr
+      class(*), pointer :: value
+      character(len=8) :: texts(5)
+      real(REAL64) :: expected(5)
+      integer :: i
+
+      texts = [character(len=8) :: '1.5', '-0.25', '.5', '3.', '1e3']
+      expected = [1.5_REAL64, -0.25_REAL64, 0.5_REAL64, 3.0_REAL64, 1000.0_REAL64]
+      do i = 1, size(texts)
+         attr = MAPL_ProvenanceParseValue(trim(texts(i)))
+         @assert_that(size(attr%get_shape()), is(0))
+         value => attr%get_value()
+         select type (value)
+         type is (real(REAL64))
+            @assertEqual(expected(i), value)
+         class default
+            @assertTrue(.false., 'expected real64 for '//trim(texts(i)))
+         end select
+      end do
+   end subroutine test_parse_real64
+
+   @test
+   subroutine test_parse_lists()
+      type(Attribute), target :: attr
+      class(*), pointer :: values(:)
+
+      attr = MAPL_ProvenanceParseValue('10 20  30')
+      @assert_that(attr%get_shape(), is(equal_to([3])))
+      values => attr%get_values()
+      select type (values)
+      type is (integer(INT32))
+         @assert_that(values, is(equal_to([10, 20, 30])))
+      class default
+         @assertTrue(.false., 'expected int32 list')
+      end select
+
+      attr = MAPL_ProvenanceParseValue('1 2.5')
+      values => attr%get_values()
+      select type (values)
+      type is (real(REAL64))
+         @assertEqual([1.0_REAL64, 2.5_REAL64], values)
+      class default
+         @assertTrue(.false., 'expected real64 list')
+      end select
+
+      attr = MAPL_ProvenanceParseValue('1 3000000000')
+      values => attr%get_values()
+      select type (values)
+      type is (integer(INT64))
+         @assertTrue(all(values == [1_INT64, 3000000000_INT64]))
+      class default
+         @assertTrue(.false., 'expected int64 list')
+      end select
+   end subroutine test_parse_lists
+
+   @test
    subroutine test_read_bad_name()
       type(ESMF_Config) :: config
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
       call load_config([character(len=64) :: 'PROVENANCE._bad: x'], config)
@@ -84,7 +209,7 @@ contains
    @test
    subroutine test_read_empty_value()
       type(ESMF_Config) :: config
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
       call load_config([character(len=64) :: 'PROVENANCE.empty:'], config)
@@ -97,7 +222,7 @@ contains
    @test
    subroutine test_read_duplicate()
       type(ESMF_Config) :: config
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
       call load_config([character(len=64) :: 'PROVENANCE.x: 1', 'PROVENANCE.x: 2'], config)
@@ -109,24 +234,35 @@ contains
 
    @test
    subroutine test_add_to_metadata()
-      type(FileMetadata) :: metadata
-      type(StringStringMap) :: provenance
+      type(FileMetadata), target :: metadata
+      type(StringAttributeMap) :: provenance
       integer :: status
+      type(Attribute), pointer :: attr
+      class(*), pointer :: value
 
-      call provenance%insert('experiment', 'e5303')
+      call provenance%insert('experiment', Attribute('e5303'))
+      call provenance%insert('levels', Attribute(72_INT32))
       call metadata%add_attribute('Title', 'test')
       call MAPL_ProvenanceAddToMetadata(metadata, provenance, rc=status)
       @assert_that(status, is(0))
       @assertTrue(metadata%has_attribute('experiment'))
+      attr => metadata%get_attribute('levels')
+      value => attr%get_value()
+      select type (value)
+      type is (integer(INT32))
+         @assert_that(value, is(72_INT32))
+      class default
+         @assertTrue(.false., 'expected int32 in metadata')
+      end select
    end subroutine test_add_to_metadata
 
    @test
    subroutine test_add_to_metadata_clash()
       type(FileMetadata) :: metadata
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
       integer :: status
 
-      call provenance%insert('Title', 'mine')
+      call provenance%insert('Title', Attribute('mine'))
       call metadata%add_attribute('Title', 'test')
       call MAPL_ProvenanceAddToMetadata(metadata, provenance, rc=status)
       @assertExceptionRaised('provenance attribute "Title" clashes with an existing global attribute')

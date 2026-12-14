@@ -11,7 +11,7 @@ module ExtData_DriverGridCompMod
   use MAPL_HistoryGridCompMod, only : Hist_SetServices => SetServices
   use MAPL_Profiler, only : get_global_time_profiler, BaseProfiler
   use mpi
-  use gFTL_StringStringMap
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
   use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
 
   implicit none
@@ -151,7 +151,7 @@ contains
     logical :: use_extdata2g
     integer :: useShmem
     type(ESMF_StateItem_Flag) :: item_type
-    type(StringStringMap) :: provenance
+    type(StringAttributeMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)

@@ -121,7 +121,7 @@ module MAPL_GriddedIOMod
         type(VerticalData), intent(inout), optional :: vdata
         type (ESMF_Grid), intent(inout), pointer, optional :: ogrid
         type(StringStringMap), target, intent(in), optional :: global_attributes
-        type(StringStringMap), target, intent(in), optional :: provenance
+        type(StringAttributeMap), target, intent(in), optional :: provenance
         integer, intent(out), optional :: rc
 
         type(ESMF_Grid) :: input_grid

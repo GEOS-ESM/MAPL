@@ -105,7 +105,7 @@ module MAPL_GenericMod
 
    use pFIO
    use gFTL_StringVector
-   use gFTL_StringStringMap
+   use pFIO_StringAttributeMapMod, only: StringAttributeMap
    use pFIO_ClientManagerMod
    use MAPL_BaseMod
    use MAPL_IOMod
@@ -481,7 +481,7 @@ module MAPL_GenericMod
       type(RequestedServiceItemVector) :: requested_services
 
       ! Global attributes for checkpoint and History files; inherited from the parent
-      type(StringStringMap) :: provenance
+      type(StringAttributeMap) :: provenance
 
    contains
 
@@ -4204,7 +4204,7 @@ contains
       integer,              optional, intent(  OUT) :: NumInitPhases
       integer,              optional, intent(  OUT) :: NumRunPhases
       type (ESMF_Config),   optional, intent(  OUT) :: CF
-      type(StringStringMap), optional, intent(  OUT) :: PROVENANCE
+      type(StringAttributeMap), optional, intent(  OUT) :: PROVENANCE
 
       character(len=ESMF_MAXSTR), parameter :: IAm = "MAPL_GenericStateGet"
       integer                               :: status
@@ -4465,7 +4465,7 @@ contains
       character(len=*)     , optional, intent(IN   ) :: NAME
       character(len=*)     , optional, intent(IN   ) :: ConfigFile
       class(AbstractComponent), optional, intent(in) :: component
-      type(StringStringMap), optional, intent(IN   ) :: PROVENANCE
+      type(StringAttributeMap), optional, intent(IN   ) :: PROVENANCE
       integer,               optional, intent(  OUT) :: RC
       !EOPI
 

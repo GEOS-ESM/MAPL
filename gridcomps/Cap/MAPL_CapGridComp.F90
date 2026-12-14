@@ -28,7 +28,7 @@ module MAPL_CapGridCompMod
   use MAPL_GridManagerMod
   use pFIO
   use gFTL_StringVector
-  use gFTL_StringStringMap
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
   use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
   use pflogger, only: logging, Logger
   use MAPL_TimeUtilsMod, only: is_valid_time, is_valid_date
@@ -227,7 +227,7 @@ contains
     class(Logger), pointer :: lgr
     type(ESMF_Clock) :: cap_clock
     logical :: use_extdata2g
-    type(StringStringMap) :: provenance
+    type(StringAttributeMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)

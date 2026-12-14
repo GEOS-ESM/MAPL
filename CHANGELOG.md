@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Provenance global attributes: each `PROVENANCE.<name>: value` line in the root resource file (`ROOT_CF`, AGCM.rc in GEOS) is written as a string global attribute `<name>` of every History collection file written through `griddedio` and every `pnc4` checkpoint. Names must match `[A-Za-z][A-Za-z0-9_]*`; empty values, duplicates and clashes with existing global attributes stop the run. New module `MAPL_ProvenanceMod` (`base/MAPL_Provenance.F90`) with unit tests; `MAPL_MetaComp` holds the pairs (inherited by children, `MAPL_Get`/`MAPL_Set(provenance=)`).
+- Provenance global attributes: each `PROVENANCE.<name>: value` line in the root resource file (`ROOT_CF`, AGCM.rc in GEOS) is written as a global attribute `<name>` of every History collection file written through `griddedio` and every `pnc4` checkpoint. The value keeps its type: integers become int32 (int64 if large), decimal numbers real64, blank-separated numbers a 1-D attribute, and quoted or other text a string. Names must match `[A-Za-z][A-Za-z0-9_]*`; empty values, duplicates and clashes with existing global attributes stop the run. New module `MAPL_ProvenanceMod` (`base/MAPL_Provenance.F90`) with unit tests; `MAPL_MetaComp` holds the pairs as a pFIO `StringAttributeMap` (inherited by children, `MAPL_Get`/`MAPL_Set(provenance=)`).
 
 ### Changed
 

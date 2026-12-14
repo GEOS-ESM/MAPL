@@ -60,6 +60,7 @@
   use regex_module
   use MAPL_TimeUtilsMod, only: is_valid_time, is_valid_date, MAPL_UndefInt
   use gFTL_StringStringMap
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
   !use ESMF_CFIOMOD
   use MAPL_EpochSwathMod
 
@@ -120,7 +121,7 @@
      character(len=ESMF_MAXSTR)          :: expid
      character(len=ESMF_MAXSTR)          :: expdsc
      type(HistoryCollectionGlobalAttributes) :: global_atts
-     type(StringStringMap)               :: provenance
+     type(StringAttributeMap)            :: provenance
      integer                             :: CoresPerNode, mype, npes
      integer                             :: AvoidRootNodeThreshold
      integer                             :: version

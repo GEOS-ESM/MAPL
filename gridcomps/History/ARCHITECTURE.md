@@ -165,8 +165,9 @@ regridding. Names containing any of `()^/*+-` are treated as expressions
   (`MAPL_Get(GENSTATE, provenance=...)`, read from `PROVENANCE.<name>:`
   labels in `ROOT_CF`; see `../Cap/ARCHITECTURE.md`) into
   `HISTORY_STATE%provenance` and passes it to `CreateFileMetaData` for the
-  ordinary gridded/tile collections only. The pairs become string global
-  attributes, added after the collection attributes and `Gridname`; a name
+  ordinary gridded/tile collections only. The pairs (a pFIO
+  `StringAttributeMap`; types as described in `base/ARCHITECTURE.md`) become
+  global attributes, added after the collection attributes and `Gridname`; a name
   already present is an error (`MAPL_ProvenanceAddToMetadata` in
   `base/MAPL_Provenance.F90`). The mask, station, trajectory and swath
   samplers do not get them.

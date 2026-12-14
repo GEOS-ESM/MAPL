@@ -197,7 +197,7 @@ option) on the root rank.
   *Unverified:* whether a final checkpoint is written inside the root's
   finalize; not read for this document.
 - Provenance: `pnc4` checkpoints written by `MAPL_ESMFStateWriteToFile` get
-  the component's inherited provenance pairs as string global attributes
+  the component's inherited provenance pairs as global attributes
   (passed as `global_attributes` to `MAPL_VarWriteNCPar`); binary
   checkpoints do not.
 

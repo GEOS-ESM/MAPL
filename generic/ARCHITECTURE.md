@@ -225,7 +225,7 @@ classes of section 12) is held as an ESMF user internal state named
 `MAPL_GenericInternalState`. Fields of interest: `compname`, `full_name`,
 `cf`, `HEARTBEAT`, `t_profiler`, `connectList`, `CCS/CCcreated` (couplers),
 `phase_init/run/final/record/coldstart/refresh`, `ALARM(0:LAST_ALARM)`,
-`CLOCK`, `ORBIT`, `LOCSTREAM`, `RECORD`, `provenance` (a `StringStringMap`
+`CLOCK`, `ORBIT`, `LOCSTREAM`, `RECORD`, `provenance` (a pFIO `StringAttributeMap`
 copied from the parent in `AddChild_preamble`; written as global attributes
 of `pnc4` checkpoints by `MAPL_ESMFStateWriteToFile`), plus child accessors
 (`get_child_gridcomp`, `get_child_import_state`, ...).
