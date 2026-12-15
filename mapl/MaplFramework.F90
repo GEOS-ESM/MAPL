@@ -20,6 +20,10 @@ module mapl_MaplFramework_mod
    use mapl_ModelVerticalGrid_mod
     use mapl_FieldDictionary_mod, only: load_field_dictionary
     use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config
+    use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
+    use mapl_GraphModeConfig_mod, only: graph_mode_from_hconfig, &
+         configure_graph_mode
+    use mapl_GraphMode_mod, only: GRAPH_MODE_BOTH
     use mapl_Profiler_mod, only: profiler_initialize => initialize, profiler_finalize => finalize
     use mapl_DefaultServerNames_mod, only: MAPL_DEFAULT_INPUT_SERVER, MAPL_DEFAULT_OUTPUT_SERVER
      use pfio_DirectoryServiceMod, only: DirectoryService
@@ -79,6 +83,8 @@ module mapl_MaplFramework_mod
       procedure :: run_servers
       procedure :: initialize_field_dictionary
       procedure :: initialize_field_fill_defaults
+      procedure :: initialize_callback_registry
+      procedure :: initialize_graph_mode
 
       procedure :: finalize
       procedure :: finalize_servers
@@ -169,6 +175,8 @@ contains
            field_default_fill_value_r4=field_default_fill_value_r4, &
            field_default_fill_value_r8=field_default_fill_value_r8, &
            _RC)
+      call this%initialize_callback_registry(_RC)
+      call this%initialize_graph_mode(_RC)
 
       ! Always create the default input/output servers and clients so that
       ! simple utilities (e.g. Regrid_Util.x) that never call MAPL_CreateServers
@@ -1191,10 +1199,18 @@ contains
    !     Path only; ValidationMode defaults to permissive.
    !   - a mapping (generic/standard-name-enforcement):
    !     field_dictionary: {path: <path>, validation_mode: strict|permissive,
-   !                         suppress_field_name_warnings: false}
+   !                         suppress_field_name_warnings: false,
+   !                         require_standard_name: false,
+   !                         require_quantity_type: false}
    ! The 'suppress_field_name_warnings' key is optional; it defaults to false
    ! (warnings are shown). Set it to true to suppress warnings about missing
    ! standard and short names (useful for systems still under development).
+   ! The 'require_standard_name' key is optional; it defaults to false. When
+   ! true, a FIELD that declares no standard_name is an error in strict mode
+   ! and a warning otherwise.
+   ! The 'require_quantity_type' key is optional; it defaults to false (graph
+   ! mode only). When true, an EXPORT/INTERNAL item that never declares a
+   ! quantity type fails freeze instead of falling back to UNCHECKED.
    ! Either way, a FieldDictionaryConfig is always stored via
    ! set_field_dictionary_config so StandardNameAspect/VariableSpec have one
    ! consistent place to query the active mode/exemptions, even when the
@@ -1249,5 +1265,52 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine initialize_field_dictionary
+
+   ! Loads ./callback_interfaces.yaml (relative to the current working
+   ! directory) into the shared CallbackInterfaceRegistry, so every
+   ! MAPL program shares one load path regardless of entry point. A
+   ! missing file is not an error (see load_callback_registration_file);
+   ! the registry is marked accordingly and lookups fail later with a
+   ! message naming the missing file.
+   subroutine initialize_callback_registry(this, rc)
+      class(MaplFramework), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: found
+
+      call load_callback_registration_file('./callback_interfaces.yaml', found, _RC)
+
+      _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+   end subroutine initialize_callback_registry
+
+   ! Graph mode and its two companion settings must be coherent before any
+   ! hierarchy exists, so they are set here, once, from the configuration.
+   subroutine initialize_graph_mode(this, rc)
+      class(MaplFramework), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: local_pet
+      type(ESMF_VM) :: vm
+      character(:), allocatable :: mode
+      class(Logger), pointer :: lgr
+
+      mode = graph_mode_from_hconfig(this%mapl_hconfig, _RC)
+      call configure_graph_mode(mode, _RC)
+
+      if (mode == GRAPH_MODE_BOTH) then
+         call ESMF_VMGetCurrent(vm, _RC)
+         call ESMF_VMGet(vm, localPet=local_pet, _RC)
+         if (local_pet == 0) then
+            lgr => logging%get_logger('MAPL')
+            call lgr%warning('graph mode is "both": the graph runs ' // &
+                 'beside the legacy registry for comparison only')
+         end if
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine initialize_graph_mode
 
 end module mapl_MaplFramework_mod

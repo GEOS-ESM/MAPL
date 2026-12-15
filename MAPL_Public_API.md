@@ -665,6 +665,8 @@ Also exports module-level variable: `debug_unit` (integer, save).
 |---|---|
 | `MAPL_throw_exception` | subroutine |
 | `MAPL_set_throw_method` | subroutine |
+| `MAPL_propagate_exception` | subroutine |
+| `MAPL_set_propagate_method` | subroutine |
 
 ---
 
@@ -1140,6 +1142,20 @@ Same file as `mapl_ErrorHandling_mod`; exports the identical set of entities (se
 | `MAPL_pybridge_gcrun_with_internal` | subroutine |
 | `MAPL_pybridge_gcinit` | subroutine |
 | `MAPL_pybridge_gcfinalize` | subroutine |
+
+---
+
+### `mapl_PythonCall_api` — `python/PythonCall/API.F90`
+
+Only when MAPL is configured with `MAPL_ENABLE_PYTHON=ON`; otherwise the module does not exist and `MAPL` does not `use` it.
+
+| Entity | Kind |
+|---|---|
+| `MAPL_PythonArgs` | type (opaque) |
+| `MAPL_PythonAddArg` | generic interface |
+| `MAPL_PythonClearArgs` | generic interface |
+| `MAPL_PythonCall` | subroutine |
+| `MAPL_PythonCheck` | subroutine |
 
 ---
 

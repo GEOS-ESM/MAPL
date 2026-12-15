@@ -1,0 +1,14 @@
+# 10 hPa (R8) on a 12x13 grid into a Pa (R4) import on a 6x7 grid: regrid,
+# then units, then typekind.
+- component: B/<user>
+  import:
+    I_B1: {status: complete, typekind: R4, units: 'Pa', value: 1000., tolerance: 0.1, rank: 2}
+
+- component: B
+  import:
+    I_B1: {status: complete, typekind: R4, units: 'Pa', value: 1000., tolerance: 0.1, rank: 2}
+
+- component: <root>
+  graph:
+    connections:
+      - {export: A/E_A1, import: B/I_B1, chain: [geometry, units, typekind]}

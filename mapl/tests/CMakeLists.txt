@@ -1,7 +1,7 @@
 set(MODULE_DIRECTORY "${esma_include}/MAPL/tests")
 
 add_pfunit_ctest(MAPL.mapl.server_utilities
-  TEST_SOURCES Test_MaplServerUtilities.pf
+  TEST_SOURCES Test_MaplServerUtilities.pf Test_MaplFrameworkGraphMode.pf
   LINK_LIBRARIES MAPL MAPL.pfunit
   EXTRA_INITIALIZE Initialize
   EXTRA_USE mapl_pFUnit_Initialize_mod
@@ -18,3 +18,28 @@ if(${GEOS_SITE} STREQUAL "NCCS" AND ${MPI_STACK} STREQUAL "intelmpi")
   list(APPEND TEST_ENV "I_MPI_OFI_PROVIDER=psm3")
 endif()
 set_property(TEST MAPL.mapl.server_utilities PROPERTY ENVIRONMENT "${TEST_ENV}")
+
+# MaplFramework%initialize reading `mapl: graph_mode:`, in its own process
+# per value (see graph_mode_init_check.F90).
+add_executable(graph_mode_init_check graph_mode_init_check.F90)
+target_link_libraries(graph_mode_init_check PRIVATE MAPL ESMF::ESMF)
+set_target_properties(graph_mode_init_check PROPERTIES
+  Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY}/graph_mode_init_check)
+add_dependencies(build-tests graph_mode_init_check)
+
+if (APPLE)
+  set(LD_PATH "DYLD_LIBRARY_PATH")
+else ()
+  set(LD_PATH "LD_LIBRARY_PATH")
+endif ()
+
+foreach (graph_mode_value none both graph)
+  add_test(
+    NAME MAPL.mapl.graph_mode_init.${graph_mode_value}
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:graph_mode_init_check> ${graph_mode_value}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(MAPL.mapl.graph_mode_init.${graph_mode_value}
+    PROPERTIES LABELS "ESSENTIAL"
+    ENVIRONMENT "${LD_PATH}=${CMAKE_BINARY_DIR}/lib:$ENV{${LD_PATH}};UDUNITS2_XML_PATH=${udunits_XML_PATH}")
+endforeach ()

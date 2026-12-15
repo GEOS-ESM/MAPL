@@ -1,0 +1,90 @@
+! Synthetic ComponentGraph-only tests (no OuterMetaComponent/ESMF component
+! needed), same posture as Test_MethodInvocation.pf: CallbackMethodBinding's
+! own construction/accessors (spec/15-callbacks.md), and
+! mapl_GraphBuilder_mod%invoke_callback_method running its method node.
+module Test_CallbackMethodBinding
+   use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
+   use mapl_GraphBuilder_mod, only: invoke_callback_method
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyId_mod, only: HierarchyId
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy
+   use mapl_NodeId_mod, only: NodeId, operator(==)
+   use mapl_MethodGraphNode_mod, only: MethodGraphNode
+   use mapl_MethodInvocationAdapter_mod, only: MethodInvocationAdapter
+   use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
+   use ESMF, only: ESMF_Clock
+   use funit
+   implicit none
+
+   type, extends(MethodInvocationAdapter) :: RecordingAdapter
+      integer, pointer :: call_count => null()
+   contains
+      procedure :: invoke => recording_adapter_invoke
+   end type RecordingAdapter
+
+contains
+
+   subroutine recording_adapter_invoke(this, arguments, bindings, clock, rc)
+      class(RecordingAdapter), intent(inout) :: this
+      type(ArgumentSpecMap), intent(in) :: arguments
+      type(StateItemMemberMap), intent(in) :: bindings
+      type(ESMF_Clock), optional, intent(in) :: clock
+      integer, optional, intent(out) :: rc
+
+      if (associated(this%call_count)) this%call_count = this%call_count + 1
+
+      if (present(rc)) rc = 0
+   end subroutine recording_adapter_invoke
+
+   ! Construction and accessor retrieval.
+   @test
+   subroutine test_construction_retrieves_fields()
+      type(ComponentGraph) :: graph
+      type(NodeId) :: method_id
+      type(CallbackMethodBinding) :: binding
+      integer :: status
+
+      graph = ComponentGraph()
+      method_id = graph%next_node_id(rc=status)
+
+      binding = CallbackMethodBinding(method_id)
+
+      @assertTrue(binding%get_method_node_id() == method_id)
+   end subroutine test_construction_retrieves_fields
+
+   ! invoke_callback_method runs the method node's adapter once per
+   ! invocation request; nothing is pulled or advanced around it.
+   @test
+   subroutine test_invoke_runs_the_method_node_once_per_request()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: callback_graph
+      type(NodeId) :: method_id
+      type(MethodGraphNode) :: method_node
+      type(RecordingAdapter) :: adapter
+      type(CallbackMethodBinding) :: binding
+      integer, target :: call_count
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      callback_graph = ComponentGraph(hierarchy_id)
+
+      call_count = 0
+      adapter%call_count => call_count
+
+      method_id = callback_graph%next_node_id(rc=status)
+      method_node = MethodGraphNode(method_id, adapter)
+      call callback_graph%register_node(method_node, rc=status)
+
+      binding = CallbackMethodBinding(method_id)
+
+      call invoke_callback_method(callback_graph, binding, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, call_count)
+
+      call invoke_callback_method(callback_graph, binding, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2, call_count)
+   end subroutine test_invoke_runs_the_method_node_once_per_request
+
+end module Test_CallbackMethodBinding
