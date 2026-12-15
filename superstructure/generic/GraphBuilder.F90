@@ -421,6 +421,11 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
    end subroutine service_port_create_bundle
 
+   logical module function service_port_in_both_states(graph, node_id)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+   end function service_port_in_both_states
+
    logical module function service_port_skips_harvest(descriptor)
       type(StateItemDescriptor), intent(in) :: descriptor
    end function service_port_skips_harvest

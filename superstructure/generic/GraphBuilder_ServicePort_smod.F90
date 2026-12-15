@@ -12,6 +12,8 @@
 !     SERVICE pair is left to service_port_connect, with no edge.
 !   - GraphBuilder_Geometry_smod.F90 (graphbuilder_harvest_deferred): a
 !     SERVICE node is skipped.
+!   - GraphBuilder_StatePopulation_smod.F90 (populate_one): a SERVICE node
+!     puts its own bundle in both the import and the export state.
 !   - OuterMetaComponent/initialize_accept_transfer.F90: calls
 !     service_port_connect after the connect hook.
 !   - specs/VariableSpec.F90: make_service_port_characteristics builds the
@@ -77,6 +79,26 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine service_port_create_bundle
+
+   ! Legacy ServiceClassAspect%add_to_state puts a SERVICE item's bundle in
+   ! both the import and the export state, for provider and subscriber.
+   logical module function service_port_in_both_states(graph, node_id)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+
+      service_port_in_both_states = .false.
+      node => graph%get_node(node_id)
+      if (.not. associated(node)) return
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+         service_port_in_both_states = &
+              descriptor%get_declared_item_type() == MAPL_STATEITEM_SERVICE
+      end select
+   end function service_port_in_both_states
 
    ! A SERVICE bundle's members are other components' Fields, possibly
    ! without a geom yet; there is nothing of the item's own to read back.
