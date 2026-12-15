@@ -69,6 +69,6 @@ def compute_time_variable(mid_times):
    for time in mid_times:
        dt = time - mid_times[0]
        seconds = dt.total_seconds()
-       times[i] = seconds//60//60//24
+       times[i] = seconds/60./60./24.
        i=i+1
    return times
