@@ -927,7 +927,7 @@ contains
    ! A SERVICE export and a SERVICE import each get their own empty SERVICE
    ! bundle at advertise, ACTIVE rather than CREATED.
    @test(npes=[0])
-   subroutine test_advertise_creates_service_bundles(this)
+   subroutine test_service_port_advertise_creates_bundles(this)
       class(MpiTestMethod), intent(inout) :: this
 
       call check_service_bundle('comp_adv_service_export', &
@@ -936,7 +936,7 @@ contains
            ESMF_STATEINTENT_IMPORT)
 
       _UNUSED_DUMMY(this)
-   end subroutine test_advertise_creates_service_bundles
+   end subroutine test_service_port_advertise_creates_bundles
 
    subroutine check_service_bundle(name, state_intent)
       character(*), intent(in) :: name
@@ -1128,7 +1128,7 @@ contains
    ! A SERVICE import keeps its declared `items:` on its descriptor, in
    ! declaration order.
    @test(npes=[0])
-   subroutine test_advertise_records_service_items(this)
+   subroutine test_service_port_advertise_records_items(this)
       class(MpiTestMethod), intent(inout) :: this
 
       type(ESMF_GridComp) :: outer_gc
@@ -1166,7 +1166,7 @@ contains
       select type (node)
       class is (StateItemNode)
          descriptor => node%get_descriptor()
-         recorded = descriptor%get_service_items()
+         recorded = descriptor%get_service_port_items()
       class default
          @assertTrue(.false., 'S is not a StateItemNode')
       end select
@@ -1175,7 +1175,7 @@ contains
       @assertEqual('Z_A2', recorded%of(2))
 
       _UNUSED_DUMMY(this)
-   end subroutine test_advertise_records_service_items
+   end subroutine test_service_port_advertise_records_items
 
    ! Harvesting deferred values must pass over a created bundle that has no
    ! geom yet (the component has not realized the item).

@@ -2,10 +2,14 @@
 
 ! Temporary, limited graph support for SERVICE items. SERVICE is being
 ! retired in favor of callbacks; this submodule and its hooks are deleted
-! with it. Every hook is a call to a procedure named service_port_*, so
-! `git grep -n service_port_` lists them all:
+! with it. Every hook in source and test code names service_port_, so
+! `git grep -n service_port_` finds all of them except the two file-name
+! lines marked below. The hooks:
 !   - GraphBuilder.F90: the interface entries for this submodule's
 !     procedures and the type-bound service_port_connect.
+!   - graph/StateItemDescriptor.F90: the service_port_items attribute
+!     (set_service_port_items, get_service_port_items, the copy), set by
+!     record_bundle_member_attributes in VariableSpec/make_characteristics.
 !   - GraphBuilder_Advertising_smod.F90 (advertise_single): every SERVICE
 !     node gets its own bundle.
 !   - GraphBuilder_ConnectionMatching_smod.F90 (resolve_one_pair): a
@@ -19,9 +23,12 @@
 !   - specs/VariableSpec.F90 and VariableSpec/make_characteristics.F90:
 !     make_service_port_characteristics builds the provider-side probe.
 !   - CMakeLists.txt: this file's source line (not matched by the grep).
-! Tests that go with it: tests/Test_GraphServicePort.pf, the service_*
-! rows of tests/Test_Scenarios.pf and their tests/scenarios/service_*
-! fixtures.
+! Tests that go with it: tests/Test_GraphServicePort.pf and its line in
+! tests/CMakeLists.txt (not matched by the grep); the test_service_port_*
+! tests in Test_GraphBuilder_Advertising.pf and
+! Test_GraphBuilderMaterializeGate.pf; the service_port_items checks in
+! graph/tests/Test_RegisterNodeCopy.pf; the service_* rows of
+! tests/Test_Scenarios.pf and their tests/scenarios/service_* fixtures.
 !
 ! A SERVICE pair shares the subscriber's INTERNAL Fields in place, so a
 ! member must already match the provider: a different grid or vertical
@@ -219,6 +226,8 @@ contains
          _RETURN_UNLESS(is_service)
 
          ! ACCEPT_TRANSFER may run more than once; a pair is wired only once.
+         ! A reuse-index key: the settled-import record of ordinary
+         ! resolution cannot serve, resolve_one_pair has already set it.
          import_node_id = dst_node%get_node_id()
          this_graph => this%get_component_graph()
          pair_key = 'SERVICE_PAIR:' // export_node_id%to_string() // '|' // &
@@ -238,7 +247,7 @@ contains
          call get_node_bundle(export_node, provider_bundle, _RC)
          call get_node_bundle(dst_node, subscriber_bundle, _RC)
 
-         items = import_item%get_service_items()
+         items = import_item%get_service_port_items()
          n_failures = int(failures%size())
          call gather_members(src_meta, dst_meta, dst_pt%component_name, items, &
               provider_bundle, label, members, failures, _RC)
@@ -303,7 +312,7 @@ contains
               item_key(ESMF_STATEINTENT_INTERNAL, item))
          if (.not. associated(member_id)) then
             call failures%push_back(member_label // &
-                 ' is not an INTERNAL item of ' // subscriber_name)
+                 ' is not an INTERNAL item')
             cycle
          end if
          member_node => subscriber_graph%get_node(member_id)
@@ -414,9 +423,9 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(GraphStateItem) :: payload
+      type(GraphStateItem), pointer :: payload
 
-      payload = node%get_payload()
+      payload => node%get_payload_ptr()
       bundle = payload%get_field_bundle(_RC)
 
       _RETURN(_SUCCESS)
@@ -429,10 +438,10 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(GraphStateItem) :: payload
+      type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: item_kind
 
-      payload = node%get_payload()
+      payload => node%get_payload_ptr()
       item_kind = payload%itemType(_RC)
       found = (item_kind == ESMF_STATEITEM_FIELD)
       if (found) field = payload%get_field(_RC)

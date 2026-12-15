@@ -457,7 +457,7 @@ contains
 
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             n = n + size(modes)
          end do
@@ -465,7 +465,7 @@ contains
          allocate(params(n))
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             do j = 1, size(modes)
                n = n + 1
@@ -483,13 +483,19 @@ contains
          end do
       end function add_params
 
-      logical function skip_entry(entry, only)
+      logical function skip_entry(entry, check_name, only)
          type(ScenarioEntry), intent(in) :: entry
+         character(*), intent(in) :: check_name
          character(*), optional, intent(in) :: only(:)
 
          integer :: j
 
          skip_entry = .false.
+         ! A scenario that fails initialization checks nothing: build it
+         ! once, under the first check, not once per check.
+         if (allocated(entry%expected_exception)) then
+            if (check_name /= 'item type') skip_entry = .true.
+         end if
          if (len(only_name) > 0) then
             if (entry%name /= only_name) skip_entry = .true.
          end if

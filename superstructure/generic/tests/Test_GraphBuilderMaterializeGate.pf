@@ -4816,7 +4816,7 @@ contains
    ! export state, and the pair is reported neither unresolved nor
    ! unsupported.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_service_export_keeps_graph_bundle(this)
+   subroutine test_service_port_export_keeps_graph_bundle(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: p_meta, src_meta
@@ -4844,7 +4844,7 @@ contains
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(p_meta)
-   end subroutine test_service_export_keeps_graph_bundle
+   end subroutine test_service_port_export_keeps_graph_bundle
 
    ! Switch OFF, a BRACKET export into a FIELD import: the connection goes
    ! through the extension chain (shape mismatch), and the chain input is the
@@ -5017,7 +5017,7 @@ contains
    ! Switch OFF, a SERVICE pair with legacy having left no item to alias:
    ! the pair needs no created payload, so nothing is reported unsupported.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_service_pair_without_legacy_not_unsupported(this)
+   subroutine test_service_port_pair_without_legacy_not_unsupported(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: p_meta, src_meta
@@ -5038,7 +5038,7 @@ contains
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(p_meta)
       _UNUSED_DUMMY(src_meta)
-   end subroutine test_service_pair_without_legacy_not_unsupported
+   end subroutine test_service_port_pair_without_legacy_not_unsupported
 
    ! Switch OFF, a propagated (qualified) VECTOR export: the bundle is in the
    ! user export state of the producing component, found by the port walk.

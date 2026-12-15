@@ -84,7 +84,7 @@ contains
       call descriptor%set_vector_component_names('uwind', 'vwind')
       call service_items%push_back('Q')
       call service_items%push_back('QLLS')
-      call descriptor%set_service_items(service_items)
+      call descriptor%set_service_port_items(service_items)
       call node%set_has_subscribers()
 
       method_id = graph%next_node_id(rc=status)
@@ -247,7 +247,7 @@ contains
          @assertTrue(found)
          @assertEqual('uwind', name_1)
          @assertEqual('vwind', name_2)
-         service_items = descriptor%get_service_items()
+         service_items = descriptor%get_service_port_items()
          @assertEqual(2, int(service_items%size()))
          @assertEqual('Q', service_items%of(1))
          @assertEqual('QLLS', service_items%of(2))

@@ -179,7 +179,7 @@ contains
             end if
          end if
       else if (spec%itemType == MAPL_STATEITEM_SERVICE) then
-         call descriptor%set_service_items(spec%service_items)
+         call descriptor%set_service_port_items(spec%service_items)
       end if
 
       _RETURN(_SUCCESS)
