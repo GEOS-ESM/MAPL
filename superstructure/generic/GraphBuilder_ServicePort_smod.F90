@@ -16,8 +16,9 @@
 !     puts its own bundle in both the import and the export state.
 !   - OuterMetaComponent/initialize_accept_transfer.F90: calls
 !     service_port_connect after the connect hook.
-!   - specs/VariableSpec.F90: make_service_port_characteristics builds the
-!     provider-side probe.
+!   - specs/VariableSpec.F90 and VariableSpec/make_characteristics.F90:
+!     make_service_port_characteristics builds the provider-side probe.
+!   - CMakeLists.txt: this file's source line (not matched by the grep).
 ! Tests that go with it: tests/Test_GraphServicePort.pf, the service_*
 ! rows of tests/Test_Scenarios.pf and their tests/scenarios/service_*
 ! fixtures.
@@ -29,7 +30,7 @@
 ! are not compared.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ServicePort_smod
-   use esmf, only: ESMF_Field, ESMF_FieldBundleAdd, ESMF_FieldBundleGet, &
+   use esmf, only: ESMF_FieldBundleAdd, ESMF_FieldBundleGet, &
         ESMF_MAXSTR, ESMF_STATEINTENT_INTERNAL, ESMF_STATEITEM_FIELD
    use mapl_field_bundle_api, only: MAPL_FieldBundleCreate, &
         MAPL_FieldBundleSet
@@ -38,13 +39,9 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ServicePort_smod
         MAPL_STATEITEM_ALLOCATION_ACTIVE
    use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY, &
         GRAPH_MODE_GRAPH
-   use mapl_GraphNode_mod, only: GraphNode
    use mapl_GeomId_mod, only: GeomId
    use mapl_StateItemDescriptor_mod, only: resolve_characteristics
-   use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
-   use mapl_VerticalGrid_mod, only: VerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE
-   use gFTL2_StringVector, only: StringVector
    use pflogger, only: Logger
    use mapl_ErrorHandling_mod
    implicit none(type, external)
