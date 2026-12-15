@@ -176,6 +176,7 @@ contains
          type(StateItemDescriptor), pointer :: descriptor
 
          descriptor => node%get_descriptor()
+         _RETURN_IF(service_port_skips_harvest(descriptor))
          if (size(descriptor%get_unresolved_kinds()) == 0 .and. &
               size(descriptor%get_incomplete_kinds()) == 0 .and. &
               .not. descriptor%wants_harvest()) then

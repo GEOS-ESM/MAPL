@@ -134,6 +134,24 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_compatibility_characteristics
 
+   ! Only what a SERVICE member must share with its provider (geometry and
+   ! vertical grid) and must not have (ungridded dims), for a probe spec that
+   ! describes the provider's side. Part of the temporary SERVICE support.
+   module subroutine make_service_port_characteristics(this, descriptor, rc)
+      class(VariableSpec), intent(in) :: this
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call make_geometry_characteristic(this, descriptor, _RC)
+      call make_vertical_grid_characteristic(this, descriptor, _RC)
+      call make_ungridded_dims_characteristic(this, descriptor, _RC)
+      call descriptor%set_declared_item_type(this%itemType)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_service_port_characteristics
+
    ! What the graph needs to create the members of a VECTOR or BRACKET
    ! export, or to gather those of a SERVICE import. Plain attributes, not
    ! characteristics: they only name or shape members, never compared.
