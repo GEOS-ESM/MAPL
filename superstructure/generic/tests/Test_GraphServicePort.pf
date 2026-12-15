@@ -1,0 +1,165 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! The temporary graph SERVICE support shares each subscriber's INTERNAL
+! Field in place: with the graph owning the user states, the member a
+! provider updates is the subscriber's own storage. Deleted together with
+! GraphBuilder_ServicePort_smod.F90.
+module Test_GraphServicePort
+   use mapl_Generic_mod
+   use mapl_GenericPhases_mod
+   use mapl_MultiState_mod
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphScenarioBootstrap_mod, only: build_scenario_tree
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, &
+        GRAPH_MODE_REGISTRY
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use esmf
+   use nuopc
+   use iso_c_binding, only: c_loc, c_intptr_t
+   use ESMF_TestMethod_mod
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   ! Reset unconditionally so a failed assertion cannot leak graph mode into
+   ! later tests.
+   @before
+   subroutine setup(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call reset_graph_mode_switches()
+      _UNUSED_DUMMY(this)
+   end subroutine setup
+
+   @after
+   subroutine teardown(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call reset_graph_mode_switches()
+      _UNUSED_DUMMY(this)
+   end subroutine teardown
+
+   subroutine reset_graph_mode_switches()
+      call set_materialize_extensions(.false.)
+      call set_graph_owns_user_states(.false.)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+   end subroutine reset_graph_mode_switches
+
+   ! service_service: subscriber_A offers Z_A1 and Z_A2, subscriber_B offers
+   ! W. Each member of the provider's bundle and of the subscriber's own
+   ! bundle has the data of the subscriber's INTERNAL Field.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_service_members_share_internal_storage(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: provider, sub_a, sub_b
+      type(ESMF_FieldBundle) :: provider_export, provider_import
+      type(ESMF_FieldBundle) :: own_import, own_export
+
+      call start_scenario('./scenarios/service_service/parent.yaml', &
+           outer_gc, _RC)
+      call get_user_states(outer_gc, 'provider', provider, _RC)
+      call get_user_states(outer_gc, 'subscriber_A', sub_a, _RC)
+      call get_user_states(outer_gc, 'subscriber_B', sub_b, _RC)
+
+      call ESMF_StateGet(provider%exportState, itemName='S', &
+           fieldBundle=provider_export, _RC)
+      call ESMF_StateGet(provider%importState, itemName='S', &
+           fieldBundle=provider_import, _RC)
+      call check_member(provider_export, sub_a, 'Z_A1')
+      call check_member(provider_export, sub_a, 'Z_A2')
+      call check_member(provider_export, sub_b, 'W')
+      call check_member(provider_import, sub_b, 'W')
+
+      call ESMF_StateGet(sub_a%importState, itemName='S', &
+           fieldBundle=own_import, _RC)
+      call ESMF_StateGet(sub_a%exportState, itemName='S', &
+           fieldBundle=own_export, _RC)
+      call check_member(own_import, sub_a, 'Z_A1')
+      call check_member(own_export, sub_a, 'Z_A2')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_service_members_share_internal_storage
+
+   subroutine check_member(bundle, owner, item_name)
+      type(ESMF_FieldBundle), intent(inout) :: bundle
+      type(MultiState), intent(in) :: owner
+      character(*), intent(in) :: item_name
+
+      integer :: status
+      type(ESMF_Field) :: member, internal
+
+      call ESMF_FieldBundleGet(bundle, fieldName=item_name, field=member, &
+           rc=status)
+      @assertEqual(0, status, item_name // ' is not a member')
+      call ESMF_StateGet(owner%internalState, itemName=item_name, &
+           field=internal, rc=status)
+      @assertEqual(0, status, item_name // ' is not an internal item')
+      @assertTrue(data_address(member) == data_address(internal), item_name // ' does not share storage')
+   end subroutine check_member
+
+   subroutine start_scenario(file_name, outer_gc, rc)
+      character(*), intent(in) :: file_name
+      type(ESMF_GridComp), intent(out) :: outer_gc
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ESMF_Clock) :: clock
+      type(ESMF_State) :: import_state, export_state
+
+      call set_graph_mode(GRAPH_MODE_GRAPH, _RC)
+      call set_materialize_extensions(.true.)
+      call set_graph_owns_user_states(.true.)
+      call NUOPC_FieldDictionarySetup( &
+           filename='./scenarios/FieldDictionary.yml', _RC)
+      call build_scenario_tree(file_name, outer_gc, outer_meta, clock=clock, &
+           importState=import_state, exportState=export_state, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine start_scenario
+
+   subroutine get_user_states(outer_gc, child_name, states, rc)
+      type(ESMF_GridComp), intent(inout) :: outer_gc
+      character(*), intent(in) :: child_name
+      type(MultiState), intent(out) :: states
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: outer_meta, child_meta
+      type(GriddedComponentDriver) :: child
+      type(GriddedComponentDriver), pointer :: user_driver
+      type(ESMF_GridComp) :: child_gc
+
+      outer_meta => get_outer_meta(outer_gc, _RC)
+      child = outer_meta%get_child(child_name, _RC)
+      child_gc = child%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+      user_driver => child_meta%get_user_gc_driver()
+      states = user_driver%get_states()
+
+      _RETURN(_SUCCESS)
+   end subroutine get_user_states
+
+   ! The members are 2-D (vertical_dim_spec NONE).
+   function data_address(field) result(address)
+      integer(c_intptr_t) :: address
+      type(ESMF_Field), intent(inout) :: field
+
+      integer :: status
+      real(ESMF_KIND_R4), pointer :: ptr(:,:)
+
+      address = 0
+      call ESMF_FieldGet(field, farrayPtr=ptr, rc=status)
+      @assertEqual(0, status)
+      if (status /= 0) return
+      address = transfer(c_loc(ptr(lbound(ptr, 1), lbound(ptr, 2))), address)
+   end function data_address
+
+end module Test_GraphServicePort

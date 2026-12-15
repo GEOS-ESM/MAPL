@@ -18,6 +18,9 @@
 !     service_port_connect after the connect hook.
 !   - specs/VariableSpec.F90: make_service_port_characteristics builds the
 !     provider-side probe.
+! Tests that go with it: tests/Test_GraphServicePort.pf, the service_*
+! rows of tests/Test_Scenarios.pf and their tests/scenarios/service_*
+! fixtures.
 !
 ! A SERVICE pair shares the subscriber's INTERNAL Fields in place, so a
 ! member must already match the provider: a different grid or vertical
