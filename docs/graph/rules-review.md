@@ -236,7 +236,7 @@ Source: `VariableSpec%requests_mirror` (`VariableSpec.F90:430-447`),
 | VECTORBRACKET | rejected at declaration (`intent_rule_violation`, both modes; S1, 3.28) | yes | yes (allowed) | `intent_rule_violation` at `make_VariableSpec` and the backstop. Legacy also `_FAIL`s at connect (`VectorBracketClassAspect.F90:281`), now unreachable for a declared import. YAML: only the root-level `superstructure/generic/to_itemtype.F90` knows `vector_bracket`; the compiled one (`ComponentSpecParser/to_itemtype.F90`, built per `CMakeLists.txt:130`) does not. |
 | EXPRESSION | no | yes | no | `intent_rule_violation` at `make_VariableSpec` (both modes) |
 | WILDCARD | yes | rejected at declaration (`intent_rule_violation`, both modes; S1 wildcard half, R5, 3.28) | rejected at declaration (same) | `intent_rule_violation` at `make_VariableSpec` and the backstop. Legacy `WildcardClassAspect.F90:56,145` had comments only; `matches` and `supports_conversion_*` are false for a Wildcard export, so it never connected as a source. |
-| SERVICE | yes | yes | - | resolved like any other item; only an unresolved SERVICE import is not propagated to an ancestor (`is_ordinary_resolvable_import`) |
+| SERVICE | yes | yes | - | temporary support (`GraphBuilder_ServicePort_smod.F90`): a SERVICE pair is wired by `service_port_connect`, not by ordinary resolution; an unresolved SERVICE import is not propagated to an ancestor (`is_ordinary_resolvable_import`) |
 
 Shape pairs (export -> import):
 

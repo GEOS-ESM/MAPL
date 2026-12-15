@@ -16,8 +16,8 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   decisions, 2026-12-02):
   - **Not planned:** FIELDBUNDLE (a plain bundle gets no transforms, as
     legacy `StateClassAspect`); SERVICE and STATE (replaced by callbacks;
-    under the temporary SERVICE support planned in `C2-service-exports`, a
-    SERVICE geometry mismatch is an error at connect, not a regrid);
+    under the temporary SERVICE support, a SERVICE member on another grid
+    is an error at connect, not a regrid);
     an id-only geometry pair (no geom to regrid between). They stay
     reported unsupported by design.
   - **Planned:** VECTORBRACKET horizontal regrid and time interpolation (the
@@ -38,13 +38,16 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   `extdata_bracket_3d` (not `graph_ready`) shows it: `no registered extension
   provider for mismatched characteristic B:I_ED:VERTICAL_STAGGER`. Geometry's
   regrid method and UngriddedDims are read back (`characteristic-details.md`).
-- The graph creates no SERVICE bundle: a SERVICE export is filled only by
-  aliasing the bundle legacy put in the user export state (`graphbuilder-integration.md`, "Aliasing the legacy export"), and
-  `check_materializable` reports an unaliased one
-  `unsupported_item_class:SERVICE`. So the `service_*` scenarios do not set
-  the user-state switch (plan task C2-service-exports). SERVICE is being
-  retired in favor of callbacks; until then the graph gets temporary,
-  limited SERVICE support (`C2-service-exports`, #5597), not built yet.
+- SERVICE is being retired in favor of callbacks; until then the graph has
+  temporary, limited SERVICE support (`GraphBuilder_ServicePort_smod.F90`,
+  plan task `C2-service-exports`, #5597; `graphbuilder-integration.md`,
+  "Resolution coverage by item class"). Its limits: no Transform of any
+  kind, so a member on another grid or vertical grid, or with ungridded
+  dimensions, is an error at connect (fatal in `GRAPH` mode, a warning in
+  `both` mode); units and typekind are not compared; DU/SS bins are not
+  split into members; an unconnected SERVICE import is not propagated to an
+  ancestor, and a provider is the connection's `src_comp` (no family
+  connects to propagated subscribers).
 - A VECTOR or BRACKET export is created by the graph (`extension-chains-and-materialization.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
   user that reads the members of a chain-tip import bundle at init sees
   none until the first compute: chain links are memberless. A BRACKET

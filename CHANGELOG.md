@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3 graph layer: temporary, limited support for SERVICE items
+  (`class: service`), so a GEOS component with a service finds its bundle
+  in graph mode. Each subscriber's INTERNAL fields named in `items:` are
+  shared in place in its own bundle and the provider's, which appear in
+  both the import and export state. A member on another grid or vertical
+  grid, a member with ungridded dimensions, a duplicate member name or a
+  component subscribing to itself is an error at connect. Units and
+  typekind are not compared. SERVICE is being retired in favor of
+  callbacks, and this support is deleted with it. Legacy (registry) mode
+  is unchanged.
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
