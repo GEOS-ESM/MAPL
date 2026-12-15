@@ -1,0 +1,23 @@
+# Test-only callback registration file for the scale_field worked example
+# (ScaleFieldHandler.F90, ScaleFieldInvoker.F90), staged into the test
+# directory by CMake and loaded by name. It is a "request a computation"
+# contract: the Invoker asks the Handler to scale the Handler's own
+# field, and the Handler's attached method does the work.
+#
+# Keep unique keys within an entry: a duplicate scalar key is not
+# detected by the loader.
+scale_field:
+  version: 1
+  summary: ask the Handler to scale a field in place
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+  methods:
+    apply:
+      quantity: inout
+  attributes:
+    factor:
+      type: real
+      scope: state
+      default: 2.0

@@ -1,0 +1,564 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! Tests for the ownership-shape wiring of
+! OuterMetaComponent%get_component_graph() (see
+! docs/graph/spec/20-implementation-roadmap.md sec 20.4.1 and
+! docs/graph/spec/02-component-hierarchy.md).
+!
+! Test-only OuterMetaComponent instances are built directly via
+! attach_outer_meta / OuterMetaComponent() / init_meta - the exact
+! sequence GenericGridComp.F90's get_or_create_outer_meta and
+! OuterMetaComponent/add_child_by_spec.F90's no-user-setservices branch
+! use internally - bypassing the full ESMF SetServices/Initialize
+! dispatch, since only the object's own field/accessor wiring is under
+! test here, not the GridComp method-dispatch lifecycle.
+module Test_ComponentHierarchyGraph
+   use mapl_OuterMetaComponent_mod
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
+   use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, operator(==)
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_NodeRevision_mod, only: NodeRevision
+   use mapl_NodeId_mod, only: NodeId, operator(==)
+   use mapl_NodeIdSet_mod, only: NodeIdSet
+   use mapl_PortId_mod, only: PortId
+   use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap
+   use GraphBuilderTestSupport_mod, only: make_outer_meta
+   use esmf
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   ! make_outer_meta shared via GraphBuilderTestSupport_mod
+   ! (docs/graph/spec/20-implementation-roadmap.md sec 20.4.17).
+
+   ! A new component owns its required parts, and exactly one local
+   ! ComponentGraph: a freshly constructed
+   ! OuterMetaComponent owns a valid, empty, mutable ComponentGraph.
+   @test(npes=[0])
+   subroutine test_new_component_owns_valid_empty_graph(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeIdSet) :: ids
+      integer :: status
+
+      call make_outer_meta('comp_a', outer_gc, outer_meta, _RC)
+
+      graph => outer_meta%get_component_graph()
+      @assert_that(associated(graph), is(true()))
+      @assert_that(graph%is_frozen(), is(false()))
+      @assert_that(graph%is_finalized(), is(false()))
+
+      ids = graph%get_node_ids()
+      @assert_that(ids%empty(), is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_new_component_owns_valid_empty_graph
+
+   ! Sibling components have distinct graphs:
+   ! two children of the same parent each own their own local
+   ! ComponentGraph - a node registered in one is invisible in the
+   ! other's graph query API.
+   @test(npes=[0])
+   subroutine test_sibling_components_have_distinct_graphs(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(OuterMetaComponent), pointer :: child1_meta, child2_meta
+      type(ComponentGraph), pointer :: graph1, graph2
+      type(GriddedComponentDriver) :: child1_driver, child2_driver
+      type(ESMF_GridComp) :: child1_gc, child2_gc
+      type(ChildSpec) :: child_spec
+      type(NodeId) :: id1
+      type(StateItemNode) :: node1
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      integer :: status
+
+      call make_outer_meta('comp_b', parent_gc, parent_meta, _RC)
+
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child1', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child2', child_spec, _RC)
+
+      child1_driver = parent_meta%get_child('child1', _RC)
+      child2_driver = parent_meta%get_child('child2', _RC)
+      child1_gc = child1_driver%get_gridcomp()
+      child2_gc = child2_driver%get_gridcomp()
+
+      child1_meta => get_outer_meta(child1_gc, _RC)
+      child2_meta => get_outer_meta(child2_gc, _RC)
+
+      graph1 => child1_meta%get_component_graph()
+      graph2 => child2_meta%get_component_graph()
+      @assert_that(associated(graph1), is(true()))
+      @assert_that(associated(graph2), is(true()))
+
+      id1 = graph1%next_node_id(rc=status)
+      @assert_that(status, is(0))
+      node1 = StateItemNode(id1, payload, revision)
+      call graph1%register_node(node1, rc=status)
+      @assert_that(status, is(0))
+
+      @assert_that(graph1%owns_node(id1), is(true()))
+      @assert_that(graph2%owns_node(id1), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_sibling_components_have_distinct_graphs
+
+   ! get_hierarchy_graph returns the one HierarchyGraph every component in
+   ! the hierarchy shares: the same object for a parent and its child, and
+   ! the same forward network the component's own graph reports.
+   @test(npes=[0])
+   subroutine test_components_share_one_hierarchy_graph(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(HierarchyGraph), pointer :: parent_hg, child_hg
+      type(ComponentGraph), pointer :: graph
+      type(GriddedComponentDriver) :: child_driver
+      type(ChildSpec) :: child_spec
+      type(DependencyNetworkId) :: forward_id
+      integer :: status
+
+      call make_outer_meta('comp_c', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child', child_spec, _RC)
+      child_driver = parent_meta%get_child('child', _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      parent_hg => parent_meta%get_hierarchy_graph()
+      child_hg => child_meta%get_hierarchy_graph()
+      @assert_that(associated(parent_hg), is(true()))
+      @assert_that(associated(parent_hg, child_hg), is(true()))
+
+      graph => child_meta%get_component_graph()
+      forward_id = graph%get_forward_network_id()
+      @assert_that(parent_hg%get_forward_network_id() == forward_id, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_components_share_one_hierarchy_graph
+
+   ! The graph reachable through
+   ! OuterMetaComponent%get_component_graph() is fully functional for
+   ! public ports (import/export) - reuse of ComponentGraph's own
+   ! PortIdNodeIdMap-backed tables, not a new storage type on
+   ! OuterMetaComponent.
+   @test(npes=[0])
+   subroutine test_graph_port_tables_reachable_through_accessor(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: node_id
+      type(StateItemNode) :: node
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(PortId) :: import_port, export_port
+      type(PortIdNodeIdMap) :: import_ports, export_ports
+      type(NodeId), pointer :: bound_id
+      integer :: status
+
+      call make_outer_meta('comp_c', outer_gc, outer_meta, _RC)
+
+      graph => outer_meta%get_component_graph()
+
+      node_id = graph%next_node_id(rc=status)
+      @assert_that(status, is(0))
+      node = StateItemNode(node_id, payload, revision)
+      call graph%register_node(node, rc=status)
+      @assert_that(status, is(0))
+
+      import_port = graph%next_port_id(rc=status)
+      @assert_that(status, is(0))
+      call graph%add_import_port(import_port, node_id, rc=status)
+      @assert_that(status, is(0))
+
+      export_port = graph%next_port_id(rc=status)
+      @assert_that(status, is(0))
+      call graph%add_export_port(export_port, node_id, rc=status)
+      @assert_that(status, is(0))
+
+      import_ports = graph%get_import_ports()
+      bound_id => import_ports%at(import_port)
+      @assert_that(associated(bound_id), is(true()))
+      @assert_that(bound_id%to_string(), is(equal_to(node_id%to_string())))
+
+      export_ports = graph%get_export_ports()
+      bound_id => export_ports%at(export_port)
+      @assert_that(associated(bound_id), is(true()))
+      @assert_that(bound_id%to_string(), is(equal_to(node_id%to_string())))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_graph_port_tables_reachable_through_accessor
+
+   ! Encapsulation boundary. Two things are verified
+   ! together here:
+   !
+   ! 1. (Runtime-checkable) The only public path from a parent to a
+   !    child is OuterMetaComponent%get_child(), which returns a
+   !    GriddedComponentDriver value - never the child's OuterMetaComponent,
+   !    ComponentGraph, or NodeId/DependencyNetworkId sets. This is
+   !    demonstrated below: the parent recovers only driver-level
+   !    identity (name/gridcomp) for its child, and GriddedComponentDriver
+   !    (mapl_GriddedComponentDriver_mod) has no get_component_graph,
+   !    get_outer_meta, or similar procedure - if it did, that call would
+   !    simply not compile, since GriddedComponentDriver's interface is
+   !    fixed and does not declare one.
+   !
+   ! 2. (Not runtime-checkable in Fortran, documented instead) There is
+   !    no "get_parent" procedure anywhere on OuterMetaComponent's public
+   !    interface (superstructure/generic/OuterMetaComponent.F90's
+   !    type-bound procedure list has no such entry as of this test's
+   !    writing) and no procedure that accepts a child reference and
+   !    returns that child's internal graph/NodeId/DependencyNetworkId
+   !    sets. Fortran has no reflection API to assert "this symbol does
+   !    not exist" at runtime; this guarantee is enforced by code review
+   !    against OuterMetaComponent.F90's interface block, not by this
+   !    test's assertions. Re-verify by inspection if that file's public
+   !    interface changes.
+   @test(npes=[0])
+   subroutine test_parent_reaches_child_only_through_driver(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GriddedComponentDriver) :: child_driver
+      type(ChildSpec) :: child_spec
+      character(:), allocatable :: driver_name
+      integer :: status
+
+      call make_outer_meta('comp_d', parent_gc, parent_meta, _RC)
+
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child1', child_spec, _RC)
+
+      ! The only public accessor for a child is get_child(), and its
+      ! result type is fixed at GriddedComponentDriver - see module
+      ! header comment for what that guarantees and what it does not.
+      child_driver = parent_meta%get_child('child1', _RC)
+      driver_name = child_driver%get_name(_RC)
+      @assert_that(driver_name, is(equal_to('[child1]')))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_parent_reaches_child_only_through_driver
+
+   ! Component names are unique across the entire hierarchy (a child with a
+   ! name already used elsewhere is rejected) - the sibling-level case: two
+   ! children of the same parent, same name. (Already covered implicitly today by
+   ! add_child_by_spec's own sibling-count assert - this test exercises it
+   ! directly, for the first time, rather than leaving it untested.)
+   @test(npes=[0])
+   subroutine test_add_child_rejects_sibling_name_collision(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(ChildSpec) :: child_spec
+      integer :: status
+
+      call make_outer_meta('comp_e', parent_gc, parent_meta, _RC)
+
+      child_spec = ChildSpec()
+      call parent_meta%add_child('dup_name', child_spec, _RC)
+      @assert_that(status, is(0))
+
+      child_spec = ChildSpec()
+      call parent_meta%add_child('dup_name', child_spec, rc=status)
+      ! add_child_by_spec's _ASSERT raises an exception, which must be
+      ! consumed before status is meaningful.
+      @assertExceptionRaised('duplicate child name: <dup_name>.')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_add_child_rejects_sibling_name_collision
+
+   ! graph/component-hierarchy delta spec scenario "Sibling-unique but
+   ! hierarchy-duplicate names are rejected": a name that does not
+   ! collide with any of its own siblings, but does collide with a
+   ! component's name elsewhere in the hierarchy (a cousin, several
+   ! levels removed) - the new coverage this task adds. Hierarchy shape:
+   !   root
+   !   +-- branch_a
+   !   |     +-- cousin   (added first)
+   !   +-- branch_b
+   !         +-- cousin   (must be rejected: not branch_b's own sibling,
+   !                       but still a hierarchy-wide collision)
+   @test(npes=[0])
+   subroutine test_add_child_rejects_cross_branch_cousin_collision(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: root_gc
+      type(OuterMetaComponent), pointer :: root_meta
+      type(OuterMetaComponent), pointer :: branch_a_meta, branch_b_meta
+      type(GriddedComponentDriver) :: branch_a_driver, branch_b_driver
+      type(ESMF_GridComp) :: branch_a_gc, branch_b_gc
+      type(ChildSpec) :: child_spec
+      integer :: status
+
+      call make_outer_meta('comp_f', root_gc, root_meta, _RC)
+
+      child_spec = ChildSpec()
+      call root_meta%add_child('branch_a', child_spec, _RC)
+      child_spec = ChildSpec()
+      call root_meta%add_child('branch_b', child_spec, _RC)
+
+      branch_a_driver = root_meta%get_child('branch_a', _RC)
+      branch_b_driver = root_meta%get_child('branch_b', _RC)
+      branch_a_gc = branch_a_driver%get_gridcomp()
+      branch_b_gc = branch_b_driver%get_gridcomp()
+      branch_a_meta => get_outer_meta(branch_a_gc, _RC)
+      branch_b_meta => get_outer_meta(branch_b_gc, _RC)
+
+      ! "cousin" is not a sibling of anything under branch_b - no
+      ! sibling-level collision exists at the point this call is made.
+      child_spec = ChildSpec()
+      call branch_a_meta%add_child('cousin', child_spec, _RC)
+      @assert_that(status, is(0))
+
+      child_spec = ChildSpec()
+      call branch_b_meta%add_child('cousin', child_spec, rc=status)
+      @assertExceptionRaised('duplicate component name elsewhere in the hierarchy: <cousin>.')
+      @assert_that(status, is(not(equal_to(0))))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_add_child_rejects_cross_branch_cousin_collision
+
+   ! -- port-table scans: find_export_port / has_export_port /
+   ! -- has_import_port_value ---------------------------------------------
+
+   ! Registers a named StateItemNode in graph and returns its id.
+   function register_named_node(graph, short_name) result(id)
+      type(ComponentGraph), intent(inout) :: graph
+      character(*), intent(in) :: short_name
+      type(NodeId) :: id
+
+      type(StateItemNode) :: node
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      integer :: status
+
+      id = graph%next_node_id(rc=status)
+      node = StateItemNode(id, payload, revision, short_name=short_name)
+      call graph%register_node(node, rc=status)
+   end function register_named_node
+
+   subroutine add_export(graph, id, qualified_name)
+      type(ComponentGraph), intent(inout) :: graph
+      type(NodeId), intent(in) :: id
+      character(*), optional, intent(in) :: qualified_name
+
+      type(PortId) :: port
+      integer :: status
+
+      port = graph%next_port_id(rc=status)
+      call graph%add_export_port(port, id, rc=status, qualified_name=qualified_name)
+   end subroutine add_export
+
+   @test(npes=[0])
+   subroutine test_find_export_port_found_and_not_found(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, id_b, found_id
+      integer :: status
+
+      call make_outer_meta('comp_fe1', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_a = register_named_node(graph, 'alpha')
+      id_b = register_named_node(graph, 'beta')
+      call add_export(graph, id_a)
+      call add_export(graph, id_b)
+
+      @assert_that(graph%find_export_port('alpha', found_id), is(true()))
+      @assert_that(found_id == id_a, is(true()))
+      @assert_that(graph%find_export_port('beta', found_id), is(true()))
+      @assert_that(found_id == id_b, is(true()))
+      @assert_that(graph%find_export_port('gamma', found_id), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_find_export_port_found_and_not_found
+
+   ! An empty name never matches, even with an unnamed port present.
+   @test(npes=[0])
+   subroutine test_find_export_port_empty_name(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, found_id
+      type(StateItemNode) :: unnamed
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(NodeId) :: id_u
+      integer :: status
+
+      call make_outer_meta('comp_fe2', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      ! A node with no short_name yields an unnamed export port.
+      id_u = graph%next_node_id(rc=status)
+      unnamed = StateItemNode(id_u, payload, revision)
+      call graph%register_node(unnamed, rc=status)
+      call add_export(graph, id_u)
+      id_a = register_named_node(graph, 'alpha')
+      call add_export(graph, id_a)
+
+      @assert_that(graph%find_export_port('', found_id), is(false()))
+      @assert_that(graph%find_export_port('alpha', found_id), is(true()))
+      @assert_that(found_id == id_a, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_find_export_port_empty_name
+
+   ! A propagated export matches its qualified name, not the node short name.
+   @test(npes=[0])
+   subroutine test_find_export_port_propagated_name(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, found_id
+      integer :: status
+
+      call make_outer_meta('comp_fe3', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_a = register_named_node(graph, 'alpha')
+      call add_export(graph, id_a, qualified_name='kid/alpha')
+
+      @assert_that(graph%find_export_port('kid/alpha', found_id), is(true()))
+      @assert_that(found_id == id_a, is(true()))
+      @assert_that(graph%find_export_port('alpha', found_id), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_find_export_port_propagated_name
+
+   ! Two ports with the same name: the first one added (lowest PortId) wins.
+   @test(npes=[0])
+   subroutine test_find_export_port_first_match_wins(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_one, id_two, found_id
+      integer :: status
+
+      call make_outer_meta('comp_fe4', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_one = register_named_node(graph, 'x')
+      id_two = register_named_node(graph, 'x')
+      call add_export(graph, id_one, qualified_name='kid1/x')
+      call add_export(graph, id_two, qualified_name='kid1/x')
+
+      @assert_that(graph%find_export_port('kid1/x', found_id), is(true()))
+      @assert_that(found_id == id_one, is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_find_export_port_first_match_wins
+
+   @test(npes=[0])
+   subroutine test_find_export_port_finalized(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, found_id
+      integer :: status
+
+      call make_outer_meta('comp_fe5', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_a = register_named_node(graph, 'alpha')
+      call add_export(graph, id_a)
+      @assert_that(graph%find_export_port('alpha', found_id), is(true()))
+
+      call graph%finalize(rc=status)
+      @assert_that(status, is(0))
+      @assert_that(graph%find_export_port('alpha', found_id), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_find_export_port_finalized
+
+   ! Diamond: one NodeId under two names. Only the exact pair matches.
+   @test(npes=[0])
+   subroutine test_has_export_port_matches_pair_not_id(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, id_b
+      integer :: status
+
+      call make_outer_meta('comp_he1', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_a = register_named_node(graph, 'alpha')
+      id_b = register_named_node(graph, 'beta')
+      call add_export(graph, id_a, qualified_name='left/alpha')
+      call add_export(graph, id_a, qualified_name='right/alpha')
+
+      @assert_that(graph%has_export_port(id_a, 'left/alpha'), is(true()))
+      @assert_that(graph%has_export_port(id_a, 'right/alpha'), is(true()))
+      @assert_that(graph%has_export_port(id_a, 'other/alpha'), is(false()))
+      @assert_that(graph%has_export_port(id_b, 'left/alpha'), is(false()))
+      @assert_that(graph%has_export_port(id_a, ''), is(false()))
+
+      call graph%finalize(rc=status)
+      @assert_that(graph%has_export_port(id_a, 'left/alpha'), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_has_export_port_matches_pair_not_id
+
+   @test(npes=[0])
+   subroutine test_has_import_port_value(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: id_a, id_b
+      type(PortId) :: port
+      integer :: status
+
+      call make_outer_meta('comp_hi1', outer_gc, outer_meta, _RC)
+      graph => outer_meta%get_component_graph()
+
+      id_a = register_named_node(graph, 'alpha')
+      id_b = register_named_node(graph, 'beta')
+      port = graph%next_port_id(rc=status)
+      call graph%add_import_port(port, id_a, rc=status)
+      @assert_that(status, is(0))
+
+      @assert_that(graph%has_import_port_value(id_a), is(true()))
+      @assert_that(graph%has_import_port_value(id_b), is(false()))
+
+      call graph%finalize(rc=status)
+      @assert_that(graph%has_import_port_value(id_a), is(false()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_has_import_port_value
+
+end module Test_ComponentHierarchyGraph

@@ -18,15 +18,23 @@ jobs:
   link-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      MLC_ARGS: . --ignore-path ./openspec,./.opencode,./ESMA_env,./ESMA_cmake
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Markup Link Checker (mlc) - with retries
+      - name: Markup Link Checker (mlc)
+        id: mlc
+        uses: becheran/mlc@v2.0.0
+        continue-on-error: true
+        with:
+          args: ${{ env.MLC_ARGS }}
+
+      # The composite action adds mlc to PATH for subsequent steps.
+      - name: Retry markup link check
+        if: steps.mlc.outcome == 'failure'
         uses: Wandalen/wretry.action@v3.8.0
         with:
-          action: becheran/mlc@v1.2.2
-          with: |
-            args: . --ignore-path ./openspec,./.opencode,./ESMA_env,./ESMA_cmake
-          attempt_limit: 3
-          attempt_delay: 2000
+          command: sleep 2 && mlc $MLC_ARGS
+          attempt_limit: 2
