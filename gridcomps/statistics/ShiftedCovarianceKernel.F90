@@ -54,11 +54,26 @@ contains
 
       integer :: status
 
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'kx_'//name,  fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'ky_'//name,  fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'ex_'//name,  fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'ey_'//name,  fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'exy_'//name, fill_value=0.0, itemtype=item_type, _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'kx_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'ky_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'ex_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'ey_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'exy_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
 
       _UNUSED_DUMMY(this)
       _RETURN(_SUCCESS)

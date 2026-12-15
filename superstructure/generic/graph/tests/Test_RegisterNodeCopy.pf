@@ -1,0 +1,373 @@
+! A registered node must own an independent copy of everything nested in it:
+! the maps built in the registering routine are finalized when that routine
+! returns, and the stored node must keep working afterward.
+module Test_RegisterNodeCopy
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_MethodGraphNode_mod, only: MethodGraphNode
+   use mapl_GridCompMethodInvocation_mod, only: GridCompMethodInvocation
+   use mapl_AccessSpec_mod, only: AccessSpec, operator(==), MAPL_ACCESS_IN
+   use mapl_ArgumentSpec_mod, only: ArgumentSpec
+   use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap, ArgumentSpecMapIterator, &
+        operator(/=)
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
+   use mapl_StateItemCharacteristicKind_mod, only: PHYSICAL_UNITS_CHARACTERISTIC_KIND
+   use mapl_PhysicalUnitsCharacteristic_mod, only: PhysicalUnitsCharacteristic
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, StateItemMemberMapIterator, &
+        operator(/=)
+   use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId, CallbackInterfaceIdGenerator, &
+        operator(/=)
+   use mapl_NodeRevision_mod, only: NodeRevision, operator(==)
+   use mapl_NodeId_mod, only: NodeId, operator(==)
+   use ESMF, only: ESMF_State, ESMF_StateCreate, ESMF_FieldBundle, ESMF_FieldBundleCreate, &
+        ESMF_StateIntent_Flag, ESMF_STATEINTENT_EXPORT, ESMF_STATEITEM_STATE, &
+        ESMF_STATEITEM_FIELDBUNDLE, ESMF_StateItem_Flag, ESMF_KIND_R4, operator(==)
+   use funit
+   implicit none
+
+   character(2), parameter :: MEMBER_NAMES(4) = ['a1', 'b2', 'c3', 'd4']
+   character(*), parameter :: METHOD_KEY = 'method-key'
+
+contains
+
+   ! Registers a node whose payload has three state members and whose other
+   ! components are all set to non-default values, all locals finalized on
+   ! return. Returns the node's id and the members' ids.
+   subroutine register_full_state_node(graph, id, member_ids, interface_id, method_id)
+      type(ComponentGraph), intent(inout) :: graph
+      type(NodeId), intent(out) :: id
+      type(NodeId), intent(out) :: member_ids(3)
+      type(CallbackInterfaceId), intent(out) :: interface_id
+      type(NodeId), intent(out) :: method_id
+
+      type(ESMF_State) :: state
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(StateItemNode), target :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(CallbackInterfaceIdGenerator) :: interface_generator
+      integer :: i, status
+
+      state = ESMF_StateCreate(rc=status)
+      @assertEqual(0, status)
+      call payload%set(state, rc=status)
+      @assertEqual(0, status)
+      do i = 1, 3
+         member_ids(i) = graph%next_node_id(rc=status)
+         @assertEqual(0, status)
+         call payload%add_state_member(MEMBER_NAMES(i), member_ids(i), rc=status)
+         @assertEqual(0, status)
+      end do
+
+      call revision%advance(rc=status)
+      @assertEqual(0, status)
+
+      id = graph%next_node_id(rc=status)
+      @assertEqual(0, status)
+      interface_id = interface_generator%next()
+      node = StateItemNode(id, payload, revision, short_name='long_short_name', &
+           state_intent=ESMF_STATEINTENT_EXPORT, is_inout_borrower=.true., &
+           callback_interface_id=interface_id)
+
+      descriptor => node%get_descriptor()
+      call descriptor%set_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('kg m-2'), rc=status)
+      @assertEqual(0, status)
+      call descriptor%set_fill_value(1.5_ESMF_KIND_R4)
+      call descriptor%set_bracket_size(7)
+      call descriptor%set_vector_component_names('uwind', 'vwind')
+      call node%set_has_subscribers()
+
+      method_id = graph%next_node_id(rc=status)
+      @assertEqual(0, status)
+      call node%add_callback_method_binding(METHOD_KEY, CallbackMethodBinding(method_id), rc=status)
+      @assertEqual(0, status)
+
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end subroutine register_full_state_node
+
+   subroutine register_field_bundle_node(graph, id, member_ids)
+      type(ComponentGraph), intent(inout) :: graph
+      type(NodeId), intent(out) :: id
+      type(NodeId), intent(out) :: member_ids(2)
+
+      type(ESMF_FieldBundle) :: bundle
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(StateItemNode), target :: node
+      integer :: i, status
+
+      bundle = ESMF_FieldBundleCreate(rc=status)
+      @assertEqual(0, status)
+      call payload%set(bundle, rc=status)
+      @assertEqual(0, status)
+      do i = 1, 2
+         member_ids(i) = graph%next_node_id(rc=status)
+         @assertEqual(0, status)
+         call payload%add_field_bundle_member(MEMBER_NAMES(i), member_ids(i), rc=status)
+         @assertEqual(0, status)
+      end do
+
+      id = graph%next_node_id(rc=status)
+      @assertEqual(0, status)
+      node = StateItemNode(id, payload, revision)
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end subroutine register_field_bundle_node
+
+   subroutine register_four_argument_method_node(graph, id, member_ids)
+      type(ComponentGraph), intent(inout) :: graph
+      type(NodeId), intent(out) :: id
+      type(NodeId), intent(out) :: member_ids(4)
+
+      type(MethodGraphNode) :: node
+      integer :: i, status
+
+      id = graph%next_node_id(rc=status)
+      @assertEqual(0, status)
+      node = MethodGraphNode(id, GridCompMethodInvocation('driver-1', 2))
+      do i = 1, 4
+         member_ids(i) = graph%next_node_id(rc=status)
+         @assertEqual(0, status)
+         call node%declare_argument(MEMBER_NAMES(i), MAPL_ACCESS_IN, rc=status)
+         @assertEqual(0, status)
+         call node%bind_argument(MEMBER_NAMES(i), member_ids(i), rc=status)
+         @assertEqual(0, status)
+      end do
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end subroutine register_four_argument_method_node
+
+   @test
+   subroutine test_state_node_keeps_member_map()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: id, member_ids(3), method_id
+      type(CallbackInterfaceId) :: interface_id
+      class(GraphNode), pointer :: stored
+      type(GraphStateItem), pointer :: payload
+      type(StateItemMemberMap), pointer :: members
+      type(StateItemMemberMapIterator) :: iter
+      integer :: i
+
+      graph = ComponentGraph()
+      call register_full_state_node(graph, id, member_ids, interface_id, method_id)
+
+      stored => graph%get_node(id)
+      @assertTrue(associated(stored))
+      select type (stored)
+      class is (StateItemNode)
+         payload => stored%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'stored node is not a StateItemNode')
+         return
+      end select
+
+      members => payload%state_members_ptr()
+      @assertEqual(3, members%size())
+
+      i = 0
+      iter = members%ftn_begin()
+      do while (iter /= members%ftn_end())
+         call iter%next()
+         i = i + 1
+         @assertEqual(MEMBER_NAMES(i), iter%first())
+         @assertTrue(iter%second() == member_ids(i))
+      end do
+      @assertEqual(3, i)
+   end subroutine test_state_node_keeps_member_map
+
+   @test
+   subroutine test_state_node_keeps_every_component()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: id, member_ids(3), method_id
+      type(CallbackInterfaceId) :: interface_id
+      class(GraphNode), pointer :: stored
+      type(GraphStateItem), pointer :: payload
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(CallbackMethodBinding), pointer :: binding
+      type(NodeRevision) :: fresh, expected
+      type(ESMF_StateItem_Flag) :: item_kind
+      character(:), allocatable :: name_1, name_2
+      real(ESMF_KIND_R4) :: fill_value
+      integer :: bracket_size, status
+      logical :: found
+
+      graph = ComponentGraph()
+      call register_full_state_node(graph, id, member_ids, interface_id, method_id)
+      expected = fresh
+      call expected%advance(rc=status)
+
+      stored => graph%get_node(id)
+      @assertTrue(associated(stored))
+      select type (stored)
+      class is (StateItemNode)
+         @assertTrue(stored%get_node_id() == id)
+         @assertTrue(stored%has_short_name())
+         @assertEqual('long_short_name', stored%get_short_name())
+         @assertTrue(stored%get_state_intent() == ESMF_STATEINTENT_EXPORT)
+         @assertTrue(stored%is_inout_borrower())
+         @assertTrue(stored%has_subscribers())
+         @assertFalse(stored%get_callback_interface_id() /= interface_id)
+         @assertTrue(stored%get_revision() == expected)
+
+         payload => stored%get_payload_ptr()
+         item_kind = payload%itemType(rc=status)
+         @assertEqual(0, status)
+         @assertTrue(item_kind == ESMF_STATEITEM_STATE)
+
+         descriptor => stored%get_descriptor()
+         @assertTrue(descriptor%has_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND))
+         call descriptor%get_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND, characteristic, rc=status)
+         @assertEqual(0, status)
+         select type (characteristic)
+         class is (PhysicalUnitsCharacteristic)
+            @assertEqual('kg m-2', characteristic%get_units())
+         class default
+            @assertTrue(.false., 'stored characteristic lost its dynamic type')
+         end select
+         call descriptor%get_fill_value(fill_value, found)
+         @assertTrue(found)
+         @assertEqual(1.5_ESMF_KIND_R4, fill_value)
+         call descriptor%get_bracket_size(bracket_size, found)
+         @assertTrue(found)
+         @assertEqual(7, bracket_size)
+         call descriptor%get_vector_component_names(name_1, name_2, found)
+         @assertTrue(found)
+         @assertEqual('uwind', name_1)
+         @assertEqual('vwind', name_2)
+
+         binding => stored%get_callback_method_binding(METHOD_KEY)
+         @assertTrue(associated(binding))
+         @assertTrue(binding%get_method_node_id() == method_id)
+      class default
+         @assertTrue(.false., 'stored node is not a StateItemNode')
+      end select
+   end subroutine test_state_node_keeps_every_component
+
+   @test
+   subroutine test_field_bundle_node_keeps_member_map()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: id, member_ids(2)
+      class(GraphNode), pointer :: stored
+      type(GraphStateItem), pointer :: payload
+      type(StateItemMemberMap), pointer :: members
+      type(StateItemMemberMapIterator) :: iter
+      type(ESMF_StateItem_Flag) :: item_kind
+      integer :: i, status
+
+      graph = ComponentGraph()
+      call register_field_bundle_node(graph, id, member_ids)
+
+      stored => graph%get_node(id)
+      @assertTrue(associated(stored))
+      select type (stored)
+      class is (StateItemNode)
+         payload => stored%get_payload_ptr()
+      class default
+         @assertTrue(.false., 'stored node is not a StateItemNode')
+         return
+      end select
+
+      item_kind = payload%itemType(rc=status)
+      @assertEqual(0, status)
+      @assertTrue(item_kind == ESMF_STATEITEM_FIELDBUNDLE)
+
+      members => payload%field_bundle_members_ptr()
+      @assertEqual(2, members%size())
+      i = 0
+      iter = members%ftn_begin()
+      do while (iter /= members%ftn_end())
+         call iter%next()
+         i = i + 1
+         @assertEqual(MEMBER_NAMES(i), iter%first())
+         @assertTrue(iter%second() == member_ids(i))
+      end do
+      @assertEqual(2, i)
+   end subroutine test_field_bundle_node_keeps_member_map
+
+   @test
+   subroutine test_method_node_keeps_arguments_in_place()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: id, member_ids(4)
+      class(GraphNode), pointer :: stored
+      type(NodeId), pointer :: bound
+      type(ArgumentSpec) :: spec
+      integer :: i, status
+
+      graph = ComponentGraph()
+      call register_four_argument_method_node(graph, id, member_ids)
+
+      stored => graph%get_node(id)
+      @assertTrue(associated(stored))
+      select type (stored)
+      class is (MethodGraphNode)
+         do i = 1, 4
+            @assertTrue(stored%is_argument(MEMBER_NAMES(i)))
+            spec = stored%get_argument(MEMBER_NAMES(i), rc=status)
+            @assertEqual(0, status)
+            @assertEqual(MEMBER_NAMES(i), spec%get_name())
+            @assertTrue(spec%get_access() == MAPL_ACCESS_IN)
+            bound => stored%get_argument_binding(MEMBER_NAMES(i))
+            @assertTrue(associated(bound))
+            @assertTrue(bound == member_ids(i))
+         end do
+      class default
+         @assertTrue(.false., 'stored node is not a MethodGraphNode')
+      end select
+   end subroutine test_method_node_keeps_arguments_in_place
+
+   @test
+   subroutine test_method_node_keeps_argument_maps()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: id, member_ids(4)
+      class(GraphNode), pointer :: stored
+      type(ArgumentSpecMap), target :: arguments
+      type(ArgumentSpecMapIterator) :: argument_iter
+      type(StateItemMemberMap), target :: bindings
+      type(StateItemMemberMapIterator) :: binding_iter
+      integer :: i
+
+      graph = ComponentGraph()
+      call register_four_argument_method_node(graph, id, member_ids)
+
+      stored => graph%get_node(id)
+      @assertTrue(associated(stored))
+      select type (stored)
+      class is (MethodGraphNode)
+         arguments = stored%get_arguments()
+         bindings = stored%get_argument_bindings()
+      class default
+         @assertTrue(.false., 'stored node is not a MethodGraphNode')
+         return
+      end select
+
+      @assertEqual(4, arguments%size())
+      @assertEqual(4, bindings%size())
+
+      i = 0
+      argument_iter = arguments%ftn_begin()
+      do while (argument_iter /= arguments%ftn_end())
+         call argument_iter%next()
+         i = i + 1
+         @assertEqual(MEMBER_NAMES(i), argument_iter%first())
+      end do
+      @assertEqual(4, i)
+
+      i = 0
+      binding_iter = bindings%ftn_begin()
+      do while (binding_iter /= bindings%ftn_end())
+         call binding_iter%next()
+         i = i + 1
+         @assertEqual(MEMBER_NAMES(i), binding_iter%first())
+         @assertTrue(binding_iter%second() == member_ids(i))
+      end do
+      @assertEqual(4, i)
+   end subroutine test_method_node_keeps_argument_maps
+
+end module Test_RegisterNodeCopy

@@ -1,0 +1,27 @@
+# One boundary mode of the four-mode test: robin, heat, dry_deposition_velocity 5.
+mapl:
+  states:
+    internal:
+      TRR: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+      DDV_TRR: {units: 'm s-1', typekind: R8, vertical_dim_spec: NONE}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: TRR, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+          dry_deposition_velocity: {alias: DDV_TRR}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: TRR
+  air_mass: 1.0
+  mix_like: heat
+  bottom_boundary: robin
+  initial: [3.0, 0.0]
+  dry_deposition_velocity: 5.0
+  attach_methods: true

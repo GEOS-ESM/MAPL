@@ -1,0 +1,24 @@
+# The Handler is named TRACER_HANDLER, not like the Invoker's import MIXING_CB.
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 4
+      jm_world: 3
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  children:
+    OWNER_D: {config_file: lifecycle/owner_d.yaml}
+    INVOKER: {config_file: lifecycle/invoker.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {all_unsatisfied: true, src_comp: OWNER_D, dst_comp: INVOKER}

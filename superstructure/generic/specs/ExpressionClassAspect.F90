@@ -2,6 +2,7 @@
 
 module mapl_ExpressionClassAspect_mod
 
+   use mapl_AspectStatus_mod
    use mapl_AspectId_mod
    use mapl_StateItemAspect_mod
    use mapl_ClassAspect_mod
@@ -38,6 +39,7 @@ module mapl_ExpressionClassAspect_mod
    use mapl_StateArithmeticParser_mod
    use gftl2_StringVector
 
+   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ErrorHandling_mod
    use mapl_KeywordEnforcer_mod
    use esmf
@@ -162,7 +164,7 @@ contains
       ! (VERTICAL_STAGGER_INVALID) when this item is first connected crashes
       ! while extending the VERTICAL_GRID_ASPECT_ID aspect itself, before
       ! CLASS_ASPECT_ID - and this expression's own make_transform - is ever
-      ! reached. See design.md Decisions.
+      ! reached.
       expression_variables = parser_variables_in_expression(this%expression, _RC)
       call check_vertical_stagger_consistency(this, other_aspects, expression_variables, _RC)
 
@@ -291,6 +293,7 @@ contains
       type(StateItemSpec), target :: goal_spec
       class(StateItemAspect), pointer :: class_aspect
       type(AspectMap), pointer :: goal_aspects
+      type(FieldClassAspect) :: goal_class_aspect
       type(ESMF_Field), allocatable :: field
       type(VirtualConnectionPtVector) :: empty
       integer :: n
@@ -320,8 +323,7 @@ contains
          ! each other and to this item's own (already resolved, since
          ! VERTICAL_GRID_ASPECT_ID precedes CLASS_ASPECT_ID in
          ! get_aspect_order) resolved stagger. A variable whose stagger is
-         ! not yet resolved is skipped rather than treated as an error - see
-         ! design.md Decisions.
+         ! not yet resolved is skipped rather than treated as an error.
          call check_vertical_stagger_consistency(src, other_aspects, expression_variables, _RC)
 
          ! goal_spec is used below to "extend" (find/create the actual field
@@ -342,7 +344,11 @@ contains
          goal_spec = StateItemSpec(ESMF_STATEINTENT_EXPORT, other_aspects, empty)
          goal_aspects => goal_spec%get_aspects()
          n = goal_aspects%erase(CLASS_ASPECT_ID)
-         call goal_aspects%insert(CLASS_ASPECT_ID, FieldClassAspect(long_name=''))
+         ! SPECIFIED: an extension that takes this class aspect (BRACKET input)
+         ! must count as resolved, or allocate_items skips it.
+         goal_class_aspect = FieldClassAspect(long_name='')
+         call goal_class_aspect%set_characteristic_state(ASPECT_STATUS_SPECIFIED)
+         call goal_aspects%insert(CLASS_ASPECT_ID, goal_class_aspect)
          n = goal_aspects%erase(STANDARD_NAME_ASPECT_ID)
          call goal_aspects%insert(STANDARD_NAME_ASPECT_ID, StandardNameAspect())
          call goal_spec%create(_RC)
@@ -364,7 +370,11 @@ contains
                a_pt = ActualConnectionPt(v_pt)
                call class_aspect%add_to_state(multi_state, a_pt, _RC)
             class default
-               _FAIL("unsupported aspect type; must be FieldClassAspect")
+               ! Graph-owned states: the graph evaluates this expression
+               ! (bracket inputs interpolated first); legacy only connects.
+               if (.not. graph_populates_user_states()) then
+                  _FAIL("unsupported aspect type; must be FieldClassAspect")
+               end if
             end select
         end do
 
@@ -381,8 +391,8 @@ contains
    ! variables (plus the expression's own already-declared value, if any)
    ! already have a resolved vertical stagger at this point; a variable that
    ! is still genuinely mirrored (not yet resolved) is skipped rather than
-   ! treated as an error. See design.md Decisions for why this cannot be a
-   ! hard requirement.
+   ! treated as an error: a stagger can legitimately be unresolved here,
+   ! so this cannot be a hard requirement.
    !
    ! If this expression's own vertical_dim_spec was omitted (parsed as
    ! VERTICAL_STAGGER_INVALID - see ComponentSpecParser/parse_var_specs.F90)
@@ -400,8 +410,7 @@ contains
    ! not a reliable signal of "not yet declared"; VERTICAL_STAGGER_INVALID is.
    ! By the time this make_transform runs (at actual connection time), that
    ! one-time component-level override has already happened, so directly
-   ! setting the resolved value here is safe and final. See design.md
-   ! Decisions.
+   ! setting the resolved value here is safe and final.
    subroutine check_vertical_stagger_consistency(src, other_aspects, expression_variables, rc)
       class(ExpressionClassAspect), intent(in) :: src
       type(AspectMap), intent(in) :: other_aspects
@@ -465,7 +474,7 @@ contains
          ! called early, from create(), as well as later from
          ! make_transform): treat "not yet in the registry" the same as "not
          ! yet resolved" - skip, best effort - rather than treating it as an
-         ! error. See design.md Decisions.
+         ! error.
          if (.not. src%registry%has_virtual_pt(v_pt)) cycle
 
          var_spec => src%registry%get_primary_spec(v_pt, _RC)
