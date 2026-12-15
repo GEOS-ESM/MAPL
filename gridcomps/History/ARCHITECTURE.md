@@ -163,7 +163,7 @@ regridding. Names containing any of `()^/*+-` are treated as expressions
   used with the tile-file keys (`tilefile`, `regrid_name`, `regrid_exch`).
 - Provenance: `Initialize` copies the provenance map inherited from Cap
   (`MAPL_Get(GENSTATE, provenance=...)`, read from `PROVENANCE.<name>:`
-  labels in `ROOT_CF`; see `../Cap/ARCHITECTURE.md`) into
+  labels in the Cap's config file, CAP.rc; see `../Cap/ARCHITECTURE.md`) into
   `HISTORY_STATE%provenance` and passes it to `CreateFileMetaData` for the
   ordinary gridded/tile collections only. The pairs (a pFIO
   `StringAttributeMap`; types as described in `base/ARCHITECTURE.md`) become

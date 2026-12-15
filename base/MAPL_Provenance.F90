@@ -3,8 +3,8 @@
 !>
 !### MODULE: `MAPL_ProvenanceMod`
 !
-! Provenance key/value pairs are read from the root resource file (AGCM.rc
-! in GEOS) and written as global attributes of History and checkpoint
+! Provenance key/value pairs are read from the Cap's configuration file
+! (CAP.rc) and written as global attributes of History and checkpoint
 ! files.  A pair is given as
 !
 !     PROVENANCE.experiment: e5303

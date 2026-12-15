@@ -169,7 +169,7 @@ This is effectively a dimensionality reducer/splitter for fields. Basically any 
 ## 4.6 Outputting monthly data
 
 ## 4.7 Provenance global attributes
-Key/value pairs given in the root resource file (`ROOT_CF`, `AGCM.rc` in GEOS), not in `HISTORY.rc`, are written as global attributes of every collection file (and of every `pnc4` checkpoint file):
+Key/value pairs given in the Cap's configuration file (`CAP.rc`), not in `HISTORY.rc` or the root's file (`AGCM.rc` in GEOS), are written as global attributes of every collection file (and of every `pnc4` checkpoint file):
 ```
 PROVENANCE.experiment: e5303
 PROVENANCE.model_tag:  GEOSgcm v11.7 Jason

@@ -366,6 +366,12 @@ contains
     !  and the ROOT of the computational hierarchy
     !---------------------------------------------
 
+    ! PROVENANCE.<name>: labels in the Cap's config (CAP.rc) become global
+    ! attributes of History and checkpoint files; children inherit them in
+    ! MAPL_AddChild, so this must precede adding any child.
+    call MAPL_ProvenanceRead(cap%config, provenance, _RC)
+    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
+
     !BOR
 
     ! !RESOURCE_ITEM: string :: Name of ROOT's config file
@@ -430,11 +436,6 @@ contains
 
     cap%cf_root = ESMF_ConfigCreate(_RC )
     call ESMF_ConfigLoadFile(cap%cf_root, ROOT_CF, _RC )
-
-    ! PROVENANCE.<name>: labels in ROOT_CF become global attributes of
-    ! History and checkpoint files; children inherit them in MAPL_AddChild.
-    call MAPL_ProvenanceRead(cap%cf_root, provenance, _RC)
-    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
 
     call ESMF_ConfigGetAttribute(cap%cf_root, value=RUN_DT, Label="RUN_DT:", rc=status)
     if (STATUS == ESMF_SUCCESS) then

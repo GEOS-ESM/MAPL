@@ -136,10 +136,12 @@ Cap writes `NX:`, `NY:`, `EXPID:` into the ExtData config.
 1. read the keys above, create `cap%clock` (`MAPL_ClockInit`; start time from
    `cap_restart` when the file exists, see below) and a copy `clock_hist`
    used for History and checkpoints;
-2. load `ROOT_CF`, `HIST_CF`; read the `PROVENANCE.<name>: value` labels of
-   `ROOT_CF` (`MAPL_ProvenanceRead`, `base/MAPL_Provenance.F90`) and store
-   them in Cap's `MAPL_MetaComp` (`MAPL_Set(..., provenance=)`) before any
-   child is added, so every child inherits them (`AddChild_preamble`);
+2. read the `PROVENANCE.<name>: value` labels of the Cap's own config
+   (`cap%config`, the CAP.rc file; `MAPL_ProvenanceRead`,
+   `base/MAPL_Provenance.F90`) and store them in Cap's `MAPL_MetaComp`
+   (`MAPL_Set(..., provenance=)`) before any child is added, so every child
+   inherits them (`AddChild_preamble`); labels of that form in `ROOT_CF` or
+   other files are not read; load `ROOT_CF`, `HIST_CF`;
    `MAPL_AddChild` the root (by `set_services`
    or DSO `setservices_`), then `HIST` (`HIST_SetServices`, History
    [document](../History/ARCHITECTURE.md)), then load `EXTDATA_CF` and add
