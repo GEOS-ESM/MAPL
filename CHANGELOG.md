@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
@@ -324,6 +325,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ported fixes from `release/v2` (#5642):
+  - ExtData (`AbstractDataSetFileSelector`): snap `find_any_file` onto `ref_time + n*file_frequency` and skip the trial loop for single-file datasets (from #5480).
+  - ExtData (`ExtDataSample`): default-initialize `exact` to `.false.` and `time_interpolation` to `.true.` (from #5575).
+  - Profiler (`AdvancedMeter`): add the NAG per-DSO OpenMP initialization workaround in `new_AdvancedMeter` (from #5390).
+  - NCIO: skip incomplete placeholder fields in checkpoint read/write, strip `::` prefixes when writing bundle variables, and record the `from_bundle` attribute via `ESMF_Info` (from #5477, #5495).
+  - LocStream (`MAPL_LocStreamMod`): guard `Local_GeoLocation` association in `LocStreamGet` under `__GFORTRAN__` for `tilelons` and `tilelats` (from #4901).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and
