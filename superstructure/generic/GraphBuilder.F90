@@ -426,10 +426,6 @@ module mapl_GraphBuilder_mod
       type(NodeId), intent(in) :: node_id
    end function service_port_in_both_states
 
-   logical module function service_port_skips_harvest(descriptor)
-      type(StateItemDescriptor), intent(in) :: descriptor
-   end function service_port_skips_harvest
-
    logical module function service_port_owns_pair(export_item, import_item)
       type(StateItemDescriptor), intent(in) :: export_item
       type(StateItemDescriptor), intent(in) :: import_item

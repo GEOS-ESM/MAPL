@@ -14,8 +14,6 @@
 !     node gets its own bundle.
 !   - GraphBuilder_ConnectionMatching_smod.F90 (resolve_one_pair): a
 !     SERVICE pair is left to service_port_connect, with no edge.
-!   - GraphBuilder_Geometry_smod.F90 (graphbuilder_harvest_deferred): a
-!     SERVICE node is skipped.
 !   - GraphBuilder_StatePopulation_smod.F90 (populate_one): a SERVICE node
 !     puts its own bundle in both the import and the export state.
 !   - OuterMetaComponent/initialize_accept_transfer.F90: calls
@@ -106,15 +104,6 @@ contains
               descriptor%get_declared_item_type() == MAPL_STATEITEM_SERVICE
       end select
    end function service_port_in_both_states
-
-   ! A SERVICE bundle's members are other components' Fields, possibly
-   ! without a geom yet; there is nothing of the item's own to read back.
-   logical module function service_port_skips_harvest(descriptor)
-      type(StateItemDescriptor), intent(in) :: descriptor
-
-      service_port_skips_harvest = &
-           descriptor%get_declared_item_type() == MAPL_STATEITEM_SERVICE
-   end function service_port_skips_harvest
 
    logical module function service_port_owns_pair(export_item, import_item)
       type(StateItemDescriptor), intent(in) :: export_item

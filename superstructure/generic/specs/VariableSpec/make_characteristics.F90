@@ -348,8 +348,10 @@ contains
    ! geom is SPECIFIED by identity alone. An item with no horizontal
    ! dimensions (horizontal_dims_spec NONE) is never compared but still needs
    ! a geom to be created, so it is UNCHECKED and takes the component's geom
-   ! when it declares none. Every shape that carries a field, plus SERVICE,
-   ! has the entry; STATE and WILDCARD do not.
+   ! when it declares none. Every shape that carries a field has the entry;
+   ! STATE, WILDCARD and SERVICE do not. A SERVICE bundle's members are
+   ! checked against the provider component's geom, and an entry nothing
+   ! fills would fail freeze for a provider with no geom.
    subroutine make_geometry_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -360,7 +362,7 @@ contains
       character(20) :: id_buffer
       logical :: compared
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType) .or. spec%itemType == MAPL_STATEITEM_SERVICE)
+      _RETURN_UNLESS(carries_field_description(spec%itemType))
 
       compared = .not. (has_horizontal_dims_spec(spec%itemType) .and. spec%horizontal_dims_spec == HORIZONTAL_DIMS_NONE)
 

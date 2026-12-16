@@ -226,6 +226,8 @@ contains
                 graph_owns_user_states=.true.), &
            ScenarioEntry('service_unconnected',     'parent.yaml',      .true., &
                 graph_owns_user_states=.true.), &
+           ScenarioEntry('service_provider_no_geom', 'parent.yaml',     .true., &
+                graph_only=.true., graph_owns_user_states=.true.), &
            ScenarioEntry('service_with_geom',       'parent.yaml',      .true., &
                 graph_only=.true., expected_exception=SERVICE_GEOM_ERROR), &
            ScenarioEntry('service_duplicate_member', 'parent.yaml',     .true., &
@@ -397,8 +399,8 @@ contains
 
       ! Service oriented tests
       params = [params, add_params('fieldcount', check_fieldcount, &
-           only=['service_service     ', 'service_with_options', &
-           'service_unconnected '])]
+           only=['service_service         ', 'service_with_options    ', &
+           'service_unconnected     ', 'service_provider_no_geom'])]
 
       call apply_shard(params, env_value('MAPL_SCENARIO_SHARD'))
 
