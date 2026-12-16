@@ -151,6 +151,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
+  `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
+  `PrimaryExport` sets the bracket `interpolation_weights` to
+  `[offset, scale, alpha]` (previously per-field weights with the scale
+  folded in). `TimeInterpolateTransform` and the graph
+  `BracketTimeInterpolationTransform` consume that layout, treat
+  alpha 0 or 1 as a copy of one bracket, and R8 now writes
+  `MAPL_UNDEFINED_REAL64`. Out-of-tree producers of bracket weights must
 - Skip FORD pull request builds for Markdown changes unrelated to FORD.
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
@@ -615,6 +623,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
+
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
 
 ### Removed
 
