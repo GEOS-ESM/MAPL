@@ -1,6 +1,6 @@
 !------------------------------------------------------------------------------
 ! PortNameGraphStateItemMap: gFTL map of port name (string) -> GraphStateItem.
-! Used by ComponentGraph_DemandDrivenUpdate_smod's finish_transform to
+! Used by HierarchyGraph_DemandDrivenUpdate_smod's finish_transform to
 ! assemble a transform's own bound input/output values (one per declared
 ! port name) immediately before calling TransformGraphNode%execute(), and
 ! passed through unchanged into Transform%compute(). Mirrors
