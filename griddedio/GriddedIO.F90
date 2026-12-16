@@ -21,6 +21,7 @@ module MAPL_GriddedIOMod
   use MAPL_DataCollectionManagerMod
   use gFTL_StringVector
   use gFTL_StringStringMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceAddToMetadata
   use MAPL_FileMetadataUtilsMod
   use MAPL_DownbitMod
   use, intrinsic :: ISO_C_BINDING
@@ -112,7 +113,7 @@ module MAPL_GriddedIOMod
         _RETURN(ESMF_SUCCESS)
      end function new_MAPL_GriddedIO
 
-     subroutine CreateFileMetaData(this,items,bundle,timeInfo,vdata,ogrid,global_attributes,rc)
+     subroutine CreateFileMetaData(this,items,bundle,timeInfo,vdata,ogrid,global_attributes,provenance,rc)
         class (MAPL_GriddedIO), target, intent(inout) :: this
         type(GriddedIOitemVector), target, intent(inout) :: items
         type(ESMF_FieldBundle), intent(inout) :: bundle
@@ -120,6 +121,7 @@ module MAPL_GriddedIOMod
         type(VerticalData), intent(inout), optional :: vdata
         type (ESMF_Grid), intent(inout), pointer, optional :: ogrid
         type(StringStringMap), target, intent(in), optional :: global_attributes
+        type(StringAttributeMap), target, intent(in), optional :: provenance
         integer, intent(out), optional :: rc
 
         type(ESMF_Grid) :: input_grid
@@ -244,6 +246,10 @@ module MAPL_GriddedIOMod
           call ESMF_Gridget(this%output_grid, name=Gridname, _RC)
           call this%metadata%add_attribute('Gridname', trim(Gridname), _RC)
         endif
+
+        if (present(provenance)) then
+           call MAPL_ProvenanceAddToMetadata(this%metadata, provenance, _RC)
+        end if
 
         _RETURN(_SUCCESS)
 

@@ -2,11 +2,11 @@
 
 [![GEOS-ESM](https://circleci.com/gh/GEOS-ESM/MAPL.svg?style=svg)](https://app.circleci.com/pipelines/github/GEOS-ESM/MAPL)
 
-[![DOI](https://zenodo.org/badge/195083467.svg)](https://zenodo.org/badge/latestdoi/195083467)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24091694.svg)](https://doi.org/10.5281/zenodo.24091694)
 
 <!-- For some reason, these links have issues resolving with mlc -->
 <!-- mlc-disable -->
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/GEOS-ESM/MAPL)
+[![Ask DeepWiki](.github/badges/deepwiki.svg)](https://deepwiki.com/GEOS-ESM/MAPL)
 <!-- mlc-enable -->
 
 MAPL (Modeling Analysis and Prediction Layer) is a foundation layer of the GEOS architecture, whose original purpose is to supplement the Earth System Modeling Framework (ESMF).   MAPL fills in missing capabilities of ESMF, provides higher-level interfaces for common boiler-plate logic, and enforces various componentization conventions across ESMF gridded components within GEOS.
@@ -47,9 +47,9 @@ including subrepositories MAPL expects.
 
 You can find simple examples on how to use MAPL components in ESMF applications at:
 
-[MAPL Tutorial](https://github.com/GEOS-ESM/MAPL/blob/main/docs/tutorial/README.md)
+[MAPL Tutorial](docs/tutorial/README.md)
 
-A [MAPL User's Guide](https://github.com/GEOS-ESM/MAPL/blob/main/docs/user_guide/README.md) is also available to have an in depth description of MAPL components.
+A [MAPL User's Guide](docs/user_guide/README.md) is also available to have an in depth description of MAPL components.
 
 ## Contributing
 
