@@ -28,6 +28,8 @@ module MAPL_CapGridCompMod
   use MAPL_GridManagerMod
   use pFIO
   use gFTL_StringVector
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
   use pflogger, only: logging, Logger
   use MAPL_TimeUtilsMod, only: is_valid_time, is_valid_date
   use MAPL_ExternalGCStorage
@@ -225,6 +227,7 @@ contains
     class(Logger), pointer :: lgr
     type(ESMF_Clock) :: cap_clock
     logical :: use_extdata2g
+    type(StringAttributeMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)
@@ -362,6 +365,12 @@ contains
     !  Get configurable info to create HIST
     !  and the ROOT of the computational hierarchy
     !---------------------------------------------
+
+    ! PROVENANCE.<name>: labels in the Cap's config (CAP.rc) become global
+    ! attributes of History and checkpoint files; children inherit them in
+    ! MAPL_AddChild, so this must precede adding any child.
+    call MAPL_ProvenanceRead(cap%config, provenance, _RC)
+    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
 
     !BOR
 
