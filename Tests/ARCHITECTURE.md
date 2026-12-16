@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `Tests/`.
 **Describes:** the MAPL2 line, branch `release/v2`.
-**Verified against:** `MAPL` @ `aea13cf6` (2026-11-06).
+**Verified against:** `MAPL` @ `f7bff6b4` (2026-12-14).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `0f2e0fb`): key `MAPL`, checked out at `src/Shared/@MAPL`; this directory is `Tests/`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -38,4 +38,5 @@ Driver programs and ctest cases that exercise MAPL itself (ExtData, History, Cap
 - `ExtData_Testing_Framework` is EXCLUDE_FROM_ALL; its tests need `ExtDataDriver.x` built.
 
 ## Observations (noted, not fixed)
+- `ExtDataRoot_GridComp` has an internal field named `time`, so a `pnc4` checkpoint of its internal state fails with a NetCDF "name in use" error (`nf90_def_var`, the checkpoint already defines a `time` variable).
 - `ExtDataDriver.md` describes ExtDataDriver as covering both ExtData and History; the `Tests/` directory name does not reflect that.

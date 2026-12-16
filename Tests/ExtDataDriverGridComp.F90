@@ -11,6 +11,8 @@ module ExtData_DriverGridCompMod
   use MAPL_HistoryGridCompMod, only : Hist_SetServices => SetServices
   use MAPL_Profiler, only : get_global_time_profiler, BaseProfiler
   use mpi
+  use pFIO_StringAttributeMapMod, only: StringAttributeMap
+  use MAPL_ProvenanceMod, only: MAPL_ProvenanceRead
 
   implicit none
   private
@@ -149,6 +151,7 @@ contains
     logical :: use_extdata2g
     integer :: useShmem
     type(ESMF_StateItem_Flag) :: item_type
+    type(StringAttributeMap) :: provenance
 
     _UNUSED_DUMMY(import_state)
     _UNUSED_DUMMY(export_state)
@@ -190,6 +193,9 @@ contains
 
     call MAPL_Set(MAPLOBJ, name = cap%name, cf = cap%config, rc = status)
     _VERIFY(status)
+
+    call MAPL_ProvenanceRead(cap%config, provenance, _RC)
+    call MAPL_Set(MAPLOBJ, provenance=provenance, _RC)
 
     call MAPL_GetResource(MAPLOBJ, useShmem,  label = 'USE_SHMEM:',  default = 0, _RC)
     if (useShmem /= 0) then
