@@ -5,6 +5,9 @@
 ! ESMF HConfig mapping of interface name -> interface entry) and
 ! registers every entry into CallbackInterfaceRegistry, via
 ! load_callback_registration_file(path, found, rc).
+! load_configured_callback_registration_file(mapl_hconfig, rc) takes the
+! path from the mapl: key callback_interfaces, defaulting to
+! ./callback_interfaces.yaml; only a configured path must exist.
 !
 ! A missing file is not an error: found is set .false., rc is
 ! success, and the registry is marked "no file" (see
@@ -90,6 +93,13 @@ module mapl_CallbackRegistrationLoader_mod
    private
 
    public :: load_callback_registration_file
+   public :: load_configured_callback_registration_file
+   public :: CALLBACK_INTERFACES_KEY
+   public :: DEFAULT_CALLBACK_INTERFACES_PATH
+
+   ! Key in the framework (mapl:) configuration naming the registration file.
+   character(*), parameter :: CALLBACK_INTERFACES_KEY = 'callback_interfaces'
+   character(*), parameter :: DEFAULT_CALLBACK_INTERFACES_PATH = './callback_interfaces.yaml'
 
    ! The core-schema bool tag ESMF_HConfigGetTag reports for a scalar
    ! spelled as a YAML bool (yes/no/True/on/...). Not public from
@@ -172,6 +182,38 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine load_callback_registration_file
+
+   ! Loads the file named by CALLBACK_INTERFACES_KEY in mapl_hconfig (the
+   ! framework's mapl: section). A configured file that does not exist is
+   ! an error. With no key, DEFAULT_CALLBACK_INTERFACES_PATH is loaded and
+   ! may be missing (see load_callback_registration_file).
+   subroutine load_configured_callback_registration_file(mapl_hconfig, rc)
+      type(ESMF_HConfig), intent(in) :: mapl_hconfig
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: path, msg
+      logical :: has_key, is_scalar, found
+      integer :: status
+
+      has_key = ESMF_HConfigIsDefined(mapl_hconfig, keyString=CALLBACK_INTERFACES_KEY, _RC)
+      if (.not. has_key) then
+         call load_callback_registration_file(DEFAULT_CALLBACK_INTERFACES_PATH, found, _RC)
+         _RETURN(_SUCCESS)
+      end if
+
+      is_scalar = ESMF_HConfigIsScalar(mapl_hconfig, keyString=CALLBACK_INTERFACES_KEY, _RC)
+      _ASSERT(is_scalar, 'mapl: ' // CALLBACK_INTERFACES_KEY // ' must be a file path')
+      path = ESMF_HConfigAsString(mapl_hconfig, keyString=CALLBACK_INTERFACES_KEY, _RC)
+
+      inquire(file=path, exist=found)
+      msg = 'Callback registration file not found at configured path (mapl: ' // &
+           CALLBACK_INTERFACES_KEY // '): "' // path // '"'
+      _ASSERT(found, msg)
+
+      call load_callback_registration_file(path, found, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine load_configured_callback_registration_file
 
    ! Builds every entry (none registered yet); only once every entry
    ! has built clean are all of them registered.

@@ -8,16 +8,30 @@ code can never register interfaces.
 ## ADDED Requirements
 
 ### Requirement: Callback interfaces are defined in one registration file per experiment
-Every experiment SHALL define its callback interfaces in one YAML file
-named `callback_interfaces.yaml`, read from the current working
-directory. There SHALL be no configuration key giving another path. The
-file's top-level keys SHALL be interface names; each value SHALL be one
-interface entry.
+Every experiment SHALL define its callback interfaces in one YAML file.
+The key `callback_interfaces` in the framework's `mapl:` configuration
+section SHALL name the file's path; without the key the file SHALL be
+`callback_interfaces.yaml` in the current working directory. A file named
+by the key that does not exist SHALL be an error at MAPL initialization
+naming the key and the path. The file's top-level keys SHALL be interface
+names; each value SHALL be one interface entry.
 
 #### Scenario: File in the current directory is loaded
-- **WHEN** `callback_interfaces.yaml` in the current directory defines
+- **WHEN** no `callback_interfaces` key is configured and
+  `callback_interfaces.yaml` in the current directory defines
   `toy_scaling`
 - **THEN** after MAPL initialization `toy_scaling` is registered
+
+#### Scenario: Configured file is loaded
+- **WHEN** `mapl: callback_interfaces` names a file that defines
+  `toy_scaling`
+- **THEN** after MAPL initialization `toy_scaling` is registered and the
+  startup report names that path
+
+#### Scenario: Configured file that is missing is an error
+- **WHEN** `mapl: callback_interfaces` names a file that does not exist
+- **THEN** MAPL initialization fails with a message naming
+  `callback_interfaces` and the path
 
 ### Requirement: The registration file format
 An interface entry SHALL accept these keys and no others: `version`
@@ -87,7 +101,8 @@ the file.
 ### Requirement: The file is loaded in MAPL initialization
 The registration file SHALL be loaded during `mapl_initialize`, before
 any component is created, in every MAPL program, unit-test executables
-included. When the file is absent, initialization SHALL succeed with an
+included. When no `callback_interfaces` key is configured and the default
+file is absent, initialization SHALL succeed with an
 empty registry; the absence SHALL become an error only when a component
 first looks up a callback interface, and that error SHALL say that no
 `callback_interfaces.yaml` was found in the current directory.
@@ -141,17 +156,22 @@ each shipped file and in the user guide.
 - **THEN** the registered version is the one the documentation states
   wins, and a test asserts it
 
-### Requirement: MAPL ships test registration files and no GEOS file
+### Requirement: MAPL installs the GEOS file and keeps test files uninstalled
 MAPL SHALL keep test registration files holding the interfaces used by
-its own tests; they are not installed. The GEOS registration file is
-owned by GEOS and is not part of MAPL's install; MAPL's test tree holds a
-copy of its `turbulent_mixing` entry to exercise the machinery. Each unit
-test that uses callbacks SHALL have a copy of the file it needs placed in
-its working directory by the build.
+its own tests; they are not installed. The GEOS registration file,
+`geos_callback_interfaces.yaml`, is owned by GEOS and kept in the
+GEOS_FieldDictionary repository; MAPL SHALL install it to `etc/` when its
+GEOS_FieldDictionary checkout holds it, as it installs
+`geos_field_dictionary.yaml`. MAPL's test tree holds a copy of its
+`turbulent_mixing` entry to exercise the machinery. Each unit test that
+uses callbacks SHALL have a copy of the file it needs placed in its
+working directory by the build.
 
-#### Scenario: MAPL installs no registration file
-- **WHEN** MAPL is installed
-- **THEN** `etc/` contains no callback registration file
+#### Scenario: MAPL installs the GEOS registration file
+- **WHEN** MAPL is installed from a checkout whose GEOS_FieldDictionary
+  holds `geos_callback_interfaces.yaml`
+- **THEN** `etc/` contains `geos_callback_interfaces.yaml` and no test
+  registration file
 
 #### Scenario: Unit test finds its file
 - **WHEN** a callback unit test runs under ctest
