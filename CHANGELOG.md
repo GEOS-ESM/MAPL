@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Align `MAPL_EQsat` with `GEOS_QSAT` (#5426):
+  - Specific-humidity low-pressure guard/clamp now uses `PP > es` and clamps to `1.0` (instead of `PP > 2*es` and `0.5`); mixing-ratio mode keeps the `PP > 2*es` guard and `1.0` clamp
+  - Fix `base/eqsatramp.H` (`UseRamp`/`Ramp`) table path clobbering `EX`/`DDQ` before the pressure guard and non-table/custom-ramp path multiplying `DQ` by `DEGSUBS` twice
+  - Zero `DQ` at temperature table bounds in `base/eqsat.H` to match exact mode and `GEOS_Utilities`
+
 ### Added
 
 - Provenance global attributes: each `PROVENANCE.<name>: value` line in the Cap's configuration file (`CAP.rc`) is written as a global attribute `<name>` of every History collection file written through `griddedio` and every `pnc4` checkpoint. The value keeps its type: integers become int32 (int64 if large), decimal numbers real64, blank-separated numbers a 1-D attribute, and quoted or other text a string. Names must match `[A-Za-z][A-Za-z0-9_]*`; empty values, duplicates and clashes with existing global attributes stop the run. New module `MAPL_ProvenanceMod` (`base/MAPL_Provenance.F90`) with unit tests; `MAPL_MetaComp` holds the pairs as a pFIO `StringAttributeMap` (inherited by children, `MAPL_Get`/`MAPL_Set(provenance=)`).

@@ -18,26 +18,36 @@ if ( ( URAMP==TMIX .OR. URAMP==0. ) .and. UTBL) then ! Use table
 ! Get saturation vapor pressure from table
 
    TT = (TI - TMINTBL)*DEGSUBS+1
-   IT = int(TT)
+   IT = min(max(1,int(TT)),TABLESIZE-1)
 
-   DDQ = TABLE(IT+1) - TABLE(IT)
-   EX  = (TT-IT)*DDQ + TABLE(IT)
    if (URAMP==TMIX) then
       DDQ = TABLEX(IT+1) - TABLEX(IT)
       EX  = (TT-IT)*DDQ  + TABLEX(IT)
+   else
+      DDQ = TABLE(IT+1) - TABLE(IT)
+      EX  = (TT-IT)*DDQ + TABLE(IT)
    endif
 
 ! Compute saturation specific humidity
 
+   EF = 1.0-ESFAC
+   PFAC = MINPFAC_QS
+   if (MXRT) EF = 1.0
+   if (MXRT) PFAC = MINPFAC
+
    if (present(PL)) then
-      EX  = 1.0
-      DDQ = 0.0
-      if (PP > EX) then
-         DD  = 1.0/(PP - (1.0-ESFAC)*EX)
+      if (PP > PFAC*EX) then
+         DD  = 1.0/(PP - EF*EX)
          EX  = ESFAC*EX*DD
          DDQ = ESFAC*DDQ*PP*(DD*DD)
+      else
+         EX  = MAX_QS
+         if (MXRT) EX = MAX_RS
+         DDQ = 0.0
       end if
    end if
+
+   if (present(DQ)) DX = DDQ*DEGSUBS
 
 else  ! Use exact formulation
 
@@ -71,6 +81,6 @@ else  ! Use exact formulation
       endif
    endif
 
-endif ! not table
+   if (present(DQ)) DX = DDQ
 
-if (present(DQ)) DX = DDQ*DEGSUBS
+endif ! not table

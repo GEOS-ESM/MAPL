@@ -8,7 +8,9 @@ else
 end if
 
 EF = 1.0-ESFAC
+PFAC = MINPFAC_QS
 if (MXRT) EF = 1.0
+if (MXRT) PFAC = MINPFAC
 
 if (UTBL) then ! Use table
 
@@ -22,11 +24,12 @@ if (UTBL) then ! Use table
    IT  = ceiling(TI)
    DDQ = TABLE(IT+1) - TABLE(max(IT,1))
    EX  = TABLE(IT+1) - DDQ*(IT-TI)
+   if (TX <= TMIN(PHASE) .or. TX >= TMAX(PHASE)) DDQ = 0.0
 
 ! Compute saturation specific humidity
 
    if (present(PL)) then
-      if (PP > MINPFAC*EX) then
+      if (PP > PFAC*EX) then
          DD  = 1.0/(PP - EF*EX)
          EX  = ESFAC*EX*DD
          DDQ = ESFAC*PP*DD*DD*DDQ
@@ -62,7 +65,7 @@ else  ! Use exact formulation
 ! Compute saturation specific humidity
 
    if (present(PL)) then
-      if (PP > MINPFAC*EX) then
+      if (PP > PFAC*EX) then
          DD  = 1.0/(PP - EF*EX)
          EX  = ESFAC*EX*DD
          DDQ = ESFAC*PP*DD*DD*DDQ
