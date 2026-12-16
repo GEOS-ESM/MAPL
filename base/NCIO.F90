@@ -2682,6 +2682,7 @@ contains
     integer                            :: dna
     logical                            :: bootstrapable_
     logical                            :: isPresent
+    type(ESMF_FieldStatus_Flag)        :: fieldStatus
     logical                            :: is_test_framework, restore_export
     character(len=:), allocatable      :: fname_by_face
     ! get a list of variables in the file so we can skip if the
@@ -2792,6 +2793,9 @@ contains
              DO J = 1,nBundle
                call ESMF_FieldBundleGet(bundle, fieldIndex=J, field=field, rc=status)
                _VERIFY(STATUS)
+               ! Skip placeholder fields that have no grid/data (e.g. Turbulence TRI)
+               call ESMF_FieldGet(field, status=fieldStatus, _RC)
+               if (fieldStatus /= ESMF_FIELDSTATUS_COMPLETE) cycle
                call ESMF_FieldGet(field,name=FieldName,rc=status)
                _VERIFY(STATUS)
 
@@ -3145,6 +3149,8 @@ contains
     type(Netcdf4_Fileformatter)           :: formatter
     type(FileMetadata) :: cf
     class (Variable), allocatable :: var
+    class (Variable), pointer :: fvar_ptr
+    character(len=ESMF_MAXSTR) :: from_bundle
     class(*), allocatable :: coordinate_data(:)
     integer :: pfDataType, writer_rank
     character(len=:), allocatable         :: fname_by_writer
@@ -3699,6 +3705,15 @@ contains
              _FAIL( trim(buffer))
           endif
 
+          ! Record which bundle the field came from (set by StateVarWriteNCPar)
+          call ESMF_InfoGetFromHost(field, infoh_field, _RC)
+          isPresent = ESMF_InfoIsPresent(infoh_field, 'from_bundle', _RC)
+          if (isPresent) then
+             call ESMF_InfoGet(infoh_field, key='from_bundle', value=from_bundle, _RC)
+             fvar_ptr => cf%get_variable(trim(fieldname), _RC)
+             call fvar_ptr%add_attribute('from_bundle', trim(from_bundle))
+          end if
+
        enddo
 
        call ESMF_InfoGetFromHost(bundle, infoh_bundle, _RC)
@@ -3874,7 +3889,7 @@ contains
     type (ESMF_Field)                    :: field
     type (ESMF_Info)                     :: infoh_field, infoh_bundle, infoh_state
     integer                              :: status
-    integer                              :: I, J, ITEMCOUNT
+    integer                              :: I, J, ITEMCOUNT, ind
     type (ESMF_StateItem_Flag), pointer  :: ITEMTYPES(:)
     character(len=ESMF_MAXSTR ), pointer :: ITEMNAMES(:)
     logical, pointer                     :: DOIT(:)
@@ -3892,6 +3907,7 @@ contains
     logical                            :: is_test_framework, isGridCapture
     integer :: fieldIsValid
     type(ESMF_Array) :: array
+    type(ESMF_FieldStatus_Flag) :: fieldStatus
     logical :: local_clobber
 
     call ESMF_StateGet(STATE,ITEMCOUNT=ITEMCOUNT,RC=STATUS)
@@ -3976,12 +3992,23 @@ contains
              DO J = 1,nBundle
                call ESMF_FieldBundleGet(bundle, fieldIndex=J, field=field, rc=status)
                _VERIFY(STATUS)
+               ! Skip placeholder fields that have no grid/data (e.g. Turbulence TRI)
+               call ESMF_FieldGet(field, status=fieldStatus, _RC)
+               if (fieldStatus /= ESMF_FIELDSTATUS_COMPLETE) cycle
                call ESMF_FieldGet(field,name=FieldName,rc=status)
                _VERIFY(STATUS)
+               ! Strip old style aerosol prefix first, as the reader does, so the
+               ! bundle copy cannot collide with a state field of the same name
+               ind= index(FieldName, '::')
+               if (ind> 0) then
+                 FieldName = trim(FieldName(ind+2:))
+               end if
                ! Tack on BundleName to distiguish duplicate FieldNames in different Bundles (PCHEM for instance)
                FieldName = trim(BundleName) //'_'// trim(FieldName)
                call MAPL_FieldClone(Field, new_field, name=FieldName, rc=status)
                _VERIFY(STATUS)
+               call ESMF_InfoGetFromHost(new_field, infoh_field, _RC)
+               call ESMF_InfoSet(infoh_field, key='from_bundle', value=trim(BundleName), _RC)
                call ESMF_FieldBundleAdd(bundle_write,[new_field],rc=status)
                _VERIFY(STATUS)
              ENDDO
