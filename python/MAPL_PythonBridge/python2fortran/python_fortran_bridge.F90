@@ -25,6 +25,7 @@ module mapl_python_fortran_bridge_mod
     public :: MAPLPy_MAPL_GetLM
     public :: MAPLPy_MAPL_GetNX
     public :: MAPLPy_MAPL_GetNY
+    public :: MAPLPy_Get_Comm
 
     private
 
@@ -426,6 +427,17 @@ module mapl_python_fortran_bridge_mod
 
         _FAIL("MAPL_Get NY not available in MAPL3 - port python bridge to use geom API")
 
+    end function
+
+    function MAPLPy_Get_Comm() result(comm) bind(c, name="MAPLPy_Get_Comm")
+        type(ESMF_VM) :: vm
+        integer :: comm
+        integer :: status
+
+        call ESMF_VMGetCurrent(vm, rc=status)
+        _VERIFY(status)
+        call ESMF_VMGet(vm, mpiCommunicator=comm, rc=status)
+        _VERIFY(status)
     end function
 
 end module mapl_python_fortran_bridge_mod
