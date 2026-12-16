@@ -615,6 +615,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
 
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
+
 ### Removed
 
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
