@@ -231,23 +231,42 @@ jobs:
     name: Build gate
     # Evaluate skipped and failed dependencies rather than silently skipping the required check.
     if: always()
-    # The matrix result covers every compiler and preserves the reusable workflow's label-based skip.
-    needs: [changes, build_gcm]
+    # Each matrix result covers every compiler and preserves the reusable workflow's label-based skip.
+    needs:
+      - changes
+      - build_test_mapl_gnu15
+      - build_test_mapl_gnu16
+      - build_test_mapl_ifort
+      - build_test_mapl_ifx
+      - build_test_mapl_ifort_no_optional
+      - build_gcm
     runs-on: ubuntu-latest
     steps:
       - name: Check build result
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_NEEDED: ${{ needs.changes.outputs.build }}
-          BUILD_RESULT: ${{ needs.build_gcm.result }}
+          BUILD_RESULTS: >-
+            ${{ needs.build_test_mapl_gnu15.result }}
+            ${{ needs.build_test_mapl_gnu16.result }}
+            ${{ needs.build_test_mapl_ifort.result }}
+            ${{ needs.build_test_mapl_ifx.result }}
+            ${{ needs.build_test_mapl_ifort_no_optional.result }}
+            ${{ needs.build_gcm.result }}
         run: |
           if [[ "$CHANGES_RESULT" != success ]]; then
             exit 1
           fi
-          if [[ "$BUILD_NEEDED" == false && "$BUILD_RESULT" == skipped ]]; then
-            exit 0
+          if [[ "$BUILD_NEEDED" == true ]]; then
+            expected=success
+          elif [[ "$BUILD_NEEDED" == false ]]; then
+            expected=skipped
+          else
+            exit 1
           fi
-          if [[ "$BUILD_NEEDED" == true && "$BUILD_RESULT" == success ]]; then
-            exit 0
-          fi
-          exit 1
+          for result in $BUILD_RESULTS; do
+            if [[ "$result" != "$expected" ]]; then
+              echo "::error::A build job finished with '$result', expected '$expected'"
+              exit 1
+            fi
+          done
