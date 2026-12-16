@@ -324,6 +324,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `FileLock.acquire` (GEOS-ESM/MAPL#5461): it checked `OSError.errno` on the
+  class instead of the caught exception, so a held lock raised immediately
+  instead of waiting. Also fixed the `IOerror` typo in `python/MAPL/exp.py`, the
+  silent exit on tile input in `apps/split_restart.py`, the deprecated
+  `MPI_Type_extent` in `MpiMutex`, and a dead assignment in `MpiMutex.release`
+  (GEOS-ESM/MAPL#5465).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and
@@ -618,6 +624,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed the stale top-level `udunits2f/` copy; the build uses
+  `utils/udunits2f/` (GEOS-ESM/MAPL#5465).
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
   `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
   `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`
