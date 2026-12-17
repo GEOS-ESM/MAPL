@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a connection now marks the items it matches `ACTIVE`
+  (both ends, connect-all included), as legacy `Connection%activate` does, so
+  that a provider which serves only active exports, such as ExtData, sees
+  them. A created item that is `ACTIVE` still counts as created.
 - Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
   tests: `graph_mode:` is inserted under `mapl:` in each case's
   configuration. Variants listed in

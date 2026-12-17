@@ -32,7 +32,11 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
    use mapl_FieldCreate_mod, only: FieldsAreAliased
-   use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy
+   use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy, MAPL_FieldBundleSet
+   use mapl_field_api, only: MAPL_FieldSet
+   use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ACTIVE
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use esmf, only: ESMF_Field, ESMF_FieldBundle, ESMF_StateItem_Flag
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
@@ -99,6 +103,103 @@ contains
       end subroutine check_one
 
    end subroutine check_match_connection_unsatisfied
+
+   ! Graph analog of the spec%activate() calls in Connection%activate(): a
+   ! provider such as ExtData serves only the exports it finds ACTIVE, and
+   ! graph-owned user states hold the graph's items, not the registry's.
+   ! Skipped unless the graph owns the user states.
+   module subroutine graphbuilder_activate_connected_items(this, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      _RETURN_UNLESS(graph_populates_user_states())
+
+      call for_each_connection_pair(this, activate_pair, _RC)
+
+      _RETURN(_SUCCESS)
+   contains
+
+      subroutine activate_pair(conn, done, rc)
+         class(Connection), intent(in) :: conn
+         logical, intent(out) :: done
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+
+         done = .false.
+         call activate_match_connection(this, conn, _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine activate_pair
+
+   end subroutine graphbuilder_activate_connected_items
+
+   ! Activates each destination import the connection matches, and the
+   ! source export it names.
+   subroutine activate_match_connection(this, conn, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      class(Connection), intent(in) :: conn
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ConnectionPt) :: src_pt, dst_pt
+      type(OuterMetaComponent), pointer :: dst_meta, src_meta
+      type(ComponentGraph), pointer :: dst_graph
+
+      src_pt = conn%get_source()
+      dst_pt = conn%get_destination()
+      dst_meta => resolve_qualified_component(this, dst_pt%component_name, _RC)
+      dst_graph => dst_meta%get_component_graph()
+      src_meta => resolve_qualified_component(this, src_pt%component_name, _RC)
+
+      call for_each_matching_import(dst_graph, dst_pt, activate_match, _RC)
+
+      _RETURN(_SUCCESS)
+   contains
+
+      subroutine activate_match(node, rc)
+         class(StateItemNode), target, intent(in) :: node
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+         class(StateItemNode), pointer :: src_node
+
+         call activate_item(node, _RC)
+         src_node => find_export_node(src_meta, effective_source_name(conn, node))
+         if (associated(src_node)) call activate_item(src_node, _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine activate_match
+
+   end subroutine activate_match_connection
+
+   ! Written without reading the current status: nothing is allocated yet at
+   ! the advertise-time point this runs, and a hand-built bundle may carry no
+   ! status to read.
+   subroutine activate_item(node, rc)
+      class(StateItemNode), target, intent(in) :: node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(GraphStateItem), pointer :: handle
+      type(ESMF_StateItem_Flag) :: item_kind
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+
+      handle => node%get_payload_ptr()
+      item_kind = handle%itemType(_RC)
+      if (item_kind == ESMF_STATEITEM_FIELD) then
+         field = handle%get_field(_RC)
+         call MAPL_FieldSet(field, allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
+      else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = handle%get_field_bundle(_RC)
+         call MAPL_FieldBundleSet(bundle, allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine activate_item
 
    ! Mirrors MatchConnection%activate() (connection/MatchConnection.F90):
    ! filter the destination's imports against the declared pattern, then for

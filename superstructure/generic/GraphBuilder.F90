@@ -524,6 +524,11 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine check_match_connection_unsatisfied
+   module subroutine graphbuilder_activate_connected_items(this, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+   end subroutine graphbuilder_activate_connected_items
     module subroutine graphbuilder_resolve_connections(this, unusable, unresolved_imports, &
          unsupported_characteristics, connection_conflicts, connection_warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
