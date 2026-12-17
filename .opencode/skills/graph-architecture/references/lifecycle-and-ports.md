@@ -92,8 +92,9 @@ direct children (`populate_descendants`), each against the forward network;
 below the direct children an import with no producer yet gets no
 own-created fallback, because an ancestor whose connection supplies it
 inserts the right Field and the fallback would replace it. `allocate_internals` allocates each INTERNAL whose
-descriptor is complete by then; an unconnected export stays created, never
-allocated. With the switch on, `populate` also walks the component's
+descriptor is complete by then, and each EXPORT too when the component sets
+`activate_all_exports` (legacy activates and allocates it, consumer or not); any
+other unconnected export stays created, never allocated. With the switch on, `populate` also walks the component's
 export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the

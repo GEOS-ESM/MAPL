@@ -249,7 +249,8 @@ In production, the same faults only log a warning and drop part of the graph.
   spec refuses an import; an internal gets no bundle). A bundle gets its
   members (a vector's two, a bracket's `bracket_size`, as legacy `allocate`)
   when a connection consumes it, or, for a VECTOR internal with
-  `graph_owns_user_states`, at `allocate_internals`. An unconnected export or import keeps an empty
+  `graph_owns_user_states`, at `allocate_internals`, which also allocates the exports of a component with
+  `activate_all_exports`. Any other unconnected export or import keeps an empty
   bundle. With `graph_owns_user_states` the bundle is put in the user states.
   With the switch off, legacy fills the user states and the graph adds only
   Fields; an exact-match SERVICE or VECTOR export is aliased from the legacy

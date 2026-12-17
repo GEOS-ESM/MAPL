@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: `misc: activate_all_exports` now allocates the
+  component's exports at realize-accepted time, as legacy does, whether or
+  not anything consumes them. The component test `case18` (a vector
+  ExtData export the graph cannot yet connect) therefore moves to the
+  graph-mode known failures: it passed before only because nothing was
+  compared.
 - MAPL3G graph mode: a connection now marks the items it matches `ACTIVE`
   (both ends, connect-all included), as legacy `Connection%activate` does, so
   that a provider which serves only active exports, such as ExtData, sees
