@@ -174,6 +174,7 @@ module mapl_VariableSpec_mod
       type(UngriddedDims) :: ungridded_dims ! default no ungridded
       ! Kept outside UngriddedDims, which is serialized into Info and compared.
       logical :: ungridded_dims_deferred = .false.
+      logical :: typekind_deferred = .false.
       !=====================
       ! attributes aspect
       !=====================
@@ -376,6 +377,7 @@ contains
         mirror_geom, &
         mirror_vgrid, &
         ungridded_dims_deferred, &
+        typekind_deferred, &
         vertical_grid_deferred, &
         vertical_stagger_deferred, &
         vertical_alignment_deferred, &
@@ -413,6 +415,7 @@ contains
       logical, optional, intent(in) :: mirror_geom
       logical, optional, intent(in) :: mirror_vgrid
       logical, optional, intent(in) :: ungridded_dims_deferred
+      logical, optional, intent(in) :: typekind_deferred
       logical, optional, intent(in) :: vertical_grid_deferred
       logical, optional, intent(in) :: vertical_stagger_deferred
       logical, optional, intent(in) :: vertical_alignment_deferred
@@ -473,6 +476,7 @@ contains
       _SET_OPTIONAL(mirror_geom)
       _SET_OPTIONAL(mirror_vgrid)
       _SET_OPTIONAL(ungridded_dims_deferred)
+      _SET_OPTIONAL(typekind_deferred)
       _SET_OPTIONAL(vertical_grid_deferred)
       _SET_OPTIONAL(vertical_stagger_deferred)
       _SET_OPTIONAL(vertical_alignment_deferred)
@@ -568,6 +572,13 @@ contains
          concrete = this%ungridded_dims%get_num_ungridded() > 0
          concrete = concrete .or. this%ungridded_dims%is_mirror()
          reason = deferred_reason('ungridded_dims', why, concrete, name)
+      end if
+      if (len(reason) > 0) return
+
+      if (this%typekind_deferred) then
+         ! The R4 default cannot be told from a declared R4.
+         concrete = this%typekind == MAPL_TYPEKIND_MIRROR
+         reason = deferred_reason('typekind', why, concrete, name)
       end if
       if (len(reason) > 0) return
 

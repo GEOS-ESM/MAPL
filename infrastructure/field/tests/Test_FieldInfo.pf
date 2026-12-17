@@ -11,6 +11,7 @@ module Test_FieldInfo
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use mapl_FieldCreate_mod, only: FieldEmptyComplete
    use mapl_esmf_info_keys_mod, only: KEY_STATE_ITEM_VARIANT
+   use mapl_typekind_mod, only: MAPL_TYPEKIND_MIRROR
    use esmf
    implicit none(type,external)
 
@@ -57,6 +58,26 @@ contains
 
       call ESMF_FieldDestroy(f, _RC)
    end subroutine test_bootstrapped
+
+   ! A typekind nobody recorded reads back as the mirror sentinel, as
+   ! ungridded dims do, rather than failing.
+   @test
+   subroutine test_unrecorded_typekind_reads_as_mirror()
+      type(ESMF_Field) :: f
+      type(ESMF_TypeKind_Flag) :: typekind
+      integer :: status
+
+      f = ESMF_FieldEmptyCreate(name='f', _RC)
+
+      call FieldGet(f, typekind=typekind, _RC)
+      @assertTrue(typekind == MAPL_TYPEKIND_MIRROR)
+
+      call MAPL_FieldSet(f, typekind=ESMF_TYPEKIND_I4, _RC)
+      call FieldGet(f, typekind=typekind, _RC)
+      @assertTrue(typekind == ESMF_TYPEKIND_I4)
+
+      call ESMF_FieldDestroy(f, _RC)
+   end subroutine test_unrecorded_typekind_reads_as_mirror
 
    @test
    subroutine test_restart_mode_round_trip_on_alias()

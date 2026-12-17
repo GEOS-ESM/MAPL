@@ -17,7 +17,7 @@
 ! dropped. The vertical direction is only ever a recorded one.
 !------------------------------------------------------------------------------
 module mapl_CharacteristicDefaults_mod
-   use ESMF, only: ESMF_Geom
+   use ESMF, only: ESMF_Geom, ESMF_TypeKind_Flag
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_GeomId_mod, only: GeomId
    use mapl_VerticalGrid_mod, only: VerticalGrid
@@ -46,6 +46,7 @@ module mapl_CharacteristicDefaults_mod
       type(MixingRatioBasis), allocatable :: basis_value
       type(EsmfRegridderParam), allocatable :: regridder_param_value
       type(UngriddedDims), allocatable :: ungridded_dims_value
+      type(ESMF_TypeKind_Flag), allocatable :: type_kind_value
    contains
       procedure :: has_geom => defaults_has_geom
       procedure :: get_geom => defaults_get_geom
@@ -74,6 +75,9 @@ module mapl_CharacteristicDefaults_mod
       procedure :: get_ungridded_dims => defaults_get_ungridded_dims
       procedure :: ungridded_dims_differ => defaults_ungridded_dims_differ
       procedure :: set_ungridded_dims => defaults_set_ungridded_dims
+      procedure :: has_type_kind => defaults_has_type_kind
+      procedure :: get_type_kind => defaults_get_type_kind
+      procedure :: set_type_kind => defaults_set_type_kind
    end type CharacteristicDefaults
 
    interface CharacteristicDefaults
@@ -296,5 +300,26 @@ contains
       if (allocated(this%ungridded_dims_value)) deallocate(this%ungridded_dims_value)
       allocate(this%ungridded_dims_value, source=ungridded_dims)
    end subroutine defaults_set_ungridded_dims
+
+   logical function defaults_has_type_kind(this) result(has)
+      class(CharacteristicDefaults), intent(in) :: this
+
+      has = allocated(this%type_kind_value)
+   end function defaults_has_type_kind
+
+   function defaults_get_type_kind(this) result(type_kind)
+      class(CharacteristicDefaults), intent(in) :: this
+      type(ESMF_TypeKind_Flag) :: type_kind
+
+      if (allocated(this%type_kind_value)) type_kind = this%type_kind_value
+   end function defaults_get_type_kind
+
+   subroutine defaults_set_type_kind(this, type_kind)
+      class(CharacteristicDefaults), intent(inout) :: this
+      type(ESMF_TypeKind_Flag), intent(in) :: type_kind
+
+      if (allocated(this%type_kind_value)) deallocate(this%type_kind_value)
+      allocate(this%type_kind_value, source=type_kind)
+   end subroutine defaults_set_type_kind
 
 end module mapl_CharacteristicDefaults_mod
