@@ -29,6 +29,7 @@ def parse_args():
       The reason for using these is that ExtData does not need this "padding" and is in fact detrimental
       clim: default False, if True assumes we have a 14 month climatology and does not write first or last value
       year: default None, if passed must be integer year and only records for that year are written
+      The output time coordinate is the midpoint of each record's valid range, and the start/end of each range is written as the CF time_bnds variable (referenced by time:bounds)
       Finally as you can see in the examples, if lat-lon or cube you must tell what is the resolution via extra keys since the input files are not self descripting                                
       Also note that for the cube, you must provide a file with the coordinates since those can't be easily computed unlike the lat-lon grid
 
