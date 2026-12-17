@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a typekind can be marked deferred
+  (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
+  an internal, so the graph takes the typekind the component records on the
+  item in its own phase. The statistics components use it for their
+  internals and exports, which fixes the typekind mismatch of
+  `TimeAverage` and the other time statistics in graph mode.
+  `MAPL_FieldGet` of a typekind nobody recorded now returns the mirror
+  sentinel instead of failing.
 - MAPL3G graph mode: ExtData declares its exports with the vertical grid,
   vertical stagger and vertical alignment marked deferred, as it already
   did for the ungridded dimensions, so the graph takes what ExtData records

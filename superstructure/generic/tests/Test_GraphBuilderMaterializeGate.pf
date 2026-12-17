@@ -73,7 +73,7 @@ module Test_GraphBuilderMaterializeGate
         CHARACTERISTIC_STATUS_DEFERRED, operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
-        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
+        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND, &
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, &
         VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
@@ -85,6 +85,7 @@ module Test_GraphBuilderMaterializeGate
         mapl_BasicVerticalGridSpec
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
+   use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
    use mapl_VerticalStaggerCharacteristic_mod, only: &
         VerticalStaggerCharacteristic
@@ -3439,6 +3440,141 @@ contains
          @assertEqual(0, held%get_num_ungridded())
       end if
    end subroutine check_provider_dims
+
+   ! Provider read-back of the typekind, set up as for the ungridded dims
+   ! above. A deferred item takes the typekind its provider records on the
+   ! item the graph put in its export state; with nothing recorded it stays
+   ! DEFERRED. `expected` is the label held afterwards.
+   subroutine check_provider_typekind(name, provider_kind, record, recorded, &
+        expect_deferred, expected)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: record, expect_deferred
+      type(ESMF_TypeKind_Flag), intent(in) :: recorded
+      character(*), intent(in) :: expected
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(NodeId), pointer :: export_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 343, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      var_spec%typekind_deferred = .true.
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call gb%populate_state(meta, states, status, own_only=.true.)
+      @assertEqual(0, status)
+      if (record) then
+         if (provider_kind == PROVIDER_BUNDLE) then
+            call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
+            @assertEqual(0, status)
+            call MAPL_FieldBundleSet(bundle, typekind=recorded, rc=status)
+            @assertEqual(0, status)
+         else
+            call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+            @assertEqual(0, status)
+            call MAPL_FieldSet(field, typekind=recorded, rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'E'))
+      @assertTrue(associated(export_id))
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+         return
+      end select
+      call descriptor%get_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (TypeKindCharacteristic)
+         @assertTrue(expect_deferred .eqv. &
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+         @assertEqual(expected, characteristic%get_type_kind())
+      class default
+         @assertTrue(.false.)
+      end select
+   end subroutine check_provider_typekind
+
+   ! A deferred item takes the typekind its provider records on the
+   ! memberless bundle.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_typekind_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_bundle', PROVIDER_BUNDLE, record=.true., &
+           recorded=ESMF_TYPEKIND_R8, expect_deferred=.false., expected='R8')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_typekind_from_memberless_bundle
+
+   ! The same for a Field export, here an integer kind a component sets.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_typekind_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_field', PROVIDER_FIELD, record=.true., &
+           recorded=ESMF_TYPEKIND_I4, expect_deferred=.false., expected='I4')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_typekind_from_field_export
+
+   ! Nothing recorded leaves the entry DEFERRED, for freeze to report.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_leaves_typekind_deferred_when_unrecorded(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_none', PROVIDER_FIELD, record=.false., &
+           recorded=ESMF_TYPEKIND_R4, expect_deferred=.true., expected='')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_leaves_typekind_deferred_when_unrecorded
 
    ! activate_all_exports: legacy activates and allocates every export of the
    ! component, whether or not anything consumes it. The graph allocates the

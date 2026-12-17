@@ -9,16 +9,23 @@
 ! (get_type_kind returns ''). MAPL_TYPEKIND_MIRROR is not a precision and is
 ! invalid input to the constructors.
 !
+! A DEFERRED instance takes the typekind its component recorded on the item
+! in its own phase (harvest). Nothing recorded reads back as a mirror, which
+! leaves the entry DEFERRED.
+!
 ! build_transform / get_signature, and helpers label_to_typekind /
 ! typekind_to_label, moved from the retired mapl_TypeKindCharacteristicAdapter_mod.
 !------------------------------------------------------------------------------
 module mapl_TypeKindCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
-   use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED
+   use mapl_CharacteristicStatus_mod, only: operator(==), &
+        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
+   use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_field_api, only: MAPL_FieldSet
-   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_typekind_mod, only: MAPL_TYPEKIND_MIRROR
+   use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet, MAPL_FieldBundleGet
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, TYPE_KIND_CHARACTERISTIC_KIND
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_TypeKindConverterTransform_mod, only: TypeKindConverterTransform
@@ -51,6 +58,9 @@ module mapl_TypeKindCharacteristic_mod
       procedure :: get_signature => typekind_get_signature
       procedure :: write_info => typekind_write_info
       procedure :: is_structural => typekind_is_structural
+      procedure :: resolve_deferred => typekind_resolve_deferred
+      procedure :: harvest => typekind_harvest
+      procedure :: wants_harvest => typekind_wants_harvest
       procedure :: get_type_kind
    end type TypeKindCharacteristic
 
@@ -183,6 +193,67 @@ contains
       structural = .true.
       _UNUSED_DUMMY(this)
    end function typekind_is_structural
+
+   logical function typekind_wants_harvest(this) result(wants)
+      class(TypeKindCharacteristic), intent(in) :: this
+
+      wants = this%get_status() == CHARACTERISTIC_STATUS_DEFERRED
+   end function typekind_wants_harvest
+
+   subroutine typekind_harvest(this, handle, defaults, rc)
+      class(TypeKindCharacteristic), intent(in) :: this
+      type(GraphStateItem), intent(in) :: handle
+      type(CharacteristicDefaults), intent(inout) :: defaults
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_StateItem_Flag) :: item_type
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_TypeKind_Flag) :: recorded
+
+      _RETURN_UNLESS(this%wants_harvest())
+
+      item_type = handle%itemType(_RC)
+      if (item_type == ESMF_STATEITEM_FIELD) then
+         field = handle%get_field(_RC)
+         call MAPL_FieldGet(field, typekind=recorded, _RC)
+      else if (item_type == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = handle%get_field_bundle(_RC)
+         call MAPL_FieldBundleGet(bundle, typekind=recorded, _RC)
+      else
+         _RETURN(_SUCCESS)
+      end if
+      _RETURN_IF(recorded == MAPL_TYPEKIND_MIRROR)
+      _RETURN_UNLESS(is_precision(recorded))
+
+      call defaults%set_type_kind(recorded)
+
+      _RETURN(_SUCCESS)
+   end subroutine typekind_harvest
+
+   subroutine typekind_resolve_deferred(this, defaults, rc)
+      class(TypeKindCharacteristic), intent(inout) :: this
+      type(CharacteristicDefaults), intent(in) :: defaults
+      integer, optional, intent(out) :: rc
+
+      _RETURN_UNLESS(this%wants_harvest())
+      _RETURN_UNLESS(defaults%has_type_kind())
+
+      if (allocated(this%type_kind)) deallocate(this%type_kind)
+      allocate(this%type_kind, source=typekind_to_label(defaults%get_type_kind()))
+      call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
+
+      _RETURN(_SUCCESS)
+   end subroutine typekind_resolve_deferred
+
+   logical function is_precision(type_kind) result(known)
+      type(ESMF_TypeKind_Flag), intent(in) :: type_kind
+
+      known = type_kind == ESMF_TYPEKIND_R4 .or. type_kind == ESMF_TYPEKIND_R8 .or. &
+           type_kind == ESMF_TYPEKIND_I4 .or. type_kind == ESMF_TYPEKIND_I8 .or. &
+           type_kind == ESMF_TYPEKIND_LOGICAL
+   end function is_precision
 
    ! Moved from the retired mapl_TypeKindCharacteristicAdapter_mod's own
    ! adapter_get_signature.
