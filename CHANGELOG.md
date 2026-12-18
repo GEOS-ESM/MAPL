@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
+  tests: `graph_mode:` is inserted under `mapl:` in each case's
+  configuration. Variants listed in
+  `tests/MAPL3G_Component_Testing_Framework/test_cases/graph_mode_known_failures.txt`
+  are labelled `PENDING`; the others are `ESSENTIAL`.
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
