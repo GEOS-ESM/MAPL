@@ -14,7 +14,7 @@ module Test_VariableSpecDeferredMarker
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, &
         VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
-   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED, &
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DELEGATED, &
         CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_vertical_grid_api, only: mapl_BasicVerticalGrid
@@ -126,12 +126,12 @@ contains
       @assertTrue(copy%vertical_alignment_deferred)
    end subroutine test_markers_survive_assignment
 
-   ! The stagger marker makes the entry DEFERRED and keeps it so when the
+   ! The stagger marker makes the entry DELEGATED and keeps it so when the
    ! component offers its default: a component without a vertical grid gives
    ! an unmarked, undeclared entry NONE, but a marked entry waits for its
    ! provider.
    @test
-   subroutine test_stagger_marker_waits_for_provider()
+   subroutine test_stagger_marker_is_delegated()
       type(VariableSpec) :: marked, plain
       type(StateItemDescriptor) :: marked_descriptor, plain_descriptor
       class(StateItemCharacteristic), allocatable :: entry
@@ -158,15 +158,15 @@ contains
       call marked_descriptor%get_characteristic( &
            VERTICAL_STAGGER_CHARACTERISTIC_KIND, entry, rc=status)
       @assertEqual(0, status)
-      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       call plain_descriptor%get_characteristic( &
            VERTICAL_STAGGER_CHARACTERISTIC_KIND, entry, rc=status)
       @assertEqual(0, status)
       @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
-   end subroutine test_stagger_marker_waits_for_provider
+   end subroutine test_stagger_marker_is_delegated
 
    ! The grid and orientation markers survive the component's GEOM_B
-   ! defaults: with its grid offered, a marked entry stays DEFERRED and an
+   ! defaults: with its grid offered, a marked entry stays DELEGATED and an
    ! unmarked one takes it; with none offered, a marked entry is kept and an
    ! unmarked one dropped.
    @test
@@ -216,11 +216,11 @@ contains
       call marked_with%get_characteristic( &
            VERTICAL_GRID_CHARACTERISTIC_KIND, entry, rc=status)
       @assertEqual(0, status)
-      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       call marked_with%get_characteristic( &
            VERTICAL_ORIENTATION_CHARACTERISTIC_KIND, entry, rc=status)
       @assertEqual(0, status)
-      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       call plain_with%get_characteristic( &
            VERTICAL_GRID_CHARACTERISTIC_KIND, entry, rc=status)
       @assertEqual(0, status)
