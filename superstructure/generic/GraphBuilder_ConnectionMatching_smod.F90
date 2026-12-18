@@ -36,7 +36,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_field_api, only: MAPL_FieldSet
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ACTIVE
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use esmf, only: ESMF_Field, ESMF_FieldBundle, ESMF_StateItem_Flag
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
