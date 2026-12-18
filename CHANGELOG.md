@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: ExtData declares its exports with the vertical grid,
+  vertical stagger and vertical alignment marked deferred, as it already
+  did for the ungridded dimensions, so the graph takes what ExtData records
+  on the export once it has read the file. Before, a 3-D or staggered
+  variable could not connect to an import that declares a vertical
+  dimension.
 - MAPL3G graph mode: `misc: activate_all_exports` now allocates the
   component's exports at realize-accepted time, as legacy does, whether or
   not anything consumes them. The component test `case18` (a vector

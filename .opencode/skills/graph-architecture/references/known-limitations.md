@@ -29,13 +29,17 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   pointer. A vertical field with one more dimension (rank 4) therefore
   fails there (status 13), in legacy as well; it is not a graph issue
   (found with `extdata_bracket_3d` before the proto was split).
-- A provider's recorded vertical grid and vertical stagger are not read
-  back when the export lives in a component with no vertical grid: at
-  GEOM_B the undeclared vertical-grid entry is dropped and the stagger entry
-  becomes NONE, before the provider's own phase records them. Scenario
-  `extdata_bracket_3d` (not `graph_ready`) shows it: `no registered extension
-  provider for mismatched characteristic B:I_ED:VERTICAL_STAGGER`. Geometry's
-  regrid method and UngriddedDims are read back (`characteristic-details.md`).
+- A provider's recorded vertical grid, vertical stagger and orientation are
+  read back only for an export that marks them deferred
+  (`vertical_grid_deferred`, `vertical_stagger_deferred`,
+  `vertical_alignment_deferred`). Without the markers, when the export lives
+  in a component with no vertical grid, GEOM_B drops the undeclared
+  vertical-grid entry and gives the stagger entry NONE before the provider's
+  own phase records them, and the connection fails with `no registered
+  extension provider for mismatched characteristic B:I_ED:VERTICAL_STAGGER`.
+  ExtData and the scenario provider `ProtoExtDataBracketGridComp` mark all
+  three. Geometry's regrid method and UngriddedDims are read back
+  (`characteristic-details.md`).
 - The graph creates no SERVICE bundle: a SERVICE export is filled only by
   aliasing the bundle legacy put in the user export state (`graphbuilder-integration.md`, "Aliasing the legacy export"), and
   `check_materializable` reports an unaliased one
