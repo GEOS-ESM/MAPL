@@ -12,7 +12,10 @@ add_library(proto_bracket_gc SHARED
 add_library(proto_extdata_bracket_gc SHARED
   ProtoExtDataBracketGridComp.F90)
 
-set (comps proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc)
+add_library(proto_vector_bracket_gc SHARED
+  ProtoVectorBracketGridComp.F90)
+
+set (comps proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc proto_vector_bracket_gc)
 foreach (comp ${comps})
   target_link_libraries(${comp} MAPL.generic)
   target_include_directories(${comp} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/..)

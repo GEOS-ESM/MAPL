@@ -33,7 +33,8 @@ module mapl_ExtensionMaterialization_mod
    use mapl_field_api, only: MAPL_FieldGet
    use mapl_field_bundle_api, only: MAPL_FieldBundleCreate, MAPL_FieldBundleSet
    use mapl_field_bundle_api, only: MAPL_FieldBundleGet
-   use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET, &
+        MAPL_STATEITEM_VECTORBRACKET
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_BRACKET
@@ -517,7 +518,8 @@ contains
       else
          call descriptor%get_bracket_size(n_members, has_size)
          _ASSERT(has_size, 'ExtensionMaterialization: a BRACKET export needs a bracket_size')
-         _ASSERT(n_members <= 2, 'ExtensionMaterialization: a BRACKET can only have 2 fields in the bundle')
+         _ASSERT(n_members <= 2 .or. item_class == MAPL_STATEITEM_VECTORBRACKET, &
+              'ExtensionMaterialization: a BRACKET can only have 2 fields in the bundle')
       end if
       call descriptor%get_fill_value(fill_value, has_fill_value)
 

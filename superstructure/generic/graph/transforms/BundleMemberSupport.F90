@@ -41,6 +41,7 @@ module mapl_BundleMemberSupport_mod
 
    public :: ensure_output_members
    public :: ensure_vertical_output_members
+   public :: ensure_pair_output_members
    public :: copy_bundle_attributes
    public :: copy_vector_basis
    public :: copy_interpolation_weights
@@ -79,6 +80,47 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine ensure_vertical_output_members
+
+   ! Gives fb_out two members, a VECTOR's (u, v), cloned from the first two
+   ! members of fb_in, a VECTORBRACKET's (u0, v0, u1, v1). Unlike
+   ! ensure_output_members, the count is not fb_in's. Created only when fb_out
+   ! has no two members yet.
+   subroutine ensure_pair_output_members(fb_in, fb_out, rc)
+      type(ESMF_FieldBundle), intent(inout) :: fb_in, fb_out
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i, n_out
+      type(ESMF_Field), allocatable :: members_in(:), members_out(:)
+      type(ESMF_Geom), allocatable :: bundle_geom
+      type(ESMF_Geom) :: geom_out
+      type(ESMF_TypeKind_Flag) :: typekind_out
+      character(:), allocatable :: units_out
+
+      call ESMF_FieldBundleGet(fb_out, fieldCount=n_out, _RC)
+      _RETURN_IF(n_out == 2)
+
+      call MAPL_FieldBundleGet(fb_in, fieldList=members_in, _RC)
+      _ASSERT(size(members_in) >= 2, 'BundleMemberSupport: input bundle has fewer than 2 members')
+      call MAPL_FieldBundleGet(fb_out, geom=bundle_geom, &
+           typekind=typekind_out, units=units_out, _RC)
+      _ASSERT(allocated(bundle_geom), 'BundleMemberSupport: output bundle has no geom')
+      call get_unowned_geom(bundle_geom, geom_out, _RC)
+      call recreate_members(fb_out, members_in(1:2), geom_out, typekind_out, &
+           0, _RC)
+
+      call MAPL_FieldBundleGet(fb_out, fieldList=members_out, _RC)
+      do i = 1, size(members_out)
+         if (allocated(units_out)) then
+            call MAPL_FieldSet(members_out(i), typekind=typekind_out, &
+                 units=units_out, _RC)
+         else
+            call MAPL_FieldSet(members_out(i), typekind=typekind_out, _RC)
+         end if
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine ensure_pair_output_members
 
    subroutine ensure_members(fb_in, fb_out, vertical, recreated, rc)
       type(ESMF_FieldBundle), intent(inout) :: fb_in, fb_out

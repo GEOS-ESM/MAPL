@@ -4,7 +4,8 @@
 module mapl_ItemClassPredicates_mod
    use esmf, only: ESMF_StateItem_Flag, operator(==)
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD, &
-        MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
+        MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET, &
+        MAPL_STATEITEM_VECTORBRACKET
    implicit none
    private
 
@@ -20,7 +21,8 @@ contains
 
       ok = (item_class == MAPL_STATEITEM_FIELD) .or. &
            (item_class == MAPL_STATEITEM_VECTOR) .or. &
-           (item_class == MAPL_STATEITEM_BRACKET)
+           (item_class == MAPL_STATEITEM_BRACKET) .or. &
+           (item_class == MAPL_STATEITEM_VECTORBRACKET)
    end function is_graph_creatable_class
 
 end module mapl_ItemClassPredicates_mod

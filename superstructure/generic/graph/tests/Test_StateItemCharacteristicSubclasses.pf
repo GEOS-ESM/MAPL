@@ -2727,9 +2727,9 @@ contains
       @assertFalse(needs_extension(S_EXPRESSION, S_FIELD))
    end subroutine test_item_shape_matching_cells
 
-   ! VECTORBRACKET -> VECTOR has no time-interpolation step yet.
+   ! VECTORBRACKET -> VECTOR is time-interpolated by a Transform.
    @test
-   subroutine test_item_shape_vectorbracket_reports_unsupported()
+   subroutine test_item_shape_vectorbracket_converts()
       class(TransformBase), allocatable :: transformer
       integer :: status
       type(ItemShapeCharacteristic) :: vectorbracket
@@ -2737,9 +2737,9 @@ contains
       vectorbracket = shape_of(S_VECTORBRACKET)
       call vectorbracket%build_transform(shape_of(S_VECTOR), transformer, &
            rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
-      @assertFalse(allocated(transformer))
-   end subroutine test_item_shape_vectorbracket_reports_unsupported
+      @assertEqual(0, status)
+      @assertTrue(allocated(transformer))
+   end subroutine test_item_shape_vectorbracket_converts
 
    ! Pairs that can never connect: each needs extension and reports
    ! incompatible.

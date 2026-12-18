@@ -10,8 +10,7 @@
 ! supports_conversion_specific. A pair the matrix accepts needs no step; a
 ! BRACKET export reaching a FIELD import is time-interpolated; an EXPRESSION
 ! export matches a FIELD import (the expression hook evaluates into the export
-! node); VECTORBRACKET -> VECTOR, which legacy converts, reports unsupported;
-! every other pair can never connect and reports incompatible.
+! node); VECTORBRACKET -> VECTOR is time-interpolated per component; every other pair can never connect and reports incompatible.
 !
 ! get_extension_order gives the order in which this shape reconciles
 ! mismatched characteristics (legacy get_aspect_order). Kinds the list does
@@ -43,6 +42,8 @@ module mapl_ItemShapeCharacteristic_mod
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_BracketTimeInterpolationTransform_mod, only: &
         BracketTimeInterpolationTransform
+   use mapl_VectorBracketTimeInterpolationTransform_mod, only: &
+        VectorBracketTimeInterpolationTransform
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD, &
         MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_STATE, &
         MAPL_STATEITEM_SERVICE, MAPL_STATEITEM_WILDCARD, &
@@ -145,7 +146,12 @@ contains
       class is (ItemShapeCharacteristic)
          select case (shape_outcome(this%item_class, goal%item_class))
          case (SHAPE_CONVERT)
-            allocate(transformer, source=BracketTimeInterpolationTransform())
+            if (this%item_class == MAPL_STATEITEM_VECTORBRACKET) then
+               allocate(transformer, &
+                    source=VectorBracketTimeInterpolationTransform())
+            else
+               allocate(transformer, source=BracketTimeInterpolationTransform())
+            end if
          case (SHAPE_INCOMPATIBLE)
             call report_build_transform_incompatible(rc)
             return
@@ -183,8 +189,7 @@ contains
          ! consumer reads it like a field.
          if (import_class == MAPL_STATEITEM_FIELD) outcome = SHAPE_MATCH
       case (MAPL_STATEITEM_VECTORBRACKET%ot)
-         ! No vector time-interpolation step yet.
-         if (import_class == MAPL_STATEITEM_VECTOR) outcome = SHAPE_UNSUPPORTED
+         if (import_class == MAPL_STATEITEM_VECTOR) outcome = SHAPE_CONVERT
       end select
    end function shape_outcome
 

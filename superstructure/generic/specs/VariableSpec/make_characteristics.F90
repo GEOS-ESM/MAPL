@@ -145,7 +145,7 @@ contains
       integer :: status
       character(:), allocatable :: name_1, name_2
 
-      if (spec%itemType == MAPL_STATEITEM_BRACKET) then
+      if (any(spec%itemType == [MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTORBRACKET])) then
          if (allocated(spec%bracket_size)) then
             call descriptor%set_bracket_size(spec%bracket_size)
          end if

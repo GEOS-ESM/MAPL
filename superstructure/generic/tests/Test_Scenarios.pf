@@ -260,7 +260,8 @@ contains
            ScenarioEntry('../graph-scenarios/graphbuilder_propagation',     'cap.yaml', .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('../graph-scenarios/standard_name_and_ungridded_dims_mismatch', 'cap.yaml', .true., &
-                permissive=.true.) &
+                permissive=.true.), &
+           ScenarioEntry('../graph-scenarios/vector_bracket_same_grid',     'cap.yaml', .false.) &
            ]
    end function scenario_table
 
@@ -1054,6 +1055,7 @@ contains
          logical :: has_vertical
          logical :: differs(6)
          logical :: in_bundle, out_bundle
+         integer :: in_members, out_members
          character(len=16), parameter :: KINDS(6) = [character(len=16) :: &
               'units', 'typekind', 'geometry', 'vertical', 'orientation', &
               'item_shape']
@@ -1061,9 +1063,9 @@ contains
          rc = 0
          kind = 'unknown'
          call item_description(in_id, in_units, in_tk, in_geom, in_vgrid, &
-              in_align, in_stagger, in_bundle, _RC)
+              in_align, in_stagger, in_bundle, in_members, _RC)
          call item_description(out_id, out_units, out_tk, out_geom, out_vgrid, &
-              out_align, out_stagger, out_bundle, _RC)
+              out_align, out_stagger, out_bundle, out_members, _RC)
 
          differs(1) = in_units /= out_units
          differs(2) = .not. (in_tk == out_tk)
@@ -1078,7 +1080,11 @@ contains
          differs(5) = has_vertical .and. .not. differs(4)
          if (differs(5)) differs(5) = alignment_differs(in_align, in_vgrid, &
               out_align, out_vgrid)
-         differs(6) = in_bundle .neqv. out_bundle
+         ! Two populated bundles with different member counts are a
+         ! VECTORBRACKET -> VECTOR item-shape step; a memberless link is not.
+         differs(6) = (in_bundle .neqv. out_bundle) .or. &
+              (in_bundle .and. out_bundle .and. in_members > 0 .and. &
+              out_members > 0 .and. in_members /= out_members)
 
          if (count(differs) == 1) kind = KINDS(findloc(differs, .true., dim=1))
          rc = 0
@@ -1132,7 +1138,7 @@ contains
       ! What step_kind compares, read from the chain item's Field or, for a
       ! VECTOR or BRACKET link, from its FieldBundle.
       subroutine item_description(id, units, typekind, geom, vgrid, align, &
-           stagger, is_bundle, rc)
+           stagger, is_bundle, n_members, rc)
          type(NodeId), intent(in) :: id
          character(:), allocatable, intent(out) :: units
          type(ESMF_TypeKind_Flag), intent(out) :: typekind
@@ -1141,6 +1147,7 @@ contains
          type(VerticalAlignment), intent(out) :: align
          type(VerticalStaggerLoc), intent(out) :: stagger
          logical, intent(out) :: is_bundle
+         integer, intent(out) :: n_members
          integer, intent(out) :: rc
 
          integer :: status
@@ -1150,7 +1157,6 @@ contains
          type(ESMF_Field) :: field
          type(ESMF_FieldBundle) :: bundle
          type(ESMF_Field), allocatable :: members(:)
-         integer :: n_members
 
          rc = 0
          node => root_graph%get_node(id)
@@ -1163,6 +1169,7 @@ contains
          end select
          item_type = payload%itemType(_RC)
          is_bundle = (item_type == ESMF_STATEITEM_FIELDBUNDLE)
+         n_members = 0
          if (is_bundle) then
             bundle = payload%get_field_bundle(_RC)
             @assertTrue(ESMF_FieldBundleIsCreated(bundle), 'graph chain item has a real, created bundle')

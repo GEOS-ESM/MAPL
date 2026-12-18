@@ -1,0 +1,31 @@
+# comp_src exports a VECTORBRACKET uv of four members (u0, v0, u1, v1) holding
+# 1..4; comp_dst imports a VECTOR uv on the same grid. The only mismatch is
+# the item shape, so the chain is one vector time-interpolation step: with
+# weights [0, 1, 0.5], u = (1+3)/2 = 2 and v = (2+4)/2 = 3.
+- component: comp_src/<user>
+  export:
+    uv: {status: complete, class: bundle, value: [1., 2., 3., 4.]}
+
+- component: comp_src
+  export:
+    uv: {status: complete, class: bundle, value: [1., 2., 3., 4.]}
+
+- component: comp_dst/<user>
+  import:
+    uv: {status: complete, class: bundle, units: 'm s-1', value: [2., 3.]}
+
+- component: comp_dst
+  import:
+    uv: {status: complete, class: bundle, units: 'm s-1', value: [2., 3.]}
+
+- component: <user>
+  import: {}
+  export: {}
+  internal: {}
+
+- component: <root>
+  export:
+    comp_src/uv: {status: complete, class: bundle, value: [1., 2., 3., 4.]}
+  graph:
+    connections:
+      - {export: comp_src/uv, import: comp_dst/uv, chain: [item_shape]}
