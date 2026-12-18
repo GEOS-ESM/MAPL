@@ -33,7 +33,7 @@ module Test_ExtensionMaterialization
    use mapl_ExtensionMaterialization_mod, only: materialize_field_extension, &
         create_field_extension, field_extension_is_created, &
              rebuild_field_extension, create_bundle_extension
-   use mapl_field_api, only: MAPL_FieldGet
+   use mapl_field_api, only: MAPL_FieldGet, MAPL_FieldSet
    use mapl_field_bundle_api, only: MAPL_FieldBundleGet, MAPL_FieldBundlesAreAliased
    use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: ITEM_SHAPE_CHARACTERISTIC_KIND
@@ -55,6 +55,7 @@ module Test_ExtensionMaterialization
    use mapl_FieldGet_mod, only: FieldGet
    use mapl_enums_api, only: MAPL_StateItemAllocation, &
         MAPL_STATEITEM_ALLOCATION_ALLOCATED, &
+        MAPL_STATEITEM_ALLOCATION_ACTIVE, &
         MAPL_STATEITEM_ALLOCATION_CREATED, operator(==)
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF, only: ESMF_Grid, ESMF_Field, ESMF_TypeKind_Flag
@@ -674,6 +675,83 @@ contains
       @assertEqual(0, st4)
       @assertTrue(same_again)
    end subroutine test_create_then_materialize_keeps_one_field
+
+   ! A created Field a connection has activated is still not realized: it
+   ! counts as created, and materializing completes the same Field in place.
+   @test
+   subroutine test_active_field_still_counts_as_created()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: node_id
+      type(StateItemNode) :: item_node
+      type(GraphStateItem) :: payload, after_payload
+      type(NodeRevision) :: revision
+      type(StateItemDescriptor), pointer :: descriptor
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      class(GraphNode), pointer :: node
+      type(ESMF_Field) :: created, completed
+      type(MAPL_StateItemAllocation) :: active_alloc, completed_alloc
+      logical :: created_when_active, created_after, same_field
+      integer :: status, st1, st2, st3
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+
+      graph = ComponentGraph()
+      node_id = graph%next_node_id(rc=status)
+      item_node = StateItemNode(node_id, payload, revision)
+      call graph%register_node(item_node, rc=status)
+
+      node => graph%get_node(node_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      end select
+      call descriptor%set_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('m'), rc=status)
+      call descriptor%set_characteristic(GEOMETRY_CHARACTERISTIC_KIND, &
+           GeometryCharacteristic(geom_id='1', geom=geom), rc=status)
+      call descriptor%set_characteristic( &
+           HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND, &
+           HorizontalDimsSpecCharacteristic(HORIZONTAL_DIMS_GEOM), rc=status)
+      call descriptor%set_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, &
+           TypeKindCharacteristic('R4'), rc=status)
+
+      call create_field_extension(graph, node_id, 'T', rc=status)
+      @assertEqual(0, status)
+      select type (node)
+      class is (StateItemNode)
+         payload = node%get_payload()
+      end select
+      created = payload%get_field(rc=st1)
+      @assertEqual(0, st1)
+
+      call MAPL_FieldSet(created, &
+           allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, rc=st2)
+      @assertEqual(0, st2)
+      call MAPL_FieldGet(created, allocation_status=active_alloc, rc=st3)
+      @assertEqual(0, st3)
+      @assertTrue(active_alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE)
+      created_when_active = field_extension_is_created(graph, node_id)
+      @assertTrue(created_when_active)
+
+      call materialize_field_extension(graph, node_id, rc=status)
+      @assertEqual(0, status)
+      created_after = field_extension_is_created(graph, node_id)
+      select type (node)
+      class is (StateItemNode)
+         after_payload = node%get_payload()
+      end select
+      completed = after_payload%get_field(rc=st1)
+      call MAPL_FieldGet(completed, allocation_status=completed_alloc, rc=st2)
+      same_field = FieldsAreAliased(created, completed, rc=st3)
+      @assertEqual(0, st1)
+      @assertEqual(0, st2)
+      @assertEqual(0, st3)
+      @assertFalse(created_after)
+      @assertTrue(completed_alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
+      @assertTrue(same_field)
+   end subroutine test_active_field_still_counts_as_created
 
    ! -- bundle links ------------------------------------------------------
 

@@ -40,6 +40,7 @@ module mapl_ExtensionMaterialization_mod
    use mapl_enums_api, only: MAPL_VectorBasisKind, MAPL_VECTOR_BASIS_KIND_NS
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ALLOCATED
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_CREATED
+   use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ACTIVE
    use mapl_enums_api, only: MAPL_StateItemAllocation, operator(==)
    use ESMF, only: ESMF_Field, ESMF_FieldEmptyCreate, ESMF_FieldGet
    use ESMF, only: ESMF_FieldBundleAdd, ESMF_Info, ESMF_InfoGetFromHost, &
@@ -370,7 +371,10 @@ contains
       else
          return
       end if
-      payload_is_created = (alloc_status == MAPL_STATEITEM_ALLOCATION_CREATED)
+      ! ACTIVE (a connection wants the item) is still not yet realized.
+      payload_is_created = &
+           (alloc_status == MAPL_STATEITEM_ALLOCATION_CREATED .or. &
+            alloc_status == MAPL_STATEITEM_ALLOCATION_ACTIVE)
    end function payload_is_created
 
    ! Builds a complete field from the node's descriptor and installs it

@@ -35,6 +35,9 @@ contains
       call graphbuilder_check_unsatisfied_imports(this, unresolved_imports=unresolved, rc=status)
       call report_if_failed(this, 'check_unsatisfied_imports', status)
 
+      call graphbuilder_activate_connected_items(this, rc=status)
+      call report_if_failed(this, 'activate_connected_items', status)
+
       lgr => this%get_logger()
       do i = 1, unresolved%size()
          entry => unresolved%of(i)

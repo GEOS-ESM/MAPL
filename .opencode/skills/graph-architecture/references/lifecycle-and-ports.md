@@ -92,8 +92,9 @@ direct children (`populate_descendants`), each against the forward network;
 below the direct children an import with no producer yet gets no
 own-created fallback, because an ancestor whose connection supplies it
 inserts the right Field and the fallback would replace it. `allocate_internals` allocates each INTERNAL whose
-descriptor is complete by then; an unconnected export stays created, never
-allocated. With the switch on, `populate` also walks the component's
+descriptor is complete by then, and each EXPORT too when the component sets
+`activate_all_exports` (legacy activates and allocates it, consumer or not); any
+other unconnected export stays created, never allocated. With the switch on, `populate` also walks the component's
 export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the
@@ -165,6 +166,17 @@ level's mirroring step reads child state, or it is needlessly mirrored
 upward. Legacy registry calls and graph hooks both run unconditionally;
 `graph_mode()` only gates whether the graph result feeds the real
 `ESMF_State` (see skill `generic-layer-architecture`, `references/interfaces-and-graph-seam.md`, "`GRAPH_MODE_*`" section).
+
+Activation. With the user-state switch on, `run_activate_hook` also calls
+`graphbuilder_activate_connected_items` (`GraphBuilder_ConnectionMatching_smod.F90`):
+for every Match or Simple connection (connect-all is a MatchConnection) it
+marks the graph's created Field or bundle of each matched destination import
+and of the exact-name source export `ACTIVE`, as legacy `Connection%activate`
+does for its specs. A provider that serves only the exports it finds `ACTIVE`
+(ExtData's `get_active_items`) depends on this, and it runs in
+`INIT_ADVERTISE`, before `INIT_REALIZE_PROVIDED`. `payload_is_created` counts
+`ACTIVE` like `CREATED`: the item is still not realized. Nothing is written
+without the switch, and an unconnected export stays `CREATED`.
 
 Provider read-back ordering. A provider that learns a value at realize time
 (ExtData, for the regrid method and the ungridded dims of a file variable)

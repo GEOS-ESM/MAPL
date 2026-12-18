@@ -3441,6 +3441,90 @@ contains
       end if
    end subroutine check_provider_dims
 
+   ! activate_all_exports: legacy activates and allocates every export of the
+   ! component, whether or not anything consumes it. The graph allocates the
+   ! export Field at realize-accepted time only when the flag is set.
+   subroutine check_activate_all_exports(name, activate, expect_allocated)
+      character(*), intent(in) :: name
+      logical, intent(in) :: activate, expect_allocated
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: field
+      type(ESMF_FieldStatus_Flag) :: field_status
+      type(MAPL_StateItemAllocation) :: alloc
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 344, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      spec%misc%activate_all_exports = activate
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      var_spec%itemType = MAPL_STATEITEM_FIELD
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call gb%populate_state(meta, states, status, own_only=.true.)
+      @assertEqual(0, status)
+
+      call gb%allocate_internals(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldGet(field, status=field_status, rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldGet(field, allocation_status=alloc, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(expect_allocated .eqv. &
+           (alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED))
+      @assertTrue(expect_allocated .eqv. &
+           (field_status == ESMF_FIELDSTATUS_COMPLETE))
+   end subroutine check_activate_all_exports
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_activate_all_exports_allocates_unconsumed_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_activate_all_exports('aae_on', activate=.true., &
+           expect_allocated=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_activate_all_exports_allocates_unconsumed_export
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_export_stays_created_without_activate_all_exports(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_activate_all_exports('aae_off', activate=.false., &
+           expect_allocated=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_stays_created_without_activate_all_exports
+
    ! Provider read-back of the vertical stagger, set up as for the ungridded
    ! dims above. The helper checks the harvested descriptor entry and whether
    ! it latched a conflict; the freeze check is not run, because a CENTER or
