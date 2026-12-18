@@ -1948,8 +1948,20 @@ affected scenarios to ready (unless masked: M3).
     mismatch and the legacy path decides; a component may not subscribe
     to its own service. The `AERO` state methods (optics, activation) and
     the CICE surface coupling stay callbacks, after the callback PR.
-  - **Status:** not started (after the develop merge; briefed after the
-    callback PR merges)
+  - **Status:** implemented on `feature/wdboggs/#5597_retirable_service_port`
+    (GitHub issue #5597), not yet merged; ifx ESSENTIAL 80/80. In
+    `GraphBuilder_ServicePort_smod.F90` plus hooks listed in its header.
+    Chosen as recommended in the preflight, pending owner confirmation on
+    #5597: no forward edge for a SERVICE pair; the subscriber's bundle in
+    both its States; the vertical grid compared only for a member with a
+    vertical dimension; failures fatal in `GRAPH` mode and warnings in
+    `both` mode. Scenarios: `service_service` and `service_with_options`
+    with graph-owned user States; new `service_unconnected`; graph-only
+    failure rows `service_with_geom`, `service_duplicate_member`,
+    `service_ungridded_member`, `service_vertical_mismatch`,
+    `service_self_subscription`. Open: NAG and gfortran runs, and the GEOS
+    standalone acceptance cases (#5596). Out of scope as decided: the DU/SS
+    bin split, propagation of unconnected subscriptions, family connects.
 - Owner decisions for `C2-alias-owner` and `C2-alias-nonfield`
   (2026-11-09, from the preflight): one author, two commits (R1, then R2),
   separate reviews. A SERVICE pair is aliased like any bundle (no special
@@ -2739,7 +2751,8 @@ consumed exports for an unfilled DEFERRED entry (develop #5581) but
 raises a conflict on every export. ExtData and History depend on the
 generic transforms by design; plain FIELDBUNDLE gets no transforms
 (as the legacy `StateClassAspect`); SERVICE and STATE are replaced by
-callbacks; id-only geometry pairs stay unsupported.
+callbacks (SERVICE gets temporary graph support first,
+`C2-service-exports`); id-only geometry pairs stay unsupported.
 - `HorizRegrid-ab`: the regrid method (CONSERVE etc.) and a memberless
   bundle's geom are read back. **Status:** done (`daf33749f`; gfortran, ifx
   75/75; NAG all pass at `669b2f45b`).
@@ -3030,7 +3043,7 @@ it may author D1/A4/B5 with sonnet review.
 | C2-alias-nonfield | sonnet | opus | landed 3bb936230 |
 | C2-qualified-src | sonnet | sonnet | qualified src_comp in Wildcard/callback paths |
 | C2-bundle-exports | sonnet | opus | landed 2594dc1fb; graph-created VECTOR (all intents) and BRACKET (export) bundles (SERVICE split out) |
-| C2-service-exports | opus | opus | AFTER the develop merge (owner 2026-11-10); SERVICE members from subscribers; own preflight |
+| C2-service-exports | opus | opus | implemented on the #5597 branch, not merged; SERVICE members from subscribers; own preflight |
 | C2-runphase-args | - | - | dropped (owner 2026-11-10); see C2-runphase-dormant |
 | C2-runphase-dormant | sonnet | sonnet | landed 323b53caf; run-phase method node no longer built at connect |
 | C1-vertical-basic-orientation | sonnet | sonnet | after the develop merge (owner 2026-11-11); Basic grid: no orientation step, inconsistent-alignment warning |

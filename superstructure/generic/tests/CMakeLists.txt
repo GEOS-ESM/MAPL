@@ -208,6 +208,7 @@ set(components_test_srcs
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf
   Test_GraphAddressStability.pf
+  Test_GraphServicePort.pf
 )
 
 add_pfunit_ctest(

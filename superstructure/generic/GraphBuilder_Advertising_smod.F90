@@ -216,6 +216,11 @@ contains
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
                     back=.true.)+1:)
                call create_bundle_extension(graph, id, leaf, _RC)
+            else if (descriptor%get_declared_item_type() == &
+                 MAPL_STATEITEM_SERVICE) then
+               leaf = var_spec%short_name(index(var_spec%short_name, '/', &
+                    back=.true.)+1:)
+               call service_port_create_bundle(graph, id, leaf, _RC)
             end if
          end if
       class default
