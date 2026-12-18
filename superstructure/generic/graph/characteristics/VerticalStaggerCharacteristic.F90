@@ -10,9 +10,9 @@
 ! not a value to compare: the VariableSpec factory turns it into MIRRORED
 ! status. DEFERRED means the component fills it later: from what a provider
 ! recorded on its Field or FieldBundle (harvest), or as NONE when the
-! component has no vertical grid (resolve_deferred). An entry marked as
-! waiting for its provider never takes that NONE, and keeps the first stagger
-! it took.
+! component has no vertical grid (resolve_deferred). A DELEGATED entry
+! (marked as its provider's) never takes that NONE, and keeps the first
+! stagger it took.
 !
 ! A SPECIFIED entry that was declared and differs from the stagger its
 ! provider recorded latches a conflict, raised at freeze because the
@@ -29,7 +29,8 @@
 module mapl_VerticalStaggerCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
-   use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
+   use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, VERTICAL_STAGGER_CHARACTERISTIC_KIND
@@ -52,8 +53,8 @@ module mapl_VerticalStaggerCharacteristic_mod
    type, extends(ValueCharacteristic) :: VerticalStaggerCharacteristic
       private
       type(VerticalStaggerLoc) :: vertical_stagger
-      logical :: waits_for_provider = .false.
-      logical :: from_component_default = .false.
+      ! The value came from a default or the harvest, not a declaration.
+      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => stagger_get_kind
@@ -66,7 +67,6 @@ module mapl_VerticalStaggerCharacteristic_mod
       procedure :: harvest => stagger_harvest
       procedure :: wants_harvest => stagger_wants_harvest
       procedure :: resolution_conflict => stagger_resolution_conflict
-      procedure :: set_waits_for_provider
       procedure :: get_vertical_stagger
    end type VerticalStaggerCharacteristic
 
@@ -166,40 +166,33 @@ contains
       _UNUSED_DUMMY(this)
    end function stagger_is_structural
 
-   subroutine set_waits_for_provider(this)
-      class(VerticalStaggerCharacteristic), intent(inout) :: this
-
-      this%waits_for_provider = .true.
-   end subroutine set_waits_for_provider
-
    ! Declared SPECIFIED entries are read too, to check them against the
-   ! record. A marked entry is filled once: what it took is the provider's
+   ! record. A DELEGATED entry is filled once: what it took is the provider's
    ! value, not a declaration to check a later record against.
    logical function stagger_wants_harvest(this) result(wants)
       class(VerticalStaggerCharacteristic), intent(in) :: this
 
       wants = this%get_status() == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
            (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           .not. this%from_component_default .and. &
-           .not. this%waits_for_provider)
+           .not. this%filled_in)
    end function stagger_wants_harvest
 
-   ! A DEFERRED entry takes what the provider recorded. Otherwise, at
-   ! component scope, a component with no vertical grid has no vertical
-   ! dimension, so NONE; a marked entry waits for its provider instead. A
-   ! declared SPECIFIED entry keeps its value and latches a conflict when the
-   ! provider recorded another.
+   ! A DEFERRED or DELEGATED entry takes what the provider recorded.
+   ! Otherwise, at component scope, a component with no vertical grid has no
+   ! vertical dimension, so a DEFERRED entry is NONE; a DELEGATED one waits
+   ! for its provider instead. A declared SPECIFIED entry keeps its value and
+   ! latches a conflict when the provider recorded another.
    subroutine stagger_resolve_deferred(this, defaults, rc)
       class(VerticalStaggerCharacteristic), intent(inout) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
       integer, optional, intent(out) :: rc
 
       type(VerticalStaggerLoc) :: recorded
+      logical :: delegated
 
       if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
-         if (defaults%has_vert_stagger() .and. &
-              .not. this%from_component_default .and. &
-              .not. this%waits_for_provider) then
+         if (defaults%has_vert_stagger() .and. .not. this%filled_in) then
             recorded = defaults%get_vert_stagger()
             if (recorded%to_string() /= this%vertical_stagger%to_string()) then
                this%recorded_conflict = this%vertical_stagger%to_string() // &
@@ -209,15 +202,18 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      _RETURN_UNLESS(this%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      delegated = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED
+      _RETURN_UNLESS(delegated .or. this%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
 
       if (defaults%has_vert_stagger()) then
          this%vertical_stagger = defaults%get_vert_stagger()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
-      else if (.not. this%waits_for_provider .and. &
+         ! A DEFERRED entry filled from the record is still checked later.
+         if (delegated) this%filled_in = .true.
+      else if (.not. delegated .and. &
            defaults%is_component_scope() .and. .not. defaults%has_vgrid()) then
          this%vertical_stagger = VERTICAL_STAGGER_NONE
-         this%from_component_default = .true.
+         this%filled_in = .true.
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       end if
 
