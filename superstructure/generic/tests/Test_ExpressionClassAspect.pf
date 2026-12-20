@@ -12,7 +12,11 @@ module Test_ExpressionClassAspect
    use mapl_AspectStatus_mod, only: ASPECT_STATUS_MIRRORED, ASPECT_STATUS_SPECIFIED
    use mapl_ClassAspect_mod, only: ClassAspect, to_ClassAspect
    use mapl_ExpressionClassAspect_mod, only: ExpressionClassAspect, check_vertical_stagger_consistency
-   use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION
+   use mapl_FieldClassAspect_mod, only: FieldClassAspect
+   use mapl_ExtensionTransform_mod, only: ExtensionTransform
+   use mapl_ExtensionFamily_mod, only: ExtensionFamily
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
+   use mapl_geom_api
    use gftl2_StringVector
    use mapl_ErrorHandling_mod
    use esmf
@@ -363,5 +367,132 @@ contains
       call make_expr_item(registry, 'A+A', expr_spec=expr_spec, expr_aspect=expr_aspect, rc=status)
       @assertEqual(0, status, 'a reference to a not-yet-registered variable should not block create()')
    end subroutine test_create_skips_variable_not_yet_in_registry
+
+   ! Sets up a registry with one export 'X' of the given item type and an
+   ! expression item 'expr' = 'X', then connects the expression to its input
+   ! the way the legacy connect does (make_transform). Returns the family of
+   ! 'X' so the caller can inspect the extensions that make_transform added.
+   subroutine connect_expression_to_input(registry, input_itemtype, input_units, expr_units, input_typekind, expr_typekind, rc)
+      type(StateRegistry), target, intent(inout) :: registry
+      type(ESMF_StateItem_Flag), intent(in) :: input_itemtype
+      character(*), intent(in) :: input_units, expr_units
+      type(ESMF_TypeKind_Flag), intent(in) :: input_typekind, expr_typekind
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_HConfig) :: hconfig
+      type(mapl_MaplGeom) :: mapl_geom
+      type(mapl_GeomManager), pointer :: geom_mgr
+      type(ESMF_Geom) :: geom
+      type(VariableSpec) :: var_spec
+      type(StateItemSpec), target :: input_spec, expr_spec
+      type(AspectMap), pointer :: aspects
+      class(StateItemAspect), pointer :: class_aspect
+      class(ExtensionTransform), allocatable :: transform
+      type(FieldClassAspect) :: dst
+
+      geom_mgr => mapl_get_geom_manager()
+      hconfig = ESMF_HConfigCreate(content="{class: latlon, im_world: 12, jm_world: 13, pole: PC, dateline: DC}", _RC)
+      mapl_geom = geom_mgr%get_mapl_geom(hconfig, _RC)
+      geom = mapl_geom%get_geom()
+      call ESMF_HConfigDestroy(hconfig)
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, 'X', itemtype=input_itemtype, &
+           geom=geom, units=input_units, typekind=input_typekind, vertical_stagger=VERTICAL_STAGGER_NONE, &
+           bracket_size=2, _RC)
+      input_spec = var_spec%make_StateItemSpec(registry, _RC)
+      call input_spec%create(_RC)
+      call registry%add_primary_spec(VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, 'X'), input_spec, _RC)
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, 'expr', itemtype=MAPL_STATEITEM_EXPRESSION, &
+           expression='X', geom=geom, units=expr_units, typekind=expr_typekind, &
+           vertical_stagger=VERTICAL_STAGGER_NONE, _RC)
+      expr_spec = var_spec%make_StateItemSpec(registry, _RC)
+      call expr_spec%create(_RC)
+      aspects => expr_spec%get_aspects()
+      class_aspect => to_ClassAspect(aspects, _RC)
+      allocate(transform, source=class_aspect%make_transform(dst, aspects, rc=status))
+      _VERIFY(status)
+
+      _RETURN(_SUCCESS)
+   end subroutine connect_expression_to_input
+
+   ! Every extension the connect added for input X must be resolved, or
+   ! StateRegistry%allocate skips it and its Field never gets data.
+   subroutine assert_extensions_allocate(registry, expected_variants, rc)
+      type(StateRegistry), target, intent(inout) :: registry
+      integer, intent(in) :: expected_variants
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i
+      type(ExtensionFamily), pointer :: family
+      type(StateItemSpec), pointer :: spec
+
+      family => registry%get_extension_family(VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, 'X'), _RC)
+      @assertEqual(expected_variants, family%num_variants())
+      do i = 2, family%num_variants()
+         spec => family%get_spec(i)
+         @assertFalse(spec%has_deferred_aspects(), 'extension of an expression input has deferred aspects')
+      end do
+
+      call registry%allocate(_RC)
+      do i = 2, family%num_variants()
+         spec => family%get_spec(i)
+         @assertTrue(spec%is_allocated(), 'extension of an expression input was not allocated')
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine assert_extensions_allocate
+
+   ! A BRACKET input is extended to a plain Field that takes the goal spec's
+   ! class aspect; that aspect must be resolved or the extension is never
+   ! allocated.
+   @test
+   subroutine test_bracket_input_extension_is_allocated()
+      type(StateRegistry), target :: registry
+      integer :: status
+
+      registry = StateRegistry('test')
+      call connect_expression_to_input(registry, MAPL_STATEITEM_BRACKET, '1', '1', &
+           ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R4, _RC)
+      call assert_extensions_allocate(registry, 2, _RC)
+   end subroutine test_bracket_input_extension_is_allocated
+
+   ! A FIELD input that needs a units conversion is extended by a coupler;
+   ! its extension must be allocated as well.
+   @test
+   subroutine test_field_input_units_extension_is_allocated()
+      type(StateRegistry), target :: registry
+      integer :: status
+
+      registry = StateRegistry('test')
+      call connect_expression_to_input(registry, MAPL_STATEITEM_FIELD, 'm', 'km', &
+           ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R4, _RC)
+      call assert_extensions_allocate(registry, 2, _RC)
+   end subroutine test_field_input_units_extension_is_allocated
+
+   ! A FIELD input that needs a typekind conversion (R8 source, R4 expression).
+   @test
+   subroutine test_field_input_typekind_extension_is_allocated()
+      type(StateRegistry), target :: registry
+      integer :: status
+
+      registry = StateRegistry('test')
+      call connect_expression_to_input(registry, MAPL_STATEITEM_FIELD, '1', '1', &
+           ESMF_TYPEKIND_R8, ESMF_TYPEKIND_R4, _RC)
+      call assert_extensions_allocate(registry, 2, _RC)
+   end subroutine test_field_input_typekind_extension_is_allocated
+
+   ! A FIELD input that needs a units and a typekind conversion (a chain).
+   @test
+   subroutine test_field_input_units_typekind_chain_is_allocated()
+      type(StateRegistry), target :: registry
+      integer :: status
+
+      registry = StateRegistry('test')
+      call connect_expression_to_input(registry, MAPL_STATEITEM_FIELD, 'm', 'km', &
+           ESMF_TYPEKIND_R8, ESMF_TYPEKIND_R4, _RC)
+      call assert_extensions_allocate(registry, 3, _RC)
+   end subroutine test_field_input_units_typekind_chain_is_allocated
 
 end module Test_ExpressionClassAspect

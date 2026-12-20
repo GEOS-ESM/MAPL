@@ -14,101 +14,137 @@ module Test_TimeInterpolateTransform
 contains
 
    @test(type=ESMF_TestMethod, npes=[1])
-   ! Verify that the interpolation of an empty bracket with
-   ! weights=[7.]  produces a constant field with value 7.
-   subroutine test_interp_constant(this)
+   ! alpha=0 returns the left bracket; an undefined right bracket is ignored.
+   subroutine test_interp_alpha_zero(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      type(ESMF_State) :: importState, exportState
-      type(ESMF_FieldBundle) :: bracket
-      type(ESMF_Field) :: f
-      type(TimeinterpolateTransform) :: transform
-      type(ESMF_Clock) :: clock
-      type(ESMF_Geom) :: geom
-      type(ESMF_Grid) :: grid
       integer :: status
-      real(kind=ESMF_KIND_R4), pointer :: x(:)
+      real(kind=ESMF_KIND_R4) :: y(1)
 
-      importState = ESMF_StateCreate(_RC)
-      exportState = ESMF_StateCreate(_RC)
-
-      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, _RC)
-      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
-
-      call ESMF_StateAdd(importState, [bracket], _RC)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[7.0], _RC)
-
-      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
-      geom = ESMF_GeomCreate(grid, _RC)
-      f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
-      call ESMF_FieldEmptySet(f, geom=geom, _RC)
-      call ESMF_FieldEmptyComplete(f, typekind=ESMF_TYPEKIND_R4, _RC)
-      call ESMF_StateAdd(exportState, [f], _RC)
-
-      call transform%update(importState, exportState, clock, _RC)
-
-      call assign_fptr(f, x, _RC)
-      @assert_that(x, every_item(is(equal_to(7.))))
-
-      call ESMF_FieldDestroy(f, _RC)
-      call ESMF_FieldBundleDestroy(bracket, _RC)
-      call ESMF_StateDestroy(importState, _RC)
-      call ESMF_StateDestroy(exportState, _RC)
-      call ESMF_GridDestroy(grid, _RC)
-      call ESMF_GeomDestroy(geom, _RC)
-      
-   end subroutine test_interp_constant
+      call interpolate_constant_r4([0.0, 1.0, 0.0], 7.0_ESMF_KIND_R4, MAPL_UNDEFINED_REAL, y, _RC)
+      @assert_that(y(1), is(equal_to(7.0_ESMF_KIND_R4)))
+   end subroutine test_interp_alpha_zero
 
    @test(type=ESMF_TestMethod, npes=[1])
-   ! Verify that the interpolation of an empty bracket with
-   ! weights=[7.]  produces a constant field with value 7.
-   subroutine test_interp_constant_r8(this)
+   ! alpha=0 returns the left bracket (R8); an undefined right bracket is ignored.
+   subroutine test_interp_alpha_zero_r8(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      type(ESMF_State) :: importState, exportState
-      type(ESMF_FieldBundle) :: bracket
-      type(ESMF_Field) :: f
-      type(TimeinterpolateTransform) :: transform
-      type(ESMF_Clock) :: clock
-      type(ESMF_Geom) :: geom
-      type(ESMF_Grid) :: grid
       integer :: status
-      real(kind=ESMF_KIND_R8), pointer :: x(:)
+      real(kind=ESMF_KIND_R8) :: y(1)
 
-      importState = ESMF_StateCreate(_RC)
-      exportState = ESMF_StateCreate(_RC)
+      call interpolate_constant_r8([0.0, 1.0, 0.0], 7.0_ESMF_KIND_R8, MAPL_UNDEFINED_REAL64, y, _RC)
+      @assert_that(y(1), is(equal_to(7.0_ESMF_KIND_R8)))
+   end subroutine test_interp_alpha_zero_r8
 
-      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, _RC)
-      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! alpha=1 returns the right bracket; an undefined left bracket is ignored.
+   subroutine test_interp_alpha_one(this)
+      class(ESMF_TestMethod), intent(inout) :: this
 
-      call ESMF_StateAdd(importState, [bracket], _RC)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[7.0], _RC)
+      integer :: status
+      real(kind=ESMF_KIND_R4) :: y(1)
 
-      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
-      geom = ESMF_GeomCreate(grid, _RC)
-      f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
-      call ESMF_FieldEmptySet(f, geom=geom, _RC)
-      call ESMF_FieldEmptyComplete(f, typekind=ESMF_TYPEKIND_R8, _RC)
-      call ESMF_StateAdd(exportState, [f], _RC)
+      call interpolate_constant_r4([0.0, 1.0, 1.0], MAPL_UNDEFINED_REAL, 9.0_ESMF_KIND_R4, y, _RC)
+      @assert_that(y(1), is(equal_to(9.0_ESMF_KIND_R4)))
+   end subroutine test_interp_alpha_one
 
-      call transform%update(importState, exportState, clock, _RC)
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! weights=[1., 3., 0.25], L=2, R=4: (2 + 0.25*(4-2))*3 + 1 = 8.5
+   subroutine test_interp_scale_offset(this)
+      class(ESMF_TestMethod), intent(inout) :: this
 
-      call assign_fptr(f, x, _RC)
-      @assert_that(x, every_item(is(equal_to(7.0_ESMF_KIND_R8))))
+      integer :: status
+      real(kind=ESMF_KIND_R4) :: y(1)
 
-      call ESMF_FieldDestroy(f, _RC)
-      call ESMF_FieldBundleDestroy(bracket, _RC)
-      call ESMF_StateDestroy(importState, _RC)
-      call ESMF_StateDestroy(exportState, _RC)
-      call ESMF_GridDestroy(grid, _RC)
-      call ESMF_GeomDestroy(geom, _RC)
-      
-   end subroutine test_interp_constant_r8
+      call interpolate_constant_r4([1.0, 3.0, 0.25], 2.0_ESMF_KIND_R4, 4.0_ESMF_KIND_R4, y, _RC)
+      @assert_that(y(1), is(equal_to(8.5_ESMF_KIND_R4)))
+   end subroutine test_interp_scale_offset
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! weights=[1., 3., 0.25], L=2, R=4 (R8): (2 + 0.25*(4-2))*3 + 1 = 8.5
+   subroutine test_interp_scale_offset_r8(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R8) :: y(1)
+
+      call interpolate_constant_r8([1.0, 3.0, 0.25], 2.0_ESMF_KIND_R8, 4.0_ESMF_KIND_R8, y, _RC)
+      @assert_that(y(1), is(equal_to(8.5_ESMF_KIND_R8)))
+   end subroutine test_interp_scale_offset_r8
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Scale is applied with zero offset: weights=[0., 2., 0.5], L=2, R=4 gives 6.
+   subroutine test_interp_scale_only(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R4) :: y(1)
+
+      call interpolate_constant_r4([0.0, 2.0, 0.5], 2.0_ESMF_KIND_R4, 4.0_ESMF_KIND_R4, y, _RC)
+      @assert_that(y(1), is(equal_to(6.0_ESMF_KIND_R4)))
+   end subroutine test_interp_scale_only
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Vector bracket [u_left, v_left, u_right, v_right] = [1, 10, 3, 30] with
+   ! weights=[0., 2., 0.5] gives u = (1 + 0.5*2)*2 = 4 and v = (10 + 0.5*20)*2 = 40.
+   subroutine test_interp_vector(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R4) :: u(1), v(1)
+
+      call interpolate_vector_r4([0.0, 2.0, 0.5], u, v, _RC)
+      @assert_that(u(1), is(equal_to(4.0_ESMF_KIND_R4)))
+      @assert_that(v(1), is(equal_to(40.0_ESMF_KIND_R4)))
+   end subroutine test_interp_vector
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Vector bracket with alpha=0 returns the left components; undefined
+   ! right components are ignored.
+   subroutine test_interp_vector_alpha_zero(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R4) :: u(1), v(1)
+
+      call interpolate_vector_r4([0.0, 1.0, 0.0], u, v, right_undef=.true., _RC)
+      @assert_that(u(1), is(equal_to(1.0_ESMF_KIND_R4)))
+      @assert_that(v(1), is(equal_to(10.0_ESMF_KIND_R4)))
+   end subroutine test_interp_vector_alpha_zero
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Vector bracket [u_left, v_left, u_right, v_right] = [1, 10, 3, 30] with
+   ! weights=[0., 2., 0.5] gives u = (1 + 0.5*2)*2 = 4 and v = (10 + 0.5*20)*2 = 40.
+   subroutine test_interp_vector_r8(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R8) :: u(1), v(1)
+
+      call interpolate_vector_r8([0.0, 2.0, 0.5], u, v, _RC)
+      @assert_that(u(1), is(equal_to(4.0_ESMF_KIND_R8)))
+      @assert_that(v(1), is(equal_to(40.0_ESMF_KIND_R8)))
+   end subroutine test_interp_vector_r8
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Vector bracket with alpha=0 returns the left components; undefined
+   ! right components are ignored.
+   subroutine test_interp_vector_alpha_zero_r8(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      real(kind=ESMF_KIND_R8) :: u(1), v(1)
+
+      call interpolate_vector_r8([0.0, 1.0, 0.0], u, v, right_undef=.true., _RC)
+      @assert_that(u(1), is(equal_to(1.0_ESMF_KIND_R8)))
+      @assert_that(v(1), is(equal_to(10.0_ESMF_KIND_R8)))
+   end subroutine test_interp_vector_alpha_zero_r8
 
    @test(type=ESMF_TestMethod, npes=[1])
    ! Verify that the interpolation of an bracket with
-   ! weights=[1., 0.5, 0.5] and constant fields with values 2 and 4 produces
-   ! a constant field with value 1. + (0.5 * 2) + (0.5 * 4) = 4.
+   ! weights=[1., 1., 0.5] and constant fields with values 2 and 4 produces
+   ! a constant field with value (2 + 0.5*(4-2))*1 + 1 = 4.
    subroutine test_interp_midway(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
@@ -139,7 +175,7 @@ contains
       bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
       call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
       call ESMF_StateAdd(importState, [bracket], _RC)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 0.5, 0.5], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 1.0, 0.5], _RC)
 
 
       f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
@@ -200,7 +236,7 @@ contains
       bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
       call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
       call ESMF_StateAdd(importState, [bracket], _RC)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 0.5, 0.5], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 1.0, 0.5], _RC)
 
       f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
       call ESMF_FieldEmptySet(f, geom=geom, _RC)
@@ -224,5 +260,263 @@ contains
       call ESMF_GeomDestroy(geom, _RC)
       
    end subroutine test_mapl_undef
+
+   ! Interpolate constant left/right brackets through the transform; y is
+   ! one element of the result.
+   subroutine interpolate_constant_r4(weights, left, right, y, rc)
+      real, intent(in) :: weights(:)
+      real(kind=ESMF_KIND_R4), intent(in) :: left, right
+      real(kind=ESMF_KIND_R4), intent(out) :: y(1)
+      integer, intent(out) :: rc
+
+      type(ESMF_State) :: importState, exportState
+      type(ESMF_FieldBundle) :: bracket
+      type(ESMF_Field) :: f, b(2)
+      type(TimeinterpolateTransform) :: transform
+      type(ESMF_Clock) :: clock
+      type(ESMF_Geom) :: geom
+      type(ESMF_Grid) :: grid
+      integer :: status
+      real(kind=ESMF_KIND_R4), pointer :: x(:)
+
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
+      geom = ESMF_GeomCreate(grid, _RC)
+
+      b(1) = ESMF_FieldEmptyCreate(name='b', _RC)
+      b(2) = ESMF_FieldEmptyCreate(name='b', _RC)
+      call ESMF_FieldEmptySet(b(1), geom=geom, _RC)
+      call ESMF_FieldEmptySet(b(2), geom=geom, _RC)
+      call ESMF_FieldEmptyComplete(b(1), typekind=ESMF_TYPEKIND_R4, _RC)
+      call ESMF_FieldEmptyComplete(b(2), typekind=ESMF_TYPEKIND_R4, _RC)
+      call assign_fptr(b(1), x, _RC)
+      x = left
+      call assign_fptr(b(2), x, _RC)
+      x = right
+      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
+      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
+      call ESMF_StateAdd(importState, [bracket], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=weights, _RC)
+
+      f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
+      call ESMF_FieldEmptySet(f, geom=geom, _RC)
+      call ESMF_FieldEmptyComplete(f, typekind=ESMF_TYPEKIND_R4, _RC)
+      call ESMF_StateAdd(exportState, [f], _RC)
+
+      call transform%update(importState, exportState, clock, _RC)
+
+      call assign_fptr(f, x, _RC)
+      y(1) = x(1)
+
+      call ESMF_FieldDestroy(f, _RC)
+      call ESMF_FieldDestroy(b(1), _RC)
+      call ESMF_FieldDestroy(b(2), _RC)
+      call ESMF_FieldBundleDestroy(bracket, _RC)
+      call ESMF_StateDestroy(importState, _RC)
+      call ESMF_StateDestroy(exportState, _RC)
+      call ESMF_GridDestroy(grid, _RC)
+      call ESMF_GeomDestroy(geom, _RC)
+      rc = ESMF_SUCCESS
+   end subroutine interpolate_constant_r4
+
+   ! Interpolate constant left/right brackets through the transform; y is
+   ! one element of the result.
+   subroutine interpolate_constant_r8(weights, left, right, y, rc)
+      real, intent(in) :: weights(:)
+      real(kind=ESMF_KIND_R8), intent(in) :: left, right
+      real(kind=ESMF_KIND_R8), intent(out) :: y(1)
+      integer, intent(out) :: rc
+
+      type(ESMF_State) :: importState, exportState
+      type(ESMF_FieldBundle) :: bracket
+      type(ESMF_Field) :: f, b(2)
+      type(TimeinterpolateTransform) :: transform
+      type(ESMF_Clock) :: clock
+      type(ESMF_Geom) :: geom
+      type(ESMF_Grid) :: grid
+      integer :: status
+      real(kind=ESMF_KIND_R8), pointer :: x(:)
+
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
+      geom = ESMF_GeomCreate(grid, _RC)
+
+      b(1) = ESMF_FieldEmptyCreate(name='b', _RC)
+      b(2) = ESMF_FieldEmptyCreate(name='b', _RC)
+      call ESMF_FieldEmptySet(b(1), geom=geom, _RC)
+      call ESMF_FieldEmptySet(b(2), geom=geom, _RC)
+      call ESMF_FieldEmptyComplete(b(1), typekind=ESMF_TYPEKIND_R8, _RC)
+      call ESMF_FieldEmptyComplete(b(2), typekind=ESMF_TYPEKIND_R8, _RC)
+      call assign_fptr(b(1), x, _RC)
+      x = left
+      call assign_fptr(b(2), x, _RC)
+      x = right
+      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
+      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
+      call ESMF_StateAdd(importState, [bracket], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=weights, _RC)
+
+      f = ESMF_FieldEmptyCreate(name=COUPLER_EXPORT_NAME, _RC)
+      call ESMF_FieldEmptySet(f, geom=geom, _RC)
+      call ESMF_FieldEmptyComplete(f, typekind=ESMF_TYPEKIND_R8, _RC)
+      call ESMF_StateAdd(exportState, [f], _RC)
+
+      call transform%update(importState, exportState, clock, _RC)
+
+      call assign_fptr(f, x, _RC)
+      y(1) = x(1)
+
+      call ESMF_FieldDestroy(f, _RC)
+      call ESMF_FieldDestroy(b(1), _RC)
+      call ESMF_FieldDestroy(b(2), _RC)
+      call ESMF_FieldBundleDestroy(bracket, _RC)
+      call ESMF_StateDestroy(importState, _RC)
+      call ESMF_StateDestroy(exportState, _RC)
+      call ESMF_GridDestroy(grid, _RC)
+      call ESMF_GeomDestroy(geom, _RC)
+      rc = ESMF_SUCCESS
+   end subroutine interpolate_constant_r8
+
+   ! Interpolate a 4-field vector bracket [u_left, v_left, u_right, v_right]
+   ! = [1, 10, 3, 30] (right fields undefined if right_undef) into a 2-field
+   ! vector export; u, v are one element of each result component.
+   subroutine interpolate_vector_r4(weights, u, v, right_undef, rc)
+      real, intent(in) :: weights(:)
+      real(kind=ESMF_KIND_R4), intent(out) :: u(1), v(1)
+      logical, optional, intent(in) :: right_undef
+      integer, intent(out) :: rc
+
+      type(ESMF_State) :: importState, exportState
+      type(ESMF_FieldBundle) :: bracket, vec_out
+      type(ESMF_Field) :: b(4), o(2)
+      type(TimeinterpolateTransform) :: transform
+      type(ESMF_Clock) :: clock
+      type(ESMF_Geom) :: geom
+      type(ESMF_Grid) :: grid
+      integer :: status, i
+      real(kind=ESMF_KIND_R4), pointer :: x(:)
+      real(kind=ESMF_KIND_R4), parameter :: vals(4) = [1., 10., 3., 30.]
+
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
+      geom = ESMF_GeomCreate(grid, _RC)
+
+      do i = 1, 4
+         b(i) = ESMF_FieldEmptyCreate(name='b', _RC)
+         call ESMF_FieldEmptySet(b(i), geom=geom, _RC)
+         call ESMF_FieldEmptyComplete(b(i), typekind=ESMF_TYPEKIND_R4, _RC)
+         call assign_fptr(b(i), x, _RC)
+         x = vals(i)
+         if (present(right_undef)) then
+            if (right_undef .and. i > 2) x = MAPL_UNDEFINED_REAL
+         end if
+      end do
+      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
+      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
+      call ESMF_StateAdd(importState, [bracket], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=weights, _RC)
+
+      do i = 1, 2
+         o(i) = ESMF_FieldEmptyCreate(name='o', _RC)
+         call ESMF_FieldEmptySet(o(i), geom=geom, _RC)
+         call ESMF_FieldEmptyComplete(o(i), typekind=ESMF_TYPEKIND_R4, _RC)
+      end do
+      vec_out = ESMF_FieldBundleCreate(name=COUPLER_EXPORT_NAME, multiflag=.true., fieldList=o, _RC)
+      call ESMF_StateAdd(exportState, [vec_out], _RC)
+
+      call transform%update(importState, exportState, clock, _RC)
+
+      call assign_fptr(o(1), x, _RC)
+      u(1) = x(1)
+      call assign_fptr(o(2), x, _RC)
+      v(1) = x(1)
+
+      do i = 1, 4
+         call ESMF_FieldDestroy(b(i), _RC)
+      end do
+      do i = 1, 2
+         call ESMF_FieldDestroy(o(i), _RC)
+      end do
+      call ESMF_FieldBundleDestroy(bracket, _RC)
+      call ESMF_FieldBundleDestroy(vec_out, _RC)
+      call ESMF_StateDestroy(importState, _RC)
+      call ESMF_StateDestroy(exportState, _RC)
+      call ESMF_GridDestroy(grid, _RC)
+      call ESMF_GeomDestroy(geom, _RC)
+      rc = ESMF_SUCCESS
+   end subroutine interpolate_vector_r4
+
+   ! Interpolate a 4-field vector bracket [u_left, v_left, u_right, v_right]
+   ! = [1, 10, 3, 30] (right fields undefined if right_undef) into a 2-field
+   ! vector export; u, v are one element of each result component.
+   subroutine interpolate_vector_r8(weights, u, v, right_undef, rc)
+      real, intent(in) :: weights(:)
+      real(kind=ESMF_KIND_R8), intent(out) :: u(1), v(1)
+      logical, optional, intent(in) :: right_undef
+      integer, intent(out) :: rc
+
+      type(ESMF_State) :: importState, exportState
+      type(ESMF_FieldBundle) :: bracket, vec_out
+      type(ESMF_Field) :: b(4), o(2)
+      type(TimeinterpolateTransform) :: transform
+      type(ESMF_Clock) :: clock
+      type(ESMF_Geom) :: geom
+      type(ESMF_Grid) :: grid
+      integer :: status, i
+      real(kind=ESMF_KIND_R8), pointer :: x(:)
+      real(kind=ESMF_KIND_R8), parameter :: vals(4) = [1., 10., 3., 30.]
+
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[4,4], name='I_AM_GROOT', _RC)
+      geom = ESMF_GeomCreate(grid, _RC)
+
+      do i = 1, 4
+         b(i) = ESMF_FieldEmptyCreate(name='b', _RC)
+         call ESMF_FieldEmptySet(b(i), geom=geom, _RC)
+         call ESMF_FieldEmptyComplete(b(i), typekind=ESMF_TYPEKIND_R8, _RC)
+         call assign_fptr(b(i), x, _RC)
+         x = vals(i)
+         if (present(right_undef)) then
+            if (right_undef .and. i > 2) x = MAPL_UNDEFINED_REAL64
+         end if
+      end do
+      bracket = ESMF_FieldBundleCreate(name=COUPLER_IMPORT_NAME, multiflag=.true., fieldList=b, _RC)
+      call MAPL_FieldBundleSet(bracket, bracket_updated=.true., _RC)
+      call ESMF_StateAdd(importState, [bracket], _RC)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=weights, _RC)
+
+      do i = 1, 2
+         o(i) = ESMF_FieldEmptyCreate(name='o', _RC)
+         call ESMF_FieldEmptySet(o(i), geom=geom, _RC)
+         call ESMF_FieldEmptyComplete(o(i), typekind=ESMF_TYPEKIND_R8, _RC)
+      end do
+      vec_out = ESMF_FieldBundleCreate(name=COUPLER_EXPORT_NAME, multiflag=.true., fieldList=o, _RC)
+      call ESMF_StateAdd(exportState, [vec_out], _RC)
+
+      call transform%update(importState, exportState, clock, _RC)
+
+      call assign_fptr(o(1), x, _RC)
+      u(1) = x(1)
+      call assign_fptr(o(2), x, _RC)
+      v(1) = x(1)
+
+      do i = 1, 4
+         call ESMF_FieldDestroy(b(i), _RC)
+      end do
+      do i = 1, 2
+         call ESMF_FieldDestroy(o(i), _RC)
+      end do
+      call ESMF_FieldBundleDestroy(bracket, _RC)
+      call ESMF_FieldBundleDestroy(vec_out, _RC)
+      call ESMF_StateDestroy(importState, _RC)
+      call ESMF_StateDestroy(exportState, _RC)
+      call ESMF_GridDestroy(grid, _RC)
+      call ESMF_GeomDestroy(geom, _RC)
+      rc = ESMF_SUCCESS
+   end subroutine interpolate_vector_r8
 
 end module Test_TimeInterpolateTransform

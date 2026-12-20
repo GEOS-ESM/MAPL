@@ -8,6 +8,10 @@ module mapl_esmf_info_keys_mod
    public :: INFO_SHARED_NAMESPACE
    public :: INFO_PRIVATE_NAMESPACE
    public :: INFO_INTERNAL_NAMESPACE
+   public :: INFO_CALLBACK_NAMESPACE
+   public :: KEY_CALLBACK_INTERFACE
+   public :: KEY_CALLBACK_HANDLER
+   public :: KEY_CALLBACK_CHECKED
    public :: KEY_UNGRIDDED_DIMS
    public :: KEY_VERT_DIM
    public :: KEY_VERT_GRID
@@ -31,6 +35,7 @@ module mapl_esmf_info_keys_mod
    public :: KEY_CONSERVATION_METADATA
    public :: KEY_FIELDBUNDLETYPE_FLAG
    public :: KEY_HAS_GEOM
+   public :: KEY_STATE_ITEM_VARIANT
    public :: KEY_NORMALIZATION_METADATA
    public :: KEY_QUANTITY_TYPE_METADATA
    public :: VAR_LIST_KEY
@@ -48,6 +53,7 @@ module mapl_esmf_info_keys_mod
    public :: KEY_MISSING_VALUE
    public :: KEY_REGRIDDER_PARAM
    public :: KEY_RESTART_MODE
+   public :: KEY_BOOTSTRAPPED
    public :: KEY_UNDEF_VALUE
    public :: KEY_VERT_ALIGNMENT
    public :: KEY_VGRID_ID
@@ -59,6 +65,17 @@ module mapl_esmf_info_keys_mod
    character(len=*), parameter :: INFO_SHARED_NAMESPACE   = PREFIX // '/shared'
    character(len=*), parameter :: INFO_PRIVATE_NAMESPACE  = PREFIX // '/private'
    character(len=*), parameter :: INFO_INTERNAL_NAMESPACE = PREFIX // '/internal'
+   character(len=*), parameter :: INFO_CALLBACK_NAMESPACE = PREFIX // '/callback'
+
+   ! Callback State info keys (relative to INFO_CALLBACK_NAMESPACE, not
+   ! INFO_SHARED_NAMESPACE: a callback State's own recorded interface
+   ! name is framework bookkeeping, not a shared user-visible attribute).
+   character(len=*), parameter :: KEY_CALLBACK_INTERFACE = '/interface'
+   ! The owning Handler component's name, for conformance reports, and
+   ! whether the State has already passed its conformance check, which is a
+   ! parent key holding one flag per Invoker interface.
+   character(len=*), parameter :: KEY_CALLBACK_HANDLER = '/handler'
+   character(len=*), parameter :: KEY_CALLBACK_CHECKED = '/checked'
 
    character(len=*), parameter :: KEY_UNGRIDDED_DIMS = '/ungridded_dims'
    character(len=*), parameter :: KEY_VERT_DIM = '/vertical_dim'
@@ -91,6 +108,7 @@ module mapl_esmf_info_keys_mod
    character(len=*), parameter :: KEY_CONSERVATION_METADATA = "/conservation_metadata"
    character(len=*), parameter :: KEY_FIELDBUNDLETYPE_FLAG = '/MAPL_FieldBundleType_Flag'
    character(len=*), parameter :: KEY_HAS_GEOM = "/has_geom"
+   character(len=*), parameter :: KEY_STATE_ITEM_VARIANT = PREFIX // "/GraphStateItem/variant"
    character(len=*), parameter :: KEY_NORMALIZATION_METADATA = "/normalization_metadata"
    character(len=*), parameter :: KEY_QUANTITY_TYPE_METADATA = "/quantity_type_metadata"
 
@@ -112,6 +130,7 @@ module mapl_esmf_info_keys_mod
    character(len=*), parameter :: KEY_MISSING_VALUE = '/missing_value'
    character(len=*), parameter :: KEY_REGRIDDER_PARAM = '/EsmfRegridderParam'
    character(len=*), parameter :: KEY_RESTART_MODE = '/restart_mode'
+   character(len=*), parameter :: KEY_BOOTSTRAPPED = '/bootstrapped'
    character(len=*), parameter :: KEY_UNDEF_VALUE = '/undef_value'
    character(len=*), parameter :: KEY_VERT_ALIGNMENT = '/vert_alignment'
    character(len=*), parameter :: KEY_VGRID_ID = '/vgrid_id'

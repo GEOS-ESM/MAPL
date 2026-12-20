@@ -65,6 +65,7 @@ module mapl_StateRegistry_mod
       procedure :: get_extension_family
       procedure :: get_specs
       procedure :: get_primary_spec
+      procedure :: declares_callback
 
       procedure :: has_subregistry
       procedure :: get_subregistry_by_name
@@ -223,6 +224,16 @@ module mapl_StateRegistry_mod
          type(VirtualConnectionPt), intent(in) :: virtual_pt
          integer, optional, intent(out) :: rc
       end function get_specs
+
+      ! True when any spec in the family at virtual_pt carries the callback
+      ! flag. Only the primary spec of a variable that declares a
+      ! callback_interface carries it; extensions made later do not. False
+      ! for a virtual point this registry does not hold.
+      module function declares_callback(this, virtual_pt) result(declares)
+         logical :: declares
+         class(StateRegistry), target, intent(in) :: this
+         type(VirtualConnectionPt), intent(in) :: virtual_pt
+      end function declares_callback
 
       recursive module function extend(registry, v_pt, goal_spec, rc) result(extension)
          type(StateItemSpec), pointer :: extension

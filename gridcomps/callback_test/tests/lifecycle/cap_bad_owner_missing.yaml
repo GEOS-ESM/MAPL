@@ -1,0 +1,23 @@
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 4
+      jm_world: 3
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  children:
+    OWNER_A: {config_file: lifecycle/owner_a_missing_attribute.yaml}
+    INVOKER: {config_file: lifecycle/invoker.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {all_unsatisfied: true, src_comp: OWNER_A, dst_comp: INVOKER}

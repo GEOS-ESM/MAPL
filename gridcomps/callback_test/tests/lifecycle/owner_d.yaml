@@ -1,0 +1,25 @@
+# Like owner A, but the callback State is named TRACER_HANDLER.
+mapl:
+  states:
+    internal:
+      DU001: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      TRACER_HANDLER:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: DU001, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: DU001
+  callback_state: TRACER_HANDLER
+  air_mass: 1.0
+  mix_like: heat
+  initial: [3.0, 0.0]
+  source: 1.0
+  attach_methods: true
