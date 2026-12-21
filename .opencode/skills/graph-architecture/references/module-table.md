@@ -32,7 +32,7 @@ files at the top level, and subdirectories `characteristics/`,
 | `StateItemNodeWalk.F90` | `for_each_state_item_node(graph, op, rc)` (`mapl_StateItemNodeWalk_mod`): calls `op` on each `StateItemNode` among `graph%get_node_ids()` (that graph's own nodes only, in `NodeIdSet` order), skipping an id with no node or a node of another class; a failing `op` stops the walk |
 | `ItemClassPredicates.F90` | `is_graph_creatable_class(item_class)` (`mapl_ItemClassPredicates_mod`): true for FIELD, VECTOR and BRACKET, the item classes the graph creates a payload for (SERVICE, STATE and the rest are outside the set). Not `pure`: ESMF's `==` on `ESMF_StateItem_Flag` is not |
 | `UnownedGeom.F90` | `get_unowned_geom(geom, unowned, rc)`: for a geom read from an `ESMF_FieldBundle` (the bundle's own wrapper, freed by ESMF when the bundle goes empty), the `GeomManager` geom with the same MAPL geom id and an equal grid (`ESMF_GridMatch` EXACT or better, since ids minted outside the manager can coincide), else a new wrapper of the grid or mesh. Used wherever the graph keeps a bundle's geom: harvest, `ensure_output_members`, `HorizontalBundleRegridTransform`'s cached regridder geoms |
-| `GraphOwnsUserStates.F90` | Test-only switch `set_graph_owns_user_states` (off by default); `graph_populates_user_states()` is the switch AND `GRAPH` mode, and every gate asks that, never the bare switch |
+| `GraphOwnsUserStates.F90` | Switch `set_graph_owns_user_states` (off by default); `graph_populates_user_states()` is the switch AND `GRAPH` mode, and every gate asks that, never the bare switch |
 | `GraphMode.F90` | `registry` / `graph` / `both` selector (`mapl_GraphMode_mod`) |
 | `StringSortUtilities.F90` | Shared `sorted_names` helper |
 

@@ -5,9 +5,10 @@ API, shared types/helpers, submodule interface declarations) plus fifteen
 `GraphBuilder_*_smod.F90` submodules (procedure bodies, about 5,100 lines
 combined). This is the one place in the graph layer that **is**
 allowed to depend on `OuterMetaComponent`/`StateRegistry`/
-`GriddedComponentDriver` — everything under `graph/` proper must not
-(REQ-GB-001/002; see `hierarchy-and-component-graph.md`'s REQ-CG-002
-note).
+`GriddedComponentDriver`. Everything under `graph/` proper must not
+depend on `OuterMetaComponent` or `StateRegistry` (REQ-GB-001/002; see
+`hierarchy-and-component-graph.md`'s REQ-CG-002 note). It may use
+`GriddedComponentDriver` unless that makes a circular dependency.
 
 ## Why it's a stateless type, not an object
 
@@ -101,7 +102,9 @@ hierarchy's single forward network, shared by every component
 
 ## GraphMode: the legacy/graph-native switch
 
-`GraphMode.F90:1`. Global 3-way selector, read via `graph_mode()`:
+`GraphMode.F90:1`. Global 3-way selector, read via `graph_mode()`, set from the framework
+configuration key `mapl: graph_mode: registry|both|graph`
+(`graph/GraphModeConfig.F90`) or by tests:
 
 | Mode | Behavior |
 |---|---|
@@ -111,8 +114,8 @@ hierarchy's single forward network, shared by every component
 
 Most of `GraphBuilder`'s hooks (`populate_state`, `run_geometry_hook`,
 `run_pull_hook`, ...) are explicit no-ops unless `graph_mode()` reports
-something other than `GRAPH_MODE_REGISTRY` — i.e. a no-op for every real
-production run today unless a test explicitly selects a non-registry
+something other than `GRAPH_MODE_REGISTRY` — i.e. a no-op unless the
+configuration key `mapl: graph_mode:` (or a test) selects a non-registry
 mode. **Check `graph_mode()` gating before assuming a hook does
 anything in production.**
 

@@ -38,8 +38,8 @@ deprecated yet.
 | `Connection`, `SimpleConnection`, `MatchConnection`, `ReexportConnection` | Same types (shared) | Graph resolution dispatches on `SimpleConnection` and `MatchConnection`; `ReexportConnection` is handled by `run_reexport_hook`, which adds an export port. These are in the integration seam, not duplicated. |
 | `ExpressionClassAspect` + `EvalTransform` | Expression placeholder + `graphbuilder_run_expression_hook` (names check) + per-consumer `ExpressionTransform` evaluation | N:1, not pairwise; one evaluation per consumer, built in `resolve_one_pair`. `ExpressionCharacteristic` holds the declared expression string. |
 | `WildcardClassAspect` | `resolve_wildcard_destination` | Each match is a composite member of the import. |
-| `ServiceClassAspect` | callbacks (`graph/callback/`) | Service is being retired in favor of callbacks. Until then the graph has temporary, limited SERVICE support (`GraphBuilder_ServicePort_smod.F90`; plan task `C2-service-exports`, #5597), not a full migration. |
-| `GRAPH_MODE_*` | `mapl_GraphMode_mod` | `registry` (default, legacy only), `both`, `graph`. Set only by test code. |
+| `ServiceClassAspect` | callbacks (`graph/callback/`) | Service is being retired in favor of callbacks. Until then the graph has temporary, limited SERVICE support (`GraphBuilder_ServicePort_smod.F90`, #5645), not a full migration. |
+| `GRAPH_MODE_*` | `mapl_GraphMode_mod` | `registry` (default, legacy only), `both`, `graph`. Production switch: `mapl: graph_mode: registry|both|graph` in the framework configuration (`GraphModeConfig.F90`); tests call `set_graph_mode()`. |
 
 ## Graph-only terms
 
@@ -60,7 +60,7 @@ deprecated yet.
 | Extension | A framework-created `StateItemNode` plus `TransformGraphNode` inserted between a mismatched export and import. |
 | Variant | `MAPL_StateItem_Flag` tag refining an ESMF kind (`GEOM`, …) in ESMF Info. |
 | Unowned geom | An `ESMF_Geom` the graph may keep without it being freed under it. ESMF frees the private geom wrapper of an `ESMF_FieldBundle` when the bundle's members are removed, so a geom read back from a bundle is replaced by `get_unowned_geom` (`graph/UnownedGeom.F90`): the `GeomManager` factory geom with the same MAPL geom id and an equal grid, else a new wrapper of the same grid or mesh. No legacy term. |
-| Graph-creatable class | An item class the graph creates a payload for: FIELD, VECTOR or BRACKET (`is_graph_creatable_class`, `graph/ItemClassPredicates.F90`). SERVICE, STATE and the rest are not. No legacy term. |
+| Graph-creatable class | An item class the graph creates a payload for: FIELD, VECTOR or BRACKET (`is_graph_creatable_class`, `graph/ItemClassPredicates.F90`). SERVICE (limited, retirable port), STATE (opaque pass-through, issue #5613) and the rest are not. No legacy term. |
 | Frozen | After `freeze()` a `ComponentGraph` accepts no new nodes or edges. |
 | Composite state / member | A `STATE`-typed item with named members; members have no ports of their own. |
 | Expression placeholder | An EXPRESSION export: no edges, never materialized; each consumer gets its own evaluation (result node + `ExpressionTransform`). Legacy: `ExpressionClassAspect` item. |
