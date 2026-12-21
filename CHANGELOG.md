@@ -163,6 +163,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
   `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
   `PrimaryExport` sets the bracket `interpolation_weights` to
