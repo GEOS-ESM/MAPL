@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Initialize `do_update` in `ExtDataUpdatePointer.F90`
 - `Apps/forcing_converter`: `compute_time_midpoint` swapped the hour and minute header fields; it now matches `MAPL_ReadForcingX` (`HEADER(4)`=hour, `HEADER(5)`=minute).
 - `MAPL_XYGridFactory`: create XY grids with `gridEdgeUWidth=[1,1]` and read the east-most (`IM+1`) corner column, fixing conservative regridding on the last column of non-periodic curvilinear XY grids (#5445).
 - `ExtData` (1G): `MAPL_ExtDataGridChangeLev` now creates level-changed grids from the grid's own factory with `GRID_LM` set (matching `ExtData2G`), fixing missing `GRID_TYPE` errors on XY and lat-lon grids when 3-D inputs have a different level count (#5445).
