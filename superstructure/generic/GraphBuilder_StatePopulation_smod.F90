@@ -269,6 +269,22 @@ contains
       end if
 
       owns = graph_populates_user_states()
+      ! The node's own bundle, never a predecessor's: no edge feeds it.
+      if (service_port_in_both_states(graph, item_id)) then
+         _RETURN_UNLESS(owns)
+         call get_item_if_materialized(graph, item_id, field, bundle, &
+              item_kind, found, _RC)
+         _RETURN_UNLESS(found)
+         call get_target_substate(multi_state, ESMF_STATEINTENT_IMPORT, &
+              short_name, substate, inner_name, _RC)
+         call insert_alias(graph, item_id, substate, inner_name, item_kind, &
+              field, bundle, _RC)
+         call get_target_substate(multi_state, ESMF_STATEINTENT_EXPORT, &
+              short_name, substate, inner_name, _RC)
+         call insert_alias(graph, item_id, substate, inner_name, item_kind, &
+              field, bundle, _RC)
+         _RETURN(_SUCCESS)
+      end if
       if (state_intent == ESMF_STATEINTENT_INTERNAL .and. .not. owns) then
          _RETURN(_SUCCESS)
       end if

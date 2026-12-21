@@ -217,6 +217,9 @@ module mapl_GraphBuilder_mod
       ! initialize_accept_transfer.F90 right after run_connect_hook, so
       ! every sibling export is already advertised.
       procedure, nopass :: run_expression_hook => graphbuilder_run_expression_hook
+      ! Temporary SERVICE support (GraphBuilder_ServicePort_smod.F90).
+      procedure, nopass :: service_port_connect => &
+           graphbuilder_service_port_connect
       ! GENERIC_INIT_GRAPH_FREEZE entry point
       ! (OuterMetaComponent/initialize_graph_freeze.F90), called once on
       ! the hierarchy root only. Freezes every component's graph in one
@@ -409,6 +412,29 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine advertise_one
+
+      ! Temporary SERVICE support (GraphBuilder_ServicePort_smod.F90)
+   module subroutine service_port_create_bundle(graph, node_id, name, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: node_id
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+   end subroutine service_port_create_bundle
+
+   logical module function service_port_in_both_states(graph, node_id)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+   end function service_port_in_both_states
+
+   logical module function service_port_owns_pair(export_item, import_item)
+      type(StateItemDescriptor), intent(in) :: export_item
+      type(StateItemDescriptor), intent(in) :: import_item
+   end function service_port_owns_pair
+
+   module subroutine graphbuilder_service_port_connect(this, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      integer, optional, intent(out) :: rc
+   end subroutine graphbuilder_service_port_connect
 
       ! Ordinary connection resolution procedures, split by concern:
       ! GraphBuilder_ConnectionMatching_smod.F90 (match-connection resolution,

@@ -36,7 +36,7 @@ disagree about characteristics, the descriptor or status resolution,
 that `design.md` wins.
 
 
-Last verified: 2026-12-02 against `40d3b86bf`; per-section stamps: `references/verification-log.md`.
+Last verified: 2026-12-02 against `40d3b86bf` (SERVICE sections 2026-12-15 against `998e7027d`); per-section stamps: `references/verification-log.md`.
 **[ASSUMPTION]** marks stay in the references. Section numbers in headings are the old
 `docs/graph/ARCHITECTURE.md` numbers (the stub there maps old sections to files).
 
