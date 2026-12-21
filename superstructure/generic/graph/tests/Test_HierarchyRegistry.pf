@@ -1,0 +1,48 @@
+module Test_HierarchyRegistry
+   use mapl_HierarchyId_mod, only: HierarchyId
+   use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources, release_hierarchy
+   use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, operator(==)
+   use funit
+   implicit none
+
+contains
+
+   ! A pointer from get_hierarchy_resources stays valid, at the same
+   ! address and with the same contents, while other hierarchies are added
+   ! and released (the registry's one-routine pointer rule relies on this).
+   @test
+   subroutine test_resources_pointer_survives_other_hierarchy_changes()
+      type(HierarchyId) :: id, other(8)
+      type(HierarchyResources), pointer :: before, after
+      type(DependencyNetworkId) :: forward_id
+      integer :: i, status
+
+      id = request_new_hierarchy(rc=status)
+      @assertEqual(0, status)
+      before => get_hierarchy_resources(id)
+      @assertTrue(associated(before))
+      call before%component_names%insert('registry_probe')
+      forward_id = before%graph%get_forward_network_id()
+
+      do i = 1, size(other)
+         other(i) = request_new_hierarchy(rc=status)
+         @assertEqual(0, status)
+      end do
+      do i = 1, size(other), 2
+         call release_hierarchy(other(i), rc=status)
+         @assertEqual(0, status)
+      end do
+
+      after => get_hierarchy_resources(id)
+      @assertTrue(associated(before, after))
+      @assertEqual(1, int(before%component_names%size()))
+      @assertTrue(before%graph%get_forward_network_id() == forward_id)
+
+      do i = 2, size(other), 2
+         call release_hierarchy(other(i), rc=status)
+      end do
+      call release_hierarchy(id, rc=status)
+   end subroutine test_resources_pointer_survives_other_hierarchy_changes
+
+end module Test_HierarchyRegistry

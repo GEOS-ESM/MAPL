@@ -4,6 +4,8 @@ module mapl_geomio_api
    use mapl_SharedIO_mod, only: mapl_bundle_to_metadata => bundle_to_metadata
    use mapl_SharedIO_mod, only: mapl_esmf_to_pfio_type => esmf_to_pfio_type
    use mapl_SharedIO_mod, only: mapl_ungridded_dims_from_metadata => ungridded_dims_from_metadata
+   use mapl_Provenance_mod, only: MAPL_PROVENANCE_KEY => PROVENANCE_KEY
+   use mapl_Provenance_mod, only: mapl_get_provenance => get_provenance
    use mapl_GeomPFIO_mod, only: mapl_GeomPFIO => GeomPFIO
    use mapl_GeomCategorizer_mod, only: mapl_make_geom_pfio => make_geom_pfio
    use mapl_pFIOServerBounds_mod, only: mapl_pFIOServerBounds => pFIOServerBounds
@@ -31,6 +33,8 @@ module mapl_geomio_api
    public :: mapl_bundle_to_metadata
    public :: mapl_esmf_to_pfio_type
    public :: mapl_ungridded_dims_from_metadata
+   public :: MAPL_PROVENANCE_KEY
+   public :: mapl_get_provenance
    public :: mapl_read_bundle
    
 end module mapl_geomio_api

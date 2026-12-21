@@ -28,25 +28,23 @@ explicitly rather than worked around informally.
 *forward* `DependencyNetwork`, held in the shared `HierarchyGraph`. Every
 edge that carries data toward a consumer before the consumer runs
 (ordinary connections, extension chains, expression evaluations,
-collection edges, geometry edges, and the get side of a callback
-argument) goes into it, whichever component's declaration produced the
+collection edges, geometry edges) goes into it, whichever component's declaration produced the
 edge. A `ComponentGraph` has no default network of its own; it owns only
-the *write-back* networks it creates (the put side of a callback method,
-the return edge of an inout borrower). A pull never follows a write-back
-network.
+the *write-back* networks it creates (the return edge of an inout
+borrower). A pull never follows a write-back network.
 
 **REQ-DEP-004.** Each individual `DependencyNetwork` MUST be acyclic. The
 forward network is acyclic across the whole hierarchy. The union of the
 forward network and a write-back network MAY be cyclic.
 
-**Rationale (callbacks, re-evaluated):** the get side `provider value →
-get transform → callback value` lives in the forward network; the put side
-`callback value → put transform → provider value` lives in the method's
-own write-back network. Their union is cyclic; each is individually
-acyclic. Per-component forward networks were dropped because they split
-one data path across networks (an edge declared by a grandparent was
-invisible to a pull through the parent's network) and duplicated reusable
-chains per declaring component — see `15-callbacks.md` §15.10.
+**Rationale (inout, re-evaluated):** the forward edge into an inout
+borrower lives in the forward network; the return edge back to the lender
+lives in a write-back network. Their union is cyclic; each is individually
+acyclic. A callback has no write-back network: the Invoker works on the
+Handler's State in place. Per-component forward networks were dropped
+because they split one data path across networks (an edge declared by a
+grandparent was invisible to a pull through the parent's network) and
+duplicated reusable chains per declaring component — see `15-callbacks.md` §15.10.
 
 ## 6.3 Structure
 
@@ -101,7 +99,7 @@ edge is added, across the whole hierarchy: a second, different producer
 into a `StateItemNode` fails naming the item; re-adding the identical
 edge is a no-op (two-pass initialization may resolve a connection twice).
 Edges into a `TransformGraphNode` are not limited. A `StateItemNode` MAY
-also be the target of a write-back edge (callback put, inout return; see
+also be the target of a write-back edge (inout return; see
 `16-inout-items.md`, `[DEFERRED]`).
 
 **REQ-DEP-008a `[re-evaluated]`.** There MUST NEVER be a case where,

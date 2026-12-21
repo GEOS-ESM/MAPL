@@ -1,10 +1,11 @@
 #include "MAPL.h"
 
 !------------------------------------------------------------------------------
-! HierarchyRegistry: the one shared, cross-ComponentGraph lookup point for
-! HierarchyResources values. Follows mapl_CallbackInterfaceRegistry_mod's
-! wrapper-procedure convention (narrower wrapper procedures that
-! hide the singleton), but keyed by HierarchyId rather than a bare
+! HierarchyRegistry: the one shared lookup point, keyed by HierarchyId, for
+! HierarchyResources values. ComponentGraph and OuterMetaComponent resolve
+! their hierarchy's HierarchyGraph through it. Follows
+! mapl_CallbackInterfaceRegistry_mod's wrapper-procedure convention
+! (narrower wrapper procedures that hide the singleton), but keyed by HierarchyId rather than a bare
 ! singleton. That gives independent hierarchies (e.g. separate pFUnit
 ! fixtures in one process) distinct HierarchyResources entries with no
 ! cross-hierarchy state bleed, and avoids threading a pointer through
@@ -17,13 +18,15 @@
 !     once by a hierarchy's root OuterMetaComponent at construction, and by
 !     ComponentGraph's no-argument constructor (a standalone graph becomes
 !     the root of its own one-component hierarchy).
-!   - get_hierarchy_resources(id): looked up on every call, never cached by
-!     callers across statements; the returned pointer is valid until the
-!     next structural change to the registry's backing map (the usual gFTL
-!     pointer-validity contract).
+!   - get_hierarchy_resources(id): the returned pointer is valid within one
+!     routine and must not be stored in a module variable or a component. It
+!     stays valid across inserts of other hierarchies and across releases of
+!     other hierarchies: the backing gFTL map allocates each entry in its own
+!     tree node and rebalances by moving node allocations, never by copying
+!     values, so entry addresses are stable until that entry is erased. (A
+!     pointer into the entry is stale after release_hierarchy of its id.)
 !   - release_hierarchy(id): erases that one entry. Safe while other
-!     hierarchies are live: the backing gFTL map is deep-copy-on-move, so
-!     only a pointer into the released entry becomes stale.
+!     hierarchies are live; only pointers into the released entry go stale.
 !------------------------------------------------------------------------------
 module mapl_HierarchyRegistry_mod
    use mapl_HierarchyId_mod, only: HierarchyId, HierarchyIdGenerator

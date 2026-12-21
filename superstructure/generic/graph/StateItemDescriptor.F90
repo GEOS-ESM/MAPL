@@ -24,7 +24,8 @@ module mapl_StateItemDescriptor_mod
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_MIRRORED, &
-        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED
+        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_StateItemCharacteristicKind_mod, only: &
         ITEM_SHAPE_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND, &
         HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND
@@ -104,7 +105,10 @@ module mapl_StateItemDescriptor_mod
       procedure :: get_unresolved_kinds => descriptor_get_unresolved_kinds
       procedure :: get_incomplete_kinds => descriptor_get_incomplete_kinds
       procedure :: harvest => descriptor_harvest
+      procedure :: wants_harvest => descriptor_wants_harvest
       procedure :: check_resolved => descriptor_check_resolved
+      procedure :: get_resolution_conflict => descriptor_get_resolution_conflict
+      procedure :: check_conflicts => descriptor_check_conflicts
       procedure :: resolve_deferred => descriptor_resolve_deferred
       procedure :: drop_unsupplied => descriptor_drop_unsupplied
       procedure :: fallback_unsupplied_deferred => &
@@ -115,6 +119,7 @@ module mapl_StateItemDescriptor_mod
       procedure :: set_declared_item_type => descriptor_set_declared_item_type
       procedure :: take_declared_item_type_from_shape => &
            descriptor_take_declared_item_type_from_shape
+      procedure :: set_item_class => descriptor_set_item_class
       procedure :: set_fill_value => descriptor_set_fill_value
       procedure :: get_fill_value => descriptor_get_fill_value
       procedure :: set_bracket_size => descriptor_set_bracket_size
@@ -130,6 +135,7 @@ module mapl_StateItemDescriptor_mod
            descriptor_add_expression_result_defaults
       procedure :: get_consumer_adopted_kinds => &
            descriptor_get_consumer_adopted_kinds
+      procedure :: copy_from => descriptor_copy_from
    end type StateItemDescriptor
 
 contains
@@ -158,6 +164,33 @@ contains
       if (present(declared_wins)) call move_alloc(wins, declared_wins)
       _RETURN(_SUCCESS)
    end subroutine descriptor_get_consumer_adopted_kinds
+
+   ! Independent copy, with the characteristic map rebuilt entry by entry
+   ! (gfortran leaves nested container storage shared when a polymorphic
+   ! container copies its element).
+   subroutine descriptor_copy_from(this, source)
+      class(StateItemDescriptor), intent(out) :: this
+      type(StateItemDescriptor), target, intent(in) :: source
+
+      type(StateItemCharacteristicMapIterator) :: iter
+
+      associate (e => source%characteristics%ftn_end())
+         iter = source%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            call this%characteristics%insert(iter%first(), iter%second())
+         end do
+      end associate
+
+      this%declared_item_type = source%declared_item_type
+      if (allocated(source%fill_value)) this%fill_value = source%fill_value
+      if (allocated(source%bracket_size)) this%bracket_size = source%bracket_size
+      if (allocated(source%vector_basis_kind)) this%vector_basis_kind = source%vector_basis_kind
+      if (allocated(source%vector_component_name_1)) &
+           allocate(this%vector_component_name_1, source=source%vector_component_name_1)
+      if (allocated(source%vector_component_name_2)) &
+           allocate(this%vector_component_name_2, source=source%vector_component_name_2)
+   end subroutine descriptor_copy_from
 
    ! -- characteristics --
 
@@ -266,7 +299,8 @@ contains
 
       if (.not. (is_valid(e) .and. is_valid(i))) then
          outcome = PAIR_INVALID
-      else if (e == CHARACTERISTIC_STATUS_DEFERRED .or. i == CHARACTERISTIC_STATUS_DEFERRED) then
+      else if (e == CHARACTERISTIC_STATUS_DEFERRED .or. i == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           e == CHARACTERISTIC_STATUS_DELEGATED .or. i == CHARACTERISTIC_STATUS_DELEGATED) then
          outcome = PAIR_WAIT
       else if (e == CHARACTERISTIC_STATUS_UNCHECKED .and. i == CHARACTERISTIC_STATUS_MIRRORED) then
          outcome = PAIR_ADOPT
@@ -289,7 +323,8 @@ contains
       logical function is_valid(s)
          type(CharacteristicStatus), intent(in) :: s
          is_valid = s == CHARACTERISTIC_STATUS_SPECIFIED .or. s == CHARACTERISTIC_STATUS_MIRRORED .or. &
-              s == CHARACTERISTIC_STATUS_UNCHECKED .or. s == CHARACTERISTIC_STATUS_DEFERRED
+              s == CHARACTERISTIC_STATUS_UNCHECKED .or. s == CHARACTERISTIC_STATUS_DEFERRED .or. &
+              s == CHARACTERISTIC_STATUS_DELEGATED
       end function is_valid
 
    end function resolve_pair
@@ -548,6 +583,28 @@ contains
       end associate
    end function descriptor_get_incomplete_kinds
 
+   ! True when any characteristic wants a harvest even though none is
+   ! unresolved or incomplete.
+   logical function descriptor_wants_harvest(this) result(wants)
+      class(StateItemDescriptor), target, intent(in) :: this
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      wants = .false.
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            if (c%wants_harvest()) then
+               wants = .true.
+               return
+            end if
+         end do
+      end associate
+   end function descriptor_wants_harvest
+
    ! Lets each characteristic add to defaults what the component recorded on
    ! its realized item (handle).
    subroutine descriptor_harvest(this, handle, defaults, rc)
@@ -572,6 +629,41 @@ contains
       _RETURN(_SUCCESS)
    end subroutine descriptor_harvest
 
+   function descriptor_get_resolution_conflict(this, item_name) result(conflict)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      character(:), allocatable :: conflict
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: c
+
+      conflict = ''
+      associate (e => this%characteristics%ftn_end())
+         iter = this%characteristics%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            c => iter%second()
+            conflict = c%resolution_conflict(item_name)
+            if (len(conflict) > 0) return
+         end do
+      end associate
+   end function descriptor_get_resolution_conflict
+
+   ! Fails with the first latched conflict. Separate from check_resolved:
+   ! freeze skips that one for unconsumed exports but not this.
+   subroutine descriptor_check_conflicts(this, item_name, rc)
+      class(StateItemDescriptor), target, intent(in) :: this
+      character(*), intent(in) :: item_name
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: conflict
+
+      conflict = this%get_resolution_conflict(item_name)
+      _ASSERT(len(conflict) == 0, conflict)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_check_conflicts
+
    ! Freeze-time check: fails naming the item and the first unresolved kind.
    subroutine descriptor_check_resolved(this, item_name, rc)
       class(StateItemDescriptor), target, intent(in) :: this
@@ -593,12 +685,12 @@ contains
       _RETURN(_SUCCESS)
    end subroutine descriptor_check_resolved
 
-   ! Offers the component-supplied values to every DEFERRED, UNCHECKED or
-   ! SPECIFIED characteristic (an UNCHECKED one may still be waiting for a
-   ! value it carries but does not compare; a SPECIFIED one may need to learn
-   ! a fact about its context without changing its value). Each
-   ! characteristic takes what it needs; none is named here. A DEFERRED one
-   ! that finds nothing to take stays DEFERRED and fails freeze.
+   ! Offers the component-supplied values to every DEFERRED, DELEGATED,
+   ! UNCHECKED or SPECIFIED characteristic (an UNCHECKED one may still be
+   ! waiting for a value it carries but does not compare; a SPECIFIED one may
+   ! need to learn a fact about its context without changing its value). Each
+   ! characteristic takes what it needs; none is named here. A DEFERRED or
+   ! DELEGATED one that finds nothing to take stays so and fails freeze.
    subroutine descriptor_resolve_deferred(this, defaults, rc)
       class(StateItemDescriptor), target, intent(inout) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
@@ -616,6 +708,7 @@ contains
             c => iter%second()
             s = c%get_status()
             if (s == CHARACTERISTIC_STATUS_DEFERRED .or. &
+                 s == CHARACTERISTIC_STATUS_DELEGATED .or. &
                  s == CHARACTERISTIC_STATUS_UNCHECKED .or. &
                  s == CHARACTERISTIC_STATUS_SPECIFIED) then
                call c%resolve_deferred(defaults, _RC)
@@ -797,6 +890,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine descriptor_take_declared_item_type_from_shape
+
+   ! The declared type and the ITEM_SHAPE entry change together: chain
+   ! building compares the shape entry while materialization reads the
+   ! declared type, and a goal where they disagree would match one and
+   ! not the other.
+   subroutine descriptor_set_item_class(this, item_class, rc)
+      class(StateItemDescriptor), intent(inout) :: this
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      this%declared_item_type = item_class
+      call this%set_characteristic(ITEM_SHAPE_CHARACTERISTIC_KIND, &
+           ItemShapeCharacteristic(item_class), _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine descriptor_set_item_class
 
    subroutine descriptor_set_fill_value(this, fill_value)
       class(StateItemDescriptor), intent(inout) :: this

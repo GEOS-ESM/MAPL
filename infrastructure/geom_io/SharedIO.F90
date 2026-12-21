@@ -6,8 +6,9 @@ module mapl_SharedIO_mod
    use mapl_field_bundle_api
    use mapl_field_api
    use mapl_VerticalStaggerLoc_mod
-   use pfio, only: FileMetaData, Variable, CoordinateVariable, UnlimitedEntity
+   use pfio, only: FileMetaData, Variable, CoordinateVariable, UnlimitedEntity, StringAttributeMap
    use pfio, only: PFIO_UNLIMITED, PFIO_REAL32, PFIO_REAL64, PFIO_INT32, PFIO_INT64
+   use mapl_Provenance_mod, only: add_provenance
    use gFTL2_StringVector
    use mapl_StringDictionary_mod
    use gFTL2_StringSet
@@ -38,10 +39,11 @@ module mapl_SharedIO_mod
 
 contains
 
-   function bundle_to_metadata(bundle, geom, rc) result(metadata)
+   function bundle_to_metadata(bundle, geom, provenance, rc) result(metadata)
       type(FileMetaData) :: metadata
       type(ESMF_FieldBundle), intent(in) :: bundle
       type(ESMF_Geom), intent(in) :: geom
+      type(StringAttributeMap), optional, intent(in) :: provenance
       integer, optional, intent(out) :: rc
 
       integer:: status
@@ -67,6 +69,10 @@ contains
 
       ! Variables
       call add_variables(metadata, bundle, _RC)
+
+      if (present(provenance)) then
+         call add_provenance(metadata, provenance, _RC)
+      end if
 
       _RETURN(_SUCCESS)
 

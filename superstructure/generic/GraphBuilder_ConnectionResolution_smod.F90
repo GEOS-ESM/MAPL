@@ -21,7 +21,7 @@
 ! characteristics are read off each already-advertised StateItemNode, never
 ! re-derived from a VariableSpec.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
-   use esmf, only: ESMF_State, ESMF_StateCreate, ESMF_StateGet, &
+   use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
@@ -47,8 +47,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
-   use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
-   use mapl_PortId_mod, only: PortId
    use mapl_StateArithmeticParser_mod, only: parser_variables_in_expression
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use gFTL2_StringVector, only: StringVectorIterator, operator(/=)
@@ -160,7 +158,7 @@ contains
       wildcard_v_pt = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, node%get_short_name())
 
       root_meta => resolve_qualified_component(owner, src_component_name, _RC)
-      namespace = build_qualified_export_namespace(root_meta, _RC)
+      call build_qualified_export_namespace(root_meta, namespace, _RC)
 
       do i = 1, size(namespace)
          candidate_v_pt = VirtualConnectionPt(ESMF_STATEINTENT_EXPORT, namespace(i)%qualified_name)
@@ -172,6 +170,25 @@ contains
 
       _RETURN(_SUCCESS)
    end function wildcard_import_has_match
+
+   ! The empty-collection exception applies only to a PLAIN
+   ! (unqualified) src_name: a bare connection name with zero
+   ! resolve_callback_import matches and zero rejected candidates means
+   ! src_comp has no Handler of its own under that plain name at all, so it
+   ! resolves to an empty collection rather than staying unresolved. An
+   ! explicit '/'-qualified path or a regex src_name keeps the ordinary rule:
+   ! zero matches there is a real failure (a typo'd path, say), not "no
+   ! Handler". Used by source_satisfies_import so every "already
+   ! resolved?" caller applies the same exception.
+   function callback_zero_match_is_empty(src_pt, callback_rejected) result(is_empty)
+      type(ConnectionPt), intent(in) :: src_pt
+      type(StringVector), intent(in) :: callback_rejected
+      logical :: is_empty
+
+      is_empty = src_pt%v_pt%is_literal() .and. &
+           index(src_pt%v_pt%get_full_name(), '/') == 0 .and. &
+           callback_rejected%size() == 0
+   end function callback_zero_match_is_empty
 
    ! The one loop over a component's declared connections for ordinary
    ! resolution. Only MatchConnection and SimpleConnection reach op; other
@@ -229,6 +246,7 @@ contains
       type(ConnectionPt) :: src_pt
       type(CallbackInterfaceId) :: callback_interface_id
       type(QualifiedExportEntry), allocatable :: callback_matches(:)
+      type(StringVector) :: callback_rejected
       type(StateItemDescriptor), pointer :: node_descriptor
       class(OuterMetaComponent), pointer :: lookup_meta
 
@@ -240,9 +258,16 @@ contains
       ! NAG rejects `f()%method()` on a function result; use a local temporary.
       callback_interface_id = node%get_callback_interface_id()
       if (callback_interface_id%is_valid()) then
-         callback_matches = resolve_callback_import(owner, src_pt, callback_interface_id, rc=status)
+         call resolve_callback_import(owner, src_pt, callback_interface_id, &
+              callback_matches, rejected=callback_rejected, rc=status)
          _VERIFY(status)
-         satisfied = (size(callback_matches) > 0)
+         ! A plain src_name with zero matches and zero rejected candidates
+         ! resolves with an empty collection (the Invoker loops zero times),
+         ! not bubbled up as unresolved. Any other zero-match case (a
+         ! rejected candidate, an explicit path, or a regex src_name) stays
+         ! unresolved.
+         satisfied = (size(callback_matches) > 0) .or. &
+              callback_zero_match_is_empty(src_pt, callback_rejected)
          _RETURN(_SUCCESS)
       end if
 
@@ -280,39 +305,20 @@ contains
       class(StateItemNode), pointer :: export_node
 
       type(ComponentGraph), pointer :: src_graph
-      type(PortIdNodeIdMap), target :: export_ports
-      type(PortIdNodeIdMapIterator) :: iter
-      type(PortId) :: candidate_port_id
-      type(NodeId) :: candidate_id
-      class(GraphNode), pointer :: candidate_node
-      character(:), allocatable :: candidate_name
+      type(NodeId) :: node_id
+      class(GraphNode), pointer :: node
 
       export_node => null()
 
       src_graph => src_meta%get_component_graph()
-      export_ports = src_graph%get_export_ports()
+      if (.not. src_graph%find_export_port(short_name, node_id)) return
 
-      associate (e => export_ports%ftn_end())
-         iter = export_ports%ftn_begin()
-         do while (iter /= e)
-            call iter%next()
-            candidate_port_id = iter%first()
-            candidate_id = iter%second()
-            candidate_node => src_graph%get_node(candidate_id)
-            if (.not. associated(candidate_node)) cycle
-            select type (candidate_node)
-            class is (StateItemNode)
-               candidate_name = src_graph%get_export_port_name(candidate_port_id)
-               if (len(candidate_name) == 0) cycle
-               if (candidate_name == short_name) then
-                  export_node => candidate_node
-                  return
-               end if
-            class default
-               ! Not a StateItemNode: not an export candidate; skip.
-            end select
-         end do
-      end associate
+      node => src_graph%get_node(node_id)
+      if (.not. associated(node)) return
+      select type (node)
+      class is (StateItemNode)
+         export_node => node
+      end select
    end function find_export_node
 
    ! export_node is the exact match find_export_node found in src_meta's

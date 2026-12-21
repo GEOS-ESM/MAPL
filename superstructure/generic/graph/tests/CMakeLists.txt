@@ -33,7 +33,9 @@ set(test_srcs
   Test_NodeRevision.pf
   Test_DependencyNetwork.pf
   Test_ComponentGraph.pf
+  Test_RegisterNodeCopy.pf
   Test_ForwardNetwork.pf
+  Test_HierarchyRegistry.pf
   Test_ComponentGraph_Enumeration.pf
   Test_TransformGraphNode.pf
   Test_ComponentGraph_PortBindings.pf
@@ -42,9 +44,11 @@ set(test_srcs
   Test_ArgumentSpec.pf
   Test_GridCompMethodInvocation.pf
   Test_StateMethodInvocation.pf
+  Test_EsmfStateMethodInvoker.pf
   Test_MethodGraphNode.pf
   Test_MethodInvocation.pf
   Test_GraphExport.pf
+  Test_StateItemNodeWalk.pf
   Test_ExtensionResolution.pf
   Test_ExtensionMaterialization.pf
   Test_UnitsConverterTransform.pf
@@ -53,18 +57,29 @@ set(test_srcs
   Test_ExpressionTransform.pf
   Test_HorizontalRegridTransform.pf
   Test_HorizontalBundleRegridTransform.pf
+  Test_BundleMemberSupport.pf
   Test_VerticalColumnRegridTransform.pf
+  Test_SnapshotTransform.pf
+  Test_WeightedDeltaBackTransform.pf
+  Test_ConservativeColumnFillTransform.pf
   Test_GeometryRegridderParam.pf
   Test_StateItemCharacteristicKind.pf
   Test_StateItemCharacteristic.pf
   Test_StateItemCharacteristicSubclasses.pf
   Test_SetSharedCharacteristic.pf
   Test_CallbackArgumentSpec.pf
+  Test_CallbackAttributeSpec.pf
+  Test_CallbackRule.pf
+  Test_CallbackCallScalarSpec.pf
   Test_CallbackMethodSpec.pf
   Test_CallbackInterface.pf
   Test_CallbackInterfaceRegistry.pf
   Test_CallbackStateBinding.pf
   Test_CallbackMethodBinding.pf
+  Test_HConfigDuplicateKeys.pf
+  Test_CallbackContractReport.pf
+  Test_CallbackStateConformance.pf
+  Test_CallbackAttributeAccess.pf
 )
 
 add_pfunit_ctest(MAPL.generic.graph

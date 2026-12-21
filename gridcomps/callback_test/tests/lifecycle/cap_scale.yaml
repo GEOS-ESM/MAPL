@@ -1,0 +1,23 @@
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 4
+      jm_world: 3
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  children:
+    OWNER_S: {config_file: lifecycle/scale_owner.yaml}
+    INVOKER: {config_file: lifecycle/scale_invoker.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {all_unsatisfied: true, src_comp: OWNER_S, dst_comp: INVOKER}

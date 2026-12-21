@@ -538,7 +538,10 @@ contains
       if (slash_pos > 0) just_name = name(slash_pos+1:)
 
       ! counts_ owned by Variance, common to both kernels
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'counts_'//just_name, fill_value=0.0, itemtype=item_type, _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'counts_'//just_name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
 
       select case (algorithm)
       case (WELFORD)

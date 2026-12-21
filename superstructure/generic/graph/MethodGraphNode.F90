@@ -33,8 +33,10 @@ module mapl_MethodGraphNode_mod
    use mapl_MethodInvocationAdapter_mod, only: MethodInvocationAdapter
    use mapl_AccessSpec_mod, only: AccessSpec
    use mapl_ArgumentSpec_mod, only: ArgumentSpec
-   use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap
-   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
+   use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap, ArgumentSpecMapIterator, &
+        operator(/=)
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, StateItemMemberMapIterator, &
+        operator(/=)
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, operator(==)
    use ESMF, only: ESMF_Clock
    use mapl_ErrorHandling_mod
@@ -57,6 +59,7 @@ module mapl_MethodGraphNode_mod
       procedure :: get_argument_binding => node_get_argument_binding
       procedure :: get_argument_bindings => node_get_argument_bindings
       procedure :: invoke => node_invoke
+      procedure :: copy_from => node_copy_from
    end type MethodGraphNode
 
    interface MethodGraphNode
@@ -122,6 +125,37 @@ contains
 
       _RETURN(_SUCCESS)
    end function node_get_argument
+
+   ! Independent copy, with both maps rebuilt entry by entry. A node copied
+   ! through a polymorphic container (HierarchyGraph%register_node) keeps the
+   ! original's nested map storage under gfortran, which the original's
+   ! finalization then frees.
+   subroutine node_copy_from(this, source)
+      class(MethodGraphNode), intent(out) :: this
+      type(MethodGraphNode), target, intent(in) :: source
+
+      type(ArgumentSpecMapIterator) :: argument_iter
+      type(StateItemMemberMapIterator) :: binding_iter
+
+      this%BaseGraphNode = source%BaseGraphNode
+      if (allocated(source%adapter)) allocate(this%adapter, source=source%adapter)
+
+      associate (e => source%arguments%ftn_end())
+         argument_iter = source%arguments%ftn_begin()
+         do while (argument_iter /= e)
+            call argument_iter%next()
+            call this%arguments%insert(argument_iter%first(), argument_iter%second())
+         end do
+      end associate
+
+      associate (e => source%bindings%ftn_end())
+         binding_iter = source%bindings%ftn_begin()
+         do while (binding_iter /= e)
+            call binding_iter%next()
+            call this%bindings%insert(binding_iter%first(), binding_iter%second())
+         end do
+      end associate
+   end subroutine node_copy_from
 
    function node_get_arguments(this) result(arguments)
       class(MethodGraphNode), intent(in) :: this

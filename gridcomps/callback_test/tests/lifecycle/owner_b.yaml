@@ -1,0 +1,28 @@
+# A sea-salt-like owner: robin bottom boundary with a dry_deposition_velocity
+# of 5, no source, and no callback methods attached.
+mapl:
+  states:
+    internal:
+      SS001: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+      DDV_SS001: {units: 'm s-1', typekind: R8, vertical_dim_spec: NONE}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: SS001, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+          dry_deposition_velocity: {alias: DDV_SS001}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: SS001
+  air_mass: 1.0
+  mix_like: heat
+  bottom_boundary: robin
+  initial: [3.0, 0.0]
+  dry_deposition_velocity: 5.0
+  attach_methods: false

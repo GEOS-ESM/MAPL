@@ -1,0 +1,25 @@
+# One boundary mode of the four-mode test: neumann, moisture (the Invoker's
+# moisture flux is 1), no source.
+mapl:
+  states:
+    internal:
+      TRN: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: CENTER}
+      AIRMASS: {units: 'kg m-2', typekind: R8, vertical_dim_spec: CENTER}
+    export:
+      MIXING_CB:
+        callback_interface: turbulent_mixing
+        members:
+          mixed_quantity: {alias: TRN, vertical_dim_spec: CENTER}
+          air_mass: {alias: AIRMASS, vertical_dim_spec: CENTER}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesmocktracerowner_
+
+tracer_owner:
+  tracer: TRN
+  air_mass: 1.0
+  mix_like: moisture
+  bottom_boundary: neumann
+  initial: [3.0, 0.0]
+  attach_methods: true

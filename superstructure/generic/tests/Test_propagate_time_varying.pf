@@ -220,7 +220,7 @@ contains
          
          fb = MAPL_FieldBundleCreate(fieldList=bracket, _RC)
          call MAPL_FieldBundleSet(fb, typekind=ESMF_TYPEKIND_R4, bracket_updated=.true., _RC)
-         call MAPL_FieldBundleSet(fb, geom=geom_1, interpolation_weights=[0.0, 0.5,0.5], _RC)
+         call MAPL_FieldBundleSet(fb, geom=geom_1, interpolation_weights=[0.0, 1.0, 0.5], _RC)
          block
            real, allocatable :: w(:)
            call MAPL_FieldBundleGet(fb, interpolation_weights=w, _RC)
@@ -305,7 +305,7 @@ contains
 
          fb = MAPL_FieldBundleCreate(fieldList=bracket, fieldBundleType=MAPL_FIELDBUNDLETYPE_BRACKET, _RC)
          call MAPL_FieldBundleSet(fb, typekind=ESMF_TYPEKIND_R4, bracket_updated=.true., _RC)
-         call MAPL_FieldBundleSet(fb, geom=geom, interpolation_weights=[0.0, 0.5, 0.5], _RC)
+         call MAPL_FieldBundleSet(fb, geom=geom, interpolation_weights=[0.0, 1.0, 0.5], _RC)
          fb_alias = ESMF_NamedAlias(fb, name='import[1]', _RC)
 
          f = MAPL_FieldCreate(geom=geom, typekind=ESMF_TYPEKIND_R4, _RC)

@@ -1,11 +1,11 @@
 #include "MAPL.h"
 
 !------------------------------------------------------------------------------
-! Submodule implementing ComponentGraph%update(), the runtime-interpreted
+! Submodule implementing HierarchyGraph%update(), the runtime-interpreted
 ! demand-driven update algorithm. It is a
-! submodule (not a separate module) so it can use ComponentGraph's private
-! components; see ComponentGraph.F90's header for the contrast with
-! mapl_GraphExport_mod.
+! submodule (not a separate module) so it can use HierarchyGraph's private
+! components. mapl_GraphExport_mod, by contrast, is a separate module so it
+! sees only the public query API.
 !
 ! update(this, node_id, rc): ensure this node's value is current, following
 ! the hierarchy's forward network only (write-back networks are never
@@ -26,7 +26,7 @@
 !     deliberately not scheduled here.
 !
 ! No cycle/visited-set bookkeeping: acyclicity is enforced by
-! DependencyNetwork%validate()/ComponentGraph%freeze(), and re-visiting a
+! DependencyNetwork%validate() at freeze, and re-visiting a
 ! node through a diamond dependency is redundant, not incorrect (a second
 ! needs_execution() check against an unchanged baseline reports "not stale").
 !
@@ -35,9 +35,9 @@
 ! subject to %at() are TARGET so the pointers/iterators stay valid across the
 ! whole loop.
 !
-! The traversal is explicit-stack, not Fortran recursion; see graph_update_item.
+! The traversal is explicit-stack, not Fortran recursion; see hgraph_update_item.
 !------------------------------------------------------------------------------
-submodule (mapl_ComponentGraph_mod) mapl_ComponentGraph_DemandDrivenUpdate_smod
+submodule (mapl_HierarchyGraph_mod) mapl_HierarchyGraph_DemandDrivenUpdate_smod
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -50,12 +50,12 @@ submodule (mapl_ComponentGraph_mod) mapl_ComponentGraph_DemandDrivenUpdate_smod
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
-   ! UpdateFrame is declared in the ancestor module (ComponentGraph.F90), not
+   ! UpdateFrame is declared in the ancestor module (HierarchyGraph.F90), not
    ! here; see the comment there.
 
 contains
 
-   ! Public entry point (ComponentGraph%update()): ensures node_id's value is
+   ! Public entry point (HierarchyGraph%update()): ensures node_id's value is
    ! current within the forward network.
    !
    ! Explicit-stack (non-recursive) traversal: mutually recursive update
@@ -65,8 +65,8 @@ contains
    ! a post-order DFS over the predecessor DAG (make_update_frame() discovers
    ! predecessors) and each node's own non-recursive work
    ! (finish_update_frame()/finish_transform()).
-   module subroutine graph_update_item(this, node_id, rc)
-      class(ComponentGraph), target, intent(in) :: this
+   module subroutine hgraph_update_item(this, node_id, rc)
+      class(HierarchyGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: node_id
       integer, optional, intent(out) :: rc
 
@@ -77,7 +77,7 @@ contains
       integer :: top
       integer :: status
 
-      network_id = this%get_forward_network_id(_RC)
+      network_id = this%get_forward_network_id()
 
       ! The error-handling macro expands to more than one statement, so it
       ! cannot appear inside an array constructor; assign to a local first.
@@ -98,9 +98,9 @@ contains
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine graph_update_item
+   end subroutine hgraph_update_item
 
-   ! Builds one graph_update_item stack frame for node_id: the node itself
+   ! Builds one hgraph_update_item stack frame for node_id: the node itself
    ! and the list of predecessor NodeIds that must be current before its
    ! own work runs.
    !
@@ -111,7 +111,7 @@ contains
    ! kind (e.g. MethodGraphNode) is not demand-driven: empty
    ! predecessor list, and a no-op in finish_update_frame.
    function make_update_frame(this, network_id, node_id, rc) result(frame)
-      class(ComponentGraph), target, intent(in) :: this
+      class(HierarchyGraph), target, intent(in) :: this
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: node_id
       integer, optional, intent(out) :: rc
@@ -127,26 +127,26 @@ contains
       frame%node_id = node_id
       frame%next_index = 1
       frame%node => this%get_node(node_id)
-      _ASSERT(associated(frame%node), 'ComponentGraph: update - unknown NodeId')
+      _ASSERT(associated(frame%node), 'HierarchyGraph: update - unknown NodeId')
 
       select type (node => frame%node)
       class is (StateItemNode)
          network => this%get_network(network_id)
-         _ASSERT(associated(network), 'ComponentGraph: update - unknown DependencyNetworkId')
+         _ASSERT(associated(network), 'HierarchyGraph: update - unknown DependencyNetworkId')
          predecessors = network%get_predecessors(node_id)
          n = int(predecessors%size())
-         _ASSERT(n <= 1, 'ComponentGraph: update - state item has more than one producer in this network')
+         _ASSERT(n <= 1, 'HierarchyGraph: update - state item has more than one producer in this network')
          allocate(frame%predecessor_ids(n))
          if (n == 1) then
             iter = predecessors%ftn_begin()
             call iter%next()
             predecessor_id => iter%of()
-            _ASSERT(associated(predecessor_id), 'ComponentGraph: update - iterator%of() unassociated')
+            _ASSERT(associated(predecessor_id), 'HierarchyGraph: update - iterator%of() unassociated')
             frame%predecessor_ids(1) = predecessor_id
          end if
       class is (TransformGraphNode)
          network => this%get_network(network_id)
-         _ASSERT(associated(network), 'ComponentGraph: update - unknown DependencyNetworkId')
+         _ASSERT(associated(network), 'HierarchyGraph: update - unknown DependencyNetworkId')
          predecessors = network%get_predecessors(node_id)
          n = int(predecessors%size())
          allocate(frame%predecessor_ids(n))
@@ -154,7 +154,7 @@ contains
          do i = 1, n
             call iter%next()
             predecessor_id => iter%of()
-            _ASSERT(associated(predecessor_id), 'ComponentGraph: update - iterator%of() unassociated')
+            _ASSERT(associated(predecessor_id), 'HierarchyGraph: update - iterator%of() unassociated')
             frame%predecessor_ids(i) = predecessor_id
          end do
       class default
@@ -167,7 +167,7 @@ contains
    ! Dispatches a frame's own (non-recursive) work, once every predecessor it
    ! declared is current.
    subroutine finish_update_frame(graph, network_id, frame, rc)
-      class(ComponentGraph), target, intent(in) :: graph
+      class(HierarchyGraph), target, intent(in) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(UpdateFrame), intent(in) :: frame
       integer, optional, intent(out) :: rc
@@ -189,7 +189,7 @@ contains
    ! The TransformGraphNode side of update. Predecessor
    ! updates are done by the caller via make_update_frame().
    subroutine finish_transform(graph, network_id, transform_id, transform_node, rc)
-      class(ComponentGraph), target, intent(in) :: graph
+      class(HierarchyGraph), target, intent(in) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: transform_id
       class(TransformGraphNode), intent(inout) :: transform_node
@@ -213,20 +213,20 @@ contains
       do while (port_iter /= input_ports%ftn_end())
          call port_iter%next()
          port_name => port_iter%first()
-         _ASSERT(associated(port_name), 'ComponentGraph: update - iterator%first() unassociated')
+         _ASSERT(associated(port_name), 'HierarchyGraph: update - iterator%first() unassociated')
 
          bound_id => graph%get_port_binding(network_id, transform_id, port_name)
-         _ASSERT(associated(bound_id), 'ComponentGraph: update - declared input port has no binding')
+         _ASSERT(associated(bound_id), 'HierarchyGraph: update - declared input port has no binding')
 
          bound_node => graph%get_node(bound_id)
-         _ASSERT(associated(bound_node), 'ComponentGraph: update - bound input NodeId does not exist')
+         _ASSERT(associated(bound_node), 'HierarchyGraph: update - bound input NodeId does not exist')
 
          select type (bound_node)
          class is (StateItemNode)
             bound_revision = bound_node%get_revision()
             call input_items%insert(port_name, bound_node%get_payload())
          class default
-            _ASSERT(.false., 'ComponentGraph: update - bound input NodeId is not a StateItemNode')
+            _ASSERT(.false., 'HierarchyGraph: update - bound input NodeId is not a StateItemNode')
          end select
 
          call current_input_revisions%insert(port_name, bound_revision)
@@ -243,19 +243,19 @@ contains
          do while (port_iter /= output_ports%ftn_end())
             call port_iter%next()
             port_name => port_iter%first()
-            _ASSERT(associated(port_name), 'ComponentGraph: update - iterator%first() unassociated')
+            _ASSERT(associated(port_name), 'HierarchyGraph: update - iterator%first() unassociated')
 
             bound_id => graph%get_port_binding(network_id, transform_id, port_name)
-            _ASSERT(associated(bound_id), 'ComponentGraph: update - declared output port has no binding')
+            _ASSERT(associated(bound_id), 'HierarchyGraph: update - declared output port has no binding')
 
             bound_node => graph%get_node(bound_id)
-            _ASSERT(associated(bound_node), 'ComponentGraph: update - bound output NodeId does not exist')
+            _ASSERT(associated(bound_node), 'HierarchyGraph: update - bound output NodeId does not exist')
 
             select type (bound_node)
             class is (StateItemNode)
                call output_items%insert(port_name, bound_node%get_payload())
             class default
-               _ASSERT(.false., 'ComponentGraph: update - bound output NodeId is not a StateItemNode')
+               _ASSERT(.false., 'HierarchyGraph: update - bound output NodeId is not a StateItemNode')
             end select
          end do
 
@@ -267,19 +267,19 @@ contains
          do while (port_iter /= output_ports%ftn_end())
             call port_iter%next()
             port_name => port_iter%first()
-            _ASSERT(associated(port_name), 'ComponentGraph: update - iterator%first() unassociated')
+            _ASSERT(associated(port_name), 'HierarchyGraph: update - iterator%first() unassociated')
 
             bound_id => graph%get_port_binding(network_id, transform_id, port_name)
-            _ASSERT(associated(bound_id), 'ComponentGraph: update - declared output port has no binding')
+            _ASSERT(associated(bound_id), 'HierarchyGraph: update - declared output port has no binding')
 
             bound_node => graph%get_node(bound_id)
-            _ASSERT(associated(bound_node), 'ComponentGraph: update - bound output NodeId does not exist')
+            _ASSERT(associated(bound_node), 'HierarchyGraph: update - bound output NodeId does not exist')
 
             select type (bound_node)
             class is (StateItemNode)
                call bound_node%advance_revision(_RC)
             class default
-               _ASSERT(.false., 'ComponentGraph: update - bound output NodeId is not a StateItemNode')
+               _ASSERT(.false., 'HierarchyGraph: update - bound output NodeId is not a StateItemNode')
             end select
          end do
 
@@ -290,4 +290,4 @@ contains
       _RETURN(_SUCCESS)
    end subroutine finish_transform
 
-end submodule mapl_ComponentGraph_DemandDrivenUpdate_smod
+end submodule mapl_HierarchyGraph_DemandDrivenUpdate_smod

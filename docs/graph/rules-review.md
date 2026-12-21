@@ -6,7 +6,7 @@ keeps the questions as asked, as the record; §4a gives the decisions and
 the follow-up tasks (tasks.md 3.28-3.36). Still undecided: whether the
 §1 matrix replaces design §5.1 as a stable doc.
 
-Tree reviewed: branch `feature/#5286-graph-phase-5`, 2026-11-02; shape sets, QuantityType and EXPRESSION rows updated at `cc98f77c3`, 2026-11-06; the VerticalGrid, VerticalStagger and VerticalOrientation rows at `2da1c1801` and `087add3b5`, 2026-11-11; the VerticalGrid row's R8 statement at `fed45b04d`, 2026-11-11.
+Tree reviewed: branch `feature/#5286-graph-phase-5`, 2026-11-02; shape sets, QuantityType and EXPRESSION rows updated at `cc98f77c3`, 2026-11-06; the VerticalGrid, VerticalStagger and VerticalOrientation rows at `2da1c1801` and `087add3b5`, 2026-11-11; the VerticalGrid row's R8 statement at `fed45b04d`, 2026-11-11. Re-checked 2026-12-02 against `0c588703d`; the Geometry and UngriddedDims rows and the `resolve_deferred` paragraph updated through `40d3b86bf` (provider read-back).
 
 Numbering: this report's questions are R1-R16 (§4), decisions in §4a. "Q<n>" and "A<n>"
 always mean the open questions and owner decisions in `design.md`
@@ -158,12 +158,12 @@ and LongName rows; every other row is unaffected.
 
 The two undeclared columns: "at advertise" is the factory's status;
 "after GEOM_B / before freeze" is what `graphbuilder_resolve_deferred`
-(`GraphBuilder_Geometry_smod.F90:91-131`: `resolve_deferred`, then
-`drop_unsupplied`) and the connect-hook harvest
-(`graphbuilder_harvest_deferred`, `:136`) make of it. Only the four
-vertical/geometry kinds override `resolve_deferred` (the descriptor offers it to every DEFERRED, UNCHECKED or SPECIFIED entry, and the other overrides stay status-guarded); only VerticalGrid and
+(`GraphBuilder_Geometry_smod.F90`: for each `StateItemNode`, `resolve_deferred`,
+then `drop_unsupplied`) and the connect-hook harvest
+(`graphbuilder_harvest_deferred`) make of it. Only the four
+vertical/geometry kinds and UngriddedDims override `resolve_deferred` (the descriptor offers it to every DEFERRED, UNCHECKED or SPECIFIED entry, and the other overrides stay status-guarded; Geometry and UngriddedDims also take a provider's recorded regridder param or dims into an entry that holds none, see their rows); only VerticalGrid and
 VerticalOrientation override `drop_if_unsupplied`
-(`StateItemCharacteristic.F90:304-323` defaults: no-op, never drop).
+(the `StateItemCharacteristic` defaults: no-op, never drop).
 
 "Compared": the graph's `needs_extension_for`; "Transform": what
 `build_transform` returns on a mismatch (UNSUPPORTED = legal, not built
@@ -171,7 +171,7 @@ yet; INCOMPATIBLE = can never connect, A23).
 
 "Info write": field-wide (the shared ESMF field's Info) or per-alias
 (`is_per_alias()`, written by `sync_per_alias_to_info` on each alias in
-`GraphBuilder_StatePopulation_smod.F90:586`).
+`sync_alias_info` in `GraphBuilder_StatePopulation_smod.F90`).
 
 | Characteristic | Shapes | Undeclared: status at advertise (factory) | Undeclared: after GEOM_B / before freeze | Mirror (graph; where; spelling) | Compared / Transform (graph) | Info write | Legacy, and where it differs |
 |---|---|---|---|---|---|---|---|
@@ -180,8 +180,8 @@ yet; INCOMPATIBLE = can never connect, A23).
 | PhysicalUnits | CFD | Field-dictionary entry found (non-exempt shape) -> SPECIFIED with its units; otherwise UNCHECKED (also for `'<unknown>'`) (`make_units_characteristic`) | unchanged | none (factory never MIRRORED) | equal; `UnitsConverterTransform` (a Field, or a VECTOR bundle member by member; legacy `ConvertUnitsTransform%update_field_bundle`) | field-wide, structural | `UnitsAspect%matches`: UNCHECKED or `<unknown>` on either side matches (`UnitsAspect.F90:105-112`); else `are_convertible`. Same in effect. |
 | StandardName | FIELD, BRACKET (since 3.27) | UNCHECKED (also `UNKNOWN_STANDARD_NAME`); the field dictionary never supplies it | unchanged | MIRRORED for `MAPL_STRING_MIRROR`; IMPORT only (A13) | equal; differ: strict INCOMPATIBLE, permissive match with a warning (3.27, design A25) | field-wide; UNCHECKED writes `UNKNOWN_STANDARD_NAME` (`StandardNameCharacteristic.F90:126`) | `StandardNameAspect%matches` (`:110`): dst UNCHECKED matches; src UNCHECKED matches with a warning; differ: STRICT rejects, PERMISSIVE matches with a warning. Built for every shape but consulted only via the class's mandatory/order lists (FIELD; VECTOR per component). Same rule in the graph since 3.27. |
 | LongName | FIELD, EXPRESSION | Field-dictionary entry found (FIELD only; EXPRESSION is exempt) -> SPECIFIED with its long_name, for every intent. Otherwise: IMPORT -> UNCHECKED, writes nothing; other intents -> the declared standard_name as long_name (SPECIFIED), else UNCHECKED (`make_long_name_characteristic`) | unchanged | MIRRORED for `MAPL_STRING_MIRROR`; IMPORT only | never (`needs = .false.`); UNSUPPORTED is unreachable | per-alias | `FieldClassAspect` carries it, not compared; undeclared import takes the export's (`mirror_name`). No standard_name fallback. Differs: fallback (graph only); undeclared-import inheritance (legacy only; graph gap, tasks.md 4.2). |
-| UngriddedDims | HFM (EXPRESSION included, 3.12) | SPECIFIED empty | unchanged | MIRRORED for `ungridded_dims%is_mirror()`; IMPORT only | equal; INCOMPATIBLE | field-wide, structural | `UngriddedDimsAspect%matches` equal; no conversion. Same. |
-| Geometry | CFD + SERVICE | DEFERRED; UNCHECKED if `horizontal_dims_spec` NONE (not compared); MIRRORED for EXPRESSION (`make_geometry_characteristic`) | DEFERRED -> SPECIFIED with the component geom at GEOM_B; else stays DEFERRED and may be filled from the realized field (`graphbuilder_harvest_deferred`, connect hook); still DEFERRED at freeze -> error (`check_resolved`). The uncompared UNCHECKED one takes the component geom and stays UNCHECKED (`geometry_resolve_deferred`). Never dropped. | MIRRORED for `mirror_geom` (YAML `geometry_mirror: true`); IMPORT or EXPRESSION | node identity / `mapl_SameGeom` / geom_id; Field with two held geoms: `HorizontalRegridTransform` (C1-geom-b; `GeometryCharacteristic.F90:190-224`); VECTOR or BRACKET tip: `HorizontalBundleRegridTransform` (C1-geom-c-a; `:230-263`); id-only pair or any other tip class (FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE, WILDCARD): UNSUPPORTED; both sides declaring a regridder param: INCOMPATIBLE | field-wide, structural | `make_GeomAspect` (`VariableSpec.F90:789`): item geom, else component geom, else item id, else component id (FROM_COMP), else **MIRRORED**. An item's own geom survives the GEOM_A push (private "declared by the item" flag, legacy's stand-in for DEFERRED; fixed 3.38). Differs: undeclared is DEFERRED in graph, MIRRORED in legacy (A12). |
+| UngriddedDims | HFM (EXPRESSION included, 3.12) | SPECIFIED empty | unchanged, except that an entry holding no dims takes the dims a provider recorded on its Field or FieldBundle Info (`harvest`, `wants_harvest`, `resolve_deferred`; connect hook); declared dims are kept | MIRRORED for `ungridded_dims%is_mirror()`; IMPORT only | equal; INCOMPATIBLE | field-wide, structural | `UngriddedDimsAspect%matches` equal; no conversion. Same. Differs: legacy `update_from_payload` always replaces the dims with the payload's, so declared `[3]` against provider `[4]` ends as `[4]`; the graph keeps the declared value, because an empty entry cannot tell "declared nothing" from "declared 2-D" (owner question open). |
+| Geometry | CFD + SERVICE | DEFERRED; UNCHECKED if `horizontal_dims_spec` NONE (not compared); MIRRORED for EXPRESSION (`make_geometry_characteristic`) | DEFERRED -> SPECIFIED with the component geom at GEOM_B; else stays DEFERRED and may be filled from the realized field (`graphbuilder_harvest_deferred`, connect hook; a geom read from a bundle, or from the geom a memberless bundle's Info records, is kept as the factory geom, `get_unowned_geom`); still DEFERRED at freeze -> error (`check_resolved`). The uncompared UNCHECKED one takes the component geom and stays UNCHECKED (`geometry_resolve_deferred`). Never dropped. A compared entry that holds no regridder param also takes the one the provider recorded on its realized Field or bundle (`GeometryCharacteristic%harvest`, `wants_harvest`; `geometry_resolve_deferred`, whatever the status): the provider's note wins, as in legacy; an entry already holding a param keeps it. | MIRRORED for `mirror_geom` (YAML `geometry_mirror: true`); IMPORT or EXPRESSION | node identity / `mapl_SameGeom` / geom_id; Field with two held geoms: `HorizontalRegridTransform` (C1-geom-b; `GeometryCharacteristic`); VECTOR or BRACKET tip: `HorizontalBundleRegridTransform` (C1-geom-c-a); id-only pair or any other tip class (FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE, WILDCARD): UNSUPPORTED (not planned for id-only, FIELDBUNDLE, SERVICE, STATE; planned for VECTORBRACKET; `.opencode/skills/graph-architecture/references/known-limitations.md`); both sides holding a regridder param (declared or read back; every ExtData export holds one, so a consumer declaring its own, as every History import does, is INCOMPATIBLE with it): INCOMPATIBLE | field-wide, structural | `make_GeomAspect` (`VariableSpec.F90`): item geom, else component geom, else item id, else component id (FROM_COMP), else **MIRRORED**. An item's own geom survives the GEOM_A push (private "declared by the item" flag, legacy's stand-in for DEFERRED; fixed 3.38). Differs: undeclared is DEFERRED in graph, MIRRORED in legacy (A12). |
 | HorizontalDimsSpec | HDS | SPECIFIED GEOM | unchanged | MIRRORED for `HORIZONTAL_DIMS_MIRROR` (YAML `dims: mirror`); IMPORT only | equal; INCOMPATIBLE | field-wide, structural | Inside `GeomAspect%matches` with `dims_specs_agree` (mirror agrees with any); NONE x NONE matches (A22). Same. |
 | VerticalGrid | CFD (and the VERTICALGRID variant) | DEFERRED; MIRRORED for EXPRESSION or `mirror_vgrid`; no entry for stagger NONE (`make_vertical_grid_characteristic`) | DEFERRED -> SPECIFIED from the component vgrid (`vcoord_resolve_deferred`); -> dropped if the component has none (`vcoord_drop_if_unsupplied`) | MIRRORED for `mirror_vgrid` (YAML `vertical_grid_mirror: true`) or EXPRESSION; IMPORT or EXPRESSION | both sides hold a grid: no mismatch iff same id or `export_grid%matches(import_grid)` (a Basic grid matches by level count; `grids_match`); else id token / dims set. Transform: `VerticalColumnRegridTransform` for a Field or a VECTOR with level values for the one shared dimension (also covers orientation); two Basic grids of different counts INCOMPATIBLE; a model grid, a non-CENTER stagger or an item class other than FIELD and VECTOR UNSUPPORTED at connect (R4 and R8 both regrid) | field-wide, structural | `make_VerticalGridAspect` (`VariableSpec.F90:884`): item grid, else component grid, else **MIRRORED** (SPECIFIED when the item's stagger is NONE). An item's own grid survives the GEOM_A push (declared flag; fixed 3.38). `VerticalGridAspect%matches` true if dst is mirror; otherwise `typesafe_matches` (`VerticalGridAspect.F90:193-277`): same id or `matches()`, then equal resolved alignment. The graph uses the same grid rule and compares orientation as its own kind, exempting a Basic grid (no orientation step; legacy cannot connect a Basic pair that differs in alignment, `make_transform` needs a common physical dimension and `BasicVerticalGrid%get_coordinate_field` fails). Differs: undeclared DEFERRED vs MIRRORED; a model grid is regridded in legacy, unsupported in the graph. |
 | VerticalStagger | CFD | DEFERRED; MIRRORED for EXPRESSION or `mirror_vgrid` | component has no vgrid -> SPECIFIED NONE at GEOM_B; with a vgrid stays DEFERRED until harvested from a realized field (`stagger_resolve_deferred`, `VerticalStaggerCharacteristic%harvest`); still DEFERRED at freeze -> error. Never dropped. | MIRRORED for `VERTICAL_STAGGER_MIRROR` (YAML `vertical_dim_spec: MIRROR`); IMPORT or EXPRESSION | equal; UNSUPPORTED (a stagger-only mismatch is never repaired; legacy `typesafe_matches` handles NONE and MIRROR but never compares two real staggers such as CENTER and EDGE) | field-wide, structural | Inside `VerticalGridAspect`; unallocated stagger treated as mirror (design §5.1). Differs: undeclared DEFERRED (A17) vs mirror; a difference between two real staggers (CENTER vs EDGE) is a graph mismatch but no legacy mismatch. |
@@ -402,7 +402,7 @@ Graph only:
   MIRRORED (A12, A17); freeze fails if never supplied.
 - A second connection that arrives in a later connect pass, after the
   import settled, is silently skipped (`resolve_one` returns at
-  `is_import_settled`, `GraphBuilder_ConnectionResolution_smod.F90:349-368`;
+  `is_import_settled`, `GraphBuilder_ConnectionMatching_smod.F90`;
   "first wins"). A second producer resolved in the same pass is reported
   instead (§2.10).
 
@@ -419,7 +419,7 @@ Legacy only:
   connect). No graph characteristic or GraphBuilder code handles
   fill_value (grep of `superstructure/generic/graph` and
   `GraphBuilder*.F90`). Not in the 3.26 seeds; see R14.
-- *(Landed in 3.33: `run_reexport_hook` / `reexport_one`, `GraphBuilder_ConnectionResolution_smod.F90:960-1011`, gives a re-export an export port.)* At review time, re-export (`ReexportConnection`) was resolved by the registry only; the
+- *(Landed in 3.33: `run_reexport_hook` / `reexport_one`, `GraphBuilder_ImportExportPropagation_smod.F90`, gives a re-export an export port.)* At review time, re-export (`ReexportConnection`) was resolved by the registry only; the
   graph skipped it (the hook's `class default`, since replaced by
   `reexport_one`). Export propagation
   (`run_export_propagate_hook`) covers child exports, but an
@@ -509,23 +509,23 @@ anyway. See R1.
   connect pass both reach `resolve_one` (an import is marked settled only
   by `end_connection_pass`, `OuterMetaComponent/connections_resolved.F90`).
   The forward network refuses a second, different producer into a
-  `StateItemNode` (`ComponentGraph%forward_producer_conflict`,
-  `ComponentGraph.F90:365-433`). For ordinary and inout-borrower pairings
+  `StateItemNode` (`HierarchyGraph%forward_producer_conflict`,
+  called by `HierarchyGraph%add_dependency`). For ordinary and inout-borrower pairings
   connection resolution checks first and records a per-pair
   `connection_conflicts` entry naming the item, skips the second producer,
-  and continues the pass (`record_second_producer`, called at
-  `GraphBuilder_ConnectionResolution_smod.F90:495,568`; inout borrower at
-  `:1409`). The first stays. Other edge kinds (wildcard fan-in,
+  and continues the pass (`record_second_producer`, called in
+  `resolve_one_pair`, `GraphBuilder_ConnectionMatching_smod.F90`, and for an
+  inout borrower in `GraphBuilder_ConnectionDestinations_smod.F90`). The first stays. Other edge kinds (wildcard fan-in,
   expression, callback collection, geometry) have no such check and reach
   the `add_dependency` assertion.
 - Graph, later pass: `resolve_one` returns early for an import that already
-  settled (`:349-368`), so a connection that arrives in a later pass is
+  settled, so a connection that arrives in a later pass is
   silently skipped and the first wins, with no report.
 - Legacy: by reading, the last connection wins silently
   (`scenario-parity.md`, "Two connections into one import").
-- `DependencyNetwork` `validate` asserts at most one producer
-  (`DependencyNetwork.F90:368`) and the demand-driven update does too
-  (`ComponentGraph_DemandDrivenUpdate.F90:140`); these count producer
+- `DependencyNetwork%validate` asserts at most one producer
+  and the demand-driven update does too
+  (`HierarchyGraph%update`, `HierarchyGraph_DemandDrivenUpdate.F90`); these count producer
   operation nodes, not connections.
 
 Legacy does not enforce the owner's connection rule 5 (last wins, by
@@ -869,7 +869,7 @@ VectorBracket -> Field".
 Recommendation: (a).
 
 **R8. One export per import: enforce?**
-*Graph today: a second producer resolved in the same connect pass is reported per pair as a connection conflict naming the item (ordinary and inout-borrower pairings only), the first stays, and the pass continues; one arriving in a later pass is silently skipped (§2.10; `record_second_producer`, `GraphBuilder_ConnectionResolution_smod.F90:495,568,1409`). Task 3.31 (enforce in both paths) was dropped; legacy is unchanged.*
+*Graph today: a second producer resolved in the same connect pass is reported per pair as a connection conflict naming the item (ordinary and inout-borrower pairings only), the first stays, and the pass continues; one arriving in a later pass is silently skipped (§2.10; `record_second_producer`, called in `resolve_one_pair` in `GraphBuilder_ConnectionMatching_smod.F90` and for an inout borrower in `GraphBuilder_ConnectionDestinations_smod.F90`). Task 3.31 (enforce in both paths) was dropped; legacy is unchanged.*
 Legacy: the check is commented out (`SimpleConnection.F90:105`); by
 reading, the last connection wins. Example:
 
@@ -891,7 +891,7 @@ Follow-up, only if that grep finds MatchConnection/SimpleConnection
 overlaps: decide whether the explicit SimpleConnection may win.
 
 **R9. Which source intents may a re-export take?**
-*Resolved: option (a); the graph resolves both source intents in `run_reexport_hook` (3.33; `reexport_one`, `GraphBuilder_ConnectionResolution_smod.F90:960-1011`).*
+*Resolved: option (a); the graph resolves both source intents in `run_reexport_hook` (3.33; `reexport_one`, `GraphBuilder_ImportExportPropagation_smod.F90`).*
 Legacy: `ReexportConnection` exposes an EXPORT (a child's) or an INTERNAL
 (own) item as a new export, with no comparison; `ComponentSpec%reexport`
 accepts `export` (default) or `internal` and fails otherwise

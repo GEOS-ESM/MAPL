@@ -126,6 +126,9 @@ if (BUILD_WITH_PFLOGGER)
   message (STATUS "Found pFlogger: ${PFLOGGER_DIR} (found version ${PFLOGGER_VERSION})")
 endif()
 
+# MAPL_PythonCall (python/PythonCall) is built only when this is ON.
+option(MAPL_ENABLE_PYTHON "Build MAPL_PythonCall with an embedded Python interpreter (needs Python3, cffi and numpy)" OFF)
+
 ecbuild_declare_project()
 
 # This is a workaround for NAG issues with spack builds due to the way
@@ -164,6 +167,10 @@ if (BUILD_WITH_PFLOGGER)
   add_definitions(-DBUILD_WITH_PFLOGGER)
 else ()
   add_subdirectory (pflogger_stub)
+endif ()
+
+if (MAPL_ENABLE_PYTHON)
+  add_definitions(-DMAPL_ENABLE_PYTHON)
 endif ()
 
 add_definitions(-Dsys${CMAKE_SYSTEM_NAME})

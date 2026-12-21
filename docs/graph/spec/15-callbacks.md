@@ -168,9 +168,10 @@ tracers        (tracers exported directly by the current component)
 1. Expand the wildcard against the currently-known qualified export
    namespace
 2. Validate that every match implements the expected `CallbackInterface`
-3. Materialize a flat callback collection for the Invoker (an ESMF State
+3. Materialize a callback collection for the Invoker (an ESMF State
    whose members are the matched callback States or `ESMF_NamedAlias`es
-   thereof)
+   thereof, nested by component path: substate `DU` holding the State
+   `MIXING_CB_DU001`, found by the lookup `DU/MIXING_CB_DU001`)
 
 **Example** — DYN receiving tracer callbacks:
 
@@ -212,6 +213,16 @@ MUST use regex matching against the flattened qualified-export namespace.
 See `17-open-questions.md` Q5.
 
 ## 15.10 Callback dependency networks `[RE-EVALUATED]`
+
+> **Superseded for the current implementation.** An Invoker works in place
+> on the server's own State: no get edge joins the forward network, no put
+> network exists, and a grid or units difference between a member and the
+> Invoker fails at connect (cross-grid/units callbacks are not supported
+> yet; see `../callbacks.md`). REQ-CB-018 and REQ-CB-019 below describe the
+> later cross-grid design (Invoker-side copies and per-method networks), not
+> the current code. In the current code a method-level binding holds only
+> the `MethodGraphNode` id, and REQ-CB-020 holds trivially because nothing
+> is prepared before the method runs.
 
 **REQ-CB-018 `[re-evaluated]`.** A callback method has its own put
 (write-back) `DependencyNetwork`; its get edges are in the hierarchy's

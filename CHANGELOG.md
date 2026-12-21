@@ -11,6 +11,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
+  tests: `graph_mode:` is inserted under `mapl:` in each case's
+  configuration. Variants listed in
+  `tests/MAPL3G_Component_Testing_Framework/test_cases/graph_mode_known_failures.txt`
+  are labelled `PENDING`; the others are `ESSENTIAL`.
+- MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
+  explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
+  `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
+  its value from the provider it connects to, including on internal items; a
+  concrete conflict is an error. Bracket inputs of a `Derived` expression are
+  time-interpolated before the expression is evaluated. A provider's
+  horizontal regrid method and geometry are read back from its export.
+  Hierarchy-wide graph operations moved from `ComponentGraph` to
+  `HierarchyGraph`. Architecture documentation moved into on-demand skills
+  under `.opencode/skills/`. Legacy (registry) mode is unchanged.
+- Added `docs/graph/INVARIANTS.md`: the rules of the MAPL3 graph architecture
+  that a design or a PR must not break, each with its reason, and which of
+  them are transition rules that end when legacy is retired.
+- Added callback contracts and a callback registry to the MAPL3 graph
+  layer: a registration file of named callback interfaces
+  (`callback_interfaces.yaml`), a frozen interface registry, conformance
+  checks of realized States against the interfaces, and Invoker-side method
+  execution with regrid-aware argument wiring. Callbacks run only in graph
+  mode, which is now selected with the `mapl: graph_mode` configuration key.
+  Without a registration file nothing changes. See
+  `docs/graph/callbacks.md` and `docs/user_guide/docs/callback_registration_file.md`.
+- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python-call/design.md`.
+- Added `app_provenance` to component yaml files, first set in the cap
+  gridcomp yaml (`file:` naming a flat key/value yaml and/or inline
+  `attributes:`). Every component inherits the flattened map; a child's own
+  `app_provenance` section adds or overrides keys for that child and its
+  descendants. Checkpoint and History NetCDF files write the map as
+  global attributes. Keys must be CF-style names; values must be non-null
+  scalars of at most 256 characters without control characters, or
+  non-empty lists of at most 256 integers or reals (written as 1-D
+  attributes; a list with any real is written as real64). Integer scalars
+  and lists use int32 across its full range, including -2147483648, and
+  int64 outside that range.
+- Added the `callback-contracts-and-registry` OpenSpec change proposal
+  (planning artifacts only, no code): a registration file of named
+  callback interfaces (argument/attribute/rule/call-scalar schema), a
+  frozen interface registry, realized-State conformance checks, and
+  Invoker-side method execution with regrid-aware argument wiring. See
+  `docs/graph/plans/callback-contracts-and-registry.md` and
+  `openspec/changes/callback-contracts-and-registry/`.
 - Added agent-oriented architecture documentation for MAPL3 (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/decisions.md`, `docs/generic/`, one `ARCHITECTURE.md` per layer and for cap, History, ExtData and geometry)
 - Add hack so that edge level geos-chem inputs can be read and correctly identified as edge instead of centers
 - Enforced the `standard_name` convention between a connected Import and
@@ -101,6 +146,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
+  `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
+  `PrimaryExport` sets the bracket `interpolation_weights` to
+  `[offset, scale, alpha]` (previously per-field weights with the scale
+  folded in). `TimeInterpolateTransform` and the graph
+  `BracketTimeInterpolationTransform` consume that layout, treat
+  alpha 0 or 1 as a copy of one bracket, and R8 now writes
+  `MAPL_UNDEFINED_REAL64`. Out-of-tree producers of bracket weights must
+- Skip FORD pull request builds for Markdown changes unrelated to FORD.
+- Build CI reports a build gate even when builds are skipped for Markdown-only,
+  OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting a required workflow gate.
+- `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
+  `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
+  `get_standard_deviation` and `get_relative_deviation` as deferred
+  bindings; `AdvancedMeter`'s existing implementations are unchanged and
+  now satisfy them. **Possibly breaking** for any out-of-tree type that
+  extends `AbstractMeter` directly (not `AdvancedMeter`/`DistributedMeter`):
+  it must now implement these six methods to compile. Five reporting
+  columns (`MinCycleColumn`, `MaxCycleColumn`, `MeanCycleColumn`,
+  `NumCyclesColumn`, `StdDevColumn`) no longer `select type` to
+  `AdvancedMeter` to call these getters, removing a silently-swallowed
+  `class default` error path in two of them. No behavior change for any
+  in-tree caller.
 - Geometry and vertical-grid construction moved from the factories to the
   specs: `GeomSpec` now provides `make_geom`, `make_file_metadata`,
   `make_gridded_dims` and `make_variable_attributes`, and
@@ -260,7 +330,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Initialized `ExtDataSample%exact` to `.false.` (and `time_interpolation` to `.true.`) in `ExtDataSample.F90` type definition and `set_defaults()`, fixing non-deterministic `MAPL_UNDEF` fill values when an ExtData YAML export omits `sample:` (also fixed on `release/v2` in #5575).
+- Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
+- Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
+  factors with `/=` joined by `.and.` (so two different stretched grids
+  could compare equal and identical ones unequal), and
+  `get_mapl_geom_from_spec`, which used a vector position as the key into
+  the id-keyed `mapl_geoms` map; two lookups for the same spec now return
+  the same `MaplGeom`.
 - `FieldBundleGet` (`FieldBundleGet.F90`) now returns the `GeomManager` geom for the bundle's grid (new `get_unowned_geom` in `infrastructure/geom/UnownedGeom.F90`, with `GeomManager%has_mapl_geom`) instead of creating a new `ESMF_Geom` on each call. The new geom never compared equal to the cached one, so bundle-to-field couplers (e.g. ExtData imports) reallocated their output field every step, changing the import's data address and leaking a geom per step. The bundle's own geom is not returned because ESMF destroys it when the bundle empties (#5541).
+- The graph freeze check (`GraphBuilder_Freeze_smod.F90`) no longer reports a DEFERRED characteristic on an export that no connection pairs with an import, such as an ExtData export no component imports; each one printed a "still DEFERRED at freeze" FAIL traceback. A new `StateItemNode%has_subscribers()` flag records the pairing; it is set before the pair's outcome, so an export whose pair is still waiting is still reported. Imports are checked as before (#5541).
 - netCDF checkpoints written by `RestartHandler%write` now have a written `time`
   variable (value 0). Before, `time` was defined
   in the file but never written, so it held the netCDF fill value
@@ -542,6 +620,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
+- Fix bugs in ACG that generated AddSpec calls without arguments.
+
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
 
 ### Removed
 

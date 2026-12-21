@@ -4,6 +4,7 @@ submodule (mapl_OuterMetaComponent_mod) init_meta_smod
    use mapl_ErrorHandling_mod
    use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources
    use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_Provenance_mod, only: resolve_component_provenance
    use pFlogger, only: logging
    implicit none(type,external)
 
@@ -46,6 +47,8 @@ contains
          ! add_child_by_spec inserts for every other component.
          resources => get_hierarchy_resources(this%hierarchy_id)
          call resources%component_names%insert(user_gc_name)
+         ! Descendants get their provenance resolved in add_child_by_spec.
+         call resolve_component_provenance(this%hconfig, _RC)
       end if
 
       ! docs/graph/spec/02-component-hierarchy.md: every

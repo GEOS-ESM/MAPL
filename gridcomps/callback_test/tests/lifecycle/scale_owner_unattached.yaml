@@ -1,0 +1,19 @@
+# A Handler of scale_field that never attaches apply.
+mapl:
+  states:
+    internal:
+      SF001: {units: '1', typekind: R8, vertical_dim_spec: NONE}
+    export:
+      SCALE_CB:
+        callback_interface: scale_field
+        members:
+          quantity: {alias: SF001}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesscalefieldhandler_
+
+scale_field_handler:
+  field: SF001
+  initial: 3.0
+  attach_apply: false

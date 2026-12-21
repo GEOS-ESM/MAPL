@@ -18,7 +18,6 @@ module mapl_GraphOwnsUserStates_mod
 
 contains
 
-   ! Test-only setter; no production code calls it.
    subroutine set_graph_owns_user_states(enabled)
       logical, intent(in) :: enabled
 
