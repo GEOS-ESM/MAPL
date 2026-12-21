@@ -22,7 +22,11 @@ module mapl_BasicVerticalGrid_mod
 
    ! Spec type
    type, extends(VerticalGridSpec) :: BasicVerticalGridSpec
-      integer :: num_levels
+      ! Default-initialized so the error-path placeholder copies of this
+      ! type are well defined.
+      integer :: num_levels = 0
+   contains
+      procedure :: make_grid
    end type BasicVerticalGridSpec
 
    ! Grid type
@@ -36,18 +40,17 @@ module mapl_BasicVerticalGrid_mod
        procedure :: get_supported_physical_dimensions
        procedure :: get_units
        procedure :: matches
+       procedure :: carries_direction
     end type BasicVerticalGrid
 
    ! Factory type
    type, extends(VerticalGridFactory) :: BasicVerticalGridFactory
    contains
       procedure :: get_name
-      procedure :: supports_spec
       procedure :: supports_file_metadata
       procedure :: supports_config
       procedure :: create_spec_from_config
       procedure :: create_spec_from_file_metadata
-      procedure :: create_grid_from_spec
    end type BasicVerticalGridFactory
 
 contains
@@ -114,6 +117,14 @@ contains
       matches = this%get_num_layers() == other%get_num_layers()
    end function matches
 
+   ! The level count is all a basic grid knows; the DOWN it stores is a default.
+   logical function carries_direction(this) result(carries)
+      class(BasicVerticalGrid), intent(in) :: this
+
+      carries = .false.
+      _UNUSED_DUMMY(this)
+   end function carries_direction
+
    ! Factory methods
    function get_name(this) result(name)
       character(len=:), allocatable :: name
@@ -123,20 +134,6 @@ contains
 
       _UNUSED_DUMMY(this)
    end function get_name
-
-   function supports_spec(this, spec, rc) result(is_supported)
-      logical :: is_supported
-      class(BasicVerticalGridFactory), intent(in) :: this
-      class(VerticalGridSpec), intent(in) :: spec
-      integer, optional, intent(out) :: rc
-
-      type(BasicVerticalGridSpec) :: basic_spec
-
-      is_supported = same_type_as(spec, basic_spec)
-
-      _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
-   end function supports_spec
 
    function supports_file_metadata(this, file_metadata, rc) result(is_supported)
       logical :: is_supported
@@ -186,6 +183,9 @@ contains
       type(BasicVerticalGridSpec) :: local_spec
       integer :: status
 
+      ! An allocatable result must be allocated on error paths too; the caller copies it.
+      allocate(spec, source=local_spec)
+
       ! Get number of levels if specified, otherwise use default
       if (esmf_HConfigIsDefined(config, keyString="num_levels")) then
          local_spec%num_levels = esmf_HConfigAsI4(config, keyString="num_levels", _RC)
@@ -196,6 +196,7 @@ contains
       _ASSERT(local_spec%num_levels > 0, 'Number of levels must be positive')
 
       ! Use polymorphic allocation
+      deallocate(spec)
       allocate(spec, source=local_spec)
 
       _RETURN(_SUCCESS)
@@ -247,25 +248,18 @@ contains
 
    end function create_spec_from_file_metadata
 
-   function create_grid_from_spec(this, spec, rc) result(grid)
+   function make_grid(this, rc) result(grid)
       class(VerticalGrid), allocatable :: grid
-      class(BasicVerticalGridFactory), intent(in) :: this
-      class(VerticalGridSpec), intent(in) :: spec
+      class(BasicVerticalGridSpec), intent(in) :: this
       integer, intent(out), optional :: rc
 
       type(BasicVerticalGrid) :: local_grid
 
-      select type (spec)
-      type is (BasicVerticalGridSpec)
-         call local_grid%initialize(spec)
-         allocate(grid, source=local_grid)
-      class default
-         _RETURN(_FAILURE)
-      end select
+      call local_grid%initialize(this)
+      allocate(grid, source=local_grid)
 
       _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
-   end function create_grid_from_spec
+   end function make_grid
 
 end module mapl_BasicVerticalGrid_mod
 

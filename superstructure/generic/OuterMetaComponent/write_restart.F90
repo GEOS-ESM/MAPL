@@ -4,6 +4,8 @@ submodule (mapl_OuterMetaComponent_mod) write_restart_smod
 
    use mapl_MultiState_mod
    use mapl_RestartHandler_mod
+   use mapl_Provenance_mod, only: get_provenance
+   use pfio, only: StringAttributeMap
    use mapl_os_mod
    use mapl_ErrorHandling_mod
    use mapl_GenericPhases_mod, only: GENERIC_INTERNAL_WRITE_RESTART
@@ -32,6 +34,7 @@ contains
       character(:), allocatable :: subdir
       character(:), allocatable :: filename
       type(ESMF_Time) :: current_time
+      type(StringAttributeMap) :: provenance
 
       call ESMF_GridCompGet(this%get_gridcomp(), currentPhase=current_phase, _RC)
 
@@ -45,7 +48,8 @@ contains
 
       driver => this%get_user_gc_driver()
       call ESMF_ClockGet(driver%get_clock(), currTime=current_time, _RC)
-      restart_handler = RestartHandler(current_time, this%get_logger())
+      provenance = get_provenance(this%hconfig, _RC)
+      restart_handler = RestartHandler(current_time, this%get_logger(), provenance)
       states = driver%get_states()
 
       if (this%component_spec%misc%checkpoint_controls%get_import()) then

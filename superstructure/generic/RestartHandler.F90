@@ -12,7 +12,7 @@ module mapl_RestartHandler_mod
    use mapl_state_api, only: MAPL_StateGet
    use mapl_field_bundle_api, only: MAPL_FieldBundleFilter, MAPL_FieldBundleGetGeom, MAPL_FieldPredicate
    use mapl_DefaultServerNames_mod, only: MAPL_DEFAULT_INPUT_SERVER, MAPL_DEFAULT_OUTPUT_SERVER
-   use pFIO, only: PFIO_READ, FileMetaData, NetCDF4_FileFormatter
+   use pFIO, only: PFIO_READ, FileMetaData, NetCDF4_FileFormatter, StringAttributeMap
    use pFIO, only: get_client, ClientThread
    use pFlogger, only: logging, logger
 
@@ -25,6 +25,7 @@ module mapl_RestartHandler_mod
       private
       type(ESMF_Time) :: current_time
       class(logger), pointer :: lgr => null()
+      type(StringAttributeMap) :: provenance
    contains
       procedure, public :: write
       procedure, public :: read
@@ -33,8 +34,9 @@ module mapl_RestartHandler_mod
       procedure, private :: bootstrap_missing_fields_
    end type RestartHandler
 
-   ! Filter predicates for get_restart_bundle: on read, remove fields marked
-   ! RESTART_SKIP; on write, remove fields that are not complete.
+   ! Filter predicates: get_restart_bundle removes fields marked RESTART_SKIP
+   ! on read, and fields that are not complete on write. RestartHandler%write
+   ! also removes RESTART_SKIP fields (netCDF only).
    type, extends(MAPL_FieldPredicate) :: SkipRestartPredicate
    contains
       procedure :: remove => remove_skip_restart_
@@ -68,14 +70,16 @@ module mapl_RestartHandler_mod
 
 contains
 
-   function new_RestartHandler(current_time, gridcomp_logger) result(restart_handler)
+   function new_RestartHandler(current_time, gridcomp_logger, provenance) result(restart_handler)
       type(ESMF_Time), intent(in) :: current_time
       class(logger), pointer, optional, intent(in) :: gridcomp_logger
+      type(StringAttributeMap), optional, intent(in) :: provenance
       type(RestartHandler) :: restart_handler ! result
 
       restart_handler%current_time = current_time
       restart_handler%lgr => logging%get_logger('mapl.restart')
       if (present(gridcomp_logger)) restart_handler%lgr => gridcomp_logger
+      if (present(provenance)) restart_handler%provenance = provenance
    end function new_RestartHandler
 
    subroutine write(this, state, filename, rc)
@@ -91,6 +95,9 @@ contains
       _RETURN_UNLESS(item_count>0)
 
       call get_restart_bundle(state, is_write=.true., bundle=bundle, _RC)
+      ! netCDF checkpoints omit RESTART_SKIP fields; the in-memory
+      ! checkpoint (which shares get_restart_bundle) keeps them.
+      call MAPL_FieldBundleFilter(bundle, SkipRestartPredicate(), _RC)
       call this%write_bundle_(bundle, filename, _RC)
       call ESMF_FieldBundleDestroy(bundle, _RC)
 
@@ -150,6 +157,7 @@ contains
       type(ESMF_Geom) :: geom
       integer :: field_count, status
       class(ClientThread), pointer :: o_client
+      real, allocatable :: time_vector(:)
 
       ! An empty bundle carries no geom to write against.
       call ESMF_FieldBundleGet(bundle, fieldCount=field_count, _RC)
@@ -157,10 +165,13 @@ contains
 
       call this%lgr%info("Writing checkpoint: %a", filename)
       geom = MAPL_FieldBundleGetGeom(bundle, _RC)
-      metadata = bundle_to_metadata(bundle, geom, _RC)
+      metadata = bundle_to_metadata(bundle, geom, provenance=this%provenance, _RC)
       allocate(writer, source=make_geom_pfio(metadata), _STAT)
       call writer%initialize(metadata, geom, _RC)
       call writer%update_time_on_server(this%current_time, _RC)
+      allocate(time_vector(1))
+      time_vector = 0.
+      call writer%stage_time_to_file(filename, time_vector, _RC)
       call writer%stage_coordinates_to_file(filename, _RC)
       call writer%stage_data_to_file(bundle, filename, 1, _RC)
       o_client => get_client(MAPL_DEFAULT_OUTPUT_SERVER, _RC)

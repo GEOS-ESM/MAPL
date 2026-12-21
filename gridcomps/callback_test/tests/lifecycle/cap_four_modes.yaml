@@ -1,0 +1,29 @@
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 4
+      jm_world: 3
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  children:
+    OWNER_NH: {config_file: lifecycle/owner_nh.yaml}
+    OWNER_N: {config_file: lifecycle/owner_neumann.yaml}
+    OWNER_R: {config_file: lifecycle/owner_robin.yaml}
+    OWNER_D: {config_file: lifecycle/owner_dirichlet.yaml}
+    INVOKER: {config_file: lifecycle/invoker.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {all_unsatisfied: true, src_comp: OWNER_NH, dst_comp: INVOKER}
+    - {all_unsatisfied: true, src_comp: OWNER_N, dst_comp: INVOKER}
+    - {all_unsatisfied: true, src_comp: OWNER_R, dst_comp: INVOKER}
+    - {all_unsatisfied: true, src_comp: OWNER_D, dst_comp: INVOKER}

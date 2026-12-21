@@ -126,6 +126,9 @@ if (BUILD_WITH_PFLOGGER)
   message (STATUS "Found pFlogger: ${PFLOGGER_DIR} (found version ${PFLOGGER_VERSION})")
 endif()
 
+# MAPL_PythonCall (python/PythonCall) is built only when this is ON.
+option(MAPL_ENABLE_PYTHON "Build MAPL_PythonCall with an embedded Python interpreter (needs Python3, cffi and numpy)" OFF)
+
 ecbuild_declare_project()
 
 # This is a workaround for NAG issues with spack builds due to the way
@@ -164,6 +167,10 @@ if (BUILD_WITH_PFLOGGER)
   add_definitions(-DBUILD_WITH_PFLOGGER)
 else ()
   add_subdirectory (pflogger_stub)
+endif ()
+
+if (MAPL_ENABLE_PYTHON)
+  add_definitions(-DMAPL_ENABLE_PYTHON)
 endif ()
 
 add_definitions(-Dsys${CMAKE_SYSTEM_NAME})
@@ -225,21 +232,28 @@ install (
 configure_file(BUILD_INFO.rc.in BUILD_INFO.rc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/BUILD_INFO.rc DESTINATION etc)
 
-# Install the canonical GEOS field dictionary so experiment scripts can
-# copy/link it as field_dictionary.yaml in the run directory.
+# Install the canonical GEOS field dictionary and callback registration
+# file so experiment scripts can copy/link them into the run directory
+# (or name them in the mapl: section of the configuration).
 # mepo can clone subrepos in three styles (no prefix, @ prefix, @ suffix).
 set(FIELD_DICTIONARY_DIRS
   GEOS_FieldDictionary
   @GEOS_FieldDictionary
   GEOS_FieldDictionary@
 )
+set(FIELD_DICTIONARY_FILES
+  geos_field_dictionary.yaml
+  geos_callback_interfaces.yaml
+)
 foreach(dir IN LISTS FIELD_DICTIONARY_DIRS)
-  if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/geos_field_dictionary.yaml)
-    install(
-      FILES ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/geos_field_dictionary.yaml
-      DESTINATION etc
-    )
-  endif()
+  foreach(file IN LISTS FIELD_DICTIONARY_FILES)
+    if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/${file})
+      install(
+        FILES ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/${file}
+        DESTINATION etc
+      )
+    endif()
+  endforeach()
 endforeach()
 
 # https://www.scivision.dev/cmake-auto-gitignore-build-dir/

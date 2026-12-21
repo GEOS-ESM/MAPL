@@ -28,6 +28,8 @@ module mapl_FixedLevelsVerticalGrid_mod
       character(len=:), allocatable :: physical_dimension
       real, allocatable :: levels(:)
       character(len=:), allocatable :: units
+   contains
+      procedure :: make_grid
    end type FixedLevelsVerticalGridSpec
    
    ! Grid type
@@ -41,6 +43,8 @@ module mapl_FixedLevelsVerticalGrid_mod
        procedure :: get_units
        procedure :: get_num_layers
        procedure :: get_coordinate_field
+       procedure :: get_column_coordinate
+       procedure :: has_column_coordinate
        procedure :: get_supported_physical_dimensions
        procedure :: matches
     end type FixedLevelsVerticalGrid
@@ -49,12 +53,10 @@ module mapl_FixedLevelsVerticalGrid_mod
    type, extends(VerticalGridFactory) :: FixedLevelsVerticalGridFactory
    contains
       procedure :: get_name
-      procedure :: supports_spec
       procedure :: supports_file_metadata
       procedure :: supports_config
       procedure :: create_spec_from_config
       procedure :: create_spec_from_file_metadata
-      procedure :: create_grid_from_spec
    end type FixedLevelsVerticalGridFactory
 
    interface FixedLevelsVerticalGridSpec
@@ -74,25 +76,32 @@ contains
       spec%units = units
    end function new_FixedLevelsVerticalGridSpec
 
-   ! The vertical direction is not supplied by the user; it is derived from
-   ! the levels, which must be strictly monotonic:
-   !   increasing values -> VCOORD_DIRECTION_DOWN
-   !   decreasing values -> VCOORD_DIRECTION_UP
-   !   a single level    -> VCOORD_DIRECTION_UNSPECIFIED
-   function derive_direction(levels, rc) result(direction)
+   ! Height and altitude increase going up, so they invert the numbers rule;
+   ! an unallocated dimension takes the numbers rule.
+   function derive_direction(levels, physical_dimension, rc) result(direction)
       type(VerticalCoordinateDirection) :: direction
       real, intent(in) :: levels(:)
+      character(len=:), allocatable, intent(in) :: physical_dimension
       integer, optional, intent(out) :: rc
 
       integer :: n
+      logical :: increases_upward
 
       n = size(levels)
       direction = VCOORD_DIRECTION_UNSPECIFIED
+      increases_upward = .false.
+      if (allocated(physical_dimension)) then
+         select case (physical_dimension)
+         case ('height', 'altitude')
+            increases_upward = .true.
+         end select
+      end if
+
       if (n > 1) then
          if (all(levels(2:n) > levels(1:n-1))) then
-            direction = VCOORD_DIRECTION_DOWN
+            direction = merge(VCOORD_DIRECTION_UP, VCOORD_DIRECTION_DOWN, increases_upward)
          else if (all(levels(2:n) < levels(1:n-1))) then
-            direction = VCOORD_DIRECTION_UP
+            direction = merge(VCOORD_DIRECTION_DOWN, VCOORD_DIRECTION_UP, increases_upward)
          else
             _FAIL('levels must be strictly monotonic (all increasing or all decreasing)')
          end if
@@ -110,11 +119,27 @@ contains
 
       this%spec = spec
       ! VerticalGrid's own coordinate_direction defaults to DOWN; override it
-      ! with the direction derived from the levels.
-      call this%set_coordinate_direction(derive_direction(spec%levels, rc=status))
+      ! with the direction derived from the levels and physical dimension.
+      call this%set_coordinate_direction(derive_direction(spec%levels, spec%physical_dimension, rc=status))
       _VERIFY(STATUS)
       _RETURN(_SUCCESS)
    end subroutine initialize
+
+   function make_grid(this, rc) result(grid)
+      class(VerticalGrid), allocatable :: grid
+      class(FixedLevelsVerticalGridSpec), intent(in) :: this
+      integer, optional, intent(out) :: rc
+
+      type(FixedLevelsVerticalGrid) :: local_grid
+      integer :: status
+
+      ! An allocatable result must be allocated on error paths too; the caller copies it.
+      allocate(grid, source=local_grid)
+      call local_grid%initialize(this, _RC)
+      deallocate(grid); allocate(grid, source=local_grid)
+
+      _RETURN(_SUCCESS)
+   end function make_grid
 
    function get_levels(this) result(levels)
       real, allocatable :: levels(:)
@@ -136,6 +161,8 @@ contains
       character(len=*), intent(in) :: physical_dimension
       integer, optional, intent(out) :: rc
 
+      ! An allocatable result must be allocated on error paths too; the caller copies it.
+      units = ''
       _ASSERT(physical_dimension == this%get_physical_dimension(), 'Unsupported physical dimension: '//physical_dimension)
       units = this%spec%units
 
@@ -195,6 +222,29 @@ contains
       _UNUSED_DUMMY(physical_dimension)
    end function get_coordinate_field
 
+   subroutine get_column_coordinate(this, physical_dimension, levels, rc)
+      class(FixedLevelsVerticalGrid), intent(in) :: this
+      character(*), intent(in) :: physical_dimension
+      real, allocatable, intent(out) :: levels(:)
+      integer, optional, intent(out) :: rc
+
+      if (physical_dimension /= this%get_physical_dimension()) then
+         _FAIL('Unsupported physical dimension: ' // physical_dimension)
+      end if
+      levels = this%spec%levels
+
+      _RETURN(_SUCCESS)
+   end subroutine get_column_coordinate
+
+   logical function has_column_coordinate(this, physical_dimension) result(has)
+      class(FixedLevelsVerticalGrid), intent(in) :: this
+      character(*), intent(in) :: physical_dimension
+
+      has = .false.
+      if (.not. allocated(this%spec%physical_dimension)) return
+      has = physical_dimension == this%spec%physical_dimension
+   end function has_column_coordinate
+
    function get_supported_physical_dimensions(this) result(dimensions)
       type(StringVector) :: dimensions
       class(FixedLevelsVerticalGrid), target, intent(in) :: this
@@ -227,20 +277,6 @@ contains
       name = "FixedLevelsVerticalGrid"
       _UNUSED_DUMMY(this)
    end function get_name
-
-   function supports_spec(this, spec, rc) result(is_supported)
-      logical :: is_supported
-      class(FixedLevelsVerticalGridFactory), intent(in) :: this
-      class(VerticalGridSpec), intent(in) :: spec
-      integer, optional, intent(out) :: rc
-
-      type(FixedLevelsVerticalGridSpec) :: fixed_spec
-
-      is_supported = same_type_as(spec, fixed_spec)
-
-      _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
-   end function supports_spec
 
    function supports_file_metadata(this, file_metadata, rc) result(is_supported)
       logical :: is_supported
@@ -293,6 +329,8 @@ contains
       type(VerticalCoordinateDirection) :: direction
       integer :: status
       
+      ! An allocatable result must be allocated on error paths too; the caller copies it.
+      allocate(spec, source=local_spec)
       _ASSERT(this%supports(config), 'FixedLevelsVerticalGridFactory does not support this configuration')
       
       ! Get physical dimension (required)
@@ -311,11 +349,12 @@ contains
          local_spec%units = get_default_units(local_spec%physical_dimension)
       end if
 
-      ! Direction is derived from levels; validate monotonicity here.
+      ! Direction is derived from levels and dimension; validate monotonicity here.
       _ASSERT(.not. esmf_HConfigIsDefined(config, keyString="direction"), "'direction' is not allowed for fixed_levels vertical_grid; it is derived from levels")
-      direction = derive_direction(local_spec%levels, _RC)
+      direction = derive_direction(local_spec%levels, local_spec%physical_dimension, _RC)
 
       ! Use polymorphic allocation
+      deallocate(spec)
       allocate(spec, source=local_spec)
       
       _RETURN(_SUCCESS)
@@ -336,27 +375,6 @@ contains
       _UNUSED_DUMMY(file_metadata)
       _RETURN(_FAILURE)
    end function create_spec_from_file_metadata
-
-   function create_grid_from_spec(this, spec, rc) result(grid)
-      class(VerticalGrid), allocatable :: grid
-      class(FixedLevelsVerticalGridFactory), intent(in) :: this
-      class(VerticalGridSpec), intent(in) :: spec
-      integer, intent(out), optional :: rc
-      
-      type(FixedLevelsVerticalGrid) :: local_grid
-      integer :: status
-      
-      select type (spec)
-      type is (FixedLevelsVerticalGridSpec)
-         call local_grid%initialize(spec, _RC)
-         allocate(grid, source=local_grid)
-      class default
-         _RETURN(_FAILURE)
-      end select
-      
-      _RETURN(_SUCCESS)
-      _UNUSED_DUMMY(this)
-   end function create_grid_from_spec
 
    ! Helper function to get default units for a physical dimension
    function get_default_units(physical_dimension) result(units)

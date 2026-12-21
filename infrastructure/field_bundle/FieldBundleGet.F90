@@ -13,8 +13,11 @@ module mapl_FieldBundleGet_mod
    use mapl_Enums_api, only: MAPL_FieldBundleType_Flag, MAPL_VectorBasisKind, &
         MAPL_StateItemAllocation, mapl_VerticalStaggerLoc
    use mapl_FieldBundleInfo_mod
+   use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
+   use mapl_StateItemVariantInfo_mod, only: StateItemVariantInfoGet
    use mapl_InfoUtilities_mod
    use mapl_LU_Bound_mod
+   use mapl_UnownedGeom_mod, only: get_unowned_geom
    use esmf
    implicit none
    private
@@ -47,6 +50,7 @@ contains
         quantity_type_metadata, &
         normalization_metadata, &
         conservation_metadata, &
+        state_item_variant, &
         rc)
       type(ESMF_FieldBundle), intent(in) :: fieldBundle
       class(KeywordEnforcer), optional, intent(in) :: unusable
@@ -73,6 +77,8 @@ contains
       type(QuantityTypeMetadata), optional, intent(out) :: quantity_type_metadata
       type(NormalizationMetadata), optional, intent(out) :: normalization_metadata
       type(ConservationMetadata), optional, intent(out) :: conservation_metadata
+      ! MAPL_STATEITEM_INVALID if no variant was ever attached.
+      type(MAPL_StateItem_Flag), optional, intent(out) :: state_item_variant
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -82,6 +88,7 @@ contains
       integer :: vgrid_id
       type(mapl_VerticalGridManager), pointer :: vgrid_manager
       character(len=ESMF_MAXSTR) :: fname
+      type(ESMF_Geom) :: bundle_geom
 
       if (present(short_name)) then
          call ESMF_FieldBundleGet(fieldBundle, name=fname, _RC)
@@ -119,9 +126,15 @@ contains
            conservation_metadata=conservation_metadata, &
            _RC)
 
+      if (present(state_item_variant)) then
+         state_item_variant = StateItemVariantInfoGet(bundle_info, _RC)
+      end if
+
       if (present(geom) .and. has_geom) then
+         ! The bundle's own wrapper is freed when the bundle empties.
+         call ESMF_FieldBundleGet(fieldBundle, geom=bundle_geom, _RC)
          allocate(geom)
-         call get_geom(fieldBundle, geom, rc)
+         call get_unowned_geom(bundle_geom, geom, _RC)
       end if
 
       if (present(vgrid)) then
@@ -134,33 +147,7 @@ contains
       end if
 
       _RETURN(_SUCCESS)
-
-   contains
-
-      subroutine get_geom(fieldBundle, geom, rc)
-         type(ESMF_FieldBundle), intent(in) :: fieldBundle
-         type(ESMF_Geom), intent(inout) :: geom
-         integer, optional, intent(out) :: rc
-
-         integer :: status
-         type(ESMF_GeomType_Flag) :: geomtype
-         type(ESMF_Grid) :: grid
-
-         call ESMF_FieldBundleGet(fieldBundle, geomtype=geomtype, _RC)
-         if (geomtype == ESMF_GEOMTYPE_GRID) then
-            call ESMF_FieldBundleGet(fieldBundle, grid=grid, _RC)
-            ! probable memory leak
-            geom = ESMF_GeomCreate(grid=grid, _RC)
-            _RETURN(_SUCCESS)
-         end if
-
-         _FAIL('unsupported geomtype; needs simple extension')
-
-         _RETURN(_SUCCESS)
-         _UNUSED_DUMMY(unusable)
-
-      end subroutine get_geom
-
+      _UNUSED_DUMMY(unusable)
    end subroutine bundle_get
 
 end module mapl_FieldBundleGet_mod

@@ -1,0 +1,141 @@
+#include "MAPL_TestErr.h"
+
+! MaplFramework reads `mapl: graph_mode:` and applies it to the whole
+! process. The framework object is a local one: initialize_esmf with an
+! hconfig is the embedded path and needs only the ESMF the pFUnit driver
+! already started. Every test restores registry before it asserts, so a
+! failure cannot leave a later suite in graph mode.
+module Test_MaplFrameworkGraphMode
+   use mapl_MaplFramework_mod, only: MaplFramework
+   use mapl_GraphMode_mod, only: set_graph_mode, graph_mode, &
+        GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states, &
+        graph_owns_user_states
+   use mapl_ExtensionResolution_mod, only: set_materialize_extensions, &
+        materialize_extensions_enabled
+   use esmf, only: ESMF_HConfig, ESMF_HConfigCreate
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   subroutine restore_registry()
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      call set_materialize_extensions(.false.)
+   end subroutine restore_registry
+
+   ! The three settings as one string: mode, owns user States, materialize.
+   function settings() result(text)
+      character(:), allocatable :: text
+
+      text = graph_mode()
+      if (graph_owns_user_states()) then
+         text = text // ' owns'
+      else
+         text = text // ' not-owns'
+      end if
+      if (materialize_extensions_enabled()) then
+         text = text // ' materialize'
+      else
+         text = text // ' not-materialize'
+      end if
+   end function settings
+
+   ! The framework reads the whole configuration, `mapl:` section included.
+   subroutine configure_from(content, status)
+      character(*), intent(in) :: content
+      integer, intent(out) :: status
+
+      type(MaplFramework) :: framework
+      type(ESMF_HConfig) :: hconfig
+
+      hconfig = ESMF_HConfigCreate(content=content, rc=status)
+      if (status /= 0) return
+      call framework%initialize_esmf(hconfig=hconfig, rc=status)
+      if (status /= 0) return
+      call framework%initialize_graph_mode(rc=status)
+   end subroutine configure_from
+
+   ! No `mapl:` key: registry, even over settings left by an earlier mode.
+   @test
+   subroutine test_no_graph_mode_key_selects_registry()
+      character(:), allocatable :: after
+      integer :: status
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call set_materialize_extensions(.true.)
+
+      call configure_from('{}', status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('registry not-owns not-materialize', after)
+   end subroutine test_no_graph_mode_key_selects_registry
+
+   @test
+   subroutine test_mapl_section_without_the_key_selects_registry()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_from('{mapl: {pet_as_ssi: true}}', status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('registry not-owns not-materialize', after)
+   end subroutine test_mapl_section_without_the_key_selects_registry
+
+   @test
+   subroutine test_graph_mode_registry_key()
+      character(:), allocatable :: after
+      integer :: status
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call configure_from('{mapl: {graph_mode: registry}}', status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('registry not-owns not-materialize', after)
+   end subroutine test_graph_mode_registry_key
+
+   @test
+   subroutine test_graph_mode_both_key()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_from('{mapl: {graph_mode: both}}', status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('both not-owns materialize', after)
+   end subroutine test_graph_mode_both_key
+
+   @test
+   subroutine test_graph_mode_graph_key()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_from('{mapl: {graph_mode: graph}}', status)
+      after = settings()
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual('graph owns materialize', after)
+   end subroutine test_graph_mode_graph_key
+
+   @test
+   subroutine test_invalid_graph_mode_fails_and_names_the_key()
+      character(:), allocatable :: after
+      integer :: status
+
+      call configure_from('{mapl: {graph_mode: bogus}}', status)
+      after = settings()
+      call restore_registry()
+      @assertExceptionMatches( &
+           'mapl: graph_mode is <bogus> - must be one of ' // &
+           '"registry", "both", "graph"$')
+      @assertTrue(status /= 0)
+      @assertEqual('registry not-owns not-materialize', after)
+   end subroutine test_invalid_graph_mode_fails_and_names_the_key
+
+end module Test_MaplFrameworkGraphMode

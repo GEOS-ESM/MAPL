@@ -165,7 +165,6 @@ contains
 
    @test
    subroutine test_basic_factory_create_grid_from_spec()
-      type(BasicVerticalGridFactory) :: factory
       type(BasicVerticalGridSpec) :: spec
       class(VerticalGrid), allocatable :: grid
       integer :: rc
@@ -173,7 +172,7 @@ contains
       ! Initialize spec
       spec = BasicVerticalGridSpec(num_levels=72)
       
-      grid = factory%create_grid_from_spec(spec, rc)
+      grid = spec%make_grid(rc)
       @assert_that('Create grid should succeed', rc, is(0))
       @assert_that('Grid should be allocated', allocated(grid), is(.true.))
       
@@ -273,5 +272,23 @@ contains
       primary_coord = grid%get_primary_coordinate()
       @assertEqual("height", primary_coord, 'Should be able to change to height')
    end subroutine test_primary_coordinate_change
+
+
+   @test
+   ! VerticalGridManager copies this result before it checks rc, so the
+   ! wrapper must leave it allocated when the config is rejected.
+   subroutine test_create_grid_from_config_allocates_result_on_error()
+      type(BasicVerticalGridFactory) :: factory
+      type(esmf_HConfig) :: config
+      class(VerticalGrid), allocatable :: grid
+      integer :: status
+
+      config = esmf_HConfigCreate(content='{num_levels: 0}')
+      grid = factory%create_grid_from_config(config, rc=status)
+      @assertExceptionRaised('Number of levels must be positive')
+      @assertTrue(status /= 0, 'A non-positive level count must give a nonzero rc')
+      @assertTrue(allocated(grid), 'The result must be allocated on the error path')
+      call esmf_HConfigDestroy(config)
+   end subroutine test_create_grid_from_config_allocates_result_on_error
 
 end module Test_BasicVerticalGrid

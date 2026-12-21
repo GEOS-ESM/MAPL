@@ -74,6 +74,11 @@ contains
       src_registry => registry%get_subregistry(src_pt)
       _ASSERT(associated(src_registry), 'Unknown source registry')
 
+      ! Callbacks are wired by the graph alone.
+      if (src_registry%declares_callback(src_pt%v_pt)) then
+         _RETURN(_SUCCESS)
+      end if
+
       call this%connect_export_to_export(registry, src_registry, _RC)
 
       _RETURN(_SUCCESS)
