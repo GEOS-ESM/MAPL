@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Initialize `do_update` in `ExtDataUpdatePointer.F90`
 - `Apps/forcing_converter`: `compute_time_midpoint` swapped the hour and minute header fields; it now matches `MAPL_ReadForcingX` (`HEADER(4)`=hour, `HEADER(5)`=minute).
 
 ### Added
