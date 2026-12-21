@@ -246,7 +246,7 @@ contains
             call assign_fptr(members(i), fptr, _RC)
             fptr = value
          end do
-         call MAPL_FieldBundleSet(bundle, interpolation_weights=[0., 0.5, 0.5], &
+         call MAPL_FieldBundleSet(bundle, interpolation_weights=[0., 1., 0.5], &
               bracket_updated=.true., _RC)
       end if
 

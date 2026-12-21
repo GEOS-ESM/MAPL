@@ -16,8 +16,9 @@
 ! own header comment: "Deliberately independent of legacy's
 ! ExtensionTransform interface... Reuses... read as a faithful behavioral
 ! reference... never called into"). Re-implements
-! TimeInterpolateTransform.F90's own run_r4/run_r8 weights-times-member
-! arithmetic directly (read as the faithful behavioral reference, never
+! TimeInterpolateTransform.F90's own run_r4/run_r8 arithmetic
+! (y = (L + alpha*(R-L))*scale + offset, weights = [offset, scale, alpha])
+! directly (read as the faithful behavioral reference, never
 ! called into), via the same mapl_field_bundle_api MAPL_FieldBundleGet
 ! (bundle, fieldList=..., interpolation_weights=...) call that module
 ! already uses - not legacy's StateRegistry/ExtensionFamily machinery.
@@ -107,62 +108,92 @@ contains
       _RETURN(_SUCCESS)
    end subroutine bracket_time_interpolation_compute
 
-   ! Verbatim re-implementation of TimeInterpolateTransform.F90's own
-   ! run_r4 (read as the faithful behavioral reference, never called
-   ! into), against the bundle/field directly, no
-   ! ESMF_State arguments.
+   ! Re-implementation of TimeInterpolateTransform.F90's run_r4/interp_r4
+   ! against the bundle/field directly. weights = [offset, scale, alpha];
+   ! bracket fields are [left, right].
    subroutine interpolate_r4(bundle_in, field_out, rc)
       type(ESMF_FieldBundle), intent(in) :: bundle_in
       type(ESMF_Field), intent(inout) :: field_out
       integer, optional, intent(out) :: rc
 
       integer :: status
-      real(kind=ESMF_KIND_R4), pointer :: y(:), xi(:)
+      real(kind=ESMF_KIND_R4), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
+      real(kind=ESMF_KIND_R4) :: offset, scale, alpha
+      real(kind=ESMF_KIND_R4), parameter :: undef = MAPL_UNDEFINED_REAL
       type(ESMF_Field), allocatable :: fieldList(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList, interpolation_weights=weights, _RC)
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList) == 2, 'expected 2 bracket fields')
 
       call assign_fptr(field_out, y, _RC)
-      y = weights(1)
-      do i = 1, size(fieldList)
-         call assign_fptr(fieldList(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
+      call assign_fptr(fieldList(1), xl, _RC)
+      call assign_fptr(fieldList(2), xr, _RC)
+
+      offset = weights(1); scale = weights(2); alpha = weights(3)
+      if (alpha == 0.0) then
+         y = xl
+      else if (alpha == 1.0) then
+         y = xr
+      else
+         where (xl /= undef .and. xr /= undef)
+            y = xl + alpha*(xr - xl)
          elsewhere
-            y = MAPL_UNDEFINED_REAL
+            y = undef
          end where
-      end do
+      end if
+      if (offset == 0.0) then
+         if (scale /= 1.0) then
+            where (y /= undef) y = y*scale
+         end if
+      else
+         where (y /= undef) y = y*scale + offset
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine interpolate_r4
 
-   ! Verbatim re-implementation of TimeInterpolateTransform.F90's own
-   ! run_r8, against the bundle/field directly (see interpolate_r4).
+   ! R8 version of interpolate_r4, using MAPL_UNDEFINED_REAL64.
    subroutine interpolate_r8(bundle_in, field_out, rc)
       type(ESMF_FieldBundle), intent(in) :: bundle_in
       type(ESMF_Field), intent(inout) :: field_out
       integer, optional, intent(out) :: rc
 
       integer :: status
-      real(kind=ESMF_KIND_R8), pointer :: y(:), xi(:)
+      real(kind=ESMF_KIND_R8), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
+      real(kind=ESMF_KIND_R8) :: offset, scale, alpha
+      real(kind=ESMF_KIND_R8), parameter :: undef = MAPL_UNDEFINED_REAL64
       type(ESMF_Field), allocatable :: fieldList(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList, interpolation_weights=weights, _RC)
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList) == 2, 'expected 2 bracket fields')
 
       call assign_fptr(field_out, y, _RC)
-      y = weights(1)
-      do i = 1, size(fieldList)
-         call assign_fptr(fieldList(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL64 .and. y /= MAPL_UNDEFINED_REAL64)
-            y = y + weights(i+1) * xi
+      call assign_fptr(fieldList(1), xl, _RC)
+      call assign_fptr(fieldList(2), xr, _RC)
+
+      offset = weights(1); scale = weights(2); alpha = weights(3)
+      if (alpha == 0.0d0) then
+         y = xl
+      else if (alpha == 1.0d0) then
+         y = xr
+      else
+         where (xl /= undef .and. xr /= undef)
+            y = xl + alpha*(xr - xl)
          elsewhere
-            y = MAPL_UNDEFINED_REAL64
+            y = undef
          end where
-      end do
+      end if
+      if (offset == 0.0d0) then
+         if (scale /= 1.0d0) then
+            where (y /= undef) y = y*scale
+         end if
+      else
+         where (y /= undef) y = y*scale + offset
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine interpolate_r8

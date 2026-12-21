@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
+  tests: `graph_mode:` is inserted under `mapl:` in each case's
+  configuration. Variants listed in
+  `tests/MAPL3G_Component_Testing_Framework/test_cases/graph_mode_known_failures.txt`
+  are labelled `PENDING`; the others are `ESSENTIAL`.
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
@@ -141,6 +146,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
+  `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
+  `PrimaryExport` sets the bracket `interpolation_weights` to
+  `[offset, scale, alpha]` (previously per-field weights with the scale
+  folded in). `TimeInterpolateTransform` and the graph
+  `BracketTimeInterpolationTransform` consume that layout, treat
+  alpha 0 or 1 as a copy of one bracket, and R8 now writes
+  `MAPL_UNDEFINED_REAL64`. Out-of-tree producers of bracket weights must
 - Skip FORD pull request builds for Markdown changes unrelated to FORD.
 - Build CI reports a build gate even when builds are skipped for Markdown-only,
   OpenSpec-only, or OpenCode-only changes.
@@ -327,6 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `raw_bw` benchmark now use the OS utilities instead of shelling out, and
   `test_OS.pf` gained coverage of the whole OS API.
 
+- Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and
@@ -616,6 +630,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
+
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
 
 ### Removed
 
