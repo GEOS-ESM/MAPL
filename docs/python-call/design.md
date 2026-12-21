@@ -57,6 +57,13 @@ def run(u, dtdt, comm=None):
 - A string arrives as a Python `str` (a copy, with trailing blanks removed), e.g. for a configuration path or a scheme name. It is copied into the item, and its address is taken only at call time, because growing the item list copies the items.
 - The name `comm` and duplicate names are rejected.
 
+### Why only intrinsic types
+
+Derived types are not passed; a Python object such as a dataclass of inputs is built on the Python side, in a small wrapper that takes the named arrays and calls the package.
+
+- Simpler: one generic `MAPL_PythonAddArg` covers every function, because each argument is a name, a dtype, a shape and an address. Fortran has no reflection, so a derived type would need its own add routine or a `bind(c)` mirror with a matching struct in C and Python, and a `bind(c)` type cannot have `allocatable` or `pointer` components, which model fields usually are.
+- Less fragile: mirroring a Python class in a Fortran type means keeping two definitions in step by hand, and a mismatch in field order or kind would go unnoticed. Named arguments are matched by name and checked against the `@mapl_function` declaration (see "Argument checking"), and a change to the Python class touches only the wrapper, not Fortran.
+
 ### Optional arguments of `MAPL_PythonCall`
 
 `MAPL_PythonCheck` takes none of these.
