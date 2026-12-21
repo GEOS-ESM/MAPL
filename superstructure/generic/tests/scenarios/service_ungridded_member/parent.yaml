@@ -1,0 +1,26 @@
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 12
+      jm_world: 13
+      pole: PC
+      dateline: DC
+
+    vertical_grid:
+      class: basic
+      num_levels: 5
+
+  children:
+    subscriber_A:
+      config_file: scenarios/service_ungridded_member/subscriber_A.yaml
+    provider:
+      config_file: scenarios/service_ungridded_member/provider.yaml
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {src_name: S, dst_name: S, src_comp: provider, dst_comp: subscriber_A}

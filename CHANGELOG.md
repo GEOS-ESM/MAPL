@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (both ends, connect-all included), as legacy `Connection%activate` does, so
   that a provider which serves only active exports, such as ExtData, sees
   them. A created item that is `ACTIVE` still counts as created.
+- MAPL3 graph layer: temporary, limited support for SERVICE items
+  (`class: service`), so a GEOS component with a service finds its bundle
+  in graph mode. Each subscriber's INTERNAL fields named in `items:` are
+  shared in place in its own bundle and the provider's, which appear in
+  both the import and export state. A member on another grid or vertical
+  grid, a member with ungridded dimensions, a duplicate member name or a
+  component subscribing to itself is an error at connect. Units and
+  typekind are not compared. SERVICE is being retired in favor of
+  callbacks, and this support is deleted with it. Legacy (registry) mode
+  is unchanged.
 - Added the `mapl:` configuration key `callback_interfaces`, which names
   the callback registration file (#5600). A configured file that is missing
   is an error at start-up; without the key MAPL reads
@@ -163,6 +173,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
   `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
   `PrimaryExport` sets the bracket `interpolation_weights` to

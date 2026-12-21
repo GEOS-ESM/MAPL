@@ -372,6 +372,10 @@ contains
 
          export_item => export_node%get_descriptor()
          import_item => mutable_descriptor(dst_graph, import_node_id, _RC)
+         ! Wired by service_port_connect instead, with no edge.
+         if (service_port_owns_pair(export_item, import_item)) then
+            _RETURN(_SUCCESS)
+         end if
          ! An EXPRESSION export is a placeholder: the consumer is connected to
          ! an evaluation of it, then resolved as an ordinary pair.
          is_evaluation = &

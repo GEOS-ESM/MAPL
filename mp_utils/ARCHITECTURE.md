@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `mp_utils/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `1a5a5acf` (2026-11-06).
+**Verified against:** `MAPL` @ `ca749e91` (2026-12-14), plus the malloc-gauge changes.
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -40,6 +40,9 @@ ESMF-dependent files absorbed from base3g/" (mp_utils/CMakeLists.txt). It also h
 - `GlobalProfilers.F90` provides `get_global_time_profiler`, `get_global_memory_profiler`, `initialize_global_time_profiler`,
   `initialize_global_memory_profiler`. `MaplFramework` calls `profiler_initialize` with both global profilers enabled (`initialize_profilers`, mapl/MaplFramework.F90).
 - `profiler_report_config.yaml` is described in its own header as an example configuration for the columns of a report.
+- `MallocGauge` uses `mallinfo2` on supported Linux systems, falling back to
+  `mallinfo` on older systems. It reports zero on unsupported platforms or compilers;
+  `mallinfo` can overflow above 2 GB and neither interface measures all allocations.
 
 ## Public interfaces
 `mapl_mp_utils_api` is `private` with an explicit `public` list: `MAPL_MaxMin`, `MAPL_AreaMean`, the packed-time routines

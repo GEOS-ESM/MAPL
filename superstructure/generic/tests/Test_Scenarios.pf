@@ -60,6 +60,30 @@ module Test_Scenarios
 
    implicit none
 
+   ! Connect-time failures of the SERVICE scenarios (graph mode only).
+   character(*), parameter :: SERVICE_PREFIX = &
+        'GraphBuilder: service provider:S: '
+   character(*), parameter :: SERVICE_RULE = '; a service member must be ' // &
+        "on the provider's grid and vertical grid, with no ungridded " // &
+        'dimensions (no transforms)'
+   character(*), parameter :: SERVICE_GEOM_ERROR = &
+        SERVICE_PREFIX // "member 'Z_A1' of subscriber_A differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE // achar(10) // &
+        SERVICE_PREFIX // "member 'Z_A2' of subscriber_A differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE // achar(10) // &
+        SERVICE_PREFIX // "member 'W' of subscriber_B differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE
+   character(*), parameter :: SERVICE_DUPLICATE_ERROR = &
+        SERVICE_PREFIX // "two members named 'W'"
+   character(*), parameter :: SERVICE_UNGRIDDED_ERROR = &
+        SERVICE_PREFIX // "member 'W' of subscriber_A differs from " // &
+        'the provider in UNGRIDDED_DIMS' // SERVICE_RULE
+   character(*), parameter :: SERVICE_VERTICAL_ERROR = &
+        SERVICE_PREFIX // "member 'W' of subscriber_A differs from " // &
+        'the provider in VERTICAL_GRID' // SERVICE_RULE
+   character(*), parameter :: SERVICE_SELF_ERROR = &
+        SERVICE_PREFIX // 'provider subscribes to its own service'
+
    abstract interface
       subroutine I_check_stateitem(expectations, state, short_name, description, rc)
          import ESMF_HConfig, ESMF_State
@@ -117,6 +141,8 @@ module Test_Scenarios
       ! The switch as setup applied it (table flag or environment, GRAPH only).
       logical :: graph_owns_states = .false.
       character(:), allocatable :: expected_exception
+      ! Initialization failed with expected_exception; nothing is checked.
+      logical :: failed_as_expected = .false.
       type(FieldDictionaryConfig) :: saved_fd_config
       procedure(I_check_stateitem), nopass, pointer :: check_stateitem
 
@@ -194,8 +220,25 @@ contains
            ScenarioEntry('precision_extension_3d',  'parent.yaml',      .true.), &
            ScenarioEntry('3d_specs',                'parent.yaml',      .true.), &
            ScenarioEntry('ungridded_dims',          'parent.yaml',      .true.), &
-           ScenarioEntry('service_service',         'parent.yaml',      .true.), &
-           ScenarioEntry('service_with_options',    'parent.yaml',      .true.), &
+           ScenarioEntry('service_service',         'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_with_options',    'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_unconnected',     'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_provider_no_geom', 'parent.yaml',     .true., &
+                graph_only=.true., graph_owns_user_states=.true.), &
+           ScenarioEntry('service_with_geom',       'parent.yaml',      .true., &
+                graph_only=.true., expected_exception=SERVICE_GEOM_ERROR), &
+           ScenarioEntry('service_duplicate_member', 'parent.yaml',     .true., &
+                graph_only=.true., expected_exception=SERVICE_DUPLICATE_ERROR), &
+           ScenarioEntry('service_ungridded_member', 'parent.yaml',     .true., &
+                graph_only=.true., expected_exception=SERVICE_UNGRIDDED_ERROR), &
+           ScenarioEntry('service_vertical_mismatch', 'parent.yaml',    .true., &
+                graph_only=.true., expected_exception=SERVICE_VERTICAL_ERROR), &
+           ScenarioEntry('service_self_subscription', 'parent.yaml',    .true., &
+                graph_only=.true., expected_exception=SERVICE_SELF_ERROR, &
+                graph_owns_user_states=.true.), &
            ScenarioEntry('export_dependency',       'parent.yaml',      .true.), &
            ScenarioEntry('regrid',                  'cap.yaml',         .true., &
                 graph_owns_user_states=.true.), &
@@ -356,7 +399,8 @@ contains
 
       ! Service oriented tests
       params = [params, add_params('fieldcount', check_fieldcount, &
-           only=['service_service     ', 'service_with_options'])]
+           only=['service_service         ', 'service_with_options    ', &
+           'service_unconnected     ', 'service_provider_no_geom'])]
 
       call apply_shard(params, env_value('MAPL_SCENARIO_SHARD'))
 
@@ -415,7 +459,7 @@ contains
 
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             n = n + size(modes)
          end do
@@ -423,7 +467,7 @@ contains
          allocate(params(n))
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             do j = 1, size(modes)
                n = n + 1
@@ -441,13 +485,19 @@ contains
          end do
       end function add_params
 
-      logical function skip_entry(entry, only)
+      logical function skip_entry(entry, check_name, only)
          type(ScenarioEntry), intent(in) :: entry
+         character(*), intent(in) :: check_name
          character(*), optional, intent(in) :: only(:)
 
          integer :: j
 
          skip_entry = .false.
+         ! A scenario that fails initialization checks nothing: build it
+         ! once, under the first check, not once per check.
+         if (allocated(entry%expected_exception)) then
+            if (check_name /= 'item type') skip_entry = .true.
+         end if
          if (len(only_name) > 0) then
             if (entry%name /= only_name) skip_entry = .true.
          end if
@@ -493,20 +543,29 @@ contains
         ! build_scenario_tree, shared with the standalone graph
         ! diagnostic driver (apps/graph_diagnostic/). Everything below this
         ! call (the run-phase loop, expectations loading) is specific to this test.
-        call build_scenario_tree(file_name, outer_gc, outer_meta, &
-             clock=clock, importState=importState, exportState=exportState, _RC)
+        ! An expected exception may end initialization: keep the status
+        ! instead of returning, consume the exception here, and skip the
+        ! run and the checks.
+        if (allocated(this%expected_exception)) then
+           call build_scenario_tree(file_name, outer_gc, outer_meta, &
+                clock=clock, importState=importState, &
+                exportState=exportState, rc=status)
+           @assertExceptionRaised(this%expected_exception)
+           this%failed_as_expected = (status /= 0)
+        else
+           call build_scenario_tree(file_name, outer_gc, outer_meta, &
+                clock=clock, importState=importState, &
+                exportState=exportState, _RC)
+        end if
 
         outer_states = MultiState(importState=importState, exportState=exportState)
-
-        if (allocated(this%expected_exception)) then
-           @assertExceptionRaised(this%expected_exception)
-        end if
 
         numsteps = 1
         has_numsteps = esmf_HConfigIsDefined(config, keystring='numsteps', _RC)
         if (has_numsteps) then
            numSteps = esmf_HConfigAsI4(config, keystring='numsteps', _RC)
         end if
+        if (this%failed_as_expected) numsteps = 0
 
         do n = 1, numSteps
            call ESMF_GridCompRun(outer_gc, &
@@ -562,6 +621,8 @@ contains
       type(ESMF_Field) :: field
       type(ESMF_FieldStatus_Flag) :: expected_field_status, field_status
       character(:), allocatable :: expected_status
+
+      if (this%failed_as_expected) return
 
       components: do i = 1, ESMF_HConfigGetSize(this%expectations)
          comp_expectations = ESMF_HConfigCreateAt(this%expectations,index=i,_RC)

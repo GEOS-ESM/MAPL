@@ -3,7 +3,11 @@
 module mapl_MallocGauge_mod
 
    use, intrinsic :: iso_fortran_env, only: REAL64, INT64
+#ifdef MAPL_HAVE_MALLINFO2
+   use, intrinsic :: iso_c_binding, only : C_SIZE_T
+#else
    use, intrinsic :: iso_c_binding, only : C_INT
+#endif
    use mapl_AbstractGauge_mod
 
    implicit none
@@ -22,22 +26,35 @@ module mapl_MallocGauge_mod
       module procedure :: new_MallocGauge
    end interface MallocGauge
 
+! The two C interfaces return the same fields with different integer widths.
+#if defined(MAPL_HAVE_MALLINFO2)
+#define MALLINFO_KIND C_SIZE_T
+#else
+#define MALLINFO_KIND C_INT
+#endif
+
    type, bind(C) :: mallinfo_t
-      integer(C_INT) :: arena     ! Non-mmapped space allocated (bytes)
-      integer(C_INT) :: ordblks   ! Number of free chunks
-      integer(C_INT) :: smblks    ! Number of free fastbin blocks
-      integer(C_INT) :: hblks     ! Number of mmapped regions
-      integer(C_INT) :: hblkhd    ! Space allocated in mmapped regions (bytes)
-      integer(C_INT) :: usmblks   ! See below
-      integer(C_INT) :: fsmblks   ! Space in freed fastbin blocks (bytes)
-      integer(C_INT) :: uordblks  ! Total allocated space (bytes)
-      integer(C_INT) :: fordblks  ! Total free space (bytes)
-      integer(C_INT) :: keepcost  ! Top-most, releasable space (bytes)
+      integer(MALLINFO_KIND) :: arena
+      integer(MALLINFO_KIND) :: ordblks
+      integer(MALLINFO_KIND) :: smblks
+      integer(MALLINFO_KIND) :: hblks
+      integer(MALLINFO_KIND) :: hblkhd
+      integer(MALLINFO_KIND) :: usmblks
+      integer(MALLINFO_KIND) :: fsmblks
+      integer(MALLINFO_KIND) :: uordblks
+      integer(MALLINFO_KIND) :: fordblks
+      integer(MALLINFO_KIND) :: keepcost
    end type mallinfo_t
 
-#if  (!defined(sysDarwin) && (defined(__INTEL_COMPILER) || defined(__GFORTRAN)))
+#if (defined(__INTEL_COMPILER) || defined(__GFORTRAN__)) && \
+    (defined(MAPL_HAVE_MALLINFO2) || defined(MAPL_HAVE_MALLINFO))
+#define MAPL_USE_MALLINFO
    interface
+#ifdef MAPL_HAVE_MALLINFO2
+      function mallinfo() result(info) bind(C,name="mallinfo2")
+#else
       function mallinfo() result(info) bind(C,name="mallinfo")
+#endif
          import mallinfo_t
          type(mallinfo_t) :: info
       end function mallinfo
@@ -64,7 +81,7 @@ contains
       _UNUSED_DUMMY(this)
    end function get_measurement
 
-#if !(!defined(sysDarwin) && (defined(__INTEL_COMPILER) || defined(__GFORTRAN)))
+#ifndef MAPL_USE_MALLINFO
    function mallinfo() result(info)
       type(mallinfo_t) :: info
       info %uordblks = 0

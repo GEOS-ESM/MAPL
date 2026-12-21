@@ -96,6 +96,9 @@ module mapl_StateItemDescriptor_mod
       type(MAPL_VectorBasisKind), allocatable :: vector_basis_kind
       character(:), allocatable :: vector_component_name_1
       character(:), allocatable :: vector_component_name_2
+      ! Not a characteristic: the INTERNAL item names a SERVICE import
+      ! subscribes; never compared or mirrored.
+      type(StringVector) :: service_port_items
    contains
       procedure :: has_characteristic => descriptor_has_characteristic
       procedure :: get_characteristic => descriptor_get_characteristic
@@ -130,6 +133,8 @@ module mapl_StateItemDescriptor_mod
            descriptor_set_vector_component_names
       procedure :: get_vector_component_names => &
            descriptor_get_vector_component_names
+      procedure :: set_service_port_items => descriptor_set_service_port_items
+      procedure :: get_service_port_items => descriptor_get_service_port_items
       procedure :: get_expression => descriptor_get_expression
       procedure :: add_expression_result_defaults => &
            descriptor_add_expression_result_defaults
@@ -190,6 +195,7 @@ contains
            allocate(this%vector_component_name_1, source=source%vector_component_name_1)
       if (allocated(source%vector_component_name_2)) &
            allocate(this%vector_component_name_2, source=source%vector_component_name_2)
+      this%service_port_items = source%service_port_items
    end subroutine descriptor_copy_from
 
    ! -- characteristics --
@@ -987,6 +993,21 @@ contains
          name_2 = this%vector_component_name_2
       end if
    end subroutine descriptor_get_vector_component_names
+
+   subroutine descriptor_set_service_port_items(this, service_port_items)
+      class(StateItemDescriptor), intent(inout) :: this
+      type(StringVector), intent(in) :: service_port_items
+
+      this%service_port_items = service_port_items
+   end subroutine descriptor_set_service_port_items
+
+   ! Empty when none were declared.
+   function descriptor_get_service_port_items(this) result(service_port_items)
+      class(StateItemDescriptor), intent(in) :: this
+      type(StringVector) :: service_port_items
+
+      service_port_items = this%service_port_items
+   end function descriptor_get_service_port_items
 
    ! The expression string of an EXPRESSION item (possibly ''). Fails if
    ! the descriptor has no Expression entry.

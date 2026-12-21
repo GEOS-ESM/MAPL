@@ -134,9 +134,27 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_compatibility_characteristics
 
+   ! Only what a SERVICE member must share with its provider (geometry and
+   ! vertical grid) and must not have (ungridded dims), for a probe spec that
+   ! describes the provider's side. Part of the temporary SERVICE support.
+   module subroutine make_service_port_characteristics(this, descriptor, rc)
+      class(VariableSpec), intent(in) :: this
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call make_geometry_characteristic(this, descriptor, _RC)
+      call make_vertical_grid_characteristic(this, descriptor, _RC)
+      call make_ungridded_dims_characteristic(this, descriptor, _RC)
+      call descriptor%set_declared_item_type(this%itemType)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_service_port_characteristics
+
    ! What the graph needs to create the members of a VECTOR or BRACKET
-   ! export. Plain attributes, not characteristics: the component names are
-   ! only used to name the members and are not compared at connect.
+   ! export, or to gather those of a SERVICE import. Plain attributes, not
+   ! characteristics: they only name or shape members, never compared.
    subroutine record_bundle_member_attributes(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -160,6 +178,8 @@ contains
                call descriptor%set_vector_component_names(name_1, name_2)
             end if
          end if
+      else if (spec%itemType == MAPL_STATEITEM_SERVICE) then
+         call descriptor%set_service_port_items(spec%service_items)
       end if
 
       _RETURN(_SUCCESS)
@@ -328,8 +348,10 @@ contains
    ! geom is SPECIFIED by identity alone. An item with no horizontal
    ! dimensions (horizontal_dims_spec NONE) is never compared but still needs
    ! a geom to be created, so it is UNCHECKED and takes the component's geom
-   ! when it declares none. Every shape that carries a field, plus SERVICE,
-   ! has the entry; STATE and WILDCARD do not.
+   ! when it declares none. Every shape that carries a field has the entry;
+   ! STATE, WILDCARD and SERVICE do not. A SERVICE bundle's members are
+   ! checked against the provider component's geom, and an entry nothing
+   ! fills would fail freeze for a provider with no geom.
    subroutine make_geometry_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -340,7 +362,7 @@ contains
       character(20) :: id_buffer
       logical :: compared
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType) .or. spec%itemType == MAPL_STATEITEM_SERVICE)
+      _RETURN_UNLESS(carries_field_description(spec%itemType))
 
       compared = .not. (has_horizontal_dims_spec(spec%itemType) .and. spec%horizontal_dims_spec == HORIZONTAL_DIMS_NONE)
 
