@@ -329,6 +329,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `FileLock.acquire` (GEOS-ESM/MAPL#5461): it checked `OSError.errno` on the
+  class instead of the caught exception, so a held lock raised immediately
+  instead of waiting. Also fixed the `IOerror` typo in `python/MAPL/exp.py`, the
+  silent exit on tile input in `apps/split_restart.py`, the deprecated
+  `MPI_Type_extent` in `MpiMutex`, and a dead assignment in `MpiMutex.release`
+  (GEOS-ESM/MAPL#5465).
 - Initialized `ExtDataSample%exact` to `.false.` (and `time_interpolation` to `.true.`) in `ExtDataSample.F90` type definition and `set_defaults()`, fixing non-deterministic `MAPL_UNDEF` fill values when an ExtData YAML export omits `sample:` (also fixed on `release/v2` in #5575).
 - Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
@@ -626,6 +632,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed the stale top-level `udunits2f/` copy; the build uses
+  `utils/udunits2f/` (GEOS-ESM/MAPL#5465).
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
   `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
   `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`
