@@ -233,6 +233,9 @@ forward network:  provider representation -> transforms -> callback representati
 put network:      callback representation -> transforms -> provider representation
 ```
 
+Superseded: callbacks have no put network; the Invoker works in place
+(see `docs/graph/callbacks.md`). The text below is historical.
+
 The same `StateItemNode`s MAY participate in both networks. Each network
 MUST remain acyclic individually (REQ-DEP-004), even though their union
 may be cyclic. Because the get side is in the forward network, pulling a

@@ -705,8 +705,8 @@ not attach is a no-op in `EsmfStateMethodInvoker` (a server with nothing to
 do in `get` attaches nothing). It logs one warning, naming the method and the
 State, once per State and method, because a typo in a method label is
 otherwise silent. The record of what has been warned about is a process-wide
-set with no reset, so which warnings a test sees depends on test order. A "must attach" flag is a later
-option.
+set with no reset, so which warnings a test sees depends on test order.
+The target rule is a failure (issue #5619); today it is a warning.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so

@@ -144,7 +144,9 @@ on both paths. The short forms `up`, `u`, `down`, `d` and `with-grid` are also
 accepted, together with all-upper-case spellings (`UPWARD`, `UP`, `U`,
 `DOWNWARD`, `DOWN`, `D`, `WITH_GRID`, `WITH-GRID`).
 
-The graph path also accepts `mirror` (imports and expression exports only) and
+The graph path also accepts `deferred`. It is valid only on plain exports
+and internals, and the provider then fills in the orientation. The graph
+path also accepts `mirror` (imports and expression exports only) and
 lower-cases the value first, so mixed case such as `Upward` is accepted
 there. An unknown value is an error on the graph path. The legacy path calls
 the `VerticalAlignment` constructor directly on the written string, which does
