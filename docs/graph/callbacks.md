@@ -73,8 +73,9 @@ GEOS wants one component (turbulence) to mix tracers that many other
 components own (dust, sea salt, ...). The owners do not know how to mix and
 the mixer does not know what tracers exist. The contract `turbulent_mixing`,
 as the test copy `gridcomps/callback_test/callback_interfaces_geos.yaml`
-writes it (GEOS owns the real contract and keeps its own registration file
-in the GEOS repository; MAPL defines no `turbulent_mixing` service), says:
+writes it (GEOS owns the real contract; its registration file,
+`geos_callback_interfaces.yaml`, lives in the GEOS_FieldDictionary
+repository; MAPL defines no `turbulent_mixing` service), says:
 
 | Part | What it declares |
 |---|---|
@@ -85,8 +86,9 @@ in the GEOS repository; MAPL defines no `turbulent_mixing` service), says:
 
 **Who declares what.**
 
-- *Registration file* (`callback_interfaces.yaml` in the run directory): the
-  contract above, once per experiment.
+- *Registration file* (named by `mapl: callback_interfaces`, default
+  `callback_interfaces.yaml` in the run directory): the contract above, once
+  per experiment.
 - *Handler* (a dust component, say): an export named, for example,
   `MIXING_CB` that says `callback_interface: turbulent_mixing`, with
   `members:` that alias its own internal tracer and air-mass items. In its
@@ -294,17 +296,26 @@ interface namespace from the attribute name in Info.
 
 ## The registration file and the registry
 
-`CallbackRegistrationLoader` reads `./callback_interfaces.yaml`, relative to
-the current working directory, with ESMF HConfig. There is no setting that
-names another path. The loader runs from `MaplFramework%initialize`, so every
-MAPL program, a unit-test executable included, loads it. Format, an example
-and the errors are in the user guide page.
+`CallbackRegistrationLoader` reads the registration file with ESMF HConfig.
+`MaplFramework%initialize` calls `load_configured_callback_registration_file`
+with the framework's `mapl:` section, so every MAPL program, a unit-test
+executable included, loads it. Format, an example and the errors are in the
+user guide page.
 
+- **Path.** The `mapl:` key `callback_interfaces` names the file (a path
+  string; `CALLBACK_INTERFACES_KEY`). A configured file that does not exist
+  is an error at start-up: `Callback registration file not found at
+  configured path (mapl: callback_interfaces): "<path>"`. With no key the
+  loader reads `./callback_interfaces.yaml`
+  (`DEFAULT_CALLBACK_INTERFACES_PATH`), relative to the current working
+  directory, and that file may be missing (below). The key is a scalar
+  today; a mapping form (for a CRC check against the generated name
+  constants) can be added later the way `field_dictionary` grew one.
 - **All or nothing.** Every entry is built and validated before any is
   registered. Loading stops at the first bad entry and registers nothing from
   the file. An error names the file, the interface, the key and, where a name
   was wrong, the legal names.
-- **Missing file.** Not an error. The registry is marked "no file". The error
+- **Missing default file.** Not an error. The registry is marked "no file". The error
   comes only when something looks up an interface and the registry is empty
   because no file was found: `no callback_interfaces.yaml found in <cwd>`. A
   file that was found, even an empty one, gets the generic "not registered"
@@ -322,9 +333,13 @@ and the errors are in the user guide page.
 - **Startup report.** One log record per line, from the `MAPL` logger at info
   level: the file path, its CRC-32 and the number of interfaces, then one line
   per interface in sorted name order with version and summary.
-- **Files in the tree.** MAPL installs no registration file: GEOS keeps its
-  own in the GEOS repository, and a run directory copies or links it as
-  `callback_interfaces.yaml`. The files here are test-only and are copied
+- **Files in the tree.** The canonical GEOS registration file,
+  `geos_callback_interfaces.yaml`, lives in the GEOS_FieldDictionary
+  repository next to `geos_field_dictionary.yaml`. When that checkout has it,
+  the top `CMakeLists.txt` installs it to `etc/` (the same rule, over the
+  three mepo checkout layouts, installs the field dictionary). A run names it
+  with `mapl: callback_interfaces`, or copies or links it as
+  `callback_interfaces.yaml`. The files in MAPL are test-only and are copied
   into a test working directory by CMake: `callback_interfaces_test.yaml`
   (`toy_scaling`, `superstructure/generic/tests/`),
   `gridcomps/callback_test/callback_interfaces_geos.yaml` (the test copy of

@@ -2,6 +2,7 @@ set(MODULE_DIRECTORY "${esma_include}/MAPL.statistics.tests")
 
 set(test_srcs
   Test_TimeAccumulate.pf
+  Test_TimeVariance.pf
   )
 
 add_pfunit_ctest(MAPL.statistics.tests

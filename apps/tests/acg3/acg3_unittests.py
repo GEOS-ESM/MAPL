@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 import unittest
-import argparse
 from itertools import product
 from functools import reduce, partial
 from operator import concat
 from collections import namedtuple
 from collections.abc import Sequence
 from copy import deepcopy
-import sys
 import MAPL_GridCompSpecs_ACG as acg3
 
 TestParams = namedtuple('TestParams', 'value test msg'.split())
@@ -604,6 +602,19 @@ class TestHelpers(unittest.TestCase):
         actual = len(declarations)
         self.assertEqual(expected, len(declarations), f'There should be {expected} declarations. There are {actual} declarations.')
 
+    def test_emit_declare_pointers_unsupported_type(self):
+        states = acg3.get_options({})[acg3.CONSTANTS][acg3.STATES]
+        STATE_, *_ = states
+        BASE_SPEC = {acg3.RANK: 3, acg3.STATE: STATE_}
+        good_spec = BASE_SPEC | {acg3.INTERNAL_NAME: 'GX'}
+        bad_spec = BASE_SPEC | {acg3.INTERNAL_NAME: 'BAD', acg3.TYPEKIND: 'X4'}
+        with self.assertRaises(RuntimeError) as cm:
+            acg3.emit_declare_pointers((good_spec, bad_spec), states)
+        message = str(cm.exception)
+        self.assertIn('BAD', message, 'Error message should identify the failing spec.')
+        self.assertIn('X4', message, 'Error message should include the unsupported typekind.')
+        self.assertNotIn("'GX'", message, 'Error message should not include valid specs.')
+
     def test_dict_mapping_lambda(self):
         """Test lambda function behavior for dict mappings.
         
@@ -702,6 +713,32 @@ class TestHelpers(unittest.TestCase):
         filtered = set(key for key, spec in specs.items() if yf(spec))
         self.assertEqual(filtered, expected)
         
+    def test_get_flag(self):
+        get_flag = acg3.get_flag
+        FLAGS = acg3.FLAGS
+        NOFLAG = acg3.NOFLAG
+        AS = acg3.AS
+        STORE = acg3.STORE
+        CONTROL = acg3.CONTROL
+        MANDATORY = acg3.MANDATORY
+        option_none = None
+        option_tuple = ('k', 'v')
+        option_empty = {}
+        option_other = {'KEY': 'VALUE'}
+        option_none_flags = {FLAGS: None}
+        option_noflag = {FLAGS: NOFLAG}
+        noflag_parameters = [None, tuple([0, 1]), {}, {'K': 'V'}, {FLAGS: NOFLAG}]
+        expected = NOFLAG
+        for option in noflag_parameters:
+            actual = get_flag(option)
+            with self.subTest(expected=expected, actual=actual):
+                self.assertEqual(expected, actual, f'flag should be {expected.name}')
+        flag_parameters = [({FLAGS: MANDATORY}, MANDATORY), ({FLAGS: STORE | CONTROL}, STORE | CONTROL)]
+        for option, expected in flag_parameters:
+            actual = get_flag(option)
+            with self.subTest(expected=expected, actual=actual):
+                self.assertEqual(expected, actual, f'flag should be {expected.name}')
+        self.assertIsNone(get_flag({FLAGS: None}), 'flag should be None')
 
 class TestTypes(unittest.TestCase):
 
