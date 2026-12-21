@@ -4142,7 +4142,7 @@ CONTAINS
 
      type(ESMF_Grid)           :: newGrid
      class (AbstractGridFactory), pointer :: factory
-     integer :: factory_id
+     integer(kind=ESMF_KIND_I8) :: factory_id
 
      factory => get_factory(grid, _RC)
      NewGrid = factory%make_grid(force_new_grid=.true., _RC)
