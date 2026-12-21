@@ -3349,7 +3349,13 @@ ENDDO PARSER
        else
           usable_collection_name = "unknown"
        end if
-       call ESMF_ConfigFindLabel ( cfg, label=label//':', _RC)
+!      call ESMF_ConfigFindLabel ( cfg, label=label//':', _RC)
+! debug
+       call ESMF_ConfigFindLabel ( cfg, label=label//':', rc=status)
+       if ( status .NE. 0 ) then
+         PRINT*,'HISTORY problem with label '//label
+       end if
+       _VERIFY(status)
        m = ESMF_ConfigGetLen(cfg, _RC)
        call ESMF_ConfigFindLabel ( cfg, label=label//':', _RC)
        if (m == 0) then

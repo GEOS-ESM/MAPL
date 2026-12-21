@@ -101,7 +101,7 @@ contains
          if (this%frequency == zero) then
             current_file = this%file_template
             call this%get_time_on_file(current_file,input_time,'L',time_index,time,_RC)
-            _ASSERT(time_index/=time_not_found,"Time not found on file")
+            _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             call bracket%set_node('L',file=current_file,time_index=time_index,time=time,_RC)
             if (bracket%left_node == bracket%right_node) then
                call bracket%swap_node_fields(rc=status)
@@ -110,7 +110,7 @@ contains
                bracket%new_file_left=.true.
             end if
             call this%get_time_on_file(current_file,input_time,'R',time_index,time,_RC)
-            _ASSERT(time_index/=time_not_found,"Time not found on file")
+            _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             call bracket%set_node('R',file=current_file,time_index=time_index,time=time,_RC)
             bracket%new_file_right=.true.
          else
@@ -119,7 +119,7 @@ contains
             if (time_index == time_not_found) then
                call this%get_file(current_file,target_time,-1,_RC)
                call this%get_time_on_file(current_file,target_time,'L',time_index,time,_RC)
-               _ASSERT(time_index/=time_not_found,"Time not found on file")
+               _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             end if
             call bracket%set_node('L',file=current_file,time_index=time_index,time=time,_RC)
             if (bracket%left_node == bracket%right_node) then
@@ -135,7 +135,7 @@ contains
             if (time_index == time_not_found) then
                call this%get_file(current_file,target_time,1,_RC)
                call this%get_time_on_file(current_file,target_time,'R',time_index,time,_RC)
-               _ASSERT(time_index/=time_not_found,"Time not found on file")
+               _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             end if
             call bracket%set_node('R',file=current_file,time_index=time_index,time=time,_RC)
             bracket%new_file_right=.true.
@@ -151,7 +151,7 @@ contains
             current_file = this%file_template
             clim_shift=0
             call this%get_time_on_file(current_file,target_time,'L',time_index,time,wrap=clim_shift,_RC)
-            _ASSERT(time_index/=time_not_found,"Time not found on file")
+            _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             call swap_year(time,original_year+clim_shift,_RC)
             call bracket%set_node('L',file=current_file,time_index=time_index,time=time,_RC)
             if (bracket%left_node == bracket%right_node) then
@@ -163,7 +163,7 @@ contains
 
             clim_shift=0
             call this%get_time_on_file(current_file,target_time,'R',time_index,time,wrap=clim_shift,_RC)
-            _ASSERT(time_index/=time_not_found,"Time not found on file")
+            _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
             call swap_year(time,original_year+clim_shift,_RC)
             call bracket%set_node('R',file=current_file,time_index=time_index,time=time,_RC)
             bracket%new_file_right=.true.
@@ -175,7 +175,7 @@ contains
             if (time_index == time_not_found) then
                call this%get_file(current_file,target_time,-1,_RC)
                call this%get_time_on_file(current_file,target_time,'L',time_index,time,_RC)
-               _ASSERT(time_index/=time_not_found,"Time not found on file")
+               _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
                call ESMF_TimeGet(target_time,yy=target_year,_RC)
                if (target_year > this%clim_year) then
                   call swap_year(time,original_year-1,_RC)
@@ -199,7 +199,7 @@ contains
             if (time_index == time_not_found) then
                call this%get_file(current_file,target_time,1,_RC)
                call this%get_time_on_file(current_file,target_time,'R',time_index,time,_RC)
-               _ASSERT(time_index/=time_not_found,"Time not found on file")
+               _ASSERT(time_index/=time_not_found,"Time not found on file "//TRIM(current_file))
                call ESMF_TimeGet(target_time,yy=target_year,_RC)
                if (target_year < this%clim_year) then
                   call swap_year(time,original_year+1,_RC)

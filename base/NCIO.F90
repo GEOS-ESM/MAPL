@@ -4448,6 +4448,7 @@ contains
 
           ELSE IF (ITEMTYPES(I) == ESMF_StateItem_Field) THEN
              call ESMF_StateGet(state, itemnames(i), field, rc=status)
+             IF ( STATUS /= 0 ) PRINT*,'Problem in NCIO.F90 StateGet item name '//TRIM(itemnames(i))
              _VERIFY(STATUS)
              call ESMF_FieldGet(field,array=array,rc=FieldIsValid)
 
