@@ -22,7 +22,7 @@ budget fast for little marginal benefit on a typical change.
    It replaces the old `docs/graph/ARCHITECTURE.md`, which is now a stub with
    an old-section-to-new-file table. The topic files below go deeper on one
    class or file at a time.
-1. Start with this file to find the right topic file.
+1. Start with this file to find the right topic file. `INVARIANTS.md` lists the rules the design must keep; read it before changing behavior.
 2. Read the one or two topic files relevant to your change. Each is
    self-contained and short (most under 150 lines).
 3. Follow the `file:line` references into real source when you need

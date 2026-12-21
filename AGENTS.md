@@ -64,7 +64,7 @@ an extension chain, the forward network, callbacks, or route handles, or
 touches `superstructure/generic/graph/`: **load the skill
 `graph-architecture`** (`.opencode/skills/graph-architecture/`) before
 reading or editing, and read `docs/graph/CONVENTIONS.md` before editing
-source. `docs/graph/GLOSSARY.md` maps legacy terms to graph terms.
+source. `docs/graph/INVARIANTS.md` lists the rules the design must keep. `docs/graph/GLOSSARY.md` maps legacy terms to graph terms.
 Scenario, `graph_ready` and rules-matrix questions: skill
 `graph-scenarios-and-rules`. Topic files: `docs/graph/README.md`; do not read
 all of `docs/graph/spec/` or all of `GraphBuilder.F90` and its submodules.

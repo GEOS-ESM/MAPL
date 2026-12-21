@@ -36,13 +36,13 @@ disagree about characteristics, the descriptor or status resolution,
 that `design.md` wins.
 
 
-Last verified: 2026-12-02 against `40d3b86bf` (SERVICE sections 2026-12-15 against `998e7027d`); per-section stamps: `references/verification-log.md`.
+Last verified: 2026-12-21 against `8deeb5bff`; earlier stamp 2026-12-02 against `40d3b86bf` (SERVICE sections 2026-12-15 against `998e7027d`); per-section stamps: `references/verification-log.md`.
 **[ASSUMPTION]** marks stay in the references. Section numbers in headings are the old
 `docs/graph/ARCHITECTURE.md` numbers (the stub there maps old sections to files).
 
 ## When to read what
 
-Before editing graph source also read `docs/graph/CONVENTIONS.md`. Legacy vocabulary: `docs/graph/GLOSSARY.md`.
+Before editing graph source also read `docs/graph/CONVENTIONS.md`. Design rules to keep: `docs/graph/INVARIANTS.md`. Legacy vocabulary: `docs/graph/GLOSSARY.md`.
 Paths are repo-relative or relative to this skill's directory. Read only the matching row. The layering rule and
 `NodeId` scope are inline below.
 
@@ -104,8 +104,8 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   the edge. Every `ComponentGraph` reports the same id from
   `get_forward_network_id`; there is no per-component default network and
   no `get_default_network_id`. A `ComponentGraph` owns only the
-  **write-back** networks it makes with `create_network` (the put side of a
-  callback method, the return edge of an inout borrower), and a pull never
+  **write-back** networks it makes with `create_network` (only the return
+  edge of an inout borrower; a callback has none), and a pull never
   follows one. `ComponentGraph%update(node_id, rc)` takes no network id.
   The transform `PortBindingTable` and the reuse index are shared the same
   way; the advertised-item resource index stays per component.

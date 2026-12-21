@@ -73,10 +73,11 @@ child's siblings) is caught at add-child time.
 ## ComponentGraph responsibilities (per-component, local)
 
 `ComponentGraph.F90`. **MUST NOT depend on** `OuterComponent`,
-`StateRegistry`, `GriddedComponentDriver`, `GraphBuilder`, or any
+`StateRegistry`, `GraphBuilder`, or any
 component-hierarchy type (REQ-CG-002) — only `NodeId`/
 `DependencyNetworkId`/`PortId`/`HierarchyId`, the `GraphNode` hierarchy,
-and `DependencyNetwork`.
+and `DependencyNetwork`. `GriddedComponentDriver` is not forbidden by
+itself, only where it would make a circular dependency.
 
 Owns, locally:
 

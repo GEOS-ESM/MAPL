@@ -30,6 +30,7 @@ once it exists. Root `AGENTS.md` carries the build/test procedure.
 - Up to 120 is acceptable only for a compelling reason, for example an
   `_ASSERT` with a long message string.
 - Rewrap existing longer lines that you touch; leave untouched ones.
+- Source comments are at most 2 lines, 80 columns.
 
 ## 2. Layering
 
@@ -104,9 +105,17 @@ strings live in `utils/MAPL_ESMF_InfoKeys.F90` and the infrastructure Info
 modules. Not enforced by a test; fix violations when noticed. A
 missing setter argument is added to the setter, not worked around with raw
 Info.
-Tests under `superstructure/generic/tests/` may read framework Info
-read-only through a helper with exported key constants; production code
-and `graph/tests/` stay facade-only.
+Production code and `graph/tests/` stay facade-only. Tests under
+`superstructure/generic/tests/` are exempt: they may read framework Info
+read-only through a helper with exported key constants.
+
+## 5b. Configuration and copies
+
+- No environment-variable configuration in production code. Add a key
+  under `mapl:` in the framework configuration instead.
+- Do not copy by value, in a function result or an assignment, a type
+  that holds a gFTL container. Use a subroutine with an `intent(out)`
+  argument.
 
 ## 6. Tests
 
@@ -180,6 +189,8 @@ and `graph/tests/` stay facade-only.
   gfortran).
 - Commit only locally. Never push; never rewrite commits that are not
   your task's. Do not commit files you did not create.
+- Build and test each commit with gfortran and ifx; NAG runs from a
+  clean sandbox.
 - Do not record commit hashes in docs; the trailer is the reference
   (`git log --grep='^Plan-Task: B3-Units' -p`).
 - On an ICE, a nondeterministic segfault, or a gFTL copy crash: stop and
