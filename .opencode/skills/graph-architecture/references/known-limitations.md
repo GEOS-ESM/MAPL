@@ -15,10 +15,11 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   have no bundle Transform. Status of each unsupported case (owner
   decisions, 2026-12-02):
   - **Not planned:** FIELDBUNDLE (a plain bundle gets no transforms, as
-    legacy `StateClassAspect`); SERVICE and STATE (replaced by callbacks;
-    under the temporary SERVICE support, a SERVICE member on another grid
-    is an error at connect, not a regrid);
-    an id-only geometry pair (no geom to regrid between). They stay
+    legacy `StateClassAspect`); SERVICE (being replaced by callbacks).
+    Under the temporary SERVICE support, a SERVICE member on another grid
+    is an error at connect, not a regrid.
+    STATE: the AERO case is an opaque pass-through (issue #5613).
+    Also not planned: an id-only geometry pair (no geom to regrid between). They stay
     reported unsupported by design.
   - **Planned:** VECTORBRACKET horizontal regrid and time interpolation (the
     owner expects use cases). `VECTORBRACKET`→`VECTOR` stays `UNSUPPORTED` in
