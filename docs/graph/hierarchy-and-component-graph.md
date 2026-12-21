@@ -1,6 +1,6 @@
 # Hierarchy and ComponentGraph
 
-Source: `superstructure/generic/graph/{HierarchyGraph,HierarchyResources,HierarchyRegistry,ComponentGraph,ComponentGraph_DemandDrivenUpdate}.F90`.
+Source: `superstructure/generic/graph/{HierarchyGraph,HierarchyResources,HierarchyRegistry,ComponentGraph,HierarchyGraph_DemandDrivenUpdate}.F90`.
 
 ## Two-tier ownership
 
@@ -11,17 +11,17 @@ test graph) has:
   the polymorphic `NodeId -> GraphNode` map, the
   `DependencyNetworkId -> DependencyNetwork` map, and the one
   `NodeIdGenerator`/`DependencyNetworkIdGenerator` pair for the whole
-  hierarchy (`HierarchyGraph.F90:1`). Held inside a `HierarchyResources`
+  hierarchy (`HierarchyGraph.F90`). Held inside a `HierarchyResources`
   value, itself held in the private `HierarchyRegistry`
-  (`HierarchyRegistry.F90:1`), keyed by `HierarchyId`.
+  (`HierarchyRegistry.F90`), keyed by `HierarchyId`.
 - **one `ComponentGraph` per `OuterComponent`** — holds only its own
   `HierarchyId` (a plain value, never a cached pointer) and resolves
   the shared `HierarchyGraph` fresh via
   `get_hierarchy_resources(hierarchy_id)` on every access
-  (`ComponentGraph.F90:9-19`). Each `ComponentGraph` additionally keeps
-  its own private `NodeIdSet`/`DependencyNetworkIdSet` recording which
-  ids *it itself* registered (`own_node_ids`/`own_network_ids`,
-  `ComponentGraph.F90:111-120`) — "owned" means "recorded in this
+  (see the header of `ComponentGraph.F90`). Each `ComponentGraph`
+  additionally keeps its own private `NodeIdSet`/`DependencyNetworkIdSet`
+  recording which ids *it itself* registered (`own_node_ids`/
+  `own_network_ids`) — "owned" means "recorded in this
   instance's own set," since every component's nodes/networks live
   together in the one shared `HierarchyGraph` map.
 
@@ -31,8 +31,16 @@ share one id space across the hierarchy, while `ComponentGraph` still
 tracks which ids and write-back networks each component created. The one
 forward network (every edge that carries data toward a consumer, whichever
 component declared it) belongs to the `HierarchyGraph`, not to any
-`ComponentGraph` (`HierarchyGraph.F90:14-20`;
-`ComponentGraph.F90:96-100`).
+`ComponentGraph` (see the headers of `HierarchyGraph.F90` and
+`ComponentGraph.F90`).
+
+The hierarchy-wide operations that need no component identity live on
+`HierarchyGraph`: `add_dependency` (with the one-producer rule,
+`forward_producer_conflict`), `bind_port` validation, `validate_network`,
+`freeze_forward_network` and `update`. The same-named `ComponentGraph`
+procedures are forwarders that check that instance's lifecycle and
+write-back ownership, then call `HierarchyGraph`. A component reaches
+the shared graph with `OuterMetaComponent%get_hierarchy_graph()`.
 
 ### Why `HierarchyRegistry` is keyed, not a bare singleton
 
@@ -40,7 +48,7 @@ Mirrors `CallbackInterfaceRegistry`'s "narrower wrapper procedures
 hiding a singleton" convention, but keyed by `HierarchyId` so multiple
 independent hierarchies (e.g. separate pFUnit test fixtures in one
 process) each get isolated storage with no cross-hierarchy bleed.
-Three entry points (`HierarchyRegistry.F90:47-49`):
+Three entry points (`HierarchyRegistry.F90`):
 
 - `request_new_hierarchy()` — mints a fresh `HierarchyId`, allocates a
   default `HierarchyResources` entry. Called once by a hierarchy's root
@@ -48,21 +56,23 @@ Three entry points (`HierarchyRegistry.F90:47-49`):
   constructor (`graph = ComponentGraph()`, the ~40 existing standalone
   test call sites), making that standalone graph the root of its own
   one-component hierarchy.
-- `get_hierarchy_resources(id)` — looked up fresh every call, **never
-  cached across statements** by any caller; returns a pointer valid
-  until the registry's backing map next structurally changes (ordinary
-  gFTL `%at()` pointer-validity contract).
+- `get_hierarchy_resources(id)` — returns a pointer valid **within one
+  routine**; never store it in a module variable or a component. Entry
+  addresses are stable: the backing gFTL map allocates each entry in its
+  own tree node and rebalances by moving node allocations, not values, so
+  inserting or releasing another hierarchy leaves the pointer valid.
 - `release_hierarchy(id)` — erases one entry; safe while other
-  hierarchies' entries remain live (deep-copy-on-move backing map).
+  hierarchies' entries remain live. Only pointers into the released entry
+  go stale.
 
-`HierarchyResources` (`HierarchyResources.F90:1`) also carries
+`HierarchyResources` (`HierarchyResources.F90`) also carries
 `component_names` (a `StringSet`) — every component name added anywhere
 in the hierarchy, so a name collision anywhere (not just among a new
 child's siblings) is caught at add-child time.
 
 ## ComponentGraph responsibilities (per-component, local)
 
-`ComponentGraph.F90:1`. **MUST NOT depend on** `OuterComponent`,
+`ComponentGraph.F90`. **MUST NOT depend on** `OuterComponent`,
 `StateRegistry`, `GriddedComponentDriver`, `GraphBuilder`, or any
 component-hierarchy type (REQ-CG-002) — only `NodeId`/
 `DependencyNetworkId`/`PortId`/`HierarchyId`, the `GraphNode` hierarchy,
@@ -71,19 +81,21 @@ and `DependencyNetwork`.
 Owns, locally:
 
 - **Public ports**: two `PortId -> NodeId` tables — import ports and
-  export ports (`GraphPortRegistry`,
-  `ComponentGraph.F90:104`). `PortId` generation is per-component (not
+  export ports (`GraphPortRegistry` in `ComponentGraph.F90`). `PortId` generation is per-component (not
   hierarchy-wide, unlike `NodeId`).
-- **Transform port-binding table** (`PortBindingTable`) — external
-  storage, keyed `(DependencyNetworkId, NodeId) -> port name -> NodeId`
-  (REQ-XFORM-005). See `transforms-and-update.md`. The network id is
-  the forward network or a write-back network this component created
-  (`graph_bind_port`, `ComponentGraph.F90:647`).
 - **Semantic resource index** (`StateItemMemberMap`) — name-keyed
   `NodeId` lookup, reused by `GraphBuilder` for advertised-item identity
   lookup; no separate lookup table was invented for that purpose.
 - **Lifecycle status**: `MUTABLE -> FROZEN -> FINALIZED`
-  (`GRAPH_LIFECYCLE_*` parameters, `:97-99`). One-way.
+  (`GRAPH_LIFECYCLE_*` parameters). One-way.
+
+Not owned here, though reachable through forwarders: the transform
+port-binding table (`PortBindingTable`, external storage keyed
+`(DependencyNetworkId, NodeId) -> port name -> NodeId`, REQ-XFORM-005;
+see `transforms-and-update.md`), which is one table per hierarchy inside
+`HierarchyGraph`. `ComponentGraph%bind_port` only checks that the network
+is the forward network or a write-back network this component created;
+`HierarchyGraph%bind_port` does the rest.
 
 ### Lifecycle
 
@@ -102,9 +114,10 @@ advertise time).
 
 A dependency edge can only be added to the hierarchy's forward network
 or to a write-back network **this `ComponentGraph` created**
-(`graph_add_dependency`, `ComponentGraph.F90:379-380`). Both endpoint
+(`ComponentGraph%add_dependency`, which then calls
+`HierarchyGraph%add_dependency`). Both endpoint
 `NodeId`s must be registered somewhere in the hierarchy
-(`allowed_foreign_node()`, `ComponentGraph.F90:386-387,439-447`): an id
+(`HierarchyGraph%has_node`, reached through `allowed_foreign_node()`): an id
 issued by another component is accepted, so a cross-component edge
 connects two real `NodeId`s directly, with no proxy node
 (`spec/02-component-hierarchy.md` §2.3). The check is presence in the
@@ -112,17 +125,17 @@ shared `HierarchyGraph`; it does not answer "is this mine" (`owns_node()`)
 and does not enforce the descendant-only rule, which
 `resolve_qualified_component` does by walking the component tree
 downward. In the forward network a state item has at most one producer
-(`forward_producer_conflict`, `ComponentGraph.F90:393-396`); an identical
-re-add is a no-op (`:390-392`).
+(`HierarchyGraph%forward_producer_conflict`); an identical
+re-add is a no-op.
 
 ## Demand-driven `update()`
 
-Implemented in the submodule `ComponentGraph_DemandDrivenUpdate.F90`
-(split out purely for file size — `ComponentGraph.F90` is the largest
-file in the directory). `update(node_id, rc)`: "ensure this
-node's value is current." It always walks the hierarchy's forward network
-(`graph_update_item` calls `get_forward_network_id`,
-`ComponentGraph_DemandDrivenUpdate.F90:75-82`); the internal helpers take
+Implemented on `HierarchyGraph` in the submodule
+`HierarchyGraph_DemandDrivenUpdate.F90` (split out purely for file
+size); `ComponentGraph%update` forwards to it. `update(node_id, rc)`:
+"ensure this node's value is current." It always walks the hierarchy's
+forward network (`hgraph_update_item` reads the forward network id);
+the internal helpers take
 the network id as an argument, the public call does not. Dispatches on
 dynamic node kind:
 
@@ -143,9 +156,9 @@ No cycle/visited-set bookkeeping — acyclicity is already a graph
 invariant (`DependencyNetwork` rejects cycles at construction time), and
 re-visiting an already-current node through a diamond dependency is
 redundant but not incorrect. Traversal uses an explicit-stack frame
-(`UpdateFrame`, declared in `ComponentGraph.F90` itself rather than the
+(`UpdateFrame`, declared in `HierarchyGraph.F90` itself rather than the
 submodule — an ifx shared-library symbol-versioning quirk forced this;
-see the comment at `ComponentGraph.F90:188` before "fixing" it).
+see the comment on `UpdateFrame` before "fixing" it).
 
 Optimizing repeated-visit cost on a frozen graph (ahead-of-time
 compilation to direct wrapper calls) is a distinct, later concern — see

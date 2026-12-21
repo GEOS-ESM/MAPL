@@ -1,0 +1,14 @@
+# Re-exports the Handlers of both owners under the one name MIXING_CB.
+mapl:
+  children:
+    OWNER_A: {config_file: lifecycle/owner_a.yaml}
+    OWNER_C: {config_file: lifecycle/owner_c.yaml}
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - {src_comp: OWNER_A, src_name: MIXING_CB, src_intent: export, dst_comp: <self>, dst_name: MIXING_CB, dst_intent: export}
+    - {src_comp: OWNER_C, src_name: MIXING_CB, src_intent: export, dst_comp: <self>, dst_name: MIXING_CB, dst_intent: export}

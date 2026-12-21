@@ -11,7 +11,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
-   use esmf, only: ESMF_State, ESMF_StateCreate, ESMF_StateGet, &
+   use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
@@ -111,13 +111,14 @@ contains
    !
    ! Accepts any Connection subtype: a SimpleConnection is the exact-match
    ! case of MatchConnection's pattern expansion, with no separate code path.
-   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, rc)
+   module subroutine resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(Connection), intent(in) :: conn
       type(GraphResolutionEntryVector), intent(inout) :: unresolved
       type(GraphResolutionEntryVector), intent(inout) :: unsupported
       type(GraphResolutionEntryVector), intent(inout) :: conflicts
       type(GraphResolutionEntryVector), intent(inout) :: warnings
+      type(GraphResolutionEntryVector), optional, intent(inout) :: callback_failures
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -190,6 +191,7 @@ contains
          type(StringVector) :: match_warnings
          logical :: is_evaluation, evaluated, expression_strict
          character(:), allocatable :: expression_problem
+         character(:), allocatable :: failure_report
 
          ! A callback interface and inout borrower intent are mutually exclusive
          ! resolution paths; reject the combination before either branch so
@@ -205,8 +207,22 @@ contains
          ! against the flattened namespace and wired via an ordinary add_dependency
          ! edge; the exact-name/extension-chain logic below never runs for it.
           if (callback_interface_id%is_valid()) then
-             call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
-                  callback_interface_id, callback_rejected, _RC)
+             if (present(callback_failures)) then
+                ! Collected, not returned: the caller fails the phase with
+                ! every report instead of the pass stopping at the first.
+                call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
+                     callback_interface_id, callback_rejected, failure_report, rc=status)
+                if (status /= 0) then
+                   if (.not. allocated(failure_report)) then
+                      failure_report = 'callback wiring failed (see the preceding error log)'
+                   end if
+                   call push_entry(callback_failures, dst_pt, dst_node, failure_report)
+                   _RETURN(_SUCCESS)
+                end if
+             else
+                call resolve_callback_destination(this, src_pt, dst_pt, dst_node%get_short_name(), &
+                     callback_interface_id, callback_rejected, _RC)
+             end if
              do j = 1, callback_rejected%size()
                 rejected_item => callback_rejected%of(j)
                 call push_entry(unsupported, dst_pt, dst_node, rejected_item)
@@ -251,9 +267,15 @@ contains
             call push_entry(unresolved, dst_pt, dst_node)
             _RETURN(_SUCCESS)
          end if
+         ! Before any outcome: a pair left waiting still counts at freeze.
+         call export_node%set_has_subscribers()
 
          export_item => export_node%get_descriptor()
          import_item => mutable_descriptor(dst_graph, import_node_id, _RC)
+         ! Wired by service_port_connect instead, with no edge.
+         if (service_port_owns_pair(export_item, import_item)) then
+            _RETURN(_SUCCESS)
+         end if
          ! An EXPRESSION export is a placeholder: the consumer is connected to
          ! an evaluation of it, then resolved as an ordinary pair.
          is_evaluation = &
@@ -600,7 +622,7 @@ contains
    ! GRAPH_FREEZE phase, so it is still mutable across both ACCEPT_TRANSFER
    ! passes.
     module subroutine graphbuilder_resolve_connections(this, unusable, unresolved_imports, &
-         unsupported_characteristics, connection_conflicts, connection_warnings, rc)
+         unsupported_characteristics, connection_conflicts, connection_warnings, callback_failures, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       class(KE), optional, intent(in) :: unusable
       type(GraphResolutionEntryVector), optional, intent(out) :: unresolved_imports
@@ -610,6 +632,7 @@ contains
       type(GraphResolutionEntryVector), optional, intent(out) :: unsupported_characteristics
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_conflicts
       type(GraphResolutionEntryVector), optional, intent(out) :: connection_warnings
+      type(GraphResolutionEntryVector), optional, intent(out) :: callback_failures
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -657,7 +680,8 @@ contains
          integer :: status
 
          done = .false.
-         call resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, _RC)
+         call resolve_match_connection(this, conn, unresolved, unsupported, conflicts, warnings, &
+              callback_failures=callback_failures, _RC)
 
          _RETURN(_SUCCESS)
       end subroutine resolve_pair
@@ -668,32 +692,40 @@ contains
    ! descendant, so a connection resolved directly (bypassing each
    ! descendant's own connect hook) still sees a non-fatal DEFERRED side
    ! converted before matching.
-   recursive subroutine fallback_unsupplied_deferred_tree(meta, rc)
+   subroutine fallback_unsupplied_deferred_tree(meta, rc)
       class(OuterMetaComponent), target, intent(inout) :: meta
       integer, optional, intent(out) :: rc
 
-      integer :: status, j
-      type(GraphResolutionEntryVector) :: fallback
-      type(GraphResolutionEntry), pointer :: entry
-      class(Logger), pointer :: lgr
-      character(:), allocatable :: msg
-      type(OuterMetaComponent), pointer :: child_meta
-      character(:), allocatable :: child_name
+      integer :: status
 
-      call graphbuilder_fallback_unsupplied_deferred(meta, fallback, _RC)
-      lgr => meta%get_logger()
-      do j = 1, fallback%size()
-         entry => fallback%of(j)
-         msg = 'GraphBuilder: ' // entry%component_name // ': ' // entry%reason
-         call lgr%warning(msg)
-      end do
-      do j = 1, meta%get_num_children()
-         child_name = meta%get_child_name(j, _RC)
-         child_meta => meta%get_child_outer_meta(child_name, _RC)
-         call fallback_unsupplied_deferred_tree(child_meta, _RC)
-      end do
+      call for_each_descendant(meta, fallback_one, _RC)
 
       _RETURN(_SUCCESS)
+   contains
+
+      subroutine fallback_one(component, descend, rc)
+         class(OuterMetaComponent), target, intent(inout) :: component
+         logical, intent(out) :: descend
+         integer, optional, intent(out) :: rc
+
+         integer :: status, j
+         type(GraphResolutionEntryVector) :: fallback
+         type(GraphResolutionEntry), pointer :: entry
+         class(Logger), pointer :: lgr
+         character(:), allocatable :: msg
+
+         descend = .true.
+         call graphbuilder_fallback_unsupplied_deferred(component, fallback, _RC)
+         lgr => component%get_logger()
+         do j = 1, fallback%size()
+            entry => fallback%of(j)
+            msg = 'GraphBuilder: ' // entry%component_name // ': ' // entry%reason
+            call lgr%warning(msg)
+         end do
+
+         _RETURN(_SUCCESS)
+      end subroutine fallback_one
+
    end subroutine fallback_unsupplied_deferred_tree
 
 end submodule GraphBuilder_ConnectionMatching_smod

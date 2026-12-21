@@ -18,6 +18,7 @@ target_sources(MAPL.generic PRIVATE
   StateItemDescriptor.F90
   StateItemNode.F90
   GeomProxyField.F90
+  UnownedGeom.F90
 
   PortSpec.F90
   containers/PortSpecMap.F90
@@ -34,6 +35,7 @@ target_sources(MAPL.generic PRIVATE
   GridCompMethodInvocation.F90
   GridCompDriverPhaseInvoker.F90
   StateMethodInvocation.F90
+  EsmfStateMethodInvoker.F90
   MethodGraphNode.F90
   MethodInvocation.F90
 
@@ -61,8 +63,9 @@ target_sources(MAPL.generic PRIVATE
   HierarchyRegistry.F90
 
   ComponentGraph.F90
-  ComponentGraph_DemandDrivenUpdate.F90
+  HierarchyGraph_DemandDrivenUpdate.F90
   GraphExport.F90
+  StateItemNodeWalk.F90
 
   transforms/UnitsConverterTransform.F90
   transforms/TypeKindConverterTransform.F90
@@ -73,10 +76,16 @@ target_sources(MAPL.generic PRIVATE
   transforms/HorizontalBundleRegridTransform.F90
   transforms/VerticalFlipTransform.F90
   transforms/VerticalColumnRegridTransform.F90
+  transforms/SnapshotTransform.F90
+  transforms/WeightedDeltaBackTransform.F90
+  transforms/ConservativeColumnFillTransform.F90
   ExtensionResolution.F90
   GraphOwnsUserStates.F90
+  ItemClassPredicates.F90
+  GraphModeConfig.F90
   ExtensionMaterialization.F90
 
+  StateItemKeyPrefix.F90
   CompositeStateMaterialization.F90
 
   characteristics/CharacteristicStatus.F90
@@ -99,21 +108,37 @@ target_sources(MAPL.generic PRIVATE
   characteristics/StandardNameCharacteristic.F90
   characteristics/LongNameCharacteristic.F90
   characteristics/RestartModeCharacteristic.F90
+  characteristics/NonNegativeCharacteristic.F90
   characteristics/ExpressionCharacteristic.F90
   characteristics/ItemShapeCharacteristic.F90
 
   callback/CallbackArgumentSpec.F90
   containers/CallbackArgumentSpecMap.F90
+  callback/CallbackValueType.F90
+  callback/CallbackAttributeSpec.F90
+  containers/CallbackAttributeSpecMap.F90
+  callback/CallbackRule.F90
+  containers/CallbackRuleVector.F90
+  callback/CallbackCallScalarSpec.F90
+  containers/CallbackCallScalarSpecMap.F90
   containers/AccessSpecMap.F90
+  callback/CallbackArgumentOptions.F90
+  containers/CallbackArgumentOptionsMap.F90
   callback/CallbackMethodSpec.F90
   containers/CallbackMethodSpecMap.F90
   callback/CallbackInterface.F90
   containers/CallbackInterfaceIdInterfaceMap.F90
   containers/CallbackServiceNameIdMap.F90
   callback/CallbackInterfaceRegistry.F90
+  callback/CallbackRegistrationLoader.F90
   containers/CallbackMethodAttachmentMap.F90
   callback/CallbackStateBinding.F90
   callback/CallbackMethodBinding.F90
+  containers/CallbackMethodBindingMap.F90
+  callback/CallbackContractViolation.F90
+  callback/CallbackContractReport.F90
+  callback/CallbackStateConformance.F90
+  callback/CallbackAttributeAccess.F90
 )
 
 target_include_directories(MAPL.generic PRIVATE

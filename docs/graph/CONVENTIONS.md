@@ -84,6 +84,15 @@ must show only those base names. Do not add new references.
   `_RETURN`, `_VERIFY`); see `.opencode/skills/mapl-error-handling`.
 - Mutate through named accessors, not raw component access, even inside
   the same file family.
+- **Prefer a constructor that cannot fail.** A structure-constructor
+  overload (`interface TypeName ... end interface`) should not validate
+  its arguments; put validation in a separate `make_TypeName(..., rc)`
+  factory instead, so building a value and checking it are not
+  conflated. Preferred style, not an absolute rule. Whichever form is
+  used, the function result **must be defined on every branch**,
+  including every early `_ASSERT`/`_FAIL` return -- critical for an
+  allocatable result or an allocatable component, which must not be left
+  unallocated on a failure path.
 
 ## 5a. Info access
 
@@ -139,10 +148,14 @@ and `graph/tests/` stay facade-only.
   entry and needs no `@assertExceptionRaised`. Descriptor status conflicts
   (`resolve_descriptors`) still go to `unsupported_characteristics`.
 - Under pFUnit, a failing `_ASSERT`/`_FAIL` records its message as an
-  exception, and every enclosing `_RC`/`_VERIFY` it propagates through
-  records another one, `status=<rc>`. A test must consume each one with
-  `@assertExceptionRaised` (exact text), or it fails even when
-  `rc` is right. Checking `rc` with `@assertEqual` does not consume them.
+  exception. Each enclosing `_RC`/`_VERIFY` it passes through adds its
+  location to that exception's traceback (pFUnit `propagate`) rather than
+  recording a new exception. A test must consume the exception with one
+  `@assertExceptionRaised` (exact text) or `@assertExceptionMatches`
+  (regex), or it fails even when `rc` is right. Checking `rc` with
+  `@assertEqual` does not consume it. A nonzero rc that no `_ASSERT` raised
+  (for example ESMF's) becomes one exception, `status=<rc>`, at the first
+  `_VERIFY`.
   This holds for the generic suites (`superstructure/generic/tests/`). The
   graph suite (`MAPL.generic.graph`, `graph/tests/`) never uses
   `@assertExceptionRaised`, because it installs no exception handler: its tests check
@@ -175,7 +188,9 @@ and `graph/tests/` stay facade-only.
 
 ## 8. Documentation upkeep
 
-- `docs/graph/ARCHITECTURE.md` describes the current tree only. Put
+- The skill `graph-architecture` (`.opencode/skills/graph-architecture/`)
+  describes the current tree only; `docs/graph/ARCHITECTURE.md` is a stub that
+  maps old section numbers to it. Put
   session narratives and per-change accounting in `docs/graph/history/`.
 - If a doc and the source disagree, trust the source and fix the doc in
   the same change.

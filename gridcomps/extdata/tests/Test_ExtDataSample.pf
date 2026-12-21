@@ -68,4 +68,20 @@ contains
       @assert_that(rc, is(0))
    end subroutine test_offset_negative_heartbeat
 
+   @test
+   subroutine test_set_defaults_initializes_exact()
+      type(ExtDataSample) :: sample
+      integer :: rc
+
+      @assertFalse(sample%exact)
+      @assertTrue(sample%time_interpolation)
+
+      sample%exact = .true.
+      sample%time_interpolation = .false.
+      call sample%set_defaults(rc=rc)
+      @assert_that(rc, is(0))
+      @assertFalse(sample%exact)
+      @assertTrue(sample%time_interpolation)
+   end subroutine test_set_defaults_initializes_exact
+
 end module Test_ExtDataSample

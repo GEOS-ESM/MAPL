@@ -6,13 +6,13 @@ module mapl_SharedIO_mod
    use mapl_field_bundle_api
    use mapl_field_api
    use mapl_VerticalStaggerLoc_mod
-   use pfio, only: FileMetaData, Variable, CoordinateVariable, UnlimitedEntity
+   use pfio, only: FileMetaData, Variable, CoordinateVariable, UnlimitedEntity, StringAttributeMap
    use pfio, only: PFIO_UNLIMITED, PFIO_REAL32, PFIO_REAL64, PFIO_INT32, PFIO_INT64
+   use mapl_Provenance_mod, only: add_provenance
    use gFTL2_StringVector
    use mapl_StringDictionary_mod
    use gFTL2_StringSet
    use mapl_geom_api
-   use mapl_GeomFactory_mod, only: GeomFactory
    use mapl_CoordinateAxis_mod, only: get_dim_name
    use mapl_UngriddedDims_mod
    use, intrinsic :: iso_fortran_env, only: REAL64, REAL32, INT64, INT32
@@ -39,10 +39,11 @@ module mapl_SharedIO_mod
 
 contains
 
-   function bundle_to_metadata(bundle, geom, rc) result(metadata)
+   function bundle_to_metadata(bundle, geom, provenance, rc) result(metadata)
       type(FileMetaData) :: metadata
       type(ESMF_FieldBundle), intent(in) :: bundle
       type(ESMF_Geom), intent(in) :: geom
+      type(StringAttributeMap), optional, intent(in) :: provenance
       integer, optional, intent(out) :: rc
 
       integer:: status
@@ -68,6 +69,10 @@ contains
 
       ! Variables
       call add_variables(metadata, bundle, _RC)
+
+      if (present(provenance)) then
+         call add_provenance(metadata, provenance, _RC)
+      end if
 
       _RETURN(_SUCCESS)
 
@@ -371,15 +376,13 @@ contains
       type(StringVector), pointer :: var_dims
       character(len=:), allocatable :: dim_name, lon_dim, lat_dim, units
       real, allocatable :: coords(:)
-      class(GeomFactory), allocatable :: geom_factory
       class(mapl_GeomSpec), allocatable :: geom_spec
       type(StringVector) :: gridded_dims
 
       ungridded_dims = UngriddedDims()
 
-      geom_factory = geom%get_factory()
       geom_spec = geom%get_spec()
-      gridded_dims = geom_factory%make_gridded_dims(geom_spec, _RC)
+      gridded_dims = geom_spec%make_gridded_dims(_RC)
 
       ! some files name the horizontal dimensions differently than the geom
       ! factory does (i.e. longitude vs lon), so also identify them by units

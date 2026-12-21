@@ -66,12 +66,12 @@ module mapl_ExtensionResolution_mod
    ! Gates only whether GraphBuilder.F90 performs the real FieldCreate-based
    ! materialization (mapl_ExtensionMaterialization_mod) for a resolved chain;
    ! chain structure built here (NodeIds, edges, resource-index entries) is
-   ! unaffected. Off by default; only tests call set_materialize_extensions.
+   ! unaffected. Off by default; set it only together with the graph mode
+   ! (configure_graph_mode), never alone.
    logical, save :: materialize_extensions = .false.
 
 contains
 
-   ! Test-only setter for the flag above; no production code calls it.
    subroutine set_materialize_extensions(enabled)
       logical, intent(in) :: enabled
 

@@ -8,9 +8,9 @@ submodule (mapl_VariableSpec_mod) make_characteristics_smod
         HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND, &
         ITEM_SHAPE_CHARACTERISTIC_KIND, LONG_NAME_CHARACTERISTIC_KIND, RESTART_MODE_CHARACTERISTIC_KIND, &
         QUANTITY_TYPE_CHARACTERISTIC_KIND, CONSERVATION_CHARACTERISTIC_KIND, &
-        NORMALIZATION_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND
+        NORMALIZATION_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND, NON_NEGATIVE_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_MIRRORED, &
-        CHARACTERISTIC_STATUS_DEFERRED, operator(==)
+        CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_DELEGATED, operator(==)
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_VERTICALGRID, operator(==)
    use mapl_AttributesCharacteristic_mod, only: AttributesCharacteristic
    use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
@@ -18,6 +18,7 @@ submodule (mapl_VariableSpec_mod) make_characteristics_smod
    use mapl_LongNameCharacteristic_mod, only: LongNameCharacteristic
    use mapl_RestartModeCharacteristic_mod, only: RestartModeCharacteristic
    use mapl_RestartModes_mod, only: RESTART_REQUIRED
+   use mapl_NonNegativeCharacteristic_mod, only: NonNegativeCharacteristic
    use mapl_ExpressionCharacteristic_mod, only: ExpressionCharacteristic
    use mapl_QuantityTypeCharacteristic_mod, only: QuantityTypeCharacteristic
    use mapl_QuantityType_mod, only: QUANTITY_UNKNOWN, operator(==)
@@ -69,7 +70,7 @@ contains
       integer :: i
       ! A named constant, not size(factories): ifort rejects size() of this
       ! array of procedure-pointer wrappers.
-      integer, parameter :: NUM_FACTORIES = 17
+      integer, parameter :: NUM_FACTORIES = 18
       type(Factory) :: factories(NUM_FACTORIES)
 
       factories(1)%make => make_units_characteristic
@@ -89,6 +90,7 @@ contains
       factories(15)%make => make_conservation_characteristic
       factories(16)%make => make_normalization_characteristic
       factories(17)%make => make_expression_characteristic
+      factories(18)%make => make_non_negative_characteristic
 
       do i = 1, NUM_FACTORIES
          call factories(i)%make(this, descriptor, _RC)
@@ -113,9 +115,46 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_characteristics
 
+   ! Only the characteristics a callback member and its Invoker must share
+   ! (units and geometry), for a spec that describes just the Invoker's
+   ! side of an argument. Every other kind stays absent, so resolving against
+   ! a member compares nothing else. Skips the intent rules: the spec is a
+   ! comparison probe, never a declared item.
+   module subroutine make_compatibility_characteristics(this, descriptor, rc)
+      class(VariableSpec), intent(in) :: this
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call make_units_characteristic(this, descriptor, _RC)
+      call make_geometry_characteristic(this, descriptor, _RC)
+      call descriptor%set_declared_item_type(this%itemType)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_compatibility_characteristics
+
+   ! Only what a SERVICE member must share with its provider (geometry and
+   ! vertical grid) and must not have (ungridded dims), for a probe spec that
+   ! describes the provider's side. Part of the temporary SERVICE support.
+   module subroutine make_service_port_characteristics(this, descriptor, rc)
+      class(VariableSpec), intent(in) :: this
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call make_geometry_characteristic(this, descriptor, _RC)
+      call make_vertical_grid_characteristic(this, descriptor, _RC)
+      call make_ungridded_dims_characteristic(this, descriptor, _RC)
+      call descriptor%set_declared_item_type(this%itemType)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_service_port_characteristics
+
    ! What the graph needs to create the members of a VECTOR or BRACKET
-   ! export. Plain attributes, not characteristics: the component names are
-   ! only used to name the members and are not compared at connect.
+   ! export, or to gather those of a SERVICE import. Plain attributes, not
+   ! characteristics: they only name or shape members, never compared.
    subroutine record_bundle_member_attributes(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -139,6 +178,8 @@ contains
                call descriptor%set_vector_component_names(name_1, name_2)
             end if
          end if
+      else if (spec%itemType == MAPL_STATEITEM_SERVICE) then
+         call descriptor%set_service_port_items(spec%service_items)
       end if
 
       _RETURN(_SUCCESS)
@@ -188,6 +229,9 @@ contains
 
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.false.)
       _ASSERT(len(reason) == 0, reason // ': ' // spec%short_name)
+
+      reason = spec%deferred_violation()
+      _ASSERT(len(reason) == 0, reason)
 
       reason = intent_rule_violation(spec%state_intent, spec%itemType, mirror=.true.)
       _RETURN_IF(len(reason) == 0)
@@ -266,10 +310,11 @@ contains
    end subroutine make_typekind_characteristic
 
    ! An explicitly mirrored UngriddedDims is MIRRORED (the import adopts the
-   ! matched export's). Anything else, including the empty default, is
-   ! SPECIFIED; it is never DEFERRED. An EXPRESSION gets an entry from its own
-   ! declaration too (the empty default if it declares none), so an EXPRESSION
-   ! export mismatches a FIELD import that declares ungridded dims.
+   ! matched export's). The deferred marker makes it DELEGATED. Anything else,
+   ! including the empty default, is SPECIFIED. An EXPRESSION gets an entry
+   ! from its own declaration too (the empty default if it declares none), so
+   ! an EXPRESSION export mismatches a FIELD import that declares ungridded
+   ! dims.
    subroutine make_ungridded_dims_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -280,7 +325,9 @@ contains
 
       _RETURN_UNLESS(has_field_metadata(spec%itemType))
 
-      if (spec%ungridded_dims%is_mirror()) then
+      if (spec%ungridded_dims_deferred) then
+         call ungridded_dims%set_status(CHARACTERISTIC_STATUS_DELEGATED)
+      else if (spec%ungridded_dims%is_mirror()) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else
          ungridded_dims = UngriddedDimsCharacteristic(spec%ungridded_dims)
@@ -301,8 +348,10 @@ contains
    ! geom is SPECIFIED by identity alone. An item with no horizontal
    ! dimensions (horizontal_dims_spec NONE) is never compared but still needs
    ! a geom to be created, so it is UNCHECKED and takes the component's geom
-   ! when it declares none. Every shape that carries a field, plus SERVICE,
-   ! has the entry; STATE and WILDCARD do not.
+   ! when it declares none. Every shape that carries a field has the entry;
+   ! STATE, WILDCARD and SERVICE do not. A SERVICE bundle's members are
+   ! checked against the provider component's geom, and an entry nothing
+   ! fills would fail freeze for a provider with no geom.
    subroutine make_geometry_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -313,7 +362,7 @@ contains
       character(20) :: id_buffer
       logical :: compared
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType) .or. spec%itemType == MAPL_STATEITEM_SERVICE)
+      _RETURN_UNLESS(carries_field_description(spec%itemType))
 
       compared = .not. (has_horizontal_dims_spec(spec%itemType) .and. spec%horizontal_dims_spec == HORIZONTAL_DIMS_NONE)
 
@@ -363,6 +412,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_horizontal_dims_spec_characteristic
 
+   ! The deferred marker makes the entry DELEGATED, waiting for the grid its
+   ! provider records; the component's grid neither fills nor drops it.
    ! A vertical grid declared on the item is SPECIFIED. mirror_vgrid, or an
    ! EXPRESSION with no grid, is MIRRORED. Otherwise the component supplies
    ! it at GEOM_B (DEFERRED); where it has none the entry is dropped, so a
@@ -390,7 +441,9 @@ contains
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
 
-      if (allocated(spec%vertical_grid)) then
+      if (spec%vertical_grid_deferred) then
+         call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
+      else if (allocated(spec%vertical_grid)) then
          vertical_grid_char = VerticalGridCharacteristic(vgrid=spec%vertical_grid)
       else if (spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -456,7 +509,9 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_attributes_characteristic
 
-   ! A real stagger (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
+   ! The deferred marker makes the entry DELEGATED, and it never takes the
+   ! component's default: it waits for the provider's record. A real stagger
+   ! (CENTER, EDGE, or an explicit NONE) is SPECIFIED.
    ! VERTICAL_STAGGER_MIRROR is MIRRORED (see check_intent_rules for where
    ! that is allowed). Undeclared (unallocated, or the
    ! INVALID that the YAML parser passes for an omitted vertical_dim_spec) is
@@ -484,7 +539,9 @@ contains
          real_stagger = declared .and. .not. spec%vertical_stagger%is_mirror()
       end if
 
-      if (real_stagger) then
+      if (spec%vertical_stagger_deferred) then
+         call stagger_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
+      else if (real_stagger) then
          stagger_char = VerticalStaggerCharacteristic(spec%vertical_stagger)
       else if (declared .or. spec%itemType == MAPL_STATEITEM_EXPRESSION .or. spec%mirror_vgrid) then
          call stagger_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -497,6 +554,8 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_vertical_stagger_characteristic
 
+   ! The deferred marker makes the entry DELEGATED, waiting for the direction
+   ! its provider records; the component's grid neither fills nor drops it.
    ! vertical_alignment 'upward' or 'downward' is SPECIFIED. 'mirror' is
    ! MIRRORED (see check_intent_rules for where that is allowed). Absent or
    ! 'with_grid' follows the grid: SPECIFIED with the item grid's direction
@@ -541,7 +600,9 @@ contains
          directionless = .not. spec%vertical_grid%carries_direction()
       end if
 
-      if (is_mirror) then
+      if (spec%vertical_alignment_deferred) then
+         call orientation_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
+      else if (is_mirror) then
          call orientation_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else if (alignment == VALIGN_UP) then
          orientation_char = VerticalOrientationCharacteristic( &
@@ -768,6 +829,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine make_expression_characteristic
+
+   ! Only a declared non_negative gives an entry; make_VariableSpec allows it
+   ! on a FIELD only.
+   subroutine make_non_negative_characteristic(spec, descriptor, rc)
+      class(VariableSpec), intent(in) :: spec
+      type(StateItemDescriptor), intent(inout) :: descriptor
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      _RETURN_UNLESS(allocated(spec%non_negative))
+      _RETURN_UNLESS(spec%itemType == MAPL_STATEITEM_FIELD)
+
+      call descriptor%set_characteristic(NON_NEGATIVE_CHARACTERISTIC_KIND, &
+           NonNegativeCharacteristic(spec%non_negative), _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_non_negative_characteristic
 
    ! Shapes that carry the per-field metadata kinds (ungridded dims,
    ! attributes, quantity type, conservation, normalization): every

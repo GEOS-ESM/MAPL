@@ -29,6 +29,11 @@
 ! HorizontalBundleRegridTransform; one where both sides declare a regridder
 ! param is incompatible. Other item shapes report unsupported.
 !
+! The regrid method a provider recorded on its export (ExtData does, per
+! rule) is read back when the entry declares none: the provider's note wins,
+! as in the legacy coupler. It is taken at harvest, before any transform is
+! built.
+!
 ! Status: SPECIFIED when constructed with a value. DEFERRED means the
 ! owning component supplies the geometry later (resolve_deferred, GEOM_B).
 ! MIRRORED only when the factory sets it.
@@ -56,14 +61,14 @@ module mapl_GeometryCharacteristic_mod
         MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
    use mapl_NodeId_mod, only: NodeId, operator(==), operator(/=)
    use mapl_TransformBase_mod, only: TransformBase
-   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam, make_EsmfRegridderParam
    use mapl_HorizontalRegridTransform_mod, only: HorizontalRegridTransform
    use mapl_HorizontalBundleRegridTransform_mod, only: &
         HorizontalBundleRegridTransform
    use mapl_GeomId_mod, only: GeomId
    use mapl_geom_api, only: mapl_SameGeom, mapl_GeomGetId
-   use mapl_field_api, only: MAPL_FieldSet
-   use mapl_field_bundle_api, only: MAPL_FieldBundleSet
+   use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
+   use mapl_field_bundle_api, only: MAPL_FieldBundleSet, MAPL_FieldBundleGet
    use ESMF, only: ESMF_Geom, ESMF_Field, ESMF_FieldBundle, ESMF_Info, ESMF_InfoDestroy
    use ESMF, only: ESMF_StateItem_Flag, ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE
    use ESMF, only: operator(==)
@@ -93,6 +98,8 @@ module mapl_GeometryCharacteristic_mod
       procedure :: write_info => geometry_write_info
       procedure :: is_structural => geometry_is_structural
       procedure :: resolve_deferred => geometry_resolve_deferred
+      procedure :: harvest => geometry_harvest
+      procedure :: wants_harvest => geometry_wants_harvest
       procedure :: is_complete => geometry_is_complete
       procedure :: get_geom_id
       procedure :: has_geom_id
@@ -102,6 +109,7 @@ module mapl_GeometryCharacteristic_mod
       procedure :: has_regridder_param
       procedure :: select_regridder_param
       procedure, private :: build_regrid_transform
+      procedure, private :: take_harvested_param
    end type GeometryCharacteristic
 
    interface GeometryCharacteristic
@@ -372,6 +380,8 @@ contains
       type(GeomId) :: id
       character(20) :: id_buffer
 
+      call this%take_harvested_param(defaults)
+
       if (this%get_status() == CHARACTERISTIC_STATUS_UNCHECKED) then
          _RETURN_IF(this%compared .or. allocated(this%geom))
       else
@@ -390,6 +400,58 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine geometry_resolve_deferred
+
+   ! A compared entry that declares no regridder param may still be given
+   ! one by its provider.
+   logical function geometry_wants_harvest(this) result(wants)
+      class(GeometryCharacteristic), intent(in) :: this
+
+      wants = this%compared .and. .not. allocated(this%regridder_param)
+   end function geometry_wants_harvest
+
+   ! The regridder param the provider recorded on its Field or FieldBundle.
+   ! The geom is the caller's: harvest fills only what this kind owns.
+   subroutine geometry_harvest(this, handle, defaults, rc)
+      class(GeometryCharacteristic), intent(in) :: this
+      type(GraphStateItem), intent(in) :: handle
+      type(CharacteristicDefaults), intent(inout) :: defaults
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_StateItem_Flag) :: item_type
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Info), allocatable :: regridder_param_info
+      type(EsmfRegridderParam) :: param
+
+      _RETURN_IF(allocated(this%regridder_param))
+
+      item_type = handle%itemType(_RC)
+      if (item_type == ESMF_STATEITEM_FIELD) then
+         field = handle%get_field(_RC)
+         call MAPL_FieldGet(field, regridder_param_info=regridder_param_info, _RC)
+      else if (item_type == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = handle%get_field_bundle(_RC)
+         call MAPL_FieldBundleGet(bundle, regridder_param_info=regridder_param_info, _RC)
+      end if
+      _RETURN_UNLESS(allocated(regridder_param_info))
+
+      param = make_EsmfRegridderParam(regridder_param_info, _RC)
+      call ESMF_InfoDestroy(regridder_param_info, _RC)
+      call defaults%set_regridder_param(param)
+
+      _RETURN(_SUCCESS)
+   end subroutine geometry_harvest
+
+   subroutine take_harvested_param(this, defaults)
+      class(GeometryCharacteristic), intent(inout) :: this
+      type(CharacteristicDefaults), intent(in) :: defaults
+
+      if (.not. this%compared) return
+      if (allocated(this%regridder_param)) return
+      if (.not. defaults%has_regridder_param()) return
+      allocate(this%regridder_param, source=defaults%get_regridder_param())
+   end subroutine take_harvested_param
 
    ! A settled item-level entry must hold the geom its field is created on.
    ! A MIRRORED entry is filled from its export, never created from.

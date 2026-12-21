@@ -35,6 +35,15 @@ configure_file(field_dictionary_test.yaml field_dictionary_test.yaml COPYONLY)
 # WORKING_DIRECTORY), in PERMISSIVE ValidationMode (the default).
 configure_file(field_dictionary_test.yaml geos_field_dictionary.yaml COPYONLY)
 
+# Copy callback_interfaces_test.yaml to the binary dir so tests that call
+# load_callback_registration_file by this name can find it by relative
+# path at runtime (Test_CallbackRegistrationLoader.pf). Not also copied
+# under the default "./callback_interfaces.yaml" name: no test in this
+# directory depends on the default-name lookup path; slice test
+# directories elsewhere stage their own registration file under the
+# default name.
+configure_file(callback_interfaces_test.yaml callback_interfaces_test.yaml COPYONLY)
+
 # Create a shared library for common test sources to avoid parallel build race conditions.
 # Unlike each pFUnit executable below, this library intentionally writes to the
 # shared module directory because it publishes modules for every test suite.
@@ -42,6 +51,8 @@ add_library(MAPL.generic.test_common SHARED
   MockUserGridComp.F90
   MockAspect.F90
   GraphBuilderTestSupport.F90
+  ImplicitColumnDiffusion.F90
+  ToyScalingConstants.F90
 )
 target_link_libraries(MAPL.generic.test_common PUBLIC MAPL.generic MAPL.utils MAPL.pfunit)
 set_target_properties(MAPL.generic.test_common PROPERTIES Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY})
@@ -77,7 +88,7 @@ set_target_properties(MAPL.generic.scenarios PROPERTIES Fortran_MODULE_DIRECTORY
 # The unsharded ctest entry created above is replaced by the
 # MAPL.generic.scenarios.shard<k> entries defined after TEST_ENV below.
 set_tests_properties(MAPL.generic.scenarios PROPERTIES DISABLED TRUE)
-add_dependencies(MAPL.generic.scenarios proto_extdata_gc proto_stat_gc proto_bracket_gc copy_scenarios copy_graph_scenarios)
+add_dependencies(MAPL.generic.scenarios proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
 
 # 2. MAPL.generic.transforms - Data transformation tests
 set(transforms_test_srcs
@@ -112,6 +123,7 @@ set(vertical_test_srcs
   Test_ModelVerticalGrid.pf
   Test_VerticalLinearMap.pf
   Test_VerticalConservativeMap.pf
+  Test_ImplicitColumnDiffusion.pf
 )
 
 add_pfunit_ctest(
@@ -168,6 +180,7 @@ set(components_test_srcs
   Test_VariableSpecCallback.pf
   Test_VariableSpecInout.pf
   Test_VariableSpecCharacteristics.pf
+  Test_VariableSpecDeferredMarker.pf
   Test_ComponentSpecParser.pf
   Test_WriteYaml.pf
   Test_ExtensionFamily.pf
@@ -177,13 +190,25 @@ set(components_test_srcs
   Test_GraphBuilder_Freeze.pf
   Test_GraphBuilder_ConnectionResolution.pf
   Test_GraphBuilder_CallbackWiring.pf
+  Test_GraphBuilder_CallbackRealization.pf
+  Test_GraphBuilder_CallbackExecution.pf
+  Test_CallbackStoragePinning.pf
+  Test_CallbackCompatibility.pf
+  Test_CallbackInterfaceMessages.pf
+  Test_CallbackInterfaceRegistryMessages.pf
+  Test_CallbackAttributeAccessMessages.pf
+  Test_CallbackRegistrationLoader.pf
+  Test_CallbackConstants.pf
   Test_GraphBuilder_RunPhaseNode.pf
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
+  Test_GraphModeConfig.pf
   Test_OuterMetaComponentDriverResolver.pf
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf
+  Test_GraphAddressStability.pf
+  Test_GraphServicePort.pf
 )
 
 add_pfunit_ctest(
@@ -197,7 +222,7 @@ add_pfunit_ctest(
 )
 set_target_properties(MAPL.generic.components PROPERTIES Fortran_MODULE_DIRECTORY "${MODULE_DIRECTORY}/components")
 set_tests_properties(MAPL.generic.components PROPERTIES LABELS "ESSENTIAL")
-add_dependencies(MAPL.generic.components proto_extdata_gc proto_stat_gc)
+add_dependencies(MAPL.generic.components proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
 
 # 5b. MAPL.generic.components.quiet - same as MAPL.generic.components above,
 # but holds the two .pf files whose tests deliberately drive a GraphBuilder
@@ -248,6 +273,7 @@ set(core_test_srcs
   Test_FieldDictionary.pf
   Test_FieldDictIntegration.pf
   Test_StateRegistry.pf
+  Test_CallbackLegacySkip.pf
   Test_Couplers.pf
   Test_CSR_SparseMatrix.pf
   Test_timestep_propagation.pf
@@ -259,6 +285,7 @@ set(core_test_srcs
   Test_ConservationType.pf
   Test_PolymorphicSetMirror.pf
   Test_RestartBootstrap.pf
+  Test_ProvenanceInheritance.pf
 )
 
 add_pfunit_ctest(

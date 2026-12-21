@@ -67,6 +67,7 @@ contains
                   bracket_size = get_bracket_size(item_type)
                   call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, short_name, &
                   itemType=item_type, bracket_size = bracket_size, fill_value=0.0, &
+                  ungridded_dims_deferred=.true., &
                   _RC)
                end if
             else
@@ -74,6 +75,7 @@ contains
                bracket_size = get_bracket_size(item_type)
                call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, short_name, &
                itemType=item_type, bracket_size = bracket_size, fill_value=0.0, &
+               ungridded_dims_deferred=.true., &
                _RC)
             end if
          enddo

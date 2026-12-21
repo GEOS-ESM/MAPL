@@ -59,9 +59,18 @@ contains
 
       integer :: status
 
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'mux_'//name, fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'muy_'//name, fill_value=0.0, itemtype=item_type, _RC)
-      call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_INTERNAL, 'c_'//name,   fill_value=0.0, itemtype=item_type, _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'mux_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'muy_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
+      call MAPL_GridCompAddSpec(gridcomp, &
+           ESMF_STATEINTENT_INTERNAL, 'c_'//name, &
+           fill_value=0.0, itemtype=item_type, &
+           ungridded_dims_deferred=.true., _RC)
 
       _UNUSED_DUMMY(this)
       _RETURN(_SUCCESS)

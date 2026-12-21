@@ -30,6 +30,10 @@ module Test_Scenarios
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_Transform_mod, only: Transform
+   use mapl_HorizontalRegridTransform_mod, only: HorizontalRegridTransform
+   use mapl_HorizontalBundleRegridTransform_mod, only: HorizontalBundleRegridTransform
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_PortSpecMap_mod, only: PortSpecMap
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_FieldGet_mod, only: FieldGet
@@ -55,6 +59,30 @@ module Test_Scenarios
    use funit
 
    implicit none
+
+   ! Connect-time failures of the SERVICE scenarios (graph mode only).
+   character(*), parameter :: SERVICE_PREFIX = &
+        'GraphBuilder: service provider:S: '
+   character(*), parameter :: SERVICE_RULE = '; a service member must be ' // &
+        "on the provider's grid and vertical grid, with no ungridded " // &
+        'dimensions (no transforms)'
+   character(*), parameter :: SERVICE_GEOM_ERROR = &
+        SERVICE_PREFIX // "member 'Z_A1' of subscriber_A differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE // achar(10) // &
+        SERVICE_PREFIX // "member 'Z_A2' of subscriber_A differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE // achar(10) // &
+        SERVICE_PREFIX // "member 'W' of subscriber_B differs from " // &
+        'the provider in GEOMETRY' // SERVICE_RULE
+   character(*), parameter :: SERVICE_DUPLICATE_ERROR = &
+        SERVICE_PREFIX // "two members named 'W'"
+   character(*), parameter :: SERVICE_UNGRIDDED_ERROR = &
+        SERVICE_PREFIX // "member 'W' of subscriber_A differs from " // &
+        'the provider in UNGRIDDED_DIMS' // SERVICE_RULE
+   character(*), parameter :: SERVICE_VERTICAL_ERROR = &
+        SERVICE_PREFIX // "member 'W' of subscriber_A differs from " // &
+        'the provider in VERTICAL_GRID' // SERVICE_RULE
+   character(*), parameter :: SERVICE_SELF_ERROR = &
+        SERVICE_PREFIX // 'provider subscribes to its own service'
 
    abstract interface
       subroutine I_check_stateitem(expectations, state, short_name, description, rc)
@@ -113,6 +141,8 @@ module Test_Scenarios
       ! The switch as setup applied it (table flag or environment, GRAPH only).
       logical :: graph_owns_states = .false.
       character(:), allocatable :: expected_exception
+      ! Initialization failed with expected_exception; nothing is checked.
+      logical :: failed_as_expected = .false.
       type(FieldDictionaryConfig) :: saved_fd_config
       procedure(I_check_stateitem), nopass, pointer :: check_stateitem
 
@@ -190,8 +220,25 @@ contains
            ScenarioEntry('precision_extension_3d',  'parent.yaml',      .true.), &
            ScenarioEntry('3d_specs',                'parent.yaml',      .true.), &
            ScenarioEntry('ungridded_dims',          'parent.yaml',      .true.), &
-           ScenarioEntry('service_service',         'parent.yaml',      .true.), &
-           ScenarioEntry('service_with_options',    'parent.yaml',      .true.), &
+           ScenarioEntry('service_service',         'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_with_options',    'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_unconnected',     'parent.yaml',      .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('service_provider_no_geom', 'parent.yaml',     .true., &
+                graph_only=.true., graph_owns_user_states=.true.), &
+           ScenarioEntry('service_with_geom',       'parent.yaml',      .true., &
+                graph_only=.true., expected_exception=SERVICE_GEOM_ERROR), &
+           ScenarioEntry('service_duplicate_member', 'parent.yaml',     .true., &
+                graph_only=.true., expected_exception=SERVICE_DUPLICATE_ERROR), &
+           ScenarioEntry('service_ungridded_member', 'parent.yaml',     .true., &
+                graph_only=.true., expected_exception=SERVICE_UNGRIDDED_ERROR), &
+           ScenarioEntry('service_vertical_mismatch', 'parent.yaml',    .true., &
+                graph_only=.true., expected_exception=SERVICE_VERTICAL_ERROR), &
+           ScenarioEntry('service_self_subscription', 'parent.yaml',    .true., &
+                graph_only=.true., expected_exception=SERVICE_SELF_ERROR, &
+                graph_owns_user_states=.true.), &
            ScenarioEntry('export_dependency',       'parent.yaml',      .true.), &
            ScenarioEntry('regrid',                  'cap.yaml',         .true., &
                 graph_owns_user_states=.true.), &
@@ -202,6 +249,22 @@ contains
            ScenarioEntry('vector_regrid',           'cap.yaml',         .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('bracket_regrid',          'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('bracket_regrid_r8',       'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('extdata_bracket_conserve', 'cap.yaml',        .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('extdata_derived',         'cap.yaml',        .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('extdata_bracket_3d', 'cap.yaml', .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('extdata_bracket_ungridded', 'cap.yaml',       .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_units',            'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_units_r8',         'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('regrid_vertical',         'parent.yaml',      .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('vertical_regridding',     'parent.yaml',      .true., &
                 graph_owns_user_states=.true.), &
@@ -336,7 +399,8 @@ contains
 
       ! Service oriented tests
       params = [params, add_params('fieldcount', check_fieldcount, &
-           only=['service_service     ', 'service_with_options'])]
+           only=['service_service         ', 'service_with_options    ', &
+           'service_unconnected     ', 'service_provider_no_geom'])]
 
       call apply_shard(params, env_value('MAPL_SCENARIO_SHARD'))
 
@@ -395,7 +459,7 @@ contains
 
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             n = n + size(modes)
          end do
@@ -403,7 +467,7 @@ contains
          allocate(params(n))
          n = 0
          do i = 1, size(table)
-            if (skip_entry(table(i), only)) cycle
+            if (skip_entry(table(i), check_name, only)) cycle
             modes = modes_for(table(i), pending_only)
             do j = 1, size(modes)
                n = n + 1
@@ -421,13 +485,19 @@ contains
          end do
       end function add_params
 
-      logical function skip_entry(entry, only)
+      logical function skip_entry(entry, check_name, only)
          type(ScenarioEntry), intent(in) :: entry
+         character(*), intent(in) :: check_name
          character(*), optional, intent(in) :: only(:)
 
          integer :: j
 
          skip_entry = .false.
+         ! A scenario that fails initialization checks nothing: build it
+         ! once, under the first check, not once per check.
+         if (allocated(entry%expected_exception)) then
+            if (check_name /= 'item type') skip_entry = .true.
+         end if
          if (len(only_name) > 0) then
             if (entry%name /= only_name) skip_entry = .true.
          end if
@@ -473,20 +543,29 @@ contains
         ! build_scenario_tree, shared with the standalone graph
         ! diagnostic driver (apps/graph_diagnostic/). Everything below this
         ! call (the run-phase loop, expectations loading) is specific to this test.
-        call build_scenario_tree(file_name, outer_gc, outer_meta, &
-             clock=clock, importState=importState, exportState=exportState, _RC)
+        ! An expected exception may end initialization: keep the status
+        ! instead of returning, consume the exception here, and skip the
+        ! run and the checks.
+        if (allocated(this%expected_exception)) then
+           call build_scenario_tree(file_name, outer_gc, outer_meta, &
+                clock=clock, importState=importState, &
+                exportState=exportState, rc=status)
+           @assertExceptionRaised(this%expected_exception)
+           this%failed_as_expected = (status /= 0)
+        else
+           call build_scenario_tree(file_name, outer_gc, outer_meta, &
+                clock=clock, importState=importState, &
+                exportState=exportState, _RC)
+        end if
 
         outer_states = MultiState(importState=importState, exportState=exportState)
-
-        if (allocated(this%expected_exception)) then
-           @assertExceptionRaised(this%expected_exception)
-        end if
 
         numsteps = 1
         has_numsteps = esmf_HConfigIsDefined(config, keystring='numsteps', _RC)
         if (has_numsteps) then
            numSteps = esmf_HConfigAsI4(config, keystring='numsteps', _RC)
         end if
+        if (this%failed_as_expected) numsteps = 0
 
         do n = 1, numSteps
            call ESMF_GridCompRun(outer_gc, &
@@ -542,6 +621,8 @@ contains
       type(ESMF_Field) :: field
       type(ESMF_FieldStatus_Flag) :: expected_field_status, field_status
       character(:), allocatable :: expected_status
+
+      if (this%failed_as_expected) return
 
       components: do i = 1, ESMF_HConfigGetSize(this%expectations)
          comp_expectations = ESMF_HConfigCreateAt(this%expectations,index=i,_RC)
@@ -615,13 +696,18 @@ contains
    !     connections:
    !       - {export: comp_src/T, import: comp_dst/T, chain: [units, typekind]}
    !       - {export: comp_src/T, import: comp_dst/T, wired: false}
+   !       - {export: comp_src/T, import: comp_dst/T, chain: [geometry], conservative: false}
    ! `chain` lists the extension steps in order from export to import; an empty
    ! list means a direct edge. A step kind (units, typekind, geometry,
    ! vertical, orientation, item_shape) is the one aspect that differs
    ! between the items either side of its transform. Paths are relative
    ! to the root component, and each connection is one the root declared
-   ! (chains live in the root's graph). Registry mode has no graph, so it is skipped; the
-   ! checks run once per scenario and mode, under the 'item type' parameter.
+   ! (chains live in the root's graph). Registry mode has no graph, so it is
+   ! skipped; the checks run once per scenario and mode, under the
+   ! 'item type' parameter.
+   ! `conservative` (optional, true or false) is checked on each geometry
+   ! step of the chain: its regrid transform must (or must not) hold a
+   ! conservative regrid method. The chain must have such a step.
    subroutine check_graph(this, rc)
       class(Scenario), intent(inout) :: this
       integer, intent(out) :: rc
@@ -676,6 +762,7 @@ contains
          type(ESMF_HConfig) :: chain, step
          character(len=16) :: kind
          logical :: wired, ok, is_expression
+         logical :: check_method, expect_conservative, method_seen
          integer, parameter :: MAX_CHAIN = 16
 
          rc = 0
@@ -721,6 +808,13 @@ contains
             end do
          end if
 
+         check_method = ESMF_HConfigIsDefined(connection, keyString='conservative')
+         expect_conservative = .false.
+         if (check_method) then
+            expect_conservative = ESMF_HConfigAsLogical(connection, keyString='conservative', _RC)
+         end if
+         method_seen = .false.
+
          allocate(found(0))
          if (is_expression) then
             call check_expression_connection(connection, export_id, &
@@ -748,6 +842,10 @@ contains
                if (.not. ok) exit
                kind = step_kind(prev, cur, _RC)
                found = [kind, found]
+               if (check_method .and. trim(kind) == 'geometry') then
+                  method_seen = .true.
+                  @assertTrue(expect_conservative .eqv. regrid_is_conservative(transform_id), msg // ' :: regrid method')
+               end if
                cur = prev
                @assert_that(msg // ' :: chain longer than MAX_CHAIN (cycle?)', size(found) <= MAX_CHAIN, is(true()))
                if (size(found) > MAX_CHAIN) exit
@@ -755,6 +853,9 @@ contains
             @assert_that(msg // ' :: chain reaches the export', cur == export_id, is(true()))
          end if
 
+         if (check_method) then
+            @assertTrue(method_seen, msg // ' :: chain has a regrid step to check')
+         end if
          @assertEqual(size(expected), size(found), msg // ' :: chain length')
          if (size(expected) == size(found)) then
             do k = 1, size(expected)
@@ -954,6 +1055,34 @@ contains
          pred = iter%of()
       end function sole_predecessor
 
+      ! The regrid method the horizontal regrid step holds; false for any
+      ! other transform.
+      logical function regrid_is_conservative(id) result(conservative)
+         type(NodeId), intent(in) :: id
+
+         class(GraphNode), pointer :: node
+         class(Transform), pointer :: transformer
+         type(EsmfRegridderParam) :: param
+
+         conservative = .false.
+         node => root_graph%get_node(id)
+         select type (node)
+         class is (TransformGraphNode)
+            transformer => node%get_transformer()
+         class default
+            return
+         end select
+         if (.not. associated(transformer)) return
+         select type (transformer)
+         type is (HorizontalBundleRegridTransform)
+            param = transformer%get_regridder_param()
+            conservative = param%is_conservative()
+         type is (HorizontalRegridTransform)
+            param = transformer%get_regridder_param()
+            conservative = param%is_conservative()
+         end select
+      end function regrid_is_conservative
+
       logical function is_transform(id)
          type(NodeId), intent(in) :: id
          class(GraphNode), pointer :: node
@@ -1033,12 +1162,15 @@ contains
          rc = 0
       end function geom_differs
 
+      ! The graph's rule: the same grid, or the input grid matches the output
+      ! (a provider may record an equal Basic grid under a new id).
       logical function vgrid_differs(a, b) result(differs)
          class(mapl_VerticalGrid), pointer, intent(in) :: a, b
 
          differs = associated(a) .neqv. associated(b)
          if (.not. (associated(a) .and. associated(b))) return
          differs = a%get_id() /= b%get_id()
+         if (differs) differs = .not. a%matches(b)
       end function vgrid_differs
 
       ! Alignments compare as resolved directions, as legacy does: with_grid

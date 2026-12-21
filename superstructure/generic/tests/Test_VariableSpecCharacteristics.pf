@@ -20,7 +20,8 @@ module Test_VariableSpecCharacteristics
         HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND, LONG_NAME_CHARACTERISTIC_KIND, &
         RESTART_MODE_CHARACTERISTIC_KIND, QUANTITY_TYPE_CHARACTERISTIC_KIND, &
         CONSERVATION_CHARACTERISTIC_KIND, NORMALIZATION_CHARACTERISTIC_KIND, &
-        EXPRESSION_CHARACTERISTIC_KIND
+        EXPRESSION_CHARACTERISTIC_KIND, NON_NEGATIVE_CHARACTERISTIC_KIND
+   use mapl_NonNegativeCharacteristic_mod, only: NonNegativeCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         ITEM_SHAPE => ITEM_SHAPE_CHARACTERISTIC_KIND, StateItemCharacteristicKind
    use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
@@ -76,6 +77,10 @@ module Test_VariableSpecCharacteristics
    use esmf, only: ESMF_State, ESMF_StateCreate, ESMF_StateDestroy
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_DESCRIPTIVE, SYNC_PHASE_STRUCTURAL
+   use mapl_CallbackInterface_mod, only: CallbackInterface
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId, operator(==)
+   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, &
+        reset_callback_registry_for_testing
    implicit none(type, external)
 
 contains
@@ -388,7 +393,6 @@ contains
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', rc=status)
       call set_field_dictionary_config(saved)
       @assertExceptionRaised('standard_name required: FIELD "X" declares none (strict mode).')
-      @assertExceptionRaised('status=1')
    end subroutine test_required_standard_name_missing_fails_when_strict
 
    @test
@@ -403,7 +407,6 @@ contains
            rc=status)
       call set_field_dictionary_config(saved)
       @assertExceptionRaised('standard_name required: FIELD "X" declares none (strict mode).')
-      @assertExceptionRaised('status=1')
    end subroutine test_required_standard_name_unknown_fails_when_strict
 
    ! A mirror request counts as declared, and only a FIELD is checked.
@@ -460,7 +463,6 @@ contains
       var_spec%standard_name_mirror = .true.
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (STANDARD_NAME)')
-      @assertExceptionRaised('status=1')
    end subroutine test_mirror_standard_name_on_export_is_an_error
 
    ! make_VariableSpec strips the sentinel so the legacy FieldDictionary and
@@ -629,7 +631,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_IMPORT
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('a bracket is not valid on an import: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_bracket_import_rejected_by_backstop
 
@@ -643,7 +644,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_EXPORT
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('a wildcard is only valid on an import: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_export_wildcard_rejected_by_backstop
 
@@ -657,7 +657,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_IMPORT
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('a vector bracket is not valid on an import: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_vectorbracket_import_rejected_by_backstop
 
@@ -681,7 +680,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_INTERNAL
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('a wildcard is only valid on an import: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_internal_wildcard_rejected_by_backstop
 
@@ -705,7 +703,6 @@ contains
       var_spec%mirror_geom = .true.
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (GEOMETRY)')
-      @assertExceptionRaised('status=1')
    end subroutine test_geometry_factory_rejects_hand_built_mirror_geom_export
 
    @test
@@ -718,7 +715,6 @@ contains
       var_spec%mirror_vgrid = .true.
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (VERTICAL_GRID)')
-      @assertExceptionRaised('status=1')
    end subroutine test_vgrid_factory_rejects_hand_built_mirror_export
 
    @test
@@ -786,6 +782,28 @@ contains
       @assertEqual(0, status)
    end subroutine test_make_VariableSpec_accepts_plain_field_export
 
+   ! make_VariableSpec's callback_interface keyword takes an interface
+   ! name and resolves it through CallbackInterfaceRegistry itself.
+   @test
+   subroutine test_make_VariableSpec_resolves_callback_interface_by_name()
+      type(VariableSpec) :: var_spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: expected_id
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+      call register_callback_interface('toy_scaling', iface, expected_id, rc=status)
+      @assertEqual(0, status)
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
+           callback_interface='toy_scaling', rc=status)
+      @assertEqual(0, status)
+      @assertTrue(var_spec%callback_interface_id%is_valid())
+      @assertTrue(var_spec%callback_interface_id == expected_id)
+
+      call reset_callback_registry_for_testing()
+   end subroutine test_make_VariableSpec_resolves_callback_interface_by_name
+
    @test
    subroutine test_typekind_factory_rejects_hand_built_mirror_export()
       type(VariableSpec) :: var_spec
@@ -796,7 +814,6 @@ contains
       var_spec%typekind = MAPL_TYPEKIND_MIRROR
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (TYPE_KIND)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_typekind_factory_rejects_hand_built_mirror_export
 
@@ -810,7 +827,6 @@ contains
       var_spec%ungridded_dims = UngriddedDims(is_mirror=.true.)
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (UNGRIDDED_DIMS)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_ungridded_dims_factory_rejects_hand_built_mirror_export
 
@@ -985,7 +1001,6 @@ contains
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised( &
            'mirror is only valid on an import or an expression export: X (LONG_NAME)')
-      @assertExceptionRaised('status=1')
    end subroutine test_mirror_long_name_on_export_is_an_error
 
    @test
@@ -1289,13 +1304,13 @@ contains
 
    @test
    subroutine test_geometry_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(6), without_entry(3)
+      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(4)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_SERVICE]
+           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(with_entry)
          var_spec = make_spec(with_entry(i))
          call var_spec%make_characteristics(descriptor, rc=status)
@@ -1303,7 +1318,8 @@ contains
          @assertTrue(descriptor%has_characteristic(GEOMETRY_CHARACTERISTIC_KIND))
       end do
 
-      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN]
+      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, &
+           MAPL_STATEITEM_SERVICE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -1384,7 +1400,6 @@ contains
       var_spec%horizontal_dims_spec = HORIZONTAL_DIMS_MIRROR
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (HORIZONTAL_DIMS_SPEC)')
-      @assertExceptionRaised('status=1')
    end subroutine test_mirror_horizontal_dims_spec_on_export_is_an_error
 
    ! A mirror_geom request on a NONE item is moot: its geometry is not compared.
@@ -1905,7 +1920,6 @@ contains
       var_spec%vertical_alignment = 'mirror'
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (VERTICAL_ORIENTATION)')
-      @assertExceptionRaised('status=1')
    end subroutine test_mirror_vertical_orientation_on_field_export_fails
 
    @test
@@ -1918,7 +1932,6 @@ contains
       var_spec%vertical_alignment = 'sideways'
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('unknown vertical_alignment: sideways')
-      @assertExceptionRaised('status=1')
    end subroutine test_unknown_vertical_alignment_fails
 
    ! A 2D item (stagger NONE) has no vertical index to order.
@@ -2000,7 +2013,6 @@ contains
       var_spec%vertical_stagger = VERTICAL_STAGGER_MIRROR
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (VERTICAL_STAGGER)')
-      @assertExceptionRaised('status=1')
    end subroutine test_mirror_vertical_stagger_on_field_export_fails
 
    ! mirror_vgrid with no stagger mirrors it too; a declared stagger wins.
@@ -2653,7 +2665,6 @@ contains
       var_spec%conservation = new_ConservationMetadata_mirror()
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (CONSERVATION)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_export_rejects_conservation_mirror
 
@@ -2667,7 +2678,6 @@ contains
       var_spec%normalization = NormalizationMetadata()
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (NORMALIZATION)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_export_rejects_normalization_mirror
 
@@ -2880,7 +2890,6 @@ contains
       var_spec%conservation = new_ConservationMetadata_mirror()
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (CONSERVATION)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_internal_rejects_conservation_mirror
 
@@ -2896,7 +2905,6 @@ contains
       var_spec%mirror_geom = .true.
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X (GEOMETRY)')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_internal_rejects_hand_built_mirror_geom
 
@@ -2913,7 +2921,6 @@ contains
       var_spec%typekind = MAPL_TYPEKIND_MIRROR
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('mirror is only valid on an import or an expression export: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
       @assertFalse(descriptor%has_characteristic(TYPE_KIND_CHARACTERISTIC_KIND))
    end subroutine test_internal_rejects_hand_built_request_on_shape_without_entry
@@ -2977,7 +2984,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_IMPORT
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('an expression is only valid on an export: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_expression_import_rejected
 
@@ -2991,7 +2997,6 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_INTERNAL
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('an expression is only valid on an export: X')
-      @assertExceptionRaised('status=1')
       @assertEqual(1, status)
    end subroutine test_hand_built_expression_internal_rejected
 
@@ -3105,5 +3110,59 @@ contains
       @assertTrue(status /= 0)
       @assertTrue(allocated(aspect))
    end subroutine test_make_ClassAspect_allocates_result_on_error
+
+   ! A declared non_negative fill gives a SPECIFIED entry; an undeclared one
+   ! gives no entry.
+   @test
+   subroutine test_non_negative_declared_and_undeclared()
+      type(VariableSpec) :: var_spec
+      type(StateItemDescriptor) :: descriptor, empty_descriptor
+      class(StateItemCharacteristic), allocatable :: c
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           non_negative='column', rc=status)
+      @assertEqual(0, status)
+      call var_spec%make_characteristics(descriptor, rc=status)
+      @assertEqual(0, status)
+      call descriptor%get_characteristic(NON_NEGATIVE_CHARACTERISTIC_KIND, c, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(c%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      select type (c)
+      type is (NonNegativeCharacteristic)
+         @assertEqual('column', c%get_fill())
+      class default
+         @assertTrue(.false., 'NON_NEGATIVE entry has the wrong type')
+      end select
+
+      descriptor = empty_descriptor
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', rc=status)
+      @assertEqual(0, status)
+      call var_spec%make_characteristics(descriptor, rc=status)
+      @assertEqual(0, status)
+      @assertFalse(descriptor%has_characteristic(NON_NEGATIVE_CHARACTERISTIC_KIND))
+   end subroutine test_non_negative_declared_and_undeclared
+
+   @test
+   subroutine test_non_negative_unknown_fill_fails()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           non_negative='clip', rc=status)
+      @assertExceptionRaised('non_negative fill must be column, not <clip>: X')
+      @assertEqual(1, status)
+   end subroutine test_non_negative_unknown_fill_fails
+
+   @test
+   subroutine test_non_negative_on_bundle_fails()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           itemtype=MAPL_STATEITEM_FIELDBUNDLE, non_negative='column', rc=status)
+      @assertExceptionRaised('non_negative can only be specified for a field: X')
+      @assertEqual(1, status)
+   end subroutine test_non_negative_on_bundle_fails
 
 end module Test_VariableSpecCharacteristics

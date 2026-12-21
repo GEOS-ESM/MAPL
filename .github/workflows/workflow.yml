@@ -2,18 +2,12 @@ name: Build Tests
 
 on:
   pull_request:
+    # Workflow-level path filters leave required checks pending when skipped.
     types: [opened, synchronize, reopened, ready_for_review]
-    # Do not run if the only files changed cannot affect the build
-    paths-ignore:
-      - "**.md"
-      - "**.json"
-      - "Python/**"
-      - ".github/CODEOWNERS"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
-      - ".editorconfig"
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   # For PRs: one slot per PR number.
@@ -22,13 +16,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      # The pull request files API returns at most 3000 files; build if it may be incomplete.
+      build: ${{ github.event.pull_request.changed_files > 3000 || steps.filter.outputs.build == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          # A file is build-relevant only if none of the excluded patterns match it.
+          predicate-quantifier: every
+          filters: |
+            build:
+              - '!**/*.md'
+              - '!**/*.json'
+              - '!.opencode/**'
+              - '!openspec/**'
+              - '!.github/CODEOWNERS'
+              - '!.github/PULL_REQUEST_TEMPLATE.md'
+              - '!.editorconfig'
+
   #####################################################################################
   # build_test_mapl_gnu:                                                              #
   #   name: gfortran / ${{ matrix.cmake-build-type }} / ${{ matrix.cmake-generator }} #
   #   if: github.event.pull_request.draft == false                                    #
   #   runs-on: ubuntu-latest                                                          #
   #   container:                                                                      #
-  #     image: gmao/ubuntu24-geos-env-mkl:v8.33.0-openmpi_5.0.5-gcc_14.2.0            #
+  #     image: gmao/ubuntu24-geos-env-mkl:v8.34.0-openmpi_5.0.5-gcc_14.2.0            #
   #   strategy:                                                                       #
   #     fail-fast: false                                                              #
   #     matrix:                                                                       #
@@ -56,10 +71,11 @@ jobs:
 
   build_test_mapl_gnu15:
     name: gfortran-15 / ${{ matrix.cmake-build-type }} / ${{ matrix.cmake-generator }}
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     container:
-      image: gmao/ubuntu24-geos-env-mkl:v8.33.0-openmpi_5.0.5-gcc_15.2.0
+      image: gmao/ubuntu24-geos-env-mkl:v8.34.0-openmpi_5.0.5-gcc_15.2.0
     strategy:
       fail-fast: false
       matrix:
@@ -87,10 +103,11 @@ jobs:
 
   build_test_mapl_gnu16:
     name: gfortran-16 / ${{ matrix.cmake-build-type }} / ${{ matrix.cmake-generator }}
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     container:
-      image: gmao/ubuntu24-geos-env-mkl:v8.33.0-openmpi_5.0.11rc1-gcc_16.2.0
+      image: gmao/ubuntu24-geos-env-mkl:v8.34.0-openmpi_5.0.11rc1-gcc_16.2.0
     strategy:
       fail-fast: false
       matrix:
@@ -118,10 +135,11 @@ jobs:
 
   build_test_mapl_ifort:
     name: ifort / ${{ matrix.cmake-build-type }} / ${{ matrix.cmake-generator }}
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     container:
-      image: gmao/ubuntu24-geos-env:v8.33.0-intelmpi_2021.13-ifort_2021.13
+      image: gmao/ubuntu24-geos-env:v8.34.0-intelmpi_2021.13-ifort_2021.13
     strategy:
       fail-fast: false
       matrix:
@@ -144,10 +162,11 @@ jobs:
 
   build_test_mapl_ifx:
     name: ifx / ${{ matrix.cmake-build-type }} / ${{ matrix.cmake-generator }}
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     container:
-      image: gmao/ubuntu24-geos-env:v8.33.0-intelmpi_2021.17-ifx_2025.3
+      image: gmao/ubuntu24-geos-env:v8.34.0-intelmpi_2021.17-ifx_2025.3
     strategy:
       fail-fast: false
       matrix:
@@ -170,10 +189,11 @@ jobs:
 
   build_test_mapl_ifort_no_optional:
     name: ifort / Debug / no pFlogger+fArgParse+pFUnit
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     container:
-      image: gmao/ubuntu24-geos-env:v8.33.0-intelmpi_2021.13-ifort_2021.13
+      image: gmao/ubuntu24-geos-env:v8.34.0-intelmpi_2021.13-ifort_2021.13
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -192,7 +212,8 @@ jobs:
           skip-tests: "true"
 
   build_gcm:
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: needs.changes.outputs.build == 'true' && github.event.pull_request.draft == false
     strategy:
       fail-fast: false
       matrix:
@@ -205,3 +226,28 @@ jobs:
       fixture-repo: GEOS-ESM/GEOSgcm
       fixture-ref: release/MAPL-v3
       run-mepo-develop: false
+
+  build_gate:
+    name: Build gate
+    # Evaluate skipped and failed dependencies rather than silently skipping the required check.
+    if: always()
+    # The matrix result covers every compiler and preserves the reusable workflow's label-based skip.
+    needs: [changes, build_gcm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check build result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BUILD_NEEDED: ${{ needs.changes.outputs.build }}
+          BUILD_RESULT: ${{ needs.build_gcm.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" != success ]]; then
+            exit 1
+          fi
+          if [[ "$BUILD_NEEDED" == false && "$BUILD_RESULT" == skipped ]]; then
+            exit 0
+          fi
+          if [[ "$BUILD_NEEDED" == true && "$BUILD_RESULT" == success ]]; then
+            exit 0
+          fi
+          exit 1

@@ -11,13 +11,20 @@ some in your home directory; the table says which.
 | `reviewer`, `triage` agents | `.opencode/agents/` | yes |
 | `/review-task`, `/opsx-*` commands | `.opencode/commands/` | yes |
 | Skills (`mapl-build`, `mapl-testing`, ...) | `.opencode/skills/` | yes |
+| Architecture skills (`graph-architecture`, `generic-layer-architecture`, `graph-scenarios-and-rules`): loaded on demand with the `skill` tool | `.opencode/skills/` | yes |
 | `build-fixer`, `ice-reproducer` agents | `~/.config/opencode/agents/` | no, copy them |
 | `/build-fix`, `/nag-*` commands | `~/.config/opencode/commands/` | no, copy them |
 | Model tier table | `~/.config/opencode/models.md` | no, copy it |
 | `with-nag`, `with-gfortran`, `with-intel`, `model-for`, `last-review` | `~/.local/bin/` | no, copy them |
 
 Repo instructions for agents are in `AGENTS.md` (top level) and
-`superstructure/generic/AGENTS.md`.
+`superstructure/generic/AGENTS.md`. The content of the old
+`docs/graph/ARCHITECTURE.md` and `docs/generic/ARCHITECTURE.md` now lives
+in the skills `graph-architecture` and `generic-layer-architecture`
+(`SKILL.md` plus `references/`). The old files are stubs with an
+old-section-to-new-file table. `graph-scenarios-and-rules` routes to the
+scenario and rules documents in `docs/graph/`. Edit the skills' reference
+files when code they describe changes.
 
 ## Helper scripts
 

@@ -102,32 +102,27 @@ contains
       _UNUSED_DUMMY(clock)
    end subroutine update
 
+   ! interpolation_weights are [offset, scale, alpha]. Scalar brackets hold
+   ! [left, right]; vector brackets hold [u_left, v_left, u_right, v_right].
    subroutine run_r4(bundle_in, field_out, rc)
       type(ESMF_FieldBundle), intent(in) :: bundle_in
       type(ESMF_Field), intent(inout) :: field_out
       integer, optional, intent(out) :: rc
 
       integer :: status
-      real(kind=ESMF_KIND_R4), pointer :: y(:), xi(:)
+      real(kind=ESMF_KIND_R4), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
       type(ESMF_Field), allocatable :: fieldList(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList, interpolation_weights=weights, _RC)
-
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList) == 2, 'expected 2 bracket fields')
       call assign_fptr(field_out, y, _RC)
-      y = weights(1)
-      do i = 1, size(fieldList)
-         call assign_fptr(fieldList(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
-      end do
+      call assign_fptr(fieldList(1), xl, _RC)
+      call assign_fptr(fieldList(2), xr, _RC)
+      call interp_r4(y, xl, xr, weights)
 
       _RETURN(_SUCCESS)
-
    end subroutine run_r4
 
    subroutine run_r8(bundle_in, field_out, rc)
@@ -136,67 +131,44 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      real(kind=ESMF_KIND_R8), pointer :: y(:), xi(:)
+      real(kind=ESMF_KIND_R8), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
       type(ESMF_Field), allocatable :: fieldList(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList, interpolation_weights=weights, _RC)
-
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList) == 2, 'expected 2 bracket fields')
       call assign_fptr(field_out, y, _RC)
-      y = weights(1)
-      do i = 1, size(fieldList)
-         call assign_fptr(fieldList(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL64 .and. y /= MAPL_UNDEFINED_REAL64)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
-      end do
+      call assign_fptr(fieldList(1), xl, _RC)
+      call assign_fptr(fieldList(2), xr, _RC)
+      call interp_r8(y, xl, xr, weights)
 
       _RETURN(_SUCCESS)
-
    end subroutine run_r8
 
+   ! Vector bracket field order: [u_left, v_left, u_right, v_right]
    subroutine run_r4_vector(bundle_in, bundle_out, rc)
       type(ESMF_FieldBundle), intent(in) :: bundle_in
       type(ESMF_FieldBundle), intent(inout) :: bundle_out
       integer, optional, intent(out) :: rc
 
-      integer :: status
-      real(kind=ESMF_KIND_R4), pointer :: y(:), xi(:)
+      integer :: status, c
+      real(kind=ESMF_KIND_R4), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
-      type(ESMF_Field), allocatable :: fieldList_in(:)
-      type(ESMF_Field), allocatable :: fieldList_out(:)
+      type(ESMF_Field), allocatable :: fieldList_in(:), fieldList_out(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList_in, interpolation_weights=weights, _RC)
       call MAPL_FieldBundleGet(bundle_out, fieldList=fieldList_out, _RC)
-
-      call assign_fptr(fieldList_out(1), y, _RC) ! u component
-      y = weights(1)
-      do i = 1, 3, 2
-         call assign_fptr(fieldList_in(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
-      end do
-
-      call assign_fptr(fieldList_out(2), y, _RC) ! v component
-      y = weights(1)
-      do i = 2, 4, 2
-         call assign_fptr(fieldList_in(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList_in) == 4, 'expected 4 vector bracket fields')
+      do c = 1, 2
+         call assign_fptr(fieldList_out(c), y, _RC)
+         call assign_fptr(fieldList_in(c), xl, _RC)
+         call assign_fptr(fieldList_in(c+2), xr, _RC)
+         call interp_r4(y, xl, xr, weights)
       end do
 
       _RETURN(_SUCCESS)
-
    end subroutine run_r4_vector
 
    subroutine run_r8_vector(bundle_in, bundle_out, rc)
@@ -204,41 +176,94 @@ contains
       type(ESMF_FieldBundle), intent(inout) :: bundle_out
       integer, optional, intent(out) :: rc
 
-      integer :: status
-      real(kind=ESMF_KIND_R8), pointer :: y(:), xi(:)
+      integer :: status, c
+      real(kind=ESMF_KIND_R8), pointer :: y(:), xl(:), xr(:)
       real(kind=ESMF_KIND_R4), allocatable :: weights(:)
-      integer :: i
-      type(ESMF_Field), allocatable :: fieldList_in(:)
-      type(ESMF_Field), allocatable :: fieldList_out(:)
+      type(ESMF_Field), allocatable :: fieldList_in(:), fieldList_out(:)
 
       call MAPL_FieldBundleGet(bundle_in, fieldList=fieldList_in, interpolation_weights=weights, _RC)
       call MAPL_FieldBundleGet(bundle_out, fieldList=fieldList_out, _RC)
-
-      call assign_fptr(fieldList_out(1), y, _RC) ! u component
-      y = weights(1)
-      do i = 1, 3, 2
-         call assign_fptr(fieldList_in(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
-      end do
-
-      call assign_fptr(fieldList_out(2), y, _RC) ! v component
-      y = weights(1)
-      do i = 2, 4, 2
-         call assign_fptr(fieldList_in(i), xi, _RC)
-         where (xi /= MAPL_UNDEFINED_REAL .and. y /= MAPL_UNDEFINED_REAL)
-            y = y + weights(i+1) * xi
-         elsewhere
-            y = MAPL_UNDEFINED_REAL
-         end where
+      _ASSERT(size(weights) == 3, 'expected weights [offset, scale, alpha]')
+      _ASSERT(size(fieldList_in) == 4, 'expected 4 vector bracket fields')
+      do c = 1, 2
+         call assign_fptr(fieldList_out(c), y, _RC)
+         call assign_fptr(fieldList_in(c), xl, _RC)
+         call assign_fptr(fieldList_in(c+2), xr, _RC)
+         call interp_r8(y, xl, xr, weights)
       end do
 
       _RETURN(_SUCCESS)
-
    end subroutine run_r8_vector
+
+   ! y = (xl + alpha*(xr - xl))*scale + offset, same order of operations as
+   ! MAPL2 ExtDataBracket%interpolate_to_time:
+   !  - alpha == 0: copy the left bracket only. The right bracket is not
+   !    read, so an unfilled or undefined right bracket cannot affect the
+   !    result (nointerp sampling, or exactly at the left bracket time).
+   !  - alpha == 1: copy the right bracket only.
+   !  - otherwise: interpolate, giving MAPL_UNDEF wherever either bracket
+   !    is undefined.
+   ! The linear transformation is applied after interpolation and only to
+   ! defined values, and is skipped entirely when it is the identity
+   ! (offset 0, scale 1).
+   subroutine interp_r4(y, xl, xr, weights)
+      real(kind=ESMF_KIND_R4), intent(inout) :: y(:)
+      real(kind=ESMF_KIND_R4), intent(in) :: xl(:), xr(:)
+      real(kind=ESMF_KIND_R4), intent(in) :: weights(:)
+
+      real(kind=ESMF_KIND_R4) :: offset, scale, alpha
+      real(kind=ESMF_KIND_R4), parameter :: undef = MAPL_UNDEFINED_REAL
+
+      offset = weights(1); scale = weights(2); alpha = weights(3)
+      if (alpha == 0.0) then
+         y = xl
+      else if (alpha == 1.0) then
+         y = xr
+      else
+         where (xl /= undef .and. xr /= undef)
+            y = xl + alpha*(xr - xl)
+         elsewhere
+            y = undef
+         end where
+      end if
+      if (offset == 0.0) then
+         if (scale /= 1.0) then
+            where (y /= undef) y = y*scale
+         end if
+      else
+         where (y /= undef) y = y*scale + offset
+      end if
+   end subroutine interp_r4
+
+   ! R8 version of interp_r4, using MAPL_UNDEFINED_REAL64.
+   subroutine interp_r8(y, xl, xr, weights)
+      real(kind=ESMF_KIND_R8), intent(inout) :: y(:)
+      real(kind=ESMF_KIND_R8), intent(in) :: xl(:), xr(:)
+      real(kind=ESMF_KIND_R4), intent(in) :: weights(:)
+
+      real(kind=ESMF_KIND_R8) :: offset, scale, alpha
+      real(kind=ESMF_KIND_R8), parameter :: undef = MAPL_UNDEFINED_REAL64
+
+      offset = weights(1); scale = weights(2); alpha = weights(3)
+      if (alpha == 0.0d0) then
+         y = xl
+      else if (alpha == 1.0d0) then
+         y = xr
+      else
+         where (xl /= undef .and. xr /= undef)
+            y = xl + alpha*(xr - xl)
+         elsewhere
+            y = undef
+         end where
+      end if
+      if (offset == 0.0d0) then
+         if (scale /= 1.0d0) then
+            where (y /= undef) y = y*scale
+         end if
+      else
+         where (y /= undef) y = y*scale + offset
+      end if
+   end subroutine interp_r8
 
    function get_transformId(this) result(id)
       type(TransformId) :: id

@@ -2,6 +2,7 @@
 
 module mapl_ExpressionClassAspect_mod
 
+   use mapl_AspectStatus_mod
    use mapl_AspectId_mod
    use mapl_StateItemAspect_mod
    use mapl_ClassAspect_mod
@@ -38,6 +39,7 @@ module mapl_ExpressionClassAspect_mod
    use mapl_StateArithmeticParser_mod
    use gftl2_StringVector
 
+   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ErrorHandling_mod
    use mapl_KeywordEnforcer_mod
    use esmf
@@ -291,6 +293,7 @@ contains
       type(StateItemSpec), target :: goal_spec
       class(StateItemAspect), pointer :: class_aspect
       type(AspectMap), pointer :: goal_aspects
+      type(FieldClassAspect) :: goal_class_aspect
       type(ESMF_Field), allocatable :: field
       type(VirtualConnectionPtVector) :: empty
       integer :: n
@@ -341,7 +344,11 @@ contains
          goal_spec = StateItemSpec(ESMF_STATEINTENT_EXPORT, other_aspects, empty)
          goal_aspects => goal_spec%get_aspects()
          n = goal_aspects%erase(CLASS_ASPECT_ID)
-         call goal_aspects%insert(CLASS_ASPECT_ID, FieldClassAspect(long_name=''))
+         ! SPECIFIED: an extension that takes this class aspect (BRACKET input)
+         ! must count as resolved, or allocate_items skips it.
+         goal_class_aspect = FieldClassAspect(long_name='')
+         call goal_class_aspect%set_characteristic_state(ASPECT_STATUS_SPECIFIED)
+         call goal_aspects%insert(CLASS_ASPECT_ID, goal_class_aspect)
          n = goal_aspects%erase(STANDARD_NAME_ASPECT_ID)
          call goal_aspects%insert(STANDARD_NAME_ASPECT_ID, StandardNameAspect())
          call goal_spec%create(_RC)
@@ -363,7 +370,11 @@ contains
                a_pt = ActualConnectionPt(v_pt)
                call class_aspect%add_to_state(multi_state, a_pt, _RC)
             class default
-               _FAIL("unsupported aspect type; must be FieldClassAspect")
+               ! Graph-owned states: the graph evaluates this expression
+               ! (bracket inputs interpolated first); legacy only connects.
+               if (.not. graph_populates_user_states()) then
+                  _FAIL("unsupported aspect type; must be FieldClassAspect")
+               end if
             end select
         end do
 

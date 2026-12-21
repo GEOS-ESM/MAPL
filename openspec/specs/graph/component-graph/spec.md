@@ -68,8 +68,10 @@ network and graph validation rules.
 - **THEN** graph exposes the resulting structure through its query API
 
 #### Scenario: Transform port binding requires graph-owned identities
-- **WHEN** client attempts to bind a port using a `DependencyNetworkId` or
-  `NodeId` not owned by the graph
+- **WHEN** client attempts to bind a port using a `DependencyNetworkId`
+  that is neither the hierarchy's forward network nor a write-back network
+  created through that `ComponentGraph`, or a `NodeId` not registered
+  anywhere in the hierarchy
 - **THEN** the binding operation fails without partial mutation
 
 ### Requirement: ComponentGraph validates ownership and cross-network writes
