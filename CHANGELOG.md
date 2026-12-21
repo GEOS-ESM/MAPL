@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the `mapl:` configuration key `callback_interfaces`, which names
+  the callback registration file (#5600). A configured file that is missing
+  is an error at start-up; without the key MAPL reads
+  `./callback_interfaces.yaml` and tolerates it missing, as before. MAPL
+  installs `geos_callback_interfaces.yaml` from GEOS_FieldDictionary to
+  `etc/` when that checkout has it, the way it installs
+  `geos_field_dictionary.yaml`.
 - Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
   tests: `graph_mode:` is inserted under `mapl:` in each case's
   configuration. Variants listed in
