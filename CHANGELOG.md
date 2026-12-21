@@ -340,6 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `raw_bw` benchmark now use the OS utilities instead of shelling out, and
   `test_OS.pf` gained coverage of the whole OS API.
 
+- Initialized `ExtDataSample%exact` to `.false.` (and `time_interpolation` to `.true.`) in `ExtDataSample.F90` type definition and `set_defaults()`, fixing non-deterministic `MAPL_UNDEF` fill values when an ExtData YAML export omits `sample:` (also fixed on `release/v2` in #5575).
 - Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
@@ -630,6 +631,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
+- Fix bugs in ACG that generated AddSpec calls without arguments.
 
 - Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
 
