@@ -16,6 +16,7 @@ Two Python packages and a Fortran module that lets a Fortran gridded component c
 - A custom command runs `mpiexec -n 1 python fortran_python_bridge.py` to produce `libmapl_fortan_python_cffi_bridge.so` and a header (cffi); a POST_BUILD step copies the library to `${CMAKE_INSTALL_PREFIX}/lib`.
 - Always installed: `MAPL/` and `MAPL_PythonBridge/` to `lib/Python`.
 - `add_subdirectory(Python)` is unconditional in the top `CMakeLists.txt`.
+- `add_subdirectory(PythonCall)` only when `MAPL_ENABLE_PYTHON` (top-level option, default OFF): library `MAPL.python_call` (depends on `MAPL.shared`, not on the bridge), its cffi library `libmapl_python_call_cffi`, and the package `MAPL_PythonCall/` installed to `lib/Python`. See `../docs/python_call-design.md`.
 
 ## Contents
 | Path | Role |
@@ -24,6 +25,7 @@ Two Python packages and a Fortran module that lets a Fortran gridded component c
 | `MAPL_PythonBridge/fortran2python/` | cffi build script and C/Fortran glue: Fortran calls into Python. |
 | `MAPL_PythonBridge/python2fortran/` | Fortran side exposing `MAPL` calls back to Python (for example `GetPointer`, `GetResource` per `README.md`). |
 | `MAPL_PythonBridge/{user_code,hooks,types,memory}.py`, `example/` | `UserCode` base class (`init`, `run`, `run_with_internal`, `finalize`), a `CODE` global instance, type helpers. |
+| `PythonCall/` | `MAPL_PythonCall`: module `mapl_PythonCall_mod` (`PythonCall.F90`), re-exported with the `MAPL_` prefix by `mapl_PythonCall_api` (`API.F90`); calls a plain Python function with Fortran arrays shared as numpy views. Independent of `MAPL_PythonBridge`. |
 | `MAPL/` | Pure-Python utilities (`Date.py`, `config.py`, `eta.py`, `history.py`, `job.py`, `run.py`, `exp.py`, ...); independent of the bridge. |
 
 ## Who uses it

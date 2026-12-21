@@ -13,14 +13,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Specific-humidity low-pressure guard/clamp now uses `PP > es` and clamps to `1.0` (instead of `PP > 2*es` and `0.5`); mixing-ratio mode keeps the `PP > 2*es` guard and `1.0` clamp
   - Fix `base/eqsatramp.H` (`UseRamp`/`Ramp`) table path clobbering `EX`/`DDQ` before the pressure guard and non-table/custom-ramp path multiplying `DQ` by `DEGSUBS` twice
   - Zero `DQ` at temperature table bounds in `base/eqsat.H` to match exact mode and `GEOS_Utilities`
+- `Apps/forcing_converter`: `compute_time_midpoint` swapped the hour and minute header fields; it now matches `MAPL_ReadForcingX` (`HEADER(4)`=hour, `HEADER(5)`=minute).
 
 ### Added
 
+- `Apps/forcing_converter` writes the start and end of each record's valid range as a CF `time_bnds` variable (`time:bounds`) in lat-lon, cube and tile outputs. `time` is now fractional days (no whole-day floor), so it is the exact midpoint of `time_bnds`; this can change existing `time` values by up to a day.
+- Provenance global attributes: each `PROVENANCE.<name>: value` line in the Cap's configuration file (`CAP.rc`) is written as a global attribute `<name>` of every History collection file written through `griddedio` and every `pnc4` checkpoint. The value keeps its type: integers become int32 (int64 if large), decimal numbers real64, blank-separated numbers a 1-D attribute, and quoted or other text a string. Names must match `[A-Za-z][A-Za-z0-9_]*`; empty values, duplicates and clashes with existing global attributes stop the run. New module `MAPL_ProvenanceMod` (`base/MAPL_Provenance.F90`) with unit tests; `MAPL_MetaComp` holds the pairs as a pFIO `StringAttributeMap` (inherited by children, `MAPL_Get`/`MAPL_Set(provenance=)`).
+
 ### Changed
+
+- Skip FORD pull request builds for Markdown changes unrelated to FORD.
+- Build CI reports a build gate even when builds are skipped for Markdown-only,
+  OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting required workflow gates.
 
 ### Removed
 
 ### Deprecated
+
+## [2.75.0] - 2026-12-11
+
+### Added
+
+- Added `MAPL_PythonCall` (`Python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python_call-design.md`.
+
+### Changed
+
+- `griddedio/FieldBundleRead.F90`: revise method when testing if variables have levels (3D or 2D)
+- Update `components.yaml`
+  - ESMA_env v5.31.0
+    - Update to ISSM `geos/1.0.7`
+    - Use `hpe-libfabric/2.3.1` on Athena
+    - Exclude bucy from GMAO.desktop
+  - ESMA_cmake v4.56.0
+    - Updates for GNU and Flang (non-zero-diff for GNU with GEOSgcm)
+    - Fixes for NAG Builds on macOS
+
+## [2.74.2] - 2026-12-09
+
+### Fixed
+
+- Remove "default" in `ESMF_ConfigGetAttribute` to avoid hang
 
 ## [2.74.1] - 2026-12-01
 

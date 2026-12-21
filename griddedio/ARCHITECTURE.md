@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL gridded I/O.
 **Describes:** the MAPL2 line, branch `release/v2`.
-**Verified against:** `MAPL` @ `aea13cf6` (2026-11-06).
+**Verified against:** `MAPL` @ `f7bff6b4` (2026-12-14).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `0f2e0fb`): key `MAPL`, checked out at `src/Shared/@MAPL`; this directory is `griddedio/`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -20,7 +20,7 @@ quantization of output. Library-level view only.
 ## Contents
 | File | Module | Role |
 |---|---|---|
-| GriddedIO.F90 | `MAPL_GriddedIOMod` | Main type `MAPL_GriddedIO`: builds `FileMetadata` from a bundle (`metadata`), regrids, stages data, reads back; quantization attributes (bitround etc.) |
+| GriddedIO.F90 | `MAPL_GriddedIOMod` | Main type `MAPL_GriddedIO`: builds `FileMetadata` from a bundle (`metadata`), regrids, stages data, reads back; quantization attributes (bitround etc.). `CreateFileMetaData` takes optional `global_attributes` (added as given) and `provenance` (added last; a name already present is an error) |
 | GriddedIOitem.F90 | `MAPL_GriddedIOitemMod`, `MAPL_GriddedIOitemVectorMod` | One requested item (name, expression) and its vector |
 | FieldBundleWrite.F90 | `MAPL_ESMFFieldBundleWrite` | `FieldBundleWriter` for a bundle to a file |
 | FieldBundleRead.F90 | `MAPL_ESMFFieldBundleRead` | Read a file into a bundle |

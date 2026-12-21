@@ -1,0 +1,670 @@
+! Python functions are in pycall_testpkg/funcs.py.
+module Test_PythonCall
+   use, intrinsic :: iso_fortran_env, only: REAL32, REAL64, INT32, INT64
+   use pfunit
+   use mapl_PythonCall_api
+   implicit none
+
+   character(*), parameter :: M = 'pycall_testpkg.funcs'
+
+contains
+
+   ! Arrays: a change in Python shows up in Fortran, for each dtype and rank.
+
+   @test
+   subroutine test_real32_ranks()
+      real(REAL32), allocatable :: x1(:), x2(:,:), x3(:,:,:), x4(:,:,:,:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x1(3), x2(3,2), x3(3,2,2), x4(3,2,2,2))
+      x1 = 1; x2 = 2; x3 = 3; x4 = 4
+
+      call MAPL_PythonAddArg(args, 'x', x1, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x2, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x3, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x4, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(all(x1 == 2))
+      @assertTrue(all(x2 == 3))
+      @assertTrue(all(x3 == 4))
+      @assertTrue(all(x4 == 5))
+   end subroutine test_real32_ranks
+
+   @test
+   subroutine test_real64_ranks()
+      real(REAL64), allocatable :: x1(:), x2(:,:), x3(:,:,:), x4(:,:,:,:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x1(3), x2(3,2), x3(3,2,2), x4(3,2,2,2))
+      x1 = 1; x2 = 2; x3 = 3; x4 = 4
+
+      call MAPL_PythonAddArg(args, 'x', x1, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x2, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x3, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x4, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(all(x1 == 2))
+      @assertTrue(all(x2 == 3))
+      @assertTrue(all(x3 == 4))
+      @assertTrue(all(x4 == 5))
+   end subroutine test_real64_ranks
+
+   @test
+   subroutine test_int32_ranks()
+      integer(INT32), allocatable :: x1(:), x2(:,:), x3(:,:,:), x4(:,:,:,:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x1(3), x2(3,2), x3(3,2,2), x4(3,2,2,2))
+      x1 = 1; x2 = 2; x3 = 3; x4 = 4
+
+      call MAPL_PythonAddArg(args, 'x', x1, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x2, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x3, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x4, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(all(x1 == 2))
+      @assertTrue(all(x2 == 3))
+      @assertTrue(all(x3 == 4))
+      @assertTrue(all(x4 == 5))
+   end subroutine test_int32_ranks
+
+   @test
+   subroutine test_int64_ranks()
+      integer(INT64), allocatable :: x1(:), x2(:,:), x3(:,:,:), x4(:,:,:,:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x1(3), x2(3,2), x3(3,2,2), x4(3,2,2,2))
+      x1 = 1; x2 = 2; x3 = 3; x4 = 4
+
+      call MAPL_PythonAddArg(args, 'x', x1, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x2, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x3, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x4, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+
+      @assertTrue(all(x1 == 2))
+      @assertTrue(all(x2 == 3))
+      @assertTrue(all(x3 == 4))
+      @assertTrue(all(x4 == 5))
+   end subroutine test_int64_ranks
+
+   @test
+   subroutine test_logical_ranks()
+      logical, allocatable :: x1(:), x2(:,:), x3(:,:,:), x4(:,:,:,:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x1(3), x2(3,2), x3(3,2,2), x4(3,2,2,2))
+      x1 = .true.; x2 = .false.; x3 = .true.; x4 = .false.
+
+      call MAPL_PythonAddArg(args, 'x', x1, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'negate', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x2, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'negate', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x3, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'negate', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', x4, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'negate', args, rc=status)
+      @assertEqual(0, status)
+
+      @assertFalse(any(x1))
+      @assertTrue(all(x2))
+      @assertFalse(any(x3))
+      @assertTrue(all(x4))
+   end subroutine test_logical_ranks
+
+   @test
+   subroutine test_fortran_order()
+      real(REAL64) :: x(4,3)
+      type(MAPL_PythonArgs) :: args
+      integer :: status, i, j
+
+      x = -1
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'fill_index', args, rc=status)
+      @assertEqual(0, status)
+      do j = 1, 3
+         do i = 1, 4
+            @assertEqual(real(10*(i-1) + (j-1), REAL64), x(i,j))
+         end do
+      end do
+   end subroutine test_fortran_order
+
+   @test
+   subroutine test_numpy_dtypes()
+      real(REAL32) :: r4(2)
+      real(REAL64) :: r8(2)
+      integer(INT32) :: i4(2)
+      integer(INT64) :: i8(2)
+      logical :: l(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      r4 = 0; r8 = 0; i4 = 0; i8 = 0; l = .false.
+      call MAPL_PythonAddArg(args, 'x', r4, rc=status); call MAPL_PythonAddArg(args, 'expected_dtype', 'float32', rc=status)
+      call MAPL_PythonCall(M, 'check_dtype_and_order', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', r8, rc=status); call MAPL_PythonAddArg(args, 'expected_dtype', 'float64', rc=status)
+      call MAPL_PythonCall(M, 'check_dtype_and_order', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', i4, rc=status); call MAPL_PythonAddArg(args, 'expected_dtype', 'int32', rc=status)
+      call MAPL_PythonCall(M, 'check_dtype_and_order', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', i8, rc=status); call MAPL_PythonAddArg(args, 'expected_dtype', 'int64', rc=status)
+      call MAPL_PythonCall(M, 'check_dtype_and_order', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'x', l, rc=status); call MAPL_PythonAddArg(args, 'expected_dtype', 'int32', rc=status)
+      call MAPL_PythonCall(M, 'check_dtype_and_order', args, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_numpy_dtypes
+
+   @test
+   subroutine test_zero_size_array()
+      real(REAL32), allocatable :: x(:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      allocate(x(0))
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_zero_size_array
+
+   @test
+   subroutine test_args_reused()
+      real(REAL32) :: x(3)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      x = 0
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(all(x == 2))
+   end subroutine test_args_reused
+
+   ! add errors
+
+   @test
+   subroutine test_non_contiguous_is_error()
+      real(REAL32), target :: x(10)
+      real(REAL32), pointer :: p(:)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      p => x(1:10:2)
+      call MAPL_PythonAddArg(args, 'x', p, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_non_contiguous_is_error
+
+   @test
+   subroutine test_duplicate_name_is_error()
+      real(REAL32) :: x(2), y(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'x', y, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_duplicate_name_is_error
+
+   @test
+   subroutine test_comm_name_is_error()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'comm', 1, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_comm_name_is_error
+
+   ! Scalars and strings
+
+   @test
+   subroutine test_scalars()
+      real(REAL64) :: out(5)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      out = -1
+      call MAPL_PythonAddArg(args, 'a', 1.5_REAL32, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'b', 2.25_REAL64, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'c', 3_INT32, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'd', 4_INT64, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'flag', .true., rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonAddArg(args, 'out', out, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'scalars', args, rc=status)
+      @assertEqual(0, status)
+      @assertEqual([1.5_REAL64, 2.25_REAL64, 3._REAL64, 4._REAL64, 1._REAL64], out)
+   end subroutine test_scalars
+
+   @test
+   subroutine test_scalar_is_copied()
+      integer(INT32) :: n
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+      real(REAL32) :: u(2,2), v(2,2)
+
+      n = 2
+      u = 1; v = 0
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', n, rc=status)
+      n = 5
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(all(v == 2))
+   end subroutine test_scalar_is_copied
+
+   @test
+   subroutine test_string()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+      integer(INT32) :: n
+      logical :: same
+
+      call MAPL_PythonAddArg(args, 's', 'abc   ', rc=status)
+      @assertEqual(0, status)
+      n = -1
+      call MAPL_PythonCall(M, 'string_length', args, result=n, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(3, n)
+
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 's', 'path/to/file.nc', rc=status)
+      call MAPL_PythonAddArg(args, 'expected', 'path/to/file.nc', rc=status)
+      same = .false.
+      call MAPL_PythonCall(M, 'string_is', args, result=same, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(same)
+
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 's', '', rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCall(M, 'string_length', args, result=n, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, n)
+   end subroutine test_string
+
+   ! result=
+
+   @test
+   subroutine test_result_types()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+      integer(INT32) :: i4
+      integer(INT64) :: i8
+      real(REAL32) :: r4
+      real(REAL64) :: r8
+      logical :: l
+
+      call MAPL_PythonCall(M, 'return_int', args, result=i4, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(42, i4)
+      call MAPL_PythonCall(M, 'return_int', args, result=i8, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(42_INT64, i8)
+      call MAPL_PythonCall(M, 'return_real', args, result=r4, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2.5_REAL32, r4)
+      call MAPL_PythonCall(M, 'return_real', args, result=r8, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2.5_REAL64, r8)
+      call MAPL_PythonCall(M, 'return_int', args, result=r8, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(42._REAL64, r8)
+      l = .false.
+      call MAPL_PythonCall(M, 'return_true', args, result=l, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(l)
+      call MAPL_PythonCall(M, 'return_huge', args, result=i8, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2_INT64**40, i8)
+   end subroutine test_result_types
+
+   @test
+   subroutine test_result_errors()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+      integer(INT32) :: i4
+      real(REAL64) :: r8
+      logical :: l
+      character(len=8) :: s
+
+      call MAPL_PythonCall(M, 'return_none', args, result=i4, rc=status)
+      @assertFalse(0 == status)
+      call MAPL_PythonCall(M, 'return_string', args, result=r8, rc=status)
+      @assertFalse(0 == status)
+      call MAPL_PythonCall(M, 'return_real', args, result=i4, rc=status)
+      @assertFalse(0 == status)
+      call MAPL_PythonCall(M, 'return_int', args, result=l, rc=status)
+      @assertFalse(0 == status)
+      call MAPL_PythonCall(M, 'return_huge', args, result=i4, rc=status)
+      @assertFalse(0 == status)
+      ! Unsupported result type, caught before Python is called.
+      call MAPL_PythonCall(M, 'return_int', args, result=s, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_result_errors
+
+   @test
+   subroutine test_result_ignored()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonCall(M, 'return_none', args, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_result_ignored
+
+   ! Errors
+
+   @test
+   subroutine test_exception_reaches_rc()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonCall(M, 'raise_error', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_exception_reaches_rc
+
+   @test
+   subroutine test_missing_module_or_function()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonCall('pycall_testpkg.does_not_exist', 'run', args, rc=status)
+      @assertFalse(0 == status)
+      call MAPL_PythonCall(M, 'does_not_exist', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_missing_module_or_function
+
+   @test
+   subroutine test_wrong_keyword_undeclared()
+      real(REAL32) :: y(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'y', y, rc=status)
+      call MAPL_PythonCall(M, 'add_one', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_wrong_keyword_undeclared
+
+   @test
+   subroutine test_fpe_off()
+      real(REAL32) :: x(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      x = 0
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      call MAPL_PythonCall(M, 'add_one', args, fpe_off=.true., rc=status)
+      @assertEqual(0, status)
+      @assertTrue(all(x == 1))
+   end subroutine test_fpe_off
+
+   ! device='gpu' needs a GPU and cupy; it is tested in test_device.py.
+
+   @test
+   subroutine test_device_cpu()
+      real(REAL32) :: x(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      x = 0
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      call MAPL_PythonCall(M, 'add_one', args, device='cpu', rc=status)
+      @assertEqual(0, status)
+      @assertTrue(all(x == 1))
+   end subroutine test_device_cpu
+
+   @test
+   subroutine test_device_unknown_is_error()
+      real(REAL32) :: x(2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      x = 0
+      call MAPL_PythonAddArg(args, 'x', x, rc=status)
+      call MAPL_PythonCall(M, 'add_one', args, device='tpu', rc=status)
+      @assertFalse(0 == status)
+      @assertTrue(all(x == 0))
+   end subroutine test_device_unknown_is_error
+
+   ! Declared functions
+
+   @test
+   subroutine test_declared()
+      real(REAL32) :: u(3,2), v(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      u = 2; v = 0
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(all(v == 6))
+      ! Second call takes the cached check.
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_declared
+
+   @test
+   subroutine test_declared_missing_name()
+      real(REAL32) :: u(3,2), v(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_declared_missing_name
+
+   @test
+   subroutine test_declared_undeclared_name()
+      real(REAL32) :: u(3,2), v(3,2), w(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3, rc=status)
+      call MAPL_PythonAddArg(args, 'w', w, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_declared_undeclared_name
+
+   @test
+   subroutine test_declared_wrong_dtype()
+      real(REAL64) :: u(3,2)
+      real(REAL32) :: v(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_declared_wrong_dtype
+
+   @test
+   subroutine test_declared_wrong_scalar_dtype()
+      real(REAL32) :: u(3,2), v(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3.0, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_declared_wrong_scalar_dtype
+
+   @test
+   subroutine test_declared_wrong_rank()
+      real(REAL32) :: u(6), v(3,2)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_declared_wrong_rank
+
+   @test
+   subroutine test_declared_inconsistent_size()
+      real(REAL32) :: u(3,2), v(3,3)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      v = 0
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonAddArg(args, 'v', v, rc=status)
+      call MAPL_PythonAddArg(args, 'n', 3, rc=status)
+      call MAPL_PythonCall(M, 'declared', args, rc=status)
+      @assertFalse(0 == status)
+      @assertTrue(all(v == 0))
+   end subroutine test_declared_inconsistent_size
+
+   @test
+   subroutine test_write_to_input_is_error()
+      real(REAL32) :: u(3)
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      u = 1
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonCall(M, 'write_input', args, rc=status)
+      @assertFalse(0 == status)
+      @assertTrue(all(u == 1))
+   end subroutine test_write_to_input_is_error
+
+   ! MAPL_PythonCheck
+
+   @test
+   subroutine test_check_does_not_call()
+      real(REAL64) :: u(4)
+      real(REAL32) :: wrong(4)
+      type(MAPL_PythonArgs) :: args, none
+      integer :: status
+      integer(INT32) :: n
+
+      call MAPL_PythonAddArg(args, 'u', u, rc=status)
+      call MAPL_PythonCheck(M, 'counted', args, rc=status)
+      @assertEqual(0, status)
+
+      call MAPL_PythonClearArgs(args)
+      call MAPL_PythonAddArg(args, 'u', wrong, rc=status)
+      call MAPL_PythonCheck(M, 'counted', args, rc=status)
+      @assertFalse(0 == status)
+
+      call MAPL_PythonCall(M, 'calls', none, result=n, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, n)
+   end subroutine test_check_does_not_call
+
+   @test
+   subroutine test_check_undeclared_and_missing()
+      type(MAPL_PythonArgs) :: args
+      integer :: status
+
+      ! An undeclared function only has to exist.
+      call MAPL_PythonCheck(M, 'return_int', args, rc=status)
+      @assertEqual(0, status)
+      call MAPL_PythonCheck(M, 'does_not_exist', args, rc=status)
+      @assertFalse(0 == status)
+   end subroutine test_check_undeclared_and_missing
+
+end module Test_PythonCall

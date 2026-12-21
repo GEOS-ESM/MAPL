@@ -24,6 +24,10 @@ list (APPEND mapl_dependencies
   ${EXTDATA_TARGET}
   )
 
+if (MAPL_ENABLE_PYTHON)
+  list (APPEND mapl_dependencies MAPL.python_call)
+endif ()
+
 esma_add_library (${this}
   SRCS MAPL.F90
   DEPENDENCIES ${mapl_dependencies}

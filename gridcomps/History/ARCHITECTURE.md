@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `gridcomps/History/`.
 **Describes:** the MAPL2 line, branch `release/v2`.
-**Verified against:** `MAPL` @ `aea13cf6` (2026-11-06).
+**Verified against:** `MAPL` @ `f7bff6b4` (2026-12-14).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `0f2e0fb`): key `MAPL`, checked out at `src/Shared/@MAPL`; this directory is `gridcomps/History/`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -161,6 +161,16 @@ regridding. Names containing any of `()^/*+-` are treated as expressions
   replaced by GMAO_pFIO". See `../../MAPL_cfio/ARCHITECTURE.md`.
 - `MAPL_TileGridIOMod` is imported for tile-based output; *Inferred:* it is
   used with the tile-file keys (`tilefile`, `regrid_name`, `regrid_exch`).
+- Provenance: `Initialize` copies the provenance map inherited from Cap
+  (`MAPL_Get(GENSTATE, provenance=...)`, read from `PROVENANCE.<name>:`
+  labels in the Cap's config file, CAP.rc; see `../Cap/ARCHITECTURE.md`) into
+  `HISTORY_STATE%provenance` and passes it to `CreateFileMetaData` for the
+  ordinary gridded/tile collections only. The pairs (a pFIO
+  `StringAttributeMap`; types as described in `base/ARCHITECTURE.md`) become
+  global attributes, added after the collection attributes and `Gridname`; a name
+  already present is an error (`MAPL_ProvenanceAddToMetadata` in
+  `base/MAPL_Provenance.F90`). The mask, station, trajectory and swath
+  samplers do not get them.
 
 ## 7. Samplers
 
