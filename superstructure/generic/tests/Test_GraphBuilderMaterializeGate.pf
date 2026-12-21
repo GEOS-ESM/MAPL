@@ -70,7 +70,8 @@ module Test_GraphBuilderMaterializeGate
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, &
-        CHARACTERISTIC_STATUS_DEFERRED, operator(==)
+         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_DELEGATED, &
+         operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
         UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
@@ -3231,7 +3232,7 @@ contains
    end subroutine test_harvest_declared_equal_ungridded_dims_pass
 
    ! Nothing recorded, or an export the component never realized, changes
-   ! nothing: a deferred item stays deferred (freeze fails it) and a
+   ! nothing: a delegated item stays delegated (freeze fails it) and a
    ! declared one stays as declared.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing(this)
@@ -3392,7 +3393,7 @@ contains
       class is (UngriddedDimsCharacteristic)
          @assertTrue(characteristic%get_ungridded_dims() == expected)
          @assertTrue(expect_deferred .eqv. &
-              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+               (characteristic%get_status() == CHARACTERISTIC_STATUS_DELEGATED))
       class default
          @assertTrue(.false.)
       end select
@@ -3642,7 +3643,7 @@ contains
             @assertEqual(expected%to_string(), held%to_string())
          end if
          @assertTrue(expect_deferred .eqv. &
-              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DELEGATED))
       class default
          @assertTrue(.false.)
       end select
@@ -3747,7 +3748,7 @@ contains
            characteristic, rc=status)
       @assertEqual(0, status)
       @assertTrue(characteristic%get_status() == &
-           CHARACTERISTIC_STATUS_DEFERRED)
+          CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(descriptor%has_characteristic( &
            VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
 
@@ -5312,7 +5313,7 @@ contains
    end subroutine find_expression_evaluation
 
    ! Fills the two members of the BRACKET export `name` of meta and sets
-   ! the interpolation weights (offset, weight of member 1, of member 2).
+   ! the interpolation weights (offset, scale, alpha).
    subroutine fill_bracket_export(meta, name, member_1, member_2, weights)
       type(OuterMetaComponent), pointer, intent(in) :: meta
       character(*), intent(in) :: name
@@ -5482,8 +5483,8 @@ contains
       @assertTrue(result_id%is_valid())
       if (.not. result_id%is_valid()) return
 
-      call fill_bracket_export(src_meta, 'E1', 1., 3., [0., .25, .75])
-      call fill_bracket_export(src_meta, 'E2', 2., 10., [0., .5, .5])
+      call fill_bracket_export(src_meta, 'E1', 1., 3., [0., 1., .75])
+      call fill_bracket_export(src_meta, 'E2', 2., 10., [0., 1., .5])
       pg => p_meta%get_component_graph()
       call pg%update(result_id, rc=status)
       @assertEqual(0, status)

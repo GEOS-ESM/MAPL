@@ -6,6 +6,9 @@ if(MPI_Fortran_LIBRARY_VERSION_FIRSTWORD MATCHES "Open")
 endif()
 
 file(STRINGS "test_cases/cases.txt" TEST_CASES)
+# <case>_<mode> entries whose graph-mode variant is expected to fail;
+# they are labelled PENDING instead of ESSENTIAL.
+file(STRINGS "test_cases/graph_mode_known_failures.txt" GRAPH_MODE_KNOWN_FAILURES)
 
 set(cutoff "7")
 
@@ -90,6 +93,34 @@ foreach(TEST_CASE ${TEST_CASES})
      set_tests_properties ("MAPL3G_Comp_Test_${TEST_CASE}" PROPERTIES LABELS "ESSENTIAL")
      set_tests_properties ("MAPL3G_Comp_Test_${TEST_CASE}" PROPERTIES ENVIRONMENT "${TEST_ENV}")
   endif()
+
+  # The same case with the graph layer coupling the components
+  # (`mapl: graph_mode:`); not ESSENTIAL until graph mode is the default.
+  foreach(mode IN ITEMS graph both)
+    set(mode_test "MAPL3G_Comp_Test_${TEST_CASE}_${mode}")
+    add_test(
+      NAME "${mode_test}"
+      COMMAND ${CMAKE_COMMAND}
+        -DTEST_CASE=${TEST_CASE}
+        "-DTEST_DESCRIPTION=${test_description}"
+        -DGRAPH_MODE=${mode}
+        -DMPIEXEC_EXECUTABLE=${MPIEXEC_EXECUTABLE}
+        -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+        -DMPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG}
+        -DMY_BINARY_DIR=${CMAKE_BINARY_DIR}/bin
+        -DMPIEXEC_PREFLAGS=${MPIEXEC_PREFLAGS}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_comp_tester.cmake
+    )
+    set(mode_labels "COMP_TESTS_GRAPH")
+    if (${num_procs} GREATER ${cutoff})
+      list(APPEND mode_labels "COMP_TESTS_BIG")
+    elseif ("${TEST_CASE}_${mode}" IN_LIST GRAPH_MODE_KNOWN_FAILURES)
+      list(APPEND mode_labels "PENDING")
+    else()
+      list(APPEND mode_labels "ESSENTIAL")
+    endif()
+    set_tests_properties("${mode_test}" PROPERTIES LABELS "${mode_labels}" ENVIRONMENT "${TEST_ENV}")
+  endforeach()
 endforeach()
 
 if (SKIPPED_DRYRUN_CASES)

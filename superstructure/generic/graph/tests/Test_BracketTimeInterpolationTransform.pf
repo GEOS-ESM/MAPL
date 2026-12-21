@@ -51,7 +51,7 @@ contains
 
       bracket = ESMF_FieldBundleCreate(multiflag=.true., fieldList=b, rc=status)
       @assertEqual(0, status)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 0.5, 0.5], rc=status)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 1.0, 0.5], rc=status)
       @assertEqual(0, status)
 
       f = ESMF_FieldEmptyCreate(name='f', rc=status)
@@ -73,7 +73,7 @@ contains
 
       call assign_fptr(f, x, rc=status)
       @assertEqual(0, status)
-      ! 1. + (0.5 * 2) + (0.5 * 4) = 4.
+      ! (2 + 0.5*(4-2))*1 + 1 = 4.
       @assertEqual(4.0, x(1), tolerance=1.0e-5)
 
       call ESMF_FieldDestroy(f, rc=status)
@@ -115,7 +115,7 @@ contains
 
       bracket = ESMF_FieldBundleCreate(multiflag=.true., fieldList=b, rc=status)
       @assertEqual(0, status)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 0.5, 0.5], rc=status)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 1.0, 0.5], rc=status)
       @assertEqual(0, status)
 
       f = ESMF_FieldEmptyCreate(name='f', rc=status)
@@ -137,7 +137,7 @@ contains
 
       call assign_fptr(f, x, rc=status)
       @assertEqual(0, status)
-      ! 1. + (0.5 * 2) + (0.5 * 4) = 4.
+      ! (2 + 0.5*(4-2))*1 + 1 = 4.
       @assertEqual(4.0_ESMF_KIND_R8, x(1), tolerance=1.0e-10_ESMF_KIND_R8)
 
       call ESMF_FieldDestroy(f, rc=status)
@@ -186,7 +186,7 @@ contains
 
       bracket = ESMF_FieldBundleCreate(multiflag=.true., fieldList=b, rc=status)
       @assertEqual(0, status)
-      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 0.5, 0.5], rc=status)
+      call MAPL_FieldBundleSet(bracket, interpolation_weights=[1.0, 1.0, 0.5], rc=status)
       @assertEqual(0, status)
 
       f = ESMF_FieldEmptyCreate(name='f', rc=status)
