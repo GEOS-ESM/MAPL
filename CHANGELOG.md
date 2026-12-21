@@ -329,6 +329,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MakeDirectory`, `RemoveDirectory` and `RemoveFile` in `utils/OS.F90` no
+  longer build unquoted `mkdir`/`rmdir`/`rm` shell commands for
+  `execute_command_line` (GEOS-ESM/MAPL#5464). They call C `mkdir`, `rmdir`
+  and `unlink` directly (`bind(C)`), so paths containing spaces or shell
+  metacharacters work and no shell is forked. `force` keeps its meaning
+  (`mkdir -p` / `rm -f` semantics). The root-only `make_directory` helper in
+  `CapDriver.F90` was removed in favor of calling `mapl_MakeDirectory` on the
+  root process directly. `test_DirPath.pf`, `pfio_ctest_io.F90` and the
+  `raw_bw` benchmark now use the OS utilities instead of shelling out, and
+  `test_OS.pf` gained coverage of the whole OS API.
+
 - Fixed `FileLock.acquire` (GEOS-ESM/MAPL#5461): it checked `OSError.errno` on the
   class instead of the caught exception, so a held lock raised immediately
   instead of waiting. Also fixed the `IOerror` typo in `python/MAPL/exp.py`, the
