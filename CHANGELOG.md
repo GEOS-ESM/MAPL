@@ -329,6 +329,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed three small cleanups from the MAPL3 graph work (#5625):
+  `Test_TimeVariance.pf` is now built and run by `MAPL.statistics.tests`;
+  `Test_AspectMap.pf` `test_copy` no longer calls `ftn_end` on a
+  non-target map; source comments name `HierarchyGraph_DemandDrivenUpdate`
+  instead of the old `ComponentGraph_DemandDrivenUpdate`.
 - `MakeDirectory`, `RemoveDirectory` and `RemoveFile` in `utils/OS.F90` no
   longer build unquoted `mkdir`/`rmdir`/`rm` shell commands for
   `execute_command_line` (GEOS-ESM/MAPL#5464). They call C `mkdir`, `rmdir`
