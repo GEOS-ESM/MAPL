@@ -23,7 +23,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ExpressionResolution_smod
         resolve_characteristics
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_SPECIFIED, &
-        operator(==)
+        CHARACTERISTIC_STATUS_DELEGATED, operator(==)
    use mapl_StateItemCharacteristic_mod, only: &
         StateItemCharacteristicMapIterator, operator(/=)
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
@@ -219,7 +219,8 @@ contains
       do k = 1, size(kinds)
          call result_characteristic(k, c, has, _RC)
          if (.not. has) cycle
-         if (c%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
+         if (c%get_status() == CHARACTERISTIC_STATUS_DEFERRED .or. &
+              c%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
             waiting = .true.
             _RETURN(_SUCCESS)
          end if

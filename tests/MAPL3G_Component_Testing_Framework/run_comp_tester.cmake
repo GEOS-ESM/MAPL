@@ -11,6 +11,23 @@ macro(run_case CASE DESCRIPTION)
       set(num_procs "1")
     endif()
 
+    # Select the coupling mode by adding `graph_mode:` under `mapl:` in
+    # every framework configuration of the case.
+    if (DEFINED GRAPH_MODE AND NOT "${GRAPH_MODE}" STREQUAL "")
+        file(GLOB mapl_configs "${tempdir}/mapl*.yaml")
+        if (NOT mapl_configs)
+            message(FATAL_ERROR "${CASE}: GRAPH_MODE=${GRAPH_MODE} but no mapl*.yaml found")
+        endif()
+        foreach(mapl_config IN LISTS mapl_configs)
+            file(READ "${mapl_config}" mapl_text)
+            if (NOT mapl_text MATCHES "(^|\n)mapl:[ \t]*\n")
+                message(FATAL_ERROR "${CASE}: no top-level 'mapl:' block in ${mapl_config}")
+            endif()
+            string(REGEX REPLACE "(^|\n)mapl:[ \t]*\n" "\\1mapl:\n  graph_mode: ${GRAPH_MODE}\n" mapl_text "${mapl_text}")
+            file(WRITE "${mapl_config}" "${mapl_text}")
+        endforeach()
+    endif()
+
     file(STRINGS ${tempdir}/steps.rc file_lines)
     list(LENGTH file_lines total_steps)
     set(step_num 1)

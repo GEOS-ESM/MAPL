@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
+  tests: `graph_mode:` is inserted under `mapl:` in each case's
+  configuration. Variants listed in
+  `tests/MAPL3G_Component_Testing_Framework/test_cases/graph_mode_known_failures.txt`
+  are labelled `PENDING`; the others are `ESSENTIAL`.
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
@@ -32,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mode, which is now selected with the `mapl: graph_mode` configuration key.
   Without a registration file nothing changes. See
   `docs/graph/callbacks.md` and `docs/user_guide/docs/callback_registration_file.md`.
-- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python_call-design.md`.
+- Added `MAPL_PythonCall` (`python/PythonCall/`, built only with the CMake option `MAPL_ENABLE_PYTHON`, default OFF): calls a plain Python function with Fortran arrays shared as numpy views, scalars and strings by keyword, an optional `comm=`, `result=` and `device='gpu'` (arrays copied to and from the GPU with cupy), Python exceptions returned as `rc`, optional argument declarations (`MAPL_PythonCall.mapl_function`) checked before the call and by `MAPL_PythonCheck`, with arguments added to a `MAPL_PythonArgs` by `MAPL_PythonAddArg` and removed by `MAPL_PythonClearArgs`. See `docs/python-call/design.md`.
 - Added `app_provenance` to component yaml files, first set in the cap
   gridcomp yaml (`file:` naming a flat key/value yaml and/or inline
   `attributes:`). Every component inherits the flattened map; a child's own
@@ -141,6 +146,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
+  `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
+  `PrimaryExport` sets the bracket `interpolation_weights` to
+  `[offset, scale, alpha]` (previously per-field weights with the scale
+  folded in). `TimeInterpolateTransform` and the graph
+  `BracketTimeInterpolationTransform` consume that layout, treat
+  alpha 0 or 1 as a copy of one bracket, and R8 now writes
+  `MAPL_UNDEFINED_REAL64`. Out-of-tree producers of bracket weights must
+- Skip FORD pull request builds for Markdown changes unrelated to FORD.
+- Build CI reports a build gate even when builds are skipped for Markdown-only,
+  OpenSpec-only, or OpenCode-only changes.
+- CircleCI skips expensive build and run jobs for Markdown-only pull requests,
+  while reporting a required workflow gate.
 - `AbstractMeter` (`mp_utils/profiler/AbstractMeter.F90`) now declares
   `get_min_cycle`, `get_max_cycle`, `get_mean_cycle`, `get_num_cycles`,
   `get_standard_deviation` and `get_relative_deviation` as deferred
@@ -311,6 +329,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and
@@ -601,6 +620,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
 - Fix bugs in ACG that generated AddSpec calls without arguments.
+
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
+
 ### Removed
 
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/

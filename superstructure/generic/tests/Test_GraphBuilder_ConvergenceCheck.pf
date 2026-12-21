@@ -51,7 +51,8 @@ module Test_GraphBuilder_ConvergenceCheck
         VCOORD_DIRECTION_DOWN
    use mapl_vertical_grid_api, only: mapl_BasicVerticalGrid, &
         mapl_BasicVerticalGridSpec
-   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, &
         set_field_dictionary_config, get_field_dictionary_config
@@ -536,14 +537,14 @@ contains
       node => find_child_export(parent_meta, 'child_src', 'T', _RC)
       descriptor => node%get_descriptor()
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call descriptor%set_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
            entry, _RC)
 
       call gb%run_graph_freeze_hook(parent_meta)
       @assertExceptionRaised('StateItemDescriptor: item ' // &
            src_meta%get_name() // &
-           ':T has characteristic UNGRIDDED_DIMS still DEFERRED at freeze')
+           ':T has characteristic UNGRIDDED_DIMS still DELEGATED at freeze')
       @assertExceptionRaised( &
            'GraphBuilder: characteristics unresolved at freeze')
 
@@ -592,7 +593,7 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_internal_ungridded_conflict_at_freeze_fails
 
-   ! An unfilled DEFERRED ungridded entry on an INTERNAL item fails freeze,
+   ! An unfilled DELEGATED ungridded entry on an INTERNAL item fails freeze,
    ! unlike one on an export nothing consumes.
    @test(npes=[0])
    subroutine test_internal_ungridded_deferred_unfilled_fails_freeze(this)
@@ -614,14 +615,14 @@ contains
       if (.not. associated(node)) return
       descriptor => node%get_descriptor()
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call descriptor%set_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
            entry, _RC)
 
       call gb%run_graph_freeze_hook(parent_meta)
       @assertExceptionRaised('StateItemDescriptor: item ' // &
            src_meta%get_name() // &
-           ':N has characteristic UNGRIDDED_DIMS still DEFERRED at freeze')
+           ':N has characteristic UNGRIDDED_DIMS still DELEGATED at freeze')
       @assertExceptionRaised( &
            'GraphBuilder: characteristics unresolved at freeze')
 
@@ -724,15 +725,14 @@ contains
       node => find_child_export(parent_meta, 'child_src', 'T', _RC)
       descriptor => node%get_descriptor()
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call descriptor%set_characteristic(VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
            entry, _RC)
 
       call gb%run_graph_freeze_hook(parent_meta)
       @assertExceptionRaised('StateItemDescriptor: item ' // &
            src_meta%get_name() // &
-           ':T has characteristic VERTICAL_STAGGER still DEFERRED at freeze')
+           ':T has characteristic VERTICAL_STAGGER still DELEGATED at freeze')
       @assertExceptionRaised( &
            'GraphBuilder: characteristics unresolved at freeze')
 
@@ -955,7 +955,7 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_unsubscribed_ungridded_conflict_fails_freeze
 
-   ! An unfilled DEFERRED ungridded entry on an export nothing consumes still
+   ! An unfilled DELEGATED ungridded entry on an export nothing consumes still
    ! passes: nothing can supply it.
    @test(npes=[0])
    subroutine test_unsubscribed_ungridded_deferred_passes_freeze(this)
@@ -975,7 +975,7 @@ contains
       @assertFalse(node%has_subscribers())
       descriptor => node%get_descriptor()
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call descriptor%set_characteristic(UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
            entry, _RC)
 
