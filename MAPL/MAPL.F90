@@ -18,6 +18,9 @@ module MAPL
    use MAPL_FieldUtils
    use MAPL_StateUtils
    use MAPL_PythonBridge
+#ifdef MAPL_ENABLE_PYTHON
+   use mapl_PythonCall_api
+#endif
    implicit none
 end module MAPL
 

@@ -21,6 +21,9 @@ USE_EXTDATA2G: .TRUE.
 MAPL_ENABLE_TIMERS: YES
 MAPL_ENABLE_MEMUTILS: NO
 PRINTSPEC: 0  # (0: OFF, 1: IMPORT & EXPORT, 2: IMPORT, 3: EXPORT)
+
+PROVENANCE.experiment: e5303
+PROVENANCE.model_tag:  GEOSgcm v11.7 Jason
 ```
 Here are the options explained:
 - ROOT_NAME: this is the name that will be used for the root component of the hierarchy
@@ -35,6 +38,7 @@ Here are the options explained:
 - MAPL_ENABLE_TIMERS: YES or NO, enables MAPL profiler, really no downside to always leaving on
 - MAPL_ENABLE_MEMUTILS: YES or NO, enable some extra memory utilities
 - PRINTSPEC: 0, 1, 2, or 3 Option to print the content of each component state in the MAPL hierarchy and stop execution
+- PROVENANCE.<name>: optional, any number of lines; each becomes a global attribute `<name>` of every History collection file and every `pnc4` checkpoint. The value keeps its type (numbers become numeric attributes; quote a value to keep it text). Only the Cap's file is read for these lines. See section 4.7 of the [History document](../History/HistoryGridComp.md#47-provenance-global-attributes) for the rules.
 
 Tips
 - You as a user should almost never have to touch anything in here other than the JOB_SGMT and maybe the END_DATE in day to day use

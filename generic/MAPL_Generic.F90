@@ -105,6 +105,7 @@ module MAPL_GenericMod
 
    use pFIO
    use gFTL_StringVector
+   use pFIO_StringAttributeMapMod, only: StringAttributeMap
    use pFIO_ClientManagerMod
    use MAPL_BaseMod
    use MAPL_IOMod
@@ -478,6 +479,9 @@ module MAPL_GenericMod
       ! Service-Services related fields
       type(ProvidedServiceItemVector) :: provided_services
       type(RequestedServiceItemVector) :: requested_services
+
+      ! Global attributes for checkpoint and History files; inherited from the parent
+      type(StringAttributeMap) :: provenance
 
    contains
 
@@ -4155,6 +4159,7 @@ contains
         GCS, CCS, GIM, GEX, CF, HEARTBEAT,         &
         childrens_names, childrens_gridcomps,      &
         childrens_import_states, childrens_export_states, &
+        PROVENANCE,                                &
         RC )
 
 
@@ -4199,6 +4204,7 @@ contains
       integer,              optional, intent(  OUT) :: NumInitPhases
       integer,              optional, intent(  OUT) :: NumRunPhases
       type (ESMF_Config),   optional, intent(  OUT) :: CF
+      type(StringAttributeMap), optional, intent(  OUT) :: PROVENANCE
 
       character(len=ESMF_MAXSTR), parameter :: IAm = "MAPL_GenericStateGet"
       integer                               :: status
@@ -4426,6 +4432,10 @@ contains
          NumRunPhases = SIZE(STATE%PHASE_RUN)
       endif
 
+      if(present(PROVENANCE)) then
+         PROVENANCE = STATE%PROVENANCE
+      endif
+
       _RETURN(ESMF_SUCCESS)
    end subroutine MAPL_GenericStateGet
 
@@ -4438,7 +4448,7 @@ contains
    !INTERFACE:
    subroutine MAPL_GenericStateSet (STATE, ORBIT, LM, RUNALARM, CHILDINIT, &
         LOCSTREAM, EXCHANGEGRID, CLOCK, NAME,  &
-        CF, ConfigFile, component, RC)
+        CF, ConfigFile, component, PROVENANCE, RC)
 
       use mapl_AbstractComposite
       use mapl_ConcreteComposite
@@ -4455,6 +4465,7 @@ contains
       character(len=*)     , optional, intent(IN   ) :: NAME
       character(len=*)     , optional, intent(IN   ) :: ConfigFile
       class(AbstractComponent), optional, intent(in) :: component
+      type(StringAttributeMap), optional, intent(IN   ) :: PROVENANCE
       integer,               optional, intent(  OUT) :: RC
       !EOPI
 
@@ -4522,6 +4533,10 @@ contains
       if (present(component)) then
          call state%set_component(component)
          call state%set_logger(logging%get_logger(state%full_name))
+      end if
+
+      if (present(PROVENANCE)) then
+         STATE%PROVENANCE = PROVENANCE
       end if
 
       _RETURN(ESMF_SUCCESS)
@@ -4872,6 +4887,7 @@ contains
       call lgr%debug('Adding logger for component %a ',trim(child_name))
       child_meta%full_name = meta%full_name // SEPARATOR // trim(child_name)
       child_meta%compname = trim(child_name)
+      child_meta%provenance = meta%provenance
       call child_meta%set_logger(logging%get_logger(child_meta%full_name))
 
       ! copy communicator to childs mapl_metacomp
@@ -5944,9 +5960,9 @@ contains
       elseif(filetype=='pnc4') then
 
          if (local_write_with_oserver) then
-            call MAPL_VarWriteNCPar(filename,STATE,ArrDes,CLOCK, clobber=local_clobber, oClients=o_clients, _RC)
+            call MAPL_VarWriteNCPar(filename,STATE,ArrDes,CLOCK, clobber=local_clobber, oClients=o_clients, global_attributes=MPL%provenance, _RC)
          else
-            call MAPL_VarWriteNCPar(filename,STATE,ArrDes,CLOCK, clobber=local_clobber, _RC)
+            call MAPL_VarWriteNCPar(filename,STATE,ArrDes,CLOCK, clobber=local_clobber, global_attributes=MPL%provenance, _RC)
          end if
 
       elseif(UNIT/=0) then
