@@ -187,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name), so a service provider could not tell the subscribed fields apart except
   through their `standard_name`. The data is shared with the subscriber's item,
   as before. `FieldClassAspect%add_to_bundle` has a new optional `name` argument.
+- Added mapl config option `suppress_field_name_warnings` to suppress warnings when standard and short-names are not in field dictionary
 
 ### Changed
 

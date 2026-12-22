@@ -29,13 +29,13 @@ module mapl_FieldDictionaryConfig_mod
       private
       character(:), allocatable :: dictionary_path
       type(MAPL_ValidationMode) :: validation_mode
-      logical :: suppress_standard_name_warnings = .false.
+      logical :: suppress_field_name_warnings = .false.
       logical :: require_standard_name = .false.
       logical :: require_quantity_type = .false.
    contains
       procedure :: get_dictionary_path
       procedure :: get_validation_mode
-      procedure :: suppress_standard_name_warnings_flag
+      procedure :: suppress_field_name_warnings_flag
       procedure :: require_standard_name_flag
       procedure :: require_quantity_type_flag
       procedure :: has_dictionary_path
@@ -129,9 +129,9 @@ contains
          config%validation_mode = MAPL_ValidationMode(temp_string)
       end if
 
-      if (ESMF_HConfigIsDefined(node, keyString='suppress_standard_name_warnings')) then
-         config%suppress_standard_name_warnings = &
-              ESMF_HConfigAsLogical(node, keyString='suppress_standard_name_warnings', _RC)
+      if (ESMF_HConfigIsDefined(node, keyString='suppress_field_name_warnings')) then
+         config%suppress_field_name_warnings = &
+              ESMF_HConfigAsLogical(node, keyString='suppress_field_name_warnings', _RC)
       end if
 
       if (ESMF_HConfigIsDefined(node, keyString='require_standard_name')) then
@@ -180,10 +180,10 @@ contains
       mode = this%validation_mode
    end function get_validation_mode
 
-   pure logical function suppress_standard_name_warnings_flag(this)
+   pure logical function suppress_field_name_warnings_flag(this)
       class(FieldDictionaryConfig), intent(in) :: this
-      suppress_standard_name_warnings_flag = this%suppress_standard_name_warnings
-   end function suppress_standard_name_warnings_flag
+      suppress_field_name_warnings_flag = this%suppress_field_name_warnings
+   end function suppress_field_name_warnings_flag
 
    ! True when a FIELD must declare a standard_name (checked by
    ! make_VariableSpec; severity follows the validation mode).
