@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
+- Added CF `time_bnds` (and fixed `hour`/`minute` swap and integer day division) in `apps/forcing_converter/` (#5642, ported from #5643).
 - MAPL3G graph mode: a typekind can be marked deferred
   (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
   an internal, so the graph takes the typekind the component records on the
