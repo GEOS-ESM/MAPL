@@ -24,6 +24,24 @@ runs:
   using: "composite"
 
   steps:
+    - name: Init phase timer
+      shell: bash
+      run: |
+        cat > "$RUNNER_TEMP/mapl-timer.sh" <<'EOF'
+        TIMING_FILE="$RUNNER_TEMP/mapl-timings.tsv"
+        time_phase() {
+          local label="$1"; shift
+          local t0 elapsed rc=0
+          t0=$(date +%s)
+          "$@" || rc=$?
+          elapsed=$(( $(date +%s) - t0 ))
+          printf '%s\t%d\t%s\n' "$label" "$elapsed" "$([[ $rc -eq 0 ]] && echo ok || echo fail)" >> "$TIMING_FILE"
+          return $rc
+        }
+        EOF
+        date +%s > "$RUNNER_TEMP/mapl-timings-start"
+        : > "$RUNNER_TEMP/mapl-timings.tsv"
+
     # https://github.com/orgs/community/discussions/25678#discussioncomment-5242449
     - name: Delete huge unnecessary tools folder
       shell: bash
@@ -44,19 +62,22 @@ runs:
     - name: Mepo clone external repos
       shell: bash
       run: |
-        mepo clone --partial blobless
+        . "$RUNNER_TEMP/mapl-timer.sh"
+        time_phase "Mepo clone" mepo clone --partial blobless
         mepo status
 
     - name: CMake
       shell: bash
       run: |
-        cmake -B build -DCMAKE_Fortran_COMPILER=${{ inputs.fortran-compiler }} -DCMAKE_INSTALL_PREFIX=install -DCMAKE_BUILD_TYPE=${{ inputs.cmake-build-type }} -DUSE_F2PY=OFF -G "${{ inputs.cmake-generator }}" "${{ inputs.extra-cmake-args }}"
+        . "$RUNNER_TEMP/mapl-timer.sh"
+        time_phase "CMake configure" cmake -B build -DCMAKE_Fortran_COMPILER=${{ inputs.fortran-compiler }} -DCMAKE_INSTALL_PREFIX=install -DCMAKE_BUILD_TYPE=${{ inputs.cmake-build-type }} -DUSE_F2PY=OFF -G "${{ inputs.cmake-generator }}" "${{ inputs.extra-cmake-args }}"
 
     - name: Build
       shell: bash
       run: |
-        cmake --build build --parallel 4
-        cmake --install build
+        . "$RUNNER_TEMP/mapl-timer.sh"
+        time_phase "Build" cmake --build build --parallel 4
+        time_phase "Install" cmake --install build
 
     - name: Verify No Static Libraries Installed
       shell: bash
@@ -74,5 +95,26 @@ runs:
       if: inputs.skip-tests != 'true'
       shell: bash
       run: |
-        cmake --build build --target build-tests --parallel 4
-        ctest --test-dir build --parallel 1 --output-on-failure -L 'ESSENTIAL' || ( echo "Re-running only failing tests..." && ctest --test-dir build --parallel 1 --output-on-failure --rerun-failed )
+        . "$RUNNER_TEMP/mapl-timer.sh"
+        time_phase "Build tests" cmake --build build --target build-tests --parallel 4
+        if ! time_phase "Run tests (ESSENTIAL)" ctest --test-dir build --parallel 1 --output-on-failure -L 'ESSENTIAL'; then
+          echo "Re-running only failing tests..."
+          time_phase "Rerun failed tests" ctest --test-dir build --parallel 1 --output-on-failure --rerun-failed
+        fi
+
+    - name: Write phase timing summary
+      if: always()
+      shell: bash
+      run: |
+        fmt() { printf '%dm %02ds' $(($1 / 60)) $(($1 % 60)); }
+        total=$(( $(date +%s) - $(cat "$RUNNER_TEMP/mapl-timings-start") ))
+        {
+          echo "### Build & Test Timings (${{ inputs.fortran-compiler }} / ${{ inputs.cmake-build-type }} / ${{ inputs.cmake-generator }})"
+          echo ""
+          echo "| Phase | Duration | Status |"
+          echo "| --- | --- | --- |"
+          while IFS=$'\t' read -r label elapsed status; do
+            echo "| $label | $(fmt "$elapsed") | $status |"
+          done < "$RUNNER_TEMP/mapl-timings.tsv"
+          echo "| **Total** | **$(fmt "$total")** | |"
+        } | tee -a "$GITHUB_STEP_SUMMARY"

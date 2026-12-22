@@ -98,6 +98,7 @@ class MAPLPythonFortranBridge:
         self.ffi.cdef("int MAPLPy_MAPL_GetLM(void* esmf_state_c_ptr);")
         self.ffi.cdef("int MAPLPy_MAPL_GetNX(void* esmf_state_c_ptr);")
         self.ffi.cdef("int MAPLPy_MAPL_GetNY(void* esmf_state_c_ptr);")
+        self.ffi.cdef("int MAPLPy_Get_Comm();")
 
         self.ffi.cdef("void* MAPLpy_ESMF_TimeIntervalGet(void* esmf_time_state_c_ptr);")
 
@@ -225,6 +226,9 @@ class MAPLPythonFortranBridge:
             alloc,
         )
         return associated_as_int != 0
+
+    def get_fortran_comm(self) -> int:
+        return self.mapl_c_bridge.MAPLPy_Get_Comm()
 
 
 MAPL_PYHTON_FORTRAN_BRIDGE = MAPLPythonFortranBridge(FFI)

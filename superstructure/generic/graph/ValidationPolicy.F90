@@ -1,7 +1,7 @@
 !------------------------------------------------------------------------------
 ! ValidationPolicy: the graph's only view of the validation settings. They
 ! live in the field-dictionary configuration (`field_dictionary:` YAML keys
-! `validation_mode`, `suppress_standard_name_warnings`,
+! `validation_mode`, `suppress_field_name_warnings`,
 ! `require_standard_name`), which legacy reads too, so both paths follow one
 ! switch; `require_quantity_type` has no legacy counterpart (quantity type is
 ! graph-only). Graph code asks here rather than reading
@@ -35,7 +35,7 @@ contains
       type(FieldDictionaryConfig), pointer :: config
 
       config => get_field_dictionary_config()
-      suppressed = config%suppress_standard_name_warnings_flag()
+      suppressed = config%suppress_field_name_warnings_flag()
    end function standard_name_warnings_suppressed
 
    logical function standard_name_required() result(required)

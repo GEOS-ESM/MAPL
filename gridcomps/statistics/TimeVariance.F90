@@ -541,7 +541,8 @@ contains
       call MAPL_GridCompAddSpec(gridcomp, &
            ESMF_STATEINTENT_INTERNAL, 'counts_'//just_name, &
            fill_value=0.0, itemtype=item_type, &
-           ungridded_dims_deferred=.true., _RC)
+           ungridded_dims_deferred=.true., &
+           typekind_deferred=.true., _RC)
 
       select case (algorithm)
       case (WELFORD)

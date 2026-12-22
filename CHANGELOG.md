@@ -11,6 +11,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
+- Added CF `time_bnds` (and fixed `hour`/`minute` swap and integer day division) in `apps/forcing_converter/` (#5642, ported from #5643).
+- MAPL3G graph mode: a typekind can be marked deferred
+  (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
+  an internal, so the graph takes the typekind the component records on the
+  item in its own phase. The statistics components use it for their
+  internals and exports, which fixes the typekind mismatch of
+  `TimeAverage` and the other time statistics in graph mode.
+  `MAPL_FieldGet` of a typekind nobody recorded now returns the mirror
+  sentinel instead of failing.
+- MAPL3G graph mode: ExtData declares its exports with the vertical grid,
+  vertical stagger and vertical alignment marked deferred, as it already
+  did for the ungridded dimensions, so the graph takes what ExtData records
+  on the export once it has read the file. Before, a 3-D or staggered
+  variable could not connect to an import that declares a vertical
+  dimension.
+- MAPL3G graph mode: `misc: activate_all_exports` now allocates the
+  component's exports at realize-accepted time, as legacy does, whether or
+  not anything consumes them. The component test `case18` (a vector
+  ExtData export the graph cannot yet connect) therefore moves to the
+  graph-mode known failures: it passed before only because nothing was
+  compared.
+- MAPL3G graph mode: a connection now marks the items it matches `ACTIVE`
+  (both ends, connect-all included), as legacy `Connection%activate` does, so
+  that a provider which serves only active exports, such as ExtData, sees
+  them. A created item that is `ACTIVE` still counts as created.
 - MAPL3 graph layer: temporary, limited support for SERVICE items
   (`class: service`), so a GEOS component with a service finds its bundle
   in graph mode. Each subscriber's INTERNAL fields named in `items:` are
@@ -160,6 +186,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name), so a service provider could not tell the subscribed fields apart except
   through their `standard_name`. The data is shared with the subscriber's item,
   as before. `FieldClassAspect%add_to_bundle` has a new optional `name` argument.
+- Added mapl config option `suppress_field_name_warnings` to suppress warnings when standard and short-names are not in field dictionary
 
 ### Changed
 
@@ -356,6 +383,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ported fixes from `release/v2` (#5642):
+  - ExtData (`AbstractDataSetFileSelector`): snap `find_any_file` onto `ref_time + n*file_frequency` and skip the trial loop for single-file datasets (from #5480).
+  - ExtData (`ExtDataSample`): default-initialize `exact` to `.false.` and `time_interpolation` to `.true.` (from #5575).
+  - Profiler (`AdvancedMeter`): add the NAG per-DSO OpenMP initialization workaround in `new_AdvancedMeter` (from #5390).
+  - NCIO: skip incomplete placeholder fields in checkpoint read/write, strip `::` prefixes when writing bundle variables, and record the `from_bundle` attribute via `ESMF_Info` (from #5477, #5495).
+  - LocStream (`MAPL_LocStreamMod`): guard `Local_GeoLocation` association in `LocStreamGet` under `__GFORTRAN__` for `tilelons` and `tilelats` (from #4901).
 - Fixed three small cleanups from the MAPL3 graph work (#5625):
   `Test_TimeVariance.pf` is now built and run by `MAPL.statistics.tests`;
   `Test_AspectMap.pf` `test_copy` no longer calls `ftn_end` on a

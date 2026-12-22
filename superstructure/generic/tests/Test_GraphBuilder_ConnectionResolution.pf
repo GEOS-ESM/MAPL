@@ -79,6 +79,12 @@ module Test_GraphBuilder_ConnectionResolution
    use mapl_QuantityType_mod, only: QuantityType, MixingRatioBasis, &
         QUANTITY_MIXING_RATIO, BASIS_WET_MASS, BASIS_DRY_MASS
    use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
+   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_field_api, only: MAPL_FieldGet
+   use mapl_enums_api, only: MAPL_StateItemAllocation, &
+        MAPL_STATEITEM_ALLOCATION_ACTIVE, MAPL_STATEITEM_ALLOCATION_CREATED, &
+        operator(==)
    use ESMF, only: ESMF_STATEITEM_NOTFOUND
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions
@@ -2675,6 +2681,139 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_check_unsatisfied_imports_reports_without_mutating_graph
+
+   ! The allocation status of the Field the graph created for the declared
+   ! item `name` of `meta`.
+   function item_allocation_status(meta, state_intent, name, rc) result(alloc)
+      type(OuterMetaComponent), target, intent(inout) :: meta
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+      type(MAPL_StateItemAllocation) :: alloc
+
+      integer :: status
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id_ptr
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_Field) :: field
+
+      graph => meta%get_component_graph()
+      id_ptr => graph%get_resource_index(item_key(state_intent, name))
+      @assertTrue(associated(id_ptr))
+      node => graph%get_node(id_ptr)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         field = payload%get_field(_RC)
+         call MAPL_FieldGet(field, allocation_status=alloc, _RC)
+      class default
+         @assertTrue(.false.)
+      end select
+
+      _RETURN(_SUCCESS)
+   end function item_allocation_status
+
+   ! Builds a parent whose child_src exports T and U and whose child_dst
+   ! imports T, connected by a MatchConnection, and runs the activate hook.
+   ! Returns the allocation status of each of the three items afterwards.
+   subroutine run_activation_fixture(parent_name, owns_states, src_t, src_u, &
+        dst_t, rc)
+      character(*), intent(in) :: parent_name
+      logical, intent(in) :: owns_states
+      type(MAPL_StateItemAllocation), intent(out) :: src_t, src_u, dst_t
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_GridComp) :: parent_gc, src_gc, dst_gc
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, dst_meta
+      type(GriddedComponentDriver) :: src_driver, dst_driver
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: parent_spec, src_spec, dst_spec
+      type(MatchConnection) :: conn
+      type(GraphBuilder) :: gb
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(owns_states)
+
+      call make_outer_meta(parent_name, parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child_src', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child_dst', child_spec, _RC)
+
+      src_driver = parent_meta%get_child('child_src', _RC)
+      dst_driver = parent_meta%get_child('child_dst', _RC)
+      src_gc = src_driver%get_gridcomp()
+      dst_gc = dst_driver%get_gridcomp()
+      src_meta => get_outer_meta(src_gc, _RC)
+      dst_meta => get_outer_meta(dst_gc, _RC)
+
+      src_spec => src_meta%get_component_spec()
+      call src_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'T'))
+      call src_spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'U'))
+      dst_spec => dst_meta%get_component_spec()
+      call dst_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'T'))
+
+      call gb%advertise(src_meta, _RC)
+      call gb%advertise(dst_meta, _RC)
+
+      conn = MatchConnection( &
+           ConnectionPt('child_src', VirtualConnectionPt(state_intent='export', short_name='^.*$')), &
+           ConnectionPt('child_dst', VirtualConnectionPt(state_intent='import', short_name='T')))
+      parent_spec => parent_meta%get_component_spec()
+      call parent_spec%add_connection(conn)
+
+      call gb%run_activate_hook(parent_meta)
+
+      src_t = item_allocation_status(src_meta, ESMF_STATEINTENT_EXPORT, 'T', _RC)
+      src_u = item_allocation_status(src_meta, ESMF_STATEINTENT_EXPORT, 'U', _RC)
+      dst_t = item_allocation_status(dst_meta, ESMF_STATEINTENT_IMPORT, 'T', _RC)
+
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+
+      _RETURN(_SUCCESS)
+   end subroutine run_activation_fixture
+
+   ! A provider such as ExtData serves only the exports it finds ACTIVE, so
+   ! the activate hook marks both ends of a connection ACTIVE when the graph
+   ! owns the user states, and leaves an unconnected export CREATED.
+   @test(npes=[0])
+   subroutine test_activate_hook_marks_connected_items_active(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MAPL_StateItemAllocation) :: src_t, src_u, dst_t
+      integer :: status
+
+      call run_activation_fixture('comp_activate_on', .true., src_t, src_u, &
+           dst_t, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(src_t == MAPL_STATEITEM_ALLOCATION_ACTIVE)
+      @assertTrue(dst_t == MAPL_STATEITEM_ALLOCATION_ACTIVE)
+      @assertTrue(src_u == MAPL_STATEITEM_ALLOCATION_CREATED)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_activate_hook_marks_connected_items_active
+
+   ! Legacy keeps the registry's items in the user states, so the hook
+   ! leaves the graph's items alone unless the graph owns them.
+   @test(npes=[0])
+   subroutine test_activate_hook_leaves_items_created_without_graph_states(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MAPL_StateItemAllocation) :: src_t, src_u, dst_t
+      integer :: status
+
+      call run_activation_fixture('comp_activate_off', .false., src_t, src_u, &
+           dst_t, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(src_t == MAPL_STATEITEM_ALLOCATION_CREATED)
+      @assertTrue(dst_t == MAPL_STATEITEM_ALLOCATION_CREATED)
+      @assertTrue(src_u == MAPL_STATEITEM_ALLOCATION_CREATED)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_activate_hook_leaves_items_created_without_graph_states
 
    ! Connection matching is case-sensitive. An explicit (SimpleConnection)
    ! connection whose source name differs in case from the export finds no

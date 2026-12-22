@@ -155,12 +155,18 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%typekind`) | Shape | Entry |
 |---|---|---|
+| `typekind_deferred` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
 | `MAPL_TYPEKIND_MIRROR` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | any other flag, including the R4 default | same | SPECIFIED with the label (`'R4'`, `'R8'`, `'I4'`, `'I8'`, `'LOGICAL'`) |
 | any | every other flag | none |
 
-- Never DEFERRED: `VariableSpec%typekind` has a concrete default (design
-  §5, owner A12).
+- DEFERRED only with the explicit marker (`typekind_deferred=` on
+  `make_VariableSpec` and `MAPL_GridCompAddSpec`; no YAML key): the
+  component that owns the item records the typekind in its own phase and
+  `TypeKindCharacteristic%harvest` reads it back. Otherwise
+  `VariableSpec%typekind` has a concrete default (design §5, owner A12), and
+  the marker cannot tell a declared R4 from that default, so it conflicts
+  only with a mirror request.
 - Legacy absent-means-mirror: `TypekindAspect()` with no argument is
   MIRRORED, but `make_TypekindAspect` always passes `this%typekind`
   (default R4), so no `VariableSpec` reaches it. None reproduced.
