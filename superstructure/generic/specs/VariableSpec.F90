@@ -323,6 +323,7 @@ module mapl_VariableSpec_mod
 
       procedure :: make_characteristics
       procedure :: make_compatibility_characteristics
+      procedure :: make_service_port_characteristics
       procedure :: requests_mirror
       procedure :: deferred_violation
 
@@ -348,6 +349,12 @@ module mapl_VariableSpec_mod
          type(StateItemDescriptor), intent(inout) :: descriptor
          integer, optional, intent(out) :: rc
       end subroutine make_compatibility_characteristics
+
+      module subroutine make_service_port_characteristics(this, descriptor, rc)
+         class(VariableSpec), intent(in) :: this
+         type(StateItemDescriptor), intent(inout) :: descriptor
+         integer, optional, intent(out) :: rc
+      end subroutine make_service_port_characteristics
    end interface
 
 contains

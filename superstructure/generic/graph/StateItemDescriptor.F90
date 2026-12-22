@@ -24,7 +24,8 @@ module mapl_StateItemDescriptor_mod
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_MIRRORED, &
-        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED
+        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_StateItemCharacteristicKind_mod, only: &
         ITEM_SHAPE_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND, &
         HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND
@@ -95,6 +96,9 @@ module mapl_StateItemDescriptor_mod
       type(MAPL_VectorBasisKind), allocatable :: vector_basis_kind
       character(:), allocatable :: vector_component_name_1
       character(:), allocatable :: vector_component_name_2
+      ! Not a characteristic: the INTERNAL item names a SERVICE import
+      ! subscribes; never compared or mirrored.
+      type(StringVector) :: service_port_items
    contains
       procedure :: has_characteristic => descriptor_has_characteristic
       procedure :: get_characteristic => descriptor_get_characteristic
@@ -129,6 +133,8 @@ module mapl_StateItemDescriptor_mod
            descriptor_set_vector_component_names
       procedure :: get_vector_component_names => &
            descriptor_get_vector_component_names
+      procedure :: set_service_port_items => descriptor_set_service_port_items
+      procedure :: get_service_port_items => descriptor_get_service_port_items
       procedure :: get_expression => descriptor_get_expression
       procedure :: add_expression_result_defaults => &
            descriptor_add_expression_result_defaults
@@ -189,6 +195,7 @@ contains
            allocate(this%vector_component_name_1, source=source%vector_component_name_1)
       if (allocated(source%vector_component_name_2)) &
            allocate(this%vector_component_name_2, source=source%vector_component_name_2)
+      this%service_port_items = source%service_port_items
    end subroutine descriptor_copy_from
 
    ! -- characteristics --
@@ -298,7 +305,8 @@ contains
 
       if (.not. (is_valid(e) .and. is_valid(i))) then
          outcome = PAIR_INVALID
-      else if (e == CHARACTERISTIC_STATUS_DEFERRED .or. i == CHARACTERISTIC_STATUS_DEFERRED) then
+      else if (e == CHARACTERISTIC_STATUS_DEFERRED .or. i == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           e == CHARACTERISTIC_STATUS_DELEGATED .or. i == CHARACTERISTIC_STATUS_DELEGATED) then
          outcome = PAIR_WAIT
       else if (e == CHARACTERISTIC_STATUS_UNCHECKED .and. i == CHARACTERISTIC_STATUS_MIRRORED) then
          outcome = PAIR_ADOPT
@@ -321,7 +329,8 @@ contains
       logical function is_valid(s)
          type(CharacteristicStatus), intent(in) :: s
          is_valid = s == CHARACTERISTIC_STATUS_SPECIFIED .or. s == CHARACTERISTIC_STATUS_MIRRORED .or. &
-              s == CHARACTERISTIC_STATUS_UNCHECKED .or. s == CHARACTERISTIC_STATUS_DEFERRED
+              s == CHARACTERISTIC_STATUS_UNCHECKED .or. s == CHARACTERISTIC_STATUS_DEFERRED .or. &
+              s == CHARACTERISTIC_STATUS_DELEGATED
       end function is_valid
 
    end function resolve_pair
@@ -682,12 +691,12 @@ contains
       _RETURN(_SUCCESS)
    end subroutine descriptor_check_resolved
 
-   ! Offers the component-supplied values to every DEFERRED, UNCHECKED or
-   ! SPECIFIED characteristic (an UNCHECKED one may still be waiting for a
-   ! value it carries but does not compare; a SPECIFIED one may need to learn
-   ! a fact about its context without changing its value). Each
-   ! characteristic takes what it needs; none is named here. A DEFERRED one
-   ! that finds nothing to take stays DEFERRED and fails freeze.
+   ! Offers the component-supplied values to every DEFERRED, DELEGATED,
+   ! UNCHECKED or SPECIFIED characteristic (an UNCHECKED one may still be
+   ! waiting for a value it carries but does not compare; a SPECIFIED one may
+   ! need to learn a fact about its context without changing its value). Each
+   ! characteristic takes what it needs; none is named here. A DEFERRED or
+   ! DELEGATED one that finds nothing to take stays so and fails freeze.
    subroutine descriptor_resolve_deferred(this, defaults, rc)
       class(StateItemDescriptor), target, intent(inout) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
@@ -705,6 +714,7 @@ contains
             c => iter%second()
             s = c%get_status()
             if (s == CHARACTERISTIC_STATUS_DEFERRED .or. &
+                 s == CHARACTERISTIC_STATUS_DELEGATED .or. &
                  s == CHARACTERISTIC_STATUS_UNCHECKED .or. &
                  s == CHARACTERISTIC_STATUS_SPECIFIED) then
                call c%resolve_deferred(defaults, _RC)
@@ -983,6 +993,21 @@ contains
          name_2 = this%vector_component_name_2
       end if
    end subroutine descriptor_get_vector_component_names
+
+   subroutine descriptor_set_service_port_items(this, service_port_items)
+      class(StateItemDescriptor), intent(inout) :: this
+      type(StringVector), intent(in) :: service_port_items
+
+      this%service_port_items = service_port_items
+   end subroutine descriptor_set_service_port_items
+
+   ! Empty when none were declared.
+   function descriptor_get_service_port_items(this) result(service_port_items)
+      class(StateItemDescriptor), intent(in) :: this
+      type(StringVector) :: service_port_items
+
+      service_port_items = this%service_port_items
+   end function descriptor_get_service_port_items
 
    ! The expression string of an EXPRESSION item (possibly ''). Fails if
    ! the descriptor has no Expression entry.

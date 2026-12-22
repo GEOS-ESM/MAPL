@@ -1,0 +1,40 @@
+module test_MallocGauge
+   use, intrinsic :: iso_c_binding, only: C_ASSOCIATED, C_PTR, C_SIZE_T
+   use, intrinsic :: iso_fortran_env, only: REAL64
+   use funit
+   use mapl_MallocGauge_mod, only: MallocGauge
+   implicit none
+
+   interface
+      function c_malloc(n) bind(C, name="malloc") result(ptr)
+         import C_PTR, C_SIZE_T
+         integer(C_SIZE_T), value :: n
+         type(C_PTR) :: ptr
+      end function c_malloc
+      subroutine c_free(ptr) bind(C, name="free")
+         import C_PTR
+         type(C_PTR), value :: ptr
+      end subroutine c_free
+   end interface
+
+contains
+
+   @test
+   subroutine test_measurement()
+      type(MallocGauge) :: gauge
+      type(C_PTR) :: ptr
+      real(REAL64) :: measurement
+
+      ptr = c_malloc(1024_C_SIZE_T)
+      @assertTrue(c_associated(ptr))
+      gauge = MallocGauge()
+      measurement = gauge%get_measurement()
+      call c_free(ptr)
+#if (defined(__INTEL_COMPILER) || defined(__GFORTRAN__)) && \
+    (defined(MAPL_HAVE_MALLINFO2) || defined(MAPL_HAVE_MALLINFO))
+      @assertTrue(measurement > 0.0_REAL64)
+#else
+      @assertEqual(0.0_REAL64, measurement)
+#endif
+   end subroutine test_measurement
+end module test_MallocGauge

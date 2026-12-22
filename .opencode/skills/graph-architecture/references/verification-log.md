@@ -31,6 +31,13 @@ list and count of §1.2, and the limitations of §3 (against
 `StateItemCharacteristic.F90`, `StateItemDescriptor.F90`,
 `GraphBuilder_Geometry_smod.F90`, `ExtensionResolution.F90`,
 `EsmfRegridder.F90` and `Test_Scenarios.pf`).
+Updated on 2026-12-15 for the temporary SERVICE support (`C2-service-exports`,
+branch `feature/wdboggs/#5597_retirable_service_port` at `998e7027d`): the
+SERVICE rows of `graphbuilder-integration.md` (§1.2 submodule table, §2.6,
+§2.7), the `initialize_accept_transfer.F90` row and the bundle paragraph of
+§2.4 (`lifecycle-and-ports.md`), the payload sentence in
+`extension-chains-and-materialization.md` and the SERVICE bullets of §3,
+against `GraphBuilder_ServicePort_smod.F90` and its hooks.
 
 Reference split (information architecture only; no facts re-verified, no source read): the former
 `characteristics-and-transforms.md` text was moved unchanged into `build-transform-coverage.md`,

@@ -226,16 +226,15 @@ whole hierarchy.
 
 ### Requirement: Write-back edges live in separate networks that a pull never follows
 An edge that carries data back to an item after a method has modified
-it (the put side of a callback argument, and the return edge of an
-inout borrower) SHALL be added to a write-back network of its own, never
+it (the return edge of an inout borrower) SHALL be added to a write-back network of its own, never
 to the forward network. A pull SHALL NOT follow a write-back network. A
 write-back into an item and that item's forward producer SHALL NOT both
 fire within the same pull.
 
-#### Scenario: Callback put edge is not in the forward network
-- **WHEN** a callback argument with input-and-output access is wired
-- **THEN** its member-to-provider edge is in a write-back network, and
-  the forward network has no edge from the member to the provider
+#### Scenario: Return edge of an inout borrower is not in the forward network
+- **WHEN** an inout borrower is wired
+- **THEN** its return edge to the lender is in a write-back network, and
+  the forward network has no such edge
 
 #### Scenario: A pull ignores write-back edges
 - **WHEN** an item has a forward producer and is also the target of a

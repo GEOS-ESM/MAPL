@@ -660,7 +660,7 @@ the execution track larger than the note suggests.
    it into `unsupported`, and the connect hook logs "no registered
    extension provider for mismatched characteristic ...", which is not
    about characteristics. Noted, not fixed.
-4. **Get and put networks.** Since `e471ba5a9`, `CallbackMethodBinding`
+4. **Get and put networks.** (Superseded: callbacks have no put network.) Since `e471ba5a9`, `CallbackMethodBinding`
    stores only the put network; get edges join the hierarchy's forward
    network (`docs/graph/callbacks.md`). The note's "pre-call network"
    is therefore the forward-network pull, its "post-call network" the

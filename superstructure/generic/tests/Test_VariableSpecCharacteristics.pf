@@ -1304,13 +1304,13 @@ contains
 
    @test
    subroutine test_geometry_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(6), without_entry(3)
+      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(4)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_SERVICE]
+           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(with_entry)
          var_spec = make_spec(with_entry(i))
          call var_spec%make_characteristics(descriptor, rc=status)
@@ -1318,7 +1318,8 @@ contains
          @assertTrue(descriptor%has_characteristic(GEOMETRY_CHARACTERISTIC_KIND))
       end do
 
-      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN]
+      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, &
+           MAPL_STATEITEM_SERVICE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))

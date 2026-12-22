@@ -70,9 +70,9 @@ documents and the graph-native path `docs/graph/` documents:
 
 | Mode | Behavior |
 |---|---|
-| `GRAPH_MODE_REGISTRY` (default) | Only `StateRegistry`/`transforms/` populate the real `ESMF_State`. Zero behavior change from before the graph layer existed. This is what every real production run uses today — nothing sets `set_graph_mode()` outside test code. |
+| `GRAPH_MODE_REGISTRY` (default) | Only `StateRegistry`/`transforms/` populate the real `ESMF_State`. Zero behavior change from before the graph layer existed. Used when the configuration key `mapl: graph_mode:` is absent; the key (`graph/GraphModeConfig.F90`) or `set_graph_mode()` in tests selects another mode. |
 | `GRAPH_MODE_BOTH` | Graph-native materialization runs *alongside* the legacy coupler, but never inserts into the same `ESMF_State` — readable only out of band, directly from the graph node's own payload. Used to compare the two paths with no collision risk. |
-| `GRAPH_MODE_GRAPH` | Graph-native state population is the *sole* producer; the legacy coupler's population step is skipped for that component. Not yet exercised end-to-end against any real fixture by design (`docs/graph/spec/20-implementation-roadmap.md` "demonstrate before replace") — unit-testable regardless. |
+| `GRAPH_MODE_GRAPH` | Graph-native state population is the *sole* producer; the legacy coupler's population step is skipped for that component. The component tests also run in graph and both variants (`_graph`, `_both`); the known failures are listed in `graph_mode_known_failures.txt` and labelled PENDING. Unit-testable regardless. |
 
 This skill's own subdirectories (`specs/`, `connection/`, `registry/`,
 `transforms/`) run **unconditionally** regardless of `graph_mode()` —
