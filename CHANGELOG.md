@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: ExtData declares its exports with the vertical grid,
+  vertical stagger and vertical alignment marked deferred, as it already
+  did for the ungridded dimensions, so the graph takes what ExtData records
+  on the export once it has read the file. Before, a 3-D or staggered
+  variable could not connect to an import that declares a vertical
+  dimension.
+- MAPL3G graph mode: `misc: activate_all_exports` now allocates the
+  component's exports at realize-accepted time, as legacy does, whether or
+  not anything consumes them. The component test `case18` (a vector
+  ExtData export the graph cannot yet connect) therefore moves to the
+  graph-mode known failures: it passed before only because nothing was
+  compared.
+- MAPL3G graph mode: a connection now marks the items it matches `ACTIVE`
+  (both ends, connect-all included), as legacy `Connection%activate` does, so
+  that a provider which serves only active exports, such as ExtData, sees
+  them. A created item that is `ACTIVE` still counts as created.
 - MAPL3 graph layer: temporary, limited support for SERVICE items
   (`class: service`), so a GEOS component with a service finds its bundle
   in graph mode. Each subscriber's INTERNAL fields named in `items:` are
