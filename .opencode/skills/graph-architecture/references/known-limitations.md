@@ -53,7 +53,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
   split into members; an unconnected SERVICE import is not propagated to an
   ancestor, and a provider is the connection's `src_comp` (no family
   connects to propagated subscribers).
-- A VECTOR or BRACKET export is created by the graph (`extension-chains-and-materialization.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
+ A VECTOR or BRACKET export is created by the graph (`extension-chains-and-materialization.md`; `graphbuilder-integration.md`, "Resolution coverage by item class"), but a
   user that reads the members of a chain-tip import bundle at init sees
   none until the first compute: chain links are memberless. A BRACKET
   export with no `bracket_size`, or more than 2, fails at connect with a

@@ -263,8 +263,13 @@ contains
       end if
 
       if (present(typekind)) then
-         call mapl_InfoGet(info, namespace_ // KEY_TYPEKIND, str, _RC)
-         typekind = to_Typekind(str)
+         is_present = ESMF_InfoIsPresent(info, namespace_ // KEY_TYPEKIND, _RC)
+         if (is_present) then
+            call mapl_InfoGet(info, namespace_ // KEY_TYPEKIND, str, _RC)
+            typekind = to_Typekind(str)
+         else
+            typekind = MAPL_TYPEKIND_MIRROR
+         end if
       end if
 
       if (present(horizontal_dims_spec)) then
