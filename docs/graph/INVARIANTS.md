@@ -178,7 +178,7 @@ Every rule was checked against the source when the page was written; the rules a
     `_FAIL` is for genuine errors only.
     - *Why:* one bad connection must not abort the wiring of the others, and the log must tell "not built yet" from "never possible".
 28. **One validation-mode surface.**
-    The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_standard_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
+    The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_field_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
     - *Why:* different parts of the graph must not apply different strictness to the same mismatch.
 29. **The three graph-mode settings are set together, once, from one key, before any hierarchy exists.**
     They are the mode, whether the graph owns the user States, and whether extensions are materialized (`mapl_GraphModeConfig_mod`).
