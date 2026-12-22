@@ -41,9 +41,8 @@ module mapl_VerticalGridCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: &
         report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
-   use mapl_CharacteristicStatus_mod, only: operator(==), operator(/=), &
-        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
-        CHARACTERISTIC_STATUS_DELEGATED
+   use mapl_CharacteristicStatus_mod, only: operator(==), &
+        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_VerticalGrid_mod, only: VerticalGrid
@@ -92,8 +91,6 @@ module mapl_VerticalGridCharacteristic_mod
       character(:), allocatable :: grid_id
       type(StringVector) :: dimensions
       class(VerticalGrid), allocatable :: vgrid
-      ! The value came from a default or the harvest, not a declaration.
-      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => vcoord_get_kind
@@ -239,9 +236,8 @@ contains
    logical function vcoord_wants_harvest(this) result(wants)
       class(VerticalGridCharacteristic), intent(in) :: this
 
-      wants = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
-           (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           allocated(this%vgrid) .and. .not. this%filled_in)
+      wants = this%waits_for_provider() .or. &
+           (this%is_declared_unfilled() .and. allocated(this%vgrid))
    end function vcoord_wants_harvest
 
    ! Only harvest-scope defaults hold a provider's record; component-scope
@@ -259,7 +255,7 @@ contains
 
       if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
          _RETURN_UNLESS(recorded)
-         _RETURN_IF(this%filled_in)
+         _RETURN_IF(this%is_filled_in())
          _RETURN_UNLESS(allocated(this%vgrid))
          call defaults%get_vgrid(vgrid)
          if (.not. grids_match(vgrid, this%vgrid)) then
@@ -273,14 +269,14 @@ contains
       if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
          _RETURN_IF(recorded)
       else
-         _RETURN_UNLESS(this%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
+         _RETURN_UNLESS(this%waits_for_provider())
          _RETURN_UNLESS(recorded)
       end if
 
       call defaults%get_vgrid(vgrid)
       call this%set_from_vgrid(vgrid)
       call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
-      this%filled_in = .true.
+      call this%mark_filled_in()
 
       _RETURN(_SUCCESS)
    end subroutine vcoord_resolve_deferred
@@ -292,7 +288,7 @@ contains
       type(CharacteristicDefaults), intent(in) :: defaults
 
       drop = .false.
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          drop = recorded_no_vertical_dim(defaults)
       else if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
          drop = .not. defaults%is_harvest_scope() .and. &
@@ -325,7 +321,7 @@ contains
 
       _RETURN_UNLESS(this%wants_harvest())
 
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          call harvest_recorded_stagger(handle, defaults, _RC)
       end if
       call get_recorded_vgrid(handle, recorded, _RC)

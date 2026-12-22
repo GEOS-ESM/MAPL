@@ -34,9 +34,8 @@ module mapl_VerticalOrientationCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
-   use mapl_CharacteristicStatus_mod, only: operator(==), operator(/=), &
-        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
-        CHARACTERISTIC_STATUS_DELEGATED
+   use mapl_CharacteristicStatus_mod, only: operator(==), &
+        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
@@ -73,8 +72,6 @@ module mapl_VerticalOrientationCharacteristic_mod
       logical :: directionless = .false.
       ! Built from the item's own grid; the component's grid is not consulted.
       logical :: grid_known = .false.
-      ! The value came from a default or the harvest, not a declaration.
-      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => orientation_get_kind
@@ -285,9 +282,8 @@ contains
    logical function orientation_wants_harvest(this) result(wants)
       class(VerticalOrientationCharacteristic), intent(in) :: this
 
-      wants = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
-           (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           .not. this%filled_in)
+      wants = this%waits_for_provider() .or. &
+           this%is_declared_unfilled()
    end function orientation_wants_harvest
 
    ! An explicit alignment keeps its value and only learns from the
@@ -305,7 +301,7 @@ contains
       end if
 
       _RETURN_IF(defaults%is_harvest_scope())
-      _RETURN_IF(this%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
+      _RETURN_IF(this%waits_for_provider())
       _RETURN_UNLESS(defaults%has_vgrid())
 
       if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
@@ -317,7 +313,7 @@ contains
             this%directionless = .true.
          end if
          this%grid_known = .true.
-         this%filled_in = .true.
+         call this%mark_filled_in()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       else if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
          _RETURN_IF(this%grid_known)
@@ -338,14 +334,14 @@ contains
 
       call defaults%get_vert_direction(recorded, recorded_directionless)
 
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          this%direction = recorded
          this%directionless = recorded_directionless
          this%grid_known = .true.
-         this%filled_in = .true.
+         call this%mark_filled_in()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       else if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
-         if (this%filled_in) return
+         if (this%is_filled_in()) return
          if (this%directionless .or. recorded_directionless) return
          if (.not. (is_up_or_down(this%direction) .and. &
               is_up_or_down(recorded))) return
@@ -362,7 +358,7 @@ contains
       type(CharacteristicDefaults), intent(in) :: defaults
 
       drop = .false.
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          drop = recorded_no_vertical_dim(defaults)
       else if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
          drop = .not. defaults%is_harvest_scope() .and. &
@@ -398,7 +394,7 @@ contains
 
       _RETURN_UNLESS(this%wants_harvest())
 
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          call harvest_recorded_stagger(handle, defaults, _RC)
       end if
       call get_recorded_vgrid(handle, vgrid, _RC)

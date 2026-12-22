@@ -11,8 +11,10 @@ module Test_StateItemCharacteristic
    use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator, operator(==)
-   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_INVALID, &
-                                             CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
+   use mapl_CharacteristicStatus_mod, only: operator(==), &
+        CHARACTERISTIC_STATUS_INVALID, CHARACTERISTIC_STATUS_SPECIFIED, &
+        CHARACTERISTIC_STATUS_MIRRORED, CHARACTERISTIC_STATUS_UNCHECKED, &
+        CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_DELEGATED
    use funit
    implicit none
 
@@ -135,5 +137,60 @@ contains
       call units%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       @assertTrue(units%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
    end subroutine test_set_status_round_trips
+
+   @test
+   subroutine test_status_is_valid()
+      @assertFalse(CHARACTERISTIC_STATUS_INVALID%is_valid())
+      @assertTrue(CHARACTERISTIC_STATUS_SPECIFIED%is_valid())
+      @assertTrue(CHARACTERISTIC_STATUS_MIRRORED%is_valid())
+      @assertTrue(CHARACTERISTIC_STATUS_UNCHECKED%is_valid())
+      @assertTrue(CHARACTERISTIC_STATUS_DEFERRED%is_valid())
+      @assertTrue(CHARACTERISTIC_STATUS_DELEGATED%is_valid())
+   end subroutine test_status_is_valid
+
+   @test
+   subroutine test_status_is_unresolved()
+      @assertTrue(CHARACTERISTIC_STATUS_DEFERRED%is_unresolved())
+      @assertTrue(CHARACTERISTIC_STATUS_DELEGATED%is_unresolved())
+      @assertFalse(CHARACTERISTIC_STATUS_INVALID%is_unresolved())
+      @assertFalse(CHARACTERISTIC_STATUS_SPECIFIED%is_unresolved())
+      @assertFalse(CHARACTERISTIC_STATUS_MIRRORED%is_unresolved())
+      @assertFalse(CHARACTERISTIC_STATUS_UNCHECKED%is_unresolved())
+   end subroutine test_status_is_unresolved
+
+   @test
+   subroutine test_status_waits_for_provider()
+      @assertTrue(CHARACTERISTIC_STATUS_DELEGATED%waits_for_provider())
+      @assertFalse(CHARACTERISTIC_STATUS_DEFERRED%waits_for_provider())
+      @assertFalse(CHARACTERISTIC_STATUS_INVALID%waits_for_provider())
+      @assertFalse(CHARACTERISTIC_STATUS_SPECIFIED%waits_for_provider())
+      @assertFalse(CHARACTERISTIC_STATUS_MIRRORED%waits_for_provider())
+      @assertFalse(CHARACTERISTIC_STATUS_UNCHECKED%waits_for_provider())
+   end subroutine test_status_waits_for_provider
+
+   @test
+   subroutine test_characteristic_status_forwarders_and_fill()
+      type(PhysicalUnitsCharacteristic) :: units
+
+      units = PhysicalUnitsCharacteristic('m')
+      @assertTrue(units%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertFalse(units%is_unresolved())
+      @assertFalse(units%waits_for_provider())
+      @assertFalse(units%is_filled_in())
+      @assertTrue(units%is_declared_unfilled())
+      call units%mark_filled_in()
+      @assertTrue(units%is_filled_in())
+      @assertFalse(units%is_declared_unfilled())
+
+      call units%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(units%is_unresolved())
+      @assertFalse(units%waits_for_provider())
+      @assertFalse(units%is_declared_unfilled())
+
+      call units%set_status(CHARACTERISTIC_STATUS_DELEGATED)
+      @assertTrue(units%is_unresolved())
+      @assertTrue(units%waits_for_provider())
+      @assertFalse(units%is_declared_unfilled())
+   end subroutine test_characteristic_status_forwarders_and_fill
 
 end module Test_StateItemCharacteristic

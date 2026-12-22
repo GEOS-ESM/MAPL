@@ -28,9 +28,9 @@
 !------------------------------------------------------------------------------
 module mapl_VerticalStaggerCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
-   use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
-        CHARACTERISTIC_STATUS_DELEGATED
+   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
+        report_build_transform_unsupported
+   use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, VERTICAL_STAGGER_CHARACTERISTIC_KIND
@@ -53,8 +53,6 @@ module mapl_VerticalStaggerCharacteristic_mod
    type, extends(ValueCharacteristic) :: VerticalStaggerCharacteristic
       private
       type(VerticalStaggerLoc) :: vertical_stagger
-      ! The value came from a default or the harvest, not a declaration.
-      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => stagger_get_kind
@@ -172,10 +170,8 @@ contains
    logical function stagger_wants_harvest(this) result(wants)
       class(VerticalStaggerCharacteristic), intent(in) :: this
 
-      wants = this%get_status() == CHARACTERISTIC_STATUS_DEFERRED .or. &
-           this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
-           (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           .not. this%filled_in)
+      wants = this%is_unresolved() .or. &
+           this%is_declared_unfilled()
    end function stagger_wants_harvest
 
    ! A DEFERRED or DELEGATED entry takes what the provider recorded.
@@ -192,7 +188,7 @@ contains
       logical :: delegated
 
       if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
-         if (defaults%has_vert_stagger() .and. .not. this%filled_in) then
+         if (defaults%has_vert_stagger() .and. .not. this%is_filled_in()) then
             recorded = defaults%get_vert_stagger()
             if (recorded%to_string() /= this%vertical_stagger%to_string()) then
                this%recorded_conflict = this%vertical_stagger%to_string() // &
@@ -202,18 +198,18 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      delegated = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED
-      _RETURN_UNLESS(delegated .or. this%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      delegated = this%waits_for_provider()
+      _RETURN_UNLESS(this%is_unresolved())
 
       if (defaults%has_vert_stagger()) then
          this%vertical_stagger = defaults%get_vert_stagger()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
          ! A DEFERRED entry filled from the record is still checked later.
-         if (delegated) this%filled_in = .true.
+         if (delegated) call this%mark_filled_in()
       else if (.not. delegated .and. &
            defaults%is_component_scope() .and. .not. defaults%has_vgrid()) then
          this%vertical_stagger = VERTICAL_STAGGER_NONE
-         this%filled_in = .true.
+         call this%mark_filled_in()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       end if
 

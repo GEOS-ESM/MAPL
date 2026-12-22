@@ -40,6 +40,9 @@ module mapl_CharacteristicStatus_mod
       integer :: value = 0
    contains
       procedure :: to_string => status_to_string
+      procedure :: is_valid => status_is_valid
+      procedure :: is_unresolved => status_is_unresolved
+      procedure :: waits_for_provider => status_waits_for_provider
    end type CharacteristicStatus
 
    ! value=0 (the type's own default-initializer) is INVALID, so a
@@ -74,6 +77,33 @@ contains
 
       not_equal = .not. (left == right)
    end function status_not_equal
+
+   ! Every value except INVALID (the default-constructed state).
+   pure logical function status_is_valid(this) result(valid)
+      class(CharacteristicStatus), intent(in) :: this
+
+      valid = this == CHARACTERISTIC_STATUS_SPECIFIED .or. &
+           this == CHARACTERISTIC_STATUS_MIRRORED .or. &
+           this == CHARACTERISTIC_STATUS_UNCHECKED .or. &
+           this == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           this == CHARACTERISTIC_STATUS_DELEGATED
+   end function status_is_valid
+
+   ! No value yet, but one is expected: DEFERRED (a default or a harvested
+   ! value may fill it) or DELEGATED (only a harvested value may).
+   pure logical function status_is_unresolved(this) result(unresolved)
+      class(CharacteristicStatus), intent(in) :: this
+
+      unresolved = this == CHARACTERISTIC_STATUS_DEFERRED .or. &
+           this == CHARACTERISTIC_STATUS_DELEGATED
+   end function status_is_unresolved
+
+   ! Only the value harvested from the created item may fill it.
+   pure logical function status_waits_for_provider(this) result(waits)
+      class(CharacteristicStatus), intent(in) :: this
+
+      waits = this == CHARACTERISTIC_STATUS_DELEGATED
+   end function status_waits_for_provider
 
    pure function status_to_string(this) result(name)
       class(CharacteristicStatus), intent(in) :: this
