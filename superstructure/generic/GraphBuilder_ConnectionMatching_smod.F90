@@ -15,8 +15,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
-        ESMF_STATEINTENT_INTERNAL, operator(==), operator(/=), &
-        ESMF_Field, ESMF_FieldBundle, ESMF_StateItem_Flag
+        ESMF_STATEINTENT_INTERNAL, operator(==), operator(/=)
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator, operator(/=)
    use mapl_ExpressionTransform_mod, only: ExpressionTransform
