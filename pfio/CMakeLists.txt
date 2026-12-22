@@ -67,6 +67,8 @@ set (srcs
   BaseServer.F90
   MpiServer.F90
   MultiCommServer.F90
+  AbstractParallelWriter.F90
+  NetCDF4ParallelWriter.F90
   MultiLayerServer.F90
 #  OpenMPServer.F90
   ServerThread.F90

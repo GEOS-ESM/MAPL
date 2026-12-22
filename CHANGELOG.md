@@ -108,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- pFIO `MultiLayerServer` writer groups are now objects: each server holds an
+  array `parallel_writers` of `class(AbstractParallelWriter)`
+  (`pfio/AbstractParallelWriter.F90`), one per group, which owns the group's
+  members and communicator and writes its collections. The netCDF-4 collective
+  write moved to the extension `NetCDF4ParallelWriter`
+  (`pfio/NetCDF4ParallelWriter.F90`), so another file format can be added as a
+  new extension. Messages and behavior are unchanged.
 - pFIO `MultiLayerServer` no longer sends a collection whose data for one
   write exceeds `max_forward_size_mb` (new optional key of a `servers:` entry,
   default 4096, that is 4 GB) to a single back-end writer, where it could run

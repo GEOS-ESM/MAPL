@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `pfio/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `88beb7424` plus the writer groups of `MultiLayerServer` (2026-12-04).
+**Verified against:** `MAPL` @ `aedd064e3` plus the `ParallelWriter` objects of `MultiLayerServer` (2026-12-22).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -27,6 +27,7 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 | Transport | `AbstractSocket`, `MpiSocket`, `SimpleSocket`, `AbstractRequestHandle`, `AbstractDirectoryService`, `DirectoryService`, `MpiMutex` | Client-server connection; the directory service publishes and connects named ports. |
 | Threads | `BaseThread`, `ServerThread`, `ClientThread`, `FastClientThread` | One server thread per connected client; client thread issues requests. |
 | Servers | `AbstractServer`, `BaseServer`, `MpiServer`, `MultiCommServer`, `MultiLayerServer` | See below. |
+| Writer groups | `AbstractParallelWriter`, `NetCDF4ParallelWriter` | One object per `MultiLayerServer` writer group; see below. |
 | Client registry | `ClientManager` | Module `pFIO_ClientManagerMod` with `add_client` and `get_client` only. |
 | Names | `ServerNames.F90` | `MAPL_DEFAULT_INPUT_SERVER`, `MAPL_DEFAULT_OUTPUT_SERVER`. |
 | Collections | `ExtDataCollection`, `HistoryCollection` | Per-client collection records (*Inferred* from names) |
@@ -40,9 +41,15 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 - `MultiCommServer`, `MultiLayerServer`: front end receives, back end writes (compiled; not named in the framework code below).
 - `MultiLayerServer` forwards each collection to one back-end writer, which builds the whole collection in memory. A collection
   whose data for one write exceeds `max_forward_size_mb` (constructor argument and `servers:` key, default
-  `DEFAULT_MAX_FORWARD_SIZE_MB` = 4096) goes instead to a writer group (`write_group_collection`): the last
+  `DEFAULT_MAX_FORWARD_SIZE_MB` = 4096) goes instead to a writer group: the last
   `nparallel_writers_per_node` writer slots of every node (constructor argument and `servers:` key, must be less than
-  `nwriter_per_node`) form that many groups of one writer per node, with communicator `group_comm`. Each front rank sends its
+  `nwriter_per_node`) form that many groups of one writer per node. Each server rank holds every group as an element of
+  `parallel_writers(0:nparallel-1)`, a `class(AbstractParallelWriter)` array built in `set_writer_layout`: `members` (the
+  back-end rank on each node) is set on all ranks, so front ranks route blocks with `member(node)` and the captain dispatches
+  with `is_idle`, `claim` and `send_job` on its per-rank `busy` array; only members `join` the group (communicator `comm`,
+  front ranks, node). The base type receives the metadata and the local blocks (`receive_metadata`, `receive_local_blocks`)
+  and logs the speed (`finish`); an extension defines `is_available` and `write_collection`. The only extension,
+  `NetCDF4ParallelWriter`, is chosen in `set_writer_layout`. Each front rank sends its
   clients' blocks to the member on its own node; the members write with `NetCDF4_FileFormatter` in collective mode
   (`create_par`/`open` with `collective=.true.`), each variable getting as many collective `put_var` calls as the largest block
   count of any member, padded with zero counts. The back-end captain (back-end rank 0, which takes a small-writer slot, see
