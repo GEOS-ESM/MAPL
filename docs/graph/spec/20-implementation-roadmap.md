@@ -359,7 +359,9 @@ drop its own "blocked until legacy is retired" follow-up elsewhere:**
   (`VariableSpec.F90:759`) and parsed live from YAML
   (`ComponentSpecParser/to_itemtype.F90`) — real, in-use legacy vocabulary,
   not dead code. `SERVICE` is expected to be retired outright (replaced
-  by callbacks, `CallbackInterfaceId`), but `WILDCARD`/`EXPRESSION` are
+  by callbacks, `CallbackInterfaceId`; **[RE-EVALUATED]** until then it
+  gets temporary, limited graph support, plan task `C2-service-exports`,
+  #5597), but `WILDCARD`/`EXPRESSION` are
   not yet represented in graph's vocabulary at all. Do not attempt this
   consolidation before `ClassAspect`'s own dispatch is itself retired or
   graph-natively replaced.
@@ -1687,6 +1689,12 @@ Wildcard does. 7c's own future `openspec` change scopes to Wildcard
 only. Service's own `ClassAspect`/`AspectId` retirement moves to the
 Phase 6b growable list below as an audit-and-delete item, not a
 structural rebuild.
+
+**[RE-EVALUATED]** On 2026-12-04 the owner decided that SERVICE gets
+temporary, limited graph support before it is retired (plan task
+`C2-service-exports` in `docs/graph/plans/separation-of-concerns.md`,
+#5597). It goes in one isolated `GraphBuilder` submodule with no
+transforms. Retirement in favor of callbacks is unchanged.
 
 **Phase 6b's growable list — new entries appended** (the existing three
 entries above are left unmodified, per this document's own "append,

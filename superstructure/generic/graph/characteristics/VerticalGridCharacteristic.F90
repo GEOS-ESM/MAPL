@@ -32,7 +32,7 @@
 ! means the owning component supplies its vertical grid (resolve_deferred,
 ! GEOM_B); a DEFERRED entry whose component has none is dropped
 ! (drop_if_unsupplied), because the item has no vertical dimension.
-! A marked entry ignores the component and takes the provider's record
+! A DELEGATED entry ignores the component and takes the provider's record
 ! once; the connect-time harvest only logs, so conflicts latch for freeze.
 !------------------------------------------------------------------------------
 module mapl_VerticalGridCharacteristic_mod
@@ -42,7 +42,8 @@ module mapl_VerticalGridCharacteristic_mod
         report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
    use mapl_CharacteristicStatus_mod, only: operator(==), operator(/=), &
-        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
+        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_VerticalGrid_mod, only: VerticalGrid
@@ -91,8 +92,8 @@ module mapl_VerticalGridCharacteristic_mod
       character(:), allocatable :: grid_id
       type(StringVector) :: dimensions
       class(VerticalGrid), allocatable :: vgrid
-      logical :: waits_for_provider = .false.
-      logical :: from_component_default = .false.
+      ! The value came from a default or the harvest, not a declaration.
+      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => vcoord_get_kind
@@ -108,7 +109,6 @@ module mapl_VerticalGridCharacteristic_mod
       procedure :: harvest => vcoord_harvest
       procedure :: wants_harvest => vcoord_wants_harvest
       procedure :: resolution_conflict => vcoord_resolution_conflict
-      procedure :: set_waits_for_provider
       procedure :: set_from_vgrid
       procedure :: get_vgrid
       procedure :: has_vgrid
@@ -234,23 +234,14 @@ contains
       _UNUSED_DUMMY(this)
    end function vcoord_is_structural
 
-   subroutine set_waits_for_provider(this)
-      class(VerticalGridCharacteristic), intent(inout) :: this
-
-      this%waits_for_provider = .true.
-   end subroutine set_waits_for_provider
-
-   ! An unmarked DEFERRED entry is the component's to settle; a component
-   ! default is not a declaration to check.
+   ! A DEFERRED entry is the component's to settle; a filled-in value is not
+   ! a declaration to check.
    logical function vcoord_wants_harvest(this) result(wants)
       class(VerticalGridCharacteristic), intent(in) :: this
 
-      wants = (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED .and. &
-           this%waits_for_provider) .or. &
+      wants = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
            (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           allocated(this%vgrid) .and. &
-           .not. this%from_component_default .and. &
-           .not. this%waits_for_provider)
+           allocated(this%vgrid) .and. .not. this%filled_in)
    end function vcoord_wants_harvest
 
    ! Only harvest-scope defaults hold a provider's record; component-scope
@@ -268,7 +259,7 @@ contains
 
       if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
          _RETURN_UNLESS(recorded)
-         _RETURN_IF(this%from_component_default .or. this%waits_for_provider)
+         _RETURN_IF(this%filled_in)
          _RETURN_UNLESS(allocated(this%vgrid))
          call defaults%get_vgrid(vgrid)
          if (.not. grids_match(vgrid, this%vgrid)) then
@@ -278,28 +269,32 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      _RETURN_UNLESS(this%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
-      _RETURN_UNLESS(this%waits_for_provider .eqv. recorded)
+      ! DEFERRED takes only the component's grid, DELEGATED only the record.
+      if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
+         _RETURN_IF(recorded)
+      else
+         _RETURN_UNLESS(this%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
+         _RETURN_UNLESS(recorded)
+      end if
 
       call defaults%get_vgrid(vgrid)
       call this%set_from_vgrid(vgrid)
       call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
-      if (.not. recorded) this%from_component_default = .true.
+      this%filled_in = .true.
 
       _RETURN(_SUCCESS)
    end subroutine vcoord_resolve_deferred
 
-   ! Harvest-scope defaults lack the component's grid, so only a marked
+   ! Harvest-scope defaults lack the component's grid, so only a DELEGATED
    ! entry, on a recorded NONE, may be dropped there.
    logical function vcoord_drop_if_unsupplied(this, defaults) result(drop)
       class(VerticalGridCharacteristic), intent(in) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
 
       drop = .false.
-      if (this%get_status() /= CHARACTERISTIC_STATUS_DEFERRED) return
-      if (this%waits_for_provider) then
+      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
          drop = recorded_no_vertical_dim(defaults)
-      else
+      else if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
          drop = .not. defaults%is_harvest_scope() .and. &
               .not. defaults%has_vgrid()
       end if
@@ -318,7 +313,7 @@ contains
            "; declare 'vertical_grid: deferred' to take the provider's"
    end function vcoord_resolution_conflict
 
-   ! A marked entry also reads the stagger: a recorded NONE drops it.
+   ! A DELEGATED entry also reads the stagger: a recorded NONE drops it.
    subroutine vcoord_harvest(this, handle, defaults, rc)
       class(VerticalGridCharacteristic), intent(in) :: this
       type(GraphStateItem), intent(in) :: handle
@@ -330,7 +325,7 @@ contains
 
       _RETURN_UNLESS(this%wants_harvest())
 
-      if (this%waits_for_provider) then
+      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
          call harvest_recorded_stagger(handle, defaults, _RC)
       end if
       call get_recorded_vgrid(handle, recorded, _RC)

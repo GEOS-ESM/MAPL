@@ -37,7 +37,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 2.3, 2.4. Headings keep the old secti
 | File | Sequence |
 |---|---|
 | `initialize_advertise.F90` | `recurse()` (children first) → `self_advertise` → `gb%run_advertise_hook` → `gb%run_reexport_hook` → legacy `process_connections` → `gb%run_activate_hook` → `gb%run_propagate_hook` → `registry%propagate_unsatisfied_imports` → `gb%run_export_propagate_hook` → `registry%propagate_exports` → either `gb%run_populate_state_hook(..., own_only=.true.)` (user-state switch on) or `registry%add_to_states(mode='user')` |
-| `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
+| `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%service_port_connect` (temporary SERVICE support; `graphbuilder-integration.md`), then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
 | `initialize_geom_b.F90` | `gb%run_geometry_hook` |
 | `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_internals` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` |
 | `initialize_graph_freeze.F90` | `gb%run_graph_freeze_hook` (root only) |
@@ -53,8 +53,8 @@ The internal gets no port or mirror of its own.
 
 With the user-state switch off (default) legacy fills the real user states and
 the graph creates, completes and aliases Fields, creates and completes VECTOR
-and BRACKET bundles (`graphbuilder-integration.md`, "Resolution coverage by item class"), and aliases the legacy FieldBundle of a VECTOR,
-SERVICE or BRACKET export (`graphbuilder-integration.md`, "Aliasing the legacy export"); `populate` inserts only completed Fields
+and BRACKET bundles (`graphbuilder-integration.md`, "Resolution coverage by item class"), and aliases the legacy FieldBundle of a VECTOR
+or BRACKET export (`graphbuilder-integration.md`, "Aliasing the legacy export"); `populate` inserts only completed Fields
 (never a bundle). With the switch off it writes only the real import state
 and skips INTERNAL and EXPORT, which legacy filled and its gridcomp holds
 (`populate_one`). At accept_transfer, off: legacy fills
@@ -118,7 +118,10 @@ own empty bundle, and an unconnected export keeps its empty bundle too.
 `allocate_internals` completes a VECTOR internal with its two members, as it
 does a Field internal. With the switch off legacy fills the states and the
 graph adds only Fields. `sync_alias_info` does nothing for a
-bundle alias.
+bundle alias. A SERVICE item is the exception: with the switch on,
+`populate_one` puts its own bundle in both the import and the export
+state (user and outer), as legacy `ServiceClassAspect%add_to_state`
+does, and never walks predecessors.
 
 The graph also fills the **outer** import and export states, the ones the
 parent sees, at `INIT_REALIZE_ACCEPTED` (not accept_transfer: a child's accept_transfer fill runs before the parent's

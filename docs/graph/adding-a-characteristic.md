@@ -239,11 +239,11 @@ First kind with a DEFERRED value (a value the component supplies later).
 
 | Input | Shape | Entry |
 |---|---|---|
-| `VariableSpec%geom` (with or without `geom_id`) or `geom_id` alone | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION, SERVICE | SPECIFIED |
+| `VariableSpec%geom` (with or without `geom_id`) or `geom_id` alone | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | SPECIFIED |
 | `VariableSpec%mirror_geom` and no geom | same | MIRRORED |
 | nothing declared | same, except EXPRESSION | DEFERRED |
 | nothing declared | EXPRESSION | MIRRORED (the §2.4 allowlist case) |
-| any | STATE, WILDCARD, other flags | none |
+| any | STATE, WILDCARD, SERVICE, other flags | none (SERVICE: its members are checked against the provider component's geom) |
 
 - A mirror is rejected by the generic rule (A21): it is allowed only on an
   IMPORT, or on an EXPRESSION export; an INTERNAL or any other export never
