@@ -72,14 +72,14 @@ def create_time_and_var_ll(input_file,ncfid,var_name,units,long_name,is_clim,yea
      time_dim_size = year_end-year_start
 
    f = FortranFile(input_file,'r')
-   newDim = ncfid.createDimension('time',time_dim_size)
-   timeVar = ncfid.createVariable("time",'f8',"time")
+   timeVar,timeBndsVar = util.add_time_variables(ncfid,time_dim_size)
 
    sstVar = ncfid.createVariable(var_name,'f4',["time","lat","lon"])
    setattr(sstVar,'units',units)
    setattr(sstVar,'long_name',long_name)
 
    mid_times = []
+   bounds = []
    put_index = 0
    for i in range(ndates):
       hdr = f.read_reals(dtype=np.float32)
@@ -88,16 +88,12 @@ def create_time_and_var_ll(input_file,ncfid,var_name,units,long_name,is_clim,yea
       hdr[6]=hdr[6]+offset_year
       if (i >= start_index) and (i < stop_index): 
           int_time = hdr.astype(int)
-          mid_time = util.compute_time_midpoint(int_time)
-          mid_times.append(mid_time)
+          mid_times.append(util.compute_time_midpoint(int_time))
+          bounds.append(util.compute_time_start_end(int_time))
           sstVar[put_index,:,:]=bin_var
           put_index = put_index + 1
 
-
-   setattr(timeVar,'units','days since '+str(mid_times[0]))
-
-   times = np.zeros(ndates,dtype=np.float64)
-   timeVar[:] = util.compute_time_variable(mid_times)
+   util.write_time_variables(timeVar,timeBndsVar,mid_times,bounds)
 
 def create_latlon_file(input_file,output_file,var_name,units,long_name,im,jm,is_clim,year):
 
