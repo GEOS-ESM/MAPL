@@ -5797,8 +5797,7 @@ contains
          call ESMF_GridGet(MPL%GRID%ESMFGRID, dimCount=dimCount, RC=status)
          _VERIFY(status)
 
-         call ESMF_AttributeGet(STATE, NAME = "MAPL_GridTypeBits", VALUE=ATTR, RC=status)
-         _VERIFY(status)
+         ATTR = MAPL_StateGridTypeBits(STATE, _RC)
          TILE: if(IAND(ATTR, MAPL_AttrTile) /= 0) then
             _ASSERT(IAND(ATTR, MAPL_AttrGrid) == 0,'needs informative message') ! no hybrid allowed
             _ASSERT(MAPL_LocStreamIsAssociated(MPL%LOCSTREAM,RC=status),'needs informative message')
@@ -5870,8 +5869,7 @@ contains
             _FAIL('needs informative message')
          end if
 #endif
-         call ESMF_AttributeGet(STATE, NAME = "MAPL_GridTypeBits", VALUE=ATTR, RC=status)
-         _VERIFY(status)
+         ATTR = MAPL_StateGridTypeBits(STATE, _RC)
          PNC4_TILE: if(IAND(ATTR, MAPL_AttrTile) /= 0) then
             _ASSERT(IAND(ATTR, MAPL_AttrGrid) == 0,'needs informative message') ! no hybrid allowed
             call ArrDescrSetNCPar(arrdes,MPL,tile=.TRUE.,num_writers=mpl%grid%num_writers,RC=status)
@@ -6021,8 +6019,7 @@ contains
       end if
 
 
-      call ESMF_AttributeGet(STATE, NAME = "MAPL_GridTypeBits", VALUE=ATTR, RC=status)
-      _VERIFY(status)
+      ATTR = MAPL_StateGridTypeBits(STATE, _RC)
       on_tiles = IAND(ATTR, MAPL_AttrTile) /= 0
 
       FNAME = adjustl(FILENAME)
@@ -6050,8 +6047,7 @@ contains
          rstReq = 0
       end if
       restartRequired = (rstReq /= 0)
-         call ESMF_AttributeGet(STATE, NAME = "MAPL_GridTypeBits", VALUE=ATTR, RC=status)
-         _VERIFY(status)
+         ATTR = MAPL_StateGridTypeBits(STATE, _RC)
 
       call ESMF_VmGetCurrent(vm, rc=status)
       _VERIFY(status)
@@ -11237,6 +11233,69 @@ contains
       state => child%get_internal_state()
 
    end function get_child_internal_state
+
+   ! Grid type bits (MAPL_AttrGrid/MAPL_AttrTile) of the fields that will actually
+   ! be written to or read from a restart. Fields flagged MAPL_RestartSkip are ignored,
+   ! so that a state mixing gridded and tiled fields is classified by its active fields.
+   ! If no field qualifies, fall back to the bits stored at state creation.
+   function MAPL_StateGridTypeBits(state, rc) result(attr)
+      type(ESMF_State), intent(in) :: state
+      integer, optional, intent(out) :: rc
+      integer :: attr
+
+      integer :: status
+      integer :: itemcount, i, dims, rst, dna
+      character(len=ESMF_MAXSTR), allocatable :: itemnames(:)
+      type(ESMF_StateItem_Flag), allocatable :: itemtypes(:)
+      type(ESMF_Field) :: field
+      logical :: isPresent, is_test_framework
+
+      attr = 0
+      is_test_framework = .false.
+      call ESMF_AttributeGet(state, name='MAPL_TestFramework', isPresent=isPresent, _RC)
+      if (isPresent) then
+         call ESMF_AttributeGet(state, name='MAPL_TestFramework', value=is_test_framework, _RC)
+      end if
+
+      call ESMF_StateGet(state, itemcount=itemcount, _RC)
+      allocate(itemnames(itemcount), itemtypes(itemcount), stat=status)
+      _VERIFY(status)
+      call ESMF_StateGet(state, itemnamelist=itemnames, itemtypelist=itemtypes, _RC)
+
+      do i = 1, itemcount
+         if (itemtypes(i) /= ESMF_StateItem_Field) cycle
+         call ESMF_StateGet(state, itemnames(i), field, _RC)
+
+         if (.not. is_test_framework) then
+            call ESMF_AttributeGet(field, name='RESTART', isPresent=isPresent, _RC)
+            if (isPresent) then
+               call ESMF_AttributeGet(field, name='RESTART', value=rst, _RC)
+               if (rst == MAPL_RestartSkip) cycle
+            end if
+            call ESMF_AttributeGet(field, name='doNotAllocate', isPresent=isPresent, _RC)
+            if (isPresent) then
+               call ESMF_AttributeGet(field, name='doNotAllocate', value=dna, _RC)
+               if (dna /= 0) cycle
+            end if
+         end if
+
+         call ESMF_AttributeGet(field, name='DIMS', isPresent=isPresent, _RC)
+         if (.not. isPresent) cycle
+         call ESMF_AttributeGet(field, name='DIMS', value=dims, _RC)
+         if (dims == MAPL_DimsTileOnly .or. dims == MAPL_DimsTileTile) then
+            attr = IOR(attr, MAPL_AttrTile)
+         else
+            attr = IOR(attr, MAPL_AttrGrid)
+         end if
+      end do
+      deallocate(itemnames, itemtypes)
+
+      if (attr == 0) then
+         call ESMF_AttributeGet(state, name='MAPL_GridTypeBits', value=attr, _RC)
+      end if
+
+      _RETURN(ESMF_SUCCESS)
+   end function MAPL_StateGridTypeBits
 
    function MAPL_IsStateEmpty(state, rc) result(empty)
       type(ESMF_State), intent(in) :: state
