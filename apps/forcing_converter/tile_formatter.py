@@ -33,8 +33,7 @@ def create_tiled_file(input_file,output_file,var_name,units,long_name,is_clim):
    if is_clim:
       time_dim_size = ndates - 2
 
-   newDim = ncfid.createDimension('time',time_dim_size)
-   timeVar = ncfid.createVariable("time",'f8',"time")
+   timeVar,timeBndsVar = util.add_time_variables(ncfid,time_dim_size)
 
    file_var = ncfid.createVariable(var_name,'f4',["time","tile_index"])
    setattr(file_var,'units',units)
@@ -42,6 +41,7 @@ def create_tiled_file(input_file,output_file,var_name,units,long_name,is_clim):
 
    binary_file = FortranFile(input_file,'r')
    mid_times = []
+   bounds = []
    # since these inputs are all climatologies with the first time as a pad
    # that is not needed by ExtData, read it, but do not write it to the file
    stop_index = ndates
@@ -55,10 +55,8 @@ def create_tiled_file(input_file,output_file,var_name,units,long_name,is_clim):
       hdr[0]=hdr[0]+2000
       hdr[6]=hdr[6]+2000
       int_time = hdr.astype(int)
-      mid_time = util.compute_time_midpoint(int_time)
-      mid_times.append(mid_time)
+      mid_times.append(util.compute_time_midpoint(int_time))
+      bounds.append(util.compute_time_start_end(int_time))
       file_var[i,:]=bin_var
 
-
-   setattr(timeVar,'units','days since '+str(mid_times[0]))
-   timeVar[:] = util.compute_time_variable(mid_times)
+   util.write_time_variables(timeVar,timeBndsVar,mid_times,bounds)

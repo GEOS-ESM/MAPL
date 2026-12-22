@@ -286,8 +286,8 @@ contains
    end subroutine make_units_characteristic
 
    ! MAPL_TYPEKIND_MIRROR is MIRRORED (the import adopts the matched
-   ! export's). Anything else, including the R4 default, is SPECIFIED; it is
-   ! never DEFERRED.
+   ! export's). The deferred marker makes it DEFERRED. Anything else,
+   ! including the R4 default, is SPECIFIED.
    subroutine make_typekind_characteristic(spec, descriptor, rc)
       class(VariableSpec), intent(in) :: spec
       type(StateItemDescriptor), intent(inout) :: descriptor
@@ -298,7 +298,9 @@ contains
 
       _RETURN_UNLESS(carries_field_description(spec%itemType))
 
-      if (spec%typekind == MAPL_TYPEKIND_MIRROR) then
+      if (spec%typekind_deferred) then
+         call type_kind%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      else if (spec%typekind == MAPL_TYPEKIND_MIRROR) then
          call type_kind%set_status(CHARACTERISTIC_STATUS_MIRRORED)
       else
          type_kind = TypeKindCharacteristic(spec%typekind)

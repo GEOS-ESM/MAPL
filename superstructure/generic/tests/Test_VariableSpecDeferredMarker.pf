@@ -13,10 +13,12 @@ module Test_VariableSpecDeferredMarker
    use mapl_StateItemCharacteristicKind_mod, only: &
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, &
-        VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
-   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DELEGATED, &
-        CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
+        VERTICAL_ORIENTATION_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND
+   use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED, CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
+   use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
+   use mapl_typekind_mod, only: MAPL_TYPEKIND_MIRROR
    use mapl_vertical_grid_api, only: mapl_BasicVerticalGrid
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER, &
         VERTICAL_STAGGER_INVALID, VERTICAL_STAGGER_MIRROR
@@ -50,6 +52,7 @@ contains
            rc=status)
       @assertEqual(0, status)
       @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%typekind_deferred)
       @assertFalse(var_spec%vertical_grid_deferred)
       @assertFalse(var_spec%vertical_stagger_deferred)
       @assertFalse(var_spec%vertical_alignment_deferred)
@@ -263,6 +266,75 @@ contains
       @assertExceptionRaised('ungridded_dims' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_ungridded_marker_rejected_on_import
+
+   @test
+   subroutine test_typekind_marker_sets_only_its_field()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           typekind_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      @assertTrue(var_spec%typekind_deferred)
+      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%vertical_grid_deferred)
+      @assertFalse(var_spec%vertical_stagger_deferred)
+      @assertFalse(var_spec%vertical_alignment_deferred)
+   end subroutine test_typekind_marker_sets_only_its_field
+
+   @test
+   subroutine test_typekind_marker_rejected_on_import()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
+           typekind_deferred=.true., rc=status)
+      @assertExceptionRaised('typekind' // PLAIN_EXPORT // 'X')
+      @assertTrue(status /= 0)
+   end subroutine test_typekind_marker_rejected_on_import
+
+   ! The marker makes the typekind entry DEFERRED; without it the declared
+   ! (or default) typekind is SPECIFIED.
+   @test
+   subroutine test_typekind_marker_makes_deferred_entry()
+      type(VariableSpec) :: var_spec
+      type(StateItemDescriptor) :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', typekind_deferred=.true., rc=status)
+      @assertEqual(0, status)
+      call var_spec%make_characteristics(descriptor, rc=status)
+      @assertEqual(0, status)
+      call descriptor%get_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, &
+           characteristic, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', rc=status)
+      @assertEqual(0, status)
+      call var_spec%make_characteristics(descriptor, rc=status)
+      @assertEqual(0, status)
+      call descriptor%get_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, &
+           characteristic, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(characteristic%get_status() == CHARACTERISTIC_STATUS_SPECIFIED)
+   end subroutine test_typekind_marker_makes_deferred_entry
+
+   ! A typekind mirror request counts as concrete.
+   @test
+   subroutine test_typekind_marker_with_mirror_rejected()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', typekind=MAPL_TYPEKIND_MIRROR, &
+           typekind_deferred=.true., rc=status)
+      @assertExceptionRaised('typekind' // CONFLICT // 'X')
+      @assertTrue(status /= 0)
+   end subroutine test_typekind_marker_with_mirror_rejected
 
    @test
    subroutine test_vertical_grid_marker_rejected_on_import()
