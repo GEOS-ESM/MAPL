@@ -120,7 +120,10 @@ servers:
     nwriter_per_node: 4
     nparallel_writers_per_node: 2
     max_forward_size_mb: 4096
+    parallel_writer: netcdf4
 ```
+
+`parallel_writer` (default `netcdf4`) selects the file format of the writer groups. With `adios2` (only if MAPL was built with ADIOS2) a group writes an ADIOS2 BP5 file instead of netCDF-4, under the same file name (a BP5 file is a directory). Every write is one ADIOS2 step, and its variables have the shape of one write, so a time record is a step instead of an index of the time dimension. The file's global and variable attributes (a variable attribute is named `<variable>/<attribute>`), each variable's netCDF dimension names (attribute `<variable>/dimensions`) and the coordinate and constant variables are written in the step that creates the file. Only the writer groups use this format: a collection small enough for one writer is still written as netCDF-4, so set `max_forward_size_mb: 0` to send every collection to the groups. Read the files with ADIOS2 (for example `bpls`).
 
 PFIO follows these steps in the execution of the `MultiLayerServer` option:
 

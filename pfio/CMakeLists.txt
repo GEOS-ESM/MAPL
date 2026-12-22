@@ -100,6 +100,12 @@ if (BUILD_WITH_PFLOGGER)
   find_package (PFLOGGER REQUIRED)
 endif ()
 
+# ADIOS2 is optional; Baselibs installs its CMake config under ${BASEDIR}/lib/cmake/adios2.
+find_package (adios2 QUIET COMPONENTS Fortran MPI HINTS ${BASEDIR})
+if (adios2_FOUND)
+  list (APPEND srcs ADIOS2ParallelWriter.F90)
+endif ()
+
 esma_add_library (${this} SRCS ${srcs} DEPENDENCIES MAPL.utils MAPL.mp_utils NetCDF::NetCDF_Fortran NetCDF::NetCDF_C TYPE SHARED)
 
 target_link_libraries (${this} PUBLIC GFTL::gftl-v2 GFTL_SHARED::gftl-shared-v2 GFTL_SHARED::gftl-shared PFLOGGER::pflogger PRIVATE MPI::MPI_Fortran OpenMP::OpenMP_Fortran)
@@ -111,6 +117,16 @@ set_target_properties (${this} PROPERTIES Fortran_MODULE_DIRECTORY ${include_${t
 foreach(dir ${OSX_EXTRA_LIBRARY_PATH})
   target_link_libraries(${this} PRIVATE "-Xlinker -rpath -Xlinker ${dir}")
 endforeach()
+
+if (adios2_FOUND)
+  message(STATUS "ADIOS2 ${adios2_VERSION} found: MultiLayerServer writer groups can write ADIOS2 BP5")
+  target_link_libraries (${this} PRIVATE adios2::fortran_mpi)
+  target_compile_definitions (${this} PRIVATE PFIO_HAS_ADIOS2)
+  # The static ADIOS2 libraries are C++, which would otherwise make CMake link with the C++ driver.
+  set_target_properties (${this} PROPERTIES LINKER_LANGUAGE Fortran)
+else ()
+  message(STATUS "ADIOS2 not found: MultiLayerServer writer groups write netCDF-4 only")
+endif ()
 
 if (SUPPORT_FOR_MPI_ALLOC_MEM_CPTR)
   target_compile_definitions(${this} PRIVATE SUPPORT_FOR_MPI_ALLOC_MEM_CPTR)

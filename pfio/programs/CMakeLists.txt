@@ -30,8 +30,7 @@ ecbuild_add_executable (
   SOURCES nc4_multifile_cs_writer.F90
   LIBS NetCDF::NetCDF_Fortran NetCDF::NetCDF_C MPI::MPI_Fortran)
 
-# ADIOS2 is optional; Baselibs installs its CMake config under ${BASEDIR}/lib/cmake/adios2.
-find_package(adios2 QUIET COMPONENTS Fortran MPI HINTS ${BASEDIR})
+# ADIOS2 is optional and found in pfio/CMakeLists.txt.
 if (adios2_FOUND)
   message(STATUS "ADIOS2 ${adios2_VERSION} found: building the ADIOS2 cs_writer programs")
   foreach (prog adios2_parallel_cs_writer adios2_multifile_cs_writer)

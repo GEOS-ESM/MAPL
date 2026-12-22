@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on MAPL `pfio/`.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `aedd064e3` plus the `ParallelWriter` objects of `MultiLayerServer` (2026-12-22).
+**Verified against:** `MAPL` @ `aedd064e3` plus the `ParallelWriter` objects and the ADIOS2 writer groups of `MultiLayerServer` (2026-12-22).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -27,7 +27,7 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
 | Transport | `AbstractSocket`, `MpiSocket`, `SimpleSocket`, `AbstractRequestHandle`, `AbstractDirectoryService`, `DirectoryService`, `MpiMutex` | Client-server connection; the directory service publishes and connects named ports. |
 | Threads | `BaseThread`, `ServerThread`, `ClientThread`, `FastClientThread` | One server thread per connected client; client thread issues requests. |
 | Servers | `AbstractServer`, `BaseServer`, `MpiServer`, `MultiCommServer`, `MultiLayerServer` | See below. |
-| Writer groups | `AbstractParallelWriter`, `NetCDF4ParallelWriter` | One object per `MultiLayerServer` writer group; see below. |
+| Writer groups | `AbstractParallelWriter`, `NetCDF4ParallelWriter`, `ADIOS2ParallelWriter` (only with ADIOS2) | One object per `MultiLayerServer` writer group; see below. |
 | Client registry | `ClientManager` | Module `pFIO_ClientManagerMod` with `add_client` and `get_client` only. |
 | Names | `ServerNames.F90` | `MAPL_DEFAULT_INPUT_SERVER`, `MAPL_DEFAULT_OUTPUT_SERVER`. |
 | Collections | `ExtDataCollection`, `HistoryCollection` | Per-client collection records (*Inferred* from names) |
@@ -48,8 +48,10 @@ Module names are `pFIO_<Name>Mod` (for example `pFIO_ClientManagerMod`) except `
   back-end rank on each node) is set on all ranks, so front ranks route blocks with `member(node)` and the captain dispatches
   with `is_idle`, `claim` and `send_job` on its per-rank `busy` array; only members `join` the group (communicator `comm`,
   front ranks, node). The base type receives the metadata and the local blocks (`receive_metadata`, `receive_local_blocks`)
-  and logs the speed (`finish`); an extension defines `is_available` and `write_collection`. The only extension,
-  `NetCDF4ParallelWriter`, is chosen in `set_writer_layout`. Each front rank sends its
+  and logs the speed (`finish`); an extension defines `is_available` and `write_collection`. `set_writer_layout`
+  allocates the extension named by `parallel_writer` (constructor argument and `servers:` key, `DEFAULT_PARALLEL_WRITER` =
+  `netcdf4`): `NetCDF4ParallelWriter`, or `ADIOS2ParallelWriter` (compiled, with `PFIO_HAS_ADIOS2`, only when CMake
+  finds ADIOS2), which writes an ADIOS2 BP5 file with one step per write; see `pfio/pfio.md`. Each front rank sends its
   clients' blocks to the member on its own node; the members write with `NetCDF4_FileFormatter` in collective mode
   (`create_par`/`open` with `collective=.true.`), each variable getting as many collective `put_var` calls as the largest block
   count of any member, padded with zero counts. The back-end captain (back-end rank 0, which takes a small-writer slot, see

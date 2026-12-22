@@ -37,6 +37,7 @@ module pFIO_AbstractParallelWriterMod
       procedure :: claim
       procedure :: send_job
       procedure :: free
+      procedure, non_overridable :: free_comm
       procedure :: receive_metadata
       procedure :: receive_local_blocks
       procedure :: finish
@@ -138,7 +139,18 @@ contains
       _RETURN(_SUCCESS)
    end subroutine send_job
 
+   ! An extension that holds more resources overrides free and calls free_comm.
    subroutine free(this, rc)
+      class(AbstractParallelWriter), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call this%free_comm(_RC)
+      _RETURN(_SUCCESS)
+   end subroutine free
+
+   subroutine free_comm(this, rc)
       class(AbstractParallelWriter), intent(inout) :: this
       integer, optional, intent(out) :: rc
 
@@ -149,7 +161,7 @@ contains
          _VERIFY(ierr)
       end if
       _RETURN(_SUCCESS)
-   end subroutine free
+   end subroutine free_comm
 
    ! The file metadata and the ordered variable messages, sent by the front root to the
    ! group root and broadcast to the other members.

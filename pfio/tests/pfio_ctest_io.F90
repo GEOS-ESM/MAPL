@@ -29,6 +29,7 @@ module ctest_io_CLI
       integer :: max_forward_size_mb
       integer :: N_parallel_writer ! writer slots per node used by writer groups
       integer :: N_virtual_nodes   ! nodes a one-node oserver pretends to span
+      character(len=:), allocatable :: parallel_writer ! 'netcdf4' or 'adios2'
 
       logical :: debug
       character(len=:),allocatable :: server_type ! 'mpi' or 'openmp'
@@ -59,6 +60,7 @@ contains
       options%max_forward_size_mb = DEFAULT_MAX_FORWARD_SIZE_MB
       options%N_parallel_writer = -1
       options%N_virtual_nodes = 1
+      options%parallel_writer = DEFAULT_PARALLEL_WRITER
       i_arg = 0
       do
          if (i_arg > n_args) exit
@@ -102,6 +104,9 @@ contains
             buffer = get_next_argument()
             _ASSERT(buffer /= '-', "no extrea - ")
             read(buffer,*) options%N_virtual_nodes
+         case ('-pw', '--parallel_writer')
+            options%parallel_writer = get_next_argument()
+            _ASSERT(options%parallel_writer(1:1) /= '-', "no extrea - ")
          case ('-v', '--var')
             buffer = get_next_argument()
             _ASSERT(buffer(1:1) /= '-', "no extrea - ")
@@ -163,7 +168,7 @@ module FakeHistData0Mod
    use gFTL2_StringVector
    use gFTL2_StringIntegerMap
    use, intrinsic :: iso_c_binding, only: c_f_pointer, c_loc
-   use, intrinsic :: iso_fortran_env, only: REAL32
+   use, intrinsic :: iso_fortran_env, only: REAL32, REAL64
    implicit none
    private
 
@@ -195,6 +200,8 @@ module FakeHistData0Mod
       integer :: nf
       integer :: lev
       integer :: time
+      ! Output metadata with attributes and a coordinate variable.
+      logical :: rich_metadata = .false.
 
    contains
       procedure :: init
@@ -255,6 +262,7 @@ contains
       !call this%o_c%init_connection(app_ds(2)%dsPtr,comms(2),'o_server')
 
       this%vars = options%requested_variables
+      this%rich_metadata = (options%parallel_writer == 'adios2')
 
       this%comm = comms(1)
       allocate(this%comms, source = comms)
@@ -396,6 +404,15 @@ contains
          call fmd%add_dimension('time',1)
 
          T = Variable(type=pFIO_REAL32, dimensions='Xdim,Ydim,nf,lev,time')
+         if (this%rich_metadata) then
+            call T%add_attribute('units', 'K')
+            call T%add_attribute('valid_range', [0._REAL32, 1.e6_REAL32])
+            call fmd%add_attribute('title', 'pfio_ctest_io')
+            call fmd%add_attribute('version', 3)
+            call fmd%add_variable('lev', CoordinateVariable(Variable(type=pFIO_REAL64, dimensions='lev'), &
+                 [(real(k, REAL64), k = 1, this%lev)]), rc=status)
+            _VERIFY(status)
+         end if
 
          do i_var = 1, this%vars%size() 
             call fmd%add_variable( this%vars%at(i_var),T, rc=status)
@@ -460,7 +477,7 @@ contains
 end module FakeHistData0Mod
 
 program main
-   use, intrinsic :: iso_fortran_env, only: REAL32
+   use, intrinsic :: iso_fortran_env, only: REAL32, REAL64
    use mpi
    use pFIO
    use ctest_io_CLI
@@ -644,7 +661,8 @@ program main
       else if (trim(options%server_type) == 'multilayer') then
          allocate(oserver, source = MultiLayerServer(my_ocomm, 'oserver', &
                options%n_writer, max_forward_size_mb=options%max_forward_size_mb, &
-               nparallel_writers_per_node=options%N_parallel_writer, nvirtual_nodes=options%N_virtual_nodes))
+               nparallel_writers_per_node=options%N_parallel_writer, nvirtual_nodes=options%N_virtual_nodes, &
+               parallel_writer=options%parallel_writer))
       endif
 
       call directory_service%publish(PortInfo('oserver',oserver), oserver, rc=status)
@@ -675,6 +693,17 @@ program main
       do md_id = 1, 2
          cmd=''
          out_file = 'test_out'//i_to_string(md_id)//'.nc4'
+         if (options%parallel_writer == 'adios2') then
+            ! Every collection went to a writer group, which wrote an ADIOS2 BP5 directory.
+            if (same_values_bp('test_in.nc4', trim(out_file))) then
+               print*, 'test_in.nc4 and '//trim(out_file)//' (BP5) have the same values and thus removed'
+               call execute_command_line('/bin/rm -rf '//trim(out_file))
+            else
+               print*, 'test_in.nc4 and '//trim(out_file)//' (BP5) differ'
+               exit_code = 1
+            end if
+            cycle
+         end if
          cmd = '/usr/bin/diff test_in.nc4 '//trim(out_file)
          print*, "execute_command_line: ", cmd
          call execute_command_line(trim(cmd), exitstat = status )
@@ -720,5 +749,67 @@ contains
       call fa%close()
       call fb%close()
    end function same_values
+
+   ! The variables of the netCDF file file_a against those in step 0 of the BP5 file file_b.
+   logical function same_values_bp(file_a, file_b) result(same)
+#ifdef PFIO_HAS_ADIOS2
+      use adios2
+#endif
+      character(*), intent(in) :: file_a, file_b
+
+#ifdef PFIO_HAS_ADIOS2
+      type (NetCDF4_FileFormatter) :: fa
+      type (adios2_adios) :: adios
+      type (adios2_io) :: io
+      type (adios2_engine) :: engine
+      type (adios2_variable) :: avar
+      real(kind=REAL32), allocatable :: a(:,:,:,:,:), b(:,:,:,:,:)
+      real(kind=REAL64), allocatable :: lev(:)
+      integer :: k, rc_a, ierr
+
+      allocate(a(histData%Xdim, histData%Ydim, histData%nf, histData%lev, 1))
+      allocate(b, mold=a)
+      call fa%open(file_a, pFIO_READ, rc=rc_a)
+      same = (rc_a == 0)
+      call adios2_init(adios, MPI_COMM_SELF, ierr)
+      call adios2_declare_io(io, adios, 'check', ierr)
+      call adios2_open(engine, io, file_b, adios2_mode_read, ierr)
+      same = same .and. ierr == 0
+      if (same) then
+         call adios2_begin_step(engine, adios2_step_mode_read, ierr)
+         same = (ierr == 0)
+      end if
+      do k = 1, options%requested_variables%size()
+         if (.not. same) exit
+         call fa%get_var(options%requested_variables%at(k), a, rc=rc_a)
+         call adios2_inquire_variable(avar, io, options%requested_variables%at(k), ierr)
+         same = (rc_a == 0 .and. ierr == 0 .and. avar%valid)
+         if (.not. same) exit
+         b = -1.
+         call adios2_get(engine, avar, b, adios2_mode_sync, ierr)
+         same = (ierr == 0)
+         if (same) same = all(a == b)
+      end do
+      if (same) then
+         allocate(lev(histData%lev), source=-1._REAL64)
+         call adios2_inquire_variable(avar, io, 'lev', ierr)
+         same = (ierr == 0 .and. avar%valid)
+         if (same) call adios2_get(engine, avar, lev, adios2_mode_sync, ierr)
+         same = same .and. ierr == 0
+         if (same) same = all(lev == [(real(k, REAL64), k = 1, histData%lev)])
+      end if
+      if (engine%valid) then
+         call adios2_end_step(engine, ierr)
+         call adios2_close(engine, ierr)
+      end if
+      call adios2_finalize(adios, ierr)
+      call fa%close()
+#else
+      _UNUSED_DUMMY(file_a)
+      _UNUSED_DUMMY(file_b)
+      print*, 'pfio_ctest_io.x was built without ADIOS2'
+      same = .false.
+#endif
+   end function same_values_bp
 
 end program main

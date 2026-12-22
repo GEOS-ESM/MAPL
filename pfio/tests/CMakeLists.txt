@@ -77,6 +77,11 @@ ecbuild_add_executable (
 target_link_libraries(${TESTO} OpenMP::OpenMP_Fortran)
 target_include_directories(${TESTO} PRIVATE ${esma_include}/MAPL.utils ${esma_include}/MAPL.pfio)
 set_target_properties(${TESTO} PROPERTIES Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY})
+if (adios2_FOUND)
+  target_link_libraries(${TESTO} adios2::fortran_mpi)
+  target_compile_definitions(${TESTO} PRIVATE PFIO_HAS_ADIOS2)
+  set_target_properties(${TESTO} PROPERTIES LINKER_LANGUAGE Fortran)
+endif ()
 
 # Detect if we are using Open MPI and add oversubscribe
 string(REPLACE " " ";" MPI_Fortran_LIBRARY_VERSION_LIST ${MPI_Fortran_LIBRARY_VERSION_STRING})
@@ -129,6 +134,22 @@ if (NETCDF_HAS_PARALLEL4)
   list (APPEND pfio_tests pFIO_tests_mpi_2layer_par pFIO_tests_mpi_2layer_par2)
   set_tests_properties(pFIO_tests_mpi_2layer_par PROPERTIES PROCESSORS 22 RESOURCE_LOCK pfio_ctest_io)
   set_tests_properties(pFIO_tests_mpi_2layer_par2 PROPERTIES PROCESSORS 19 RESOURCE_LOCK pfio_ctest_io)
+endif ()
+
+# The same layouts with ADIOS2 BP5 writer groups (-pw adios2).
+if (adios2_FOUND)
+  add_test(NAME pFIO_tests_mpi_2layer_par_adios2
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 22 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 10 -s multilayer -nw 3 -npw 1 -nvn 2 -ps 0 -pw adios2
+    )
+  add_test(NAME pFIO_tests_mpi_2layer_par2_adios2
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 19 ${MPIEXEC_PREFLAGS} ${CMAKE_CURRENT_BINARY_DIR}/${TESTO} ${TESTO_FLAGS} -nso 7 -s multilayer -nw 3 -npw 2 -nvn 2 -ps 0 -pw adios2
+    )
+  list (APPEND pfio_tests pFIO_tests_mpi_2layer_par_adios2 pFIO_tests_mpi_2layer_par2_adios2)
+  set_tests_properties(pFIO_tests_mpi_2layer_par_adios2 PROPERTIES PROCESSORS 22 RESOURCE_LOCK pfio_ctest_io)
+  set_tests_properties(pFIO_tests_mpi_2layer_par2_adios2 PROPERTIES PROCESSORS 19 RESOURCE_LOCK pfio_ctest_io)
+endif ()
+
+if (NETCDF_HAS_PARALLEL4)
 
   # Two real nodes; skipped outside a Slurm allocation of at least 2 nodes. The oserver has
   # the same number of ranks on each node, and every front end needs a client (the test
@@ -146,6 +167,13 @@ if (NETCDF_HAS_PARALLEL4)
   set_tests_properties(${pfio_2node_tests} PROPERTIES LABELS "PERFORMANCE;MULTINODE" SKIP_RETURN_CODE 77 RESOURCE_LOCK pfio_ctest_io)
   set_tests_properties(pFIO_tests_mpi_2layer_2node PROPERTIES PROCESSORS 46)
   set_tests_properties(pFIO_tests_mpi_2layer_2node_par2 PROPERTIES PROCESSORS 20)
+  if (adios2_FOUND)
+    add_test(NAME pFIO_tests_mpi_2layer_2node_adios2
+      COMMAND ${TESTO_2NODE} 24 6 16 -ngo 1 -ngi 1 -v T,U -s multilayer -nw 3 -npw 1 -ps 0 -pw adios2
+      )
+    set_tests_properties(pFIO_tests_mpi_2layer_2node_adios2 PROPERTIES LABELS "PERFORMANCE;MULTINODE"
+      SKIP_RETURN_CODE 77 RESOURCE_LOCK pfio_ctest_io PROCESSORS 46)
+  endif ()
 endif ()
 
 foreach (test ${pfio_tests})

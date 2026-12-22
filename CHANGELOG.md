@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- pFIO `MultiLayerServer` writer groups can write ADIOS2 BP5 files instead of
+  netCDF-4: new optional `parallel_writer` key of a `servers:` entry (and
+  constructor argument), `netcdf4` (default) or `adios2`. The new
+  `ADIOS2ParallelWriter` (`pfio/ADIOS2ParallelWriter.F90`) writes one ADIOS2
+  step per write, with the file's attributes, dimension names and coordinate
+  and constant variables in the first step; it is built only when CMake finds
+  ADIOS2 (`MAPL.pfio` then links it). New tests
+  `pFIO_tests_mpi_2layer_par_adios2`, `_par2_adios2` and `_2node_adios2`
+  (`pfio_ctest_io.x -pw adios2`, which reads the BP5 files back).
 - Added the `callback-contracts-and-registry` OpenSpec change proposal
   (planning artifacts only, no code): a registration file of named
   callback interfaces (argument/attribute/rule/call-scalar schema), a

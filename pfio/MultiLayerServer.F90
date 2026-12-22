@@ -31,6 +31,9 @@ module pFIO_MultiLayerServerMod
    use pFIO_ForwardDataAndMessageMod
    use pFIO_AbstractParallelWriterMod
    use pFIO_NetCDF4ParallelWriterMod
+#ifdef PFIO_HAS_ADIOS2
+   use pFIO_ADIOS2ParallelWriterMod
+#endif
    use pFIO_HistoryCollectionMod
    use pFIO_HistoryCollectionVectorMod
    use pFIO_HistoryCollectionVectorUtilMod
@@ -53,10 +56,13 @@ module pFIO_MultiLayerServerMod
 
    public :: MultiLayerServer
    public :: DEFAULT_MAX_FORWARD_SIZE_MB
+   public :: DEFAULT_PARALLEL_WRITER
 
    ! A collection whose data for one write exceeds this is written by a writer group
    ! (one writer per node) in parallel instead of by one back-end writer.
    integer, parameter :: DEFAULT_MAX_FORWARD_SIZE_MB = 4096
+   ! File format of the writer groups: 'netcdf4' or 'adios2' (ADIOS2 BP5).
+   character(len=*), parameter :: DEFAULT_PARALLEL_WRITER = 'netcdf4'
 
    integer, parameter :: ROUTE_UNDECIDED = 0
    integer, parameter :: ROUTE_FORWARD   = 1
@@ -99,6 +105,7 @@ module pFIO_MultiLayerServerMod
       integer, allocatable :: front_node(:)       ! (1:nfront)
       class(AbstractParallelWriter), allocatable :: parallel_writers(:) ! (0:nparallel-1), the writer groups
       integer :: my_writer                        ! the group this rank is a member of, or -1
+      character(len=:), allocatable :: parallel_writer
    contains
       procedure :: start
       procedure :: start_back
@@ -122,8 +129,9 @@ contains
    ! nparallel_writers_per_node: writer slots per node used by writer groups; absent or
    ! negative picks 1 when that leaves a small-collection writer, else 0.
    ! nvirtual_nodes: lets a server on one node act as that many nodes (tests).
+   ! parallel_writer: file format of the writer groups, see DEFAULT_PARALLEL_WRITER.
    function new_MultiLayerServer(server_comm, port_name, nwriter_per_node, with_profiler, max_forward_size_mb, &
-        nparallel_writers_per_node, nvirtual_nodes, rc) result(s)
+        nparallel_writers_per_node, nvirtual_nodes, parallel_writer, rc) result(s)
       type (MultiLayerServer) :: s
       integer, intent(in) :: server_comm
       character(*), intent(in) :: port_name
@@ -132,6 +140,7 @@ contains
       integer, optional, intent(in) :: max_forward_size_mb
       integer, optional, intent(in) :: nparallel_writers_per_node
       integer, optional, intent(in) :: nvirtual_nodes
+      character(*), optional, intent(in) :: parallel_writer
       integer, optional, intent(out) :: rc
 
       integer :: s_rank, s_size
@@ -150,6 +159,10 @@ contains
       nvnodes = 1
       if (present(nvirtual_nodes)) nvnodes = nvirtual_nodes
       _ASSERT(nvnodes >= 1, 'nvirtual_nodes must be at least 1')
+      s%parallel_writer = DEFAULT_PARALLEL_WRITER
+      if (present(parallel_writer)) then
+         if (len_trim(parallel_writer) > 0) s%parallel_writer = trim(parallel_writer)
+      end if
 
       max_mb = DEFAULT_MAX_FORWARD_SIZE_MB
       if (present(max_forward_size_mb)) max_mb = max_forward_size_mb
@@ -323,7 +336,18 @@ contains
          if (g >= 0) members(g, this%back_node(b)) = b
       end do
 
-      allocate(NetCDF4ParallelWriter :: this%parallel_writers(0:this%nparallel-1))
+      select case (this%parallel_writer)
+      case ('netcdf4')
+         allocate(NetCDF4ParallelWriter :: this%parallel_writers(0:this%nparallel-1))
+      case ('adios2')
+#ifdef PFIO_HAS_ADIOS2
+         allocate(ADIOS2ParallelWriter :: this%parallel_writers(0:this%nparallel-1))
+#else
+         _FAIL('parallel_writer adios2 needs MAPL built with ADIOS2')
+#endif
+      case default
+         _FAIL('unknown parallel_writer '//this%parallel_writer//'; use netcdf4 or adios2')
+      end select
       do g = 0, this%nparallel-1
          call this%parallel_writers(g)%initialize(g, members(g,:))
       end do
