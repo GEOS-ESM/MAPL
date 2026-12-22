@@ -67,11 +67,7 @@ contains
          child_driver = GriddedComponentDriver(child_user_gc)
          ! Whole-object copy is safe here: component_spec is still its
          ! default (unpopulated) value; SetServices fills it later.
-#ifndef __GFORTRAN__
          child_meta = OuterMetaComponent(child_outer_gc, child_driver, hconfig=total_hconfig)
-#else
-         call ridiculous(child_meta, OuterMetaComponent(child_outer_gc, child_driver, hconfig=total_hconfig))
-#endif
          ! Pass this%hierarchy_id down explicitly, so the
          ! child's own local_graph shares this component's hierarchy
          ! rather than requesting a fresh one of its own.
@@ -103,16 +99,6 @@ contains
       _RETURN(_SUCCESS)
 
    contains
-
-#ifdef __GFORTRAN__
-
-      subroutine ridiculous(a, b)
-         type(OuterMetaComponent), intent(out) :: a
-         type(OuterMetaComponent), intent(in) :: b
-
-         a = b
-      end subroutine ridiculous
-#endif
 
       subroutine set_is_generic(gridcomp, flag, rc)
          type(ESMF_GridComp), intent(inout) :: gridcomp
