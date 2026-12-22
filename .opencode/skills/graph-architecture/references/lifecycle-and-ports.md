@@ -37,7 +37,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 2.3, 2.4. Headings keep the old secti
 | File | Sequence |
 |---|---|
 | `initialize_advertise.F90` | `recurse()` (children first) → `self_advertise` → `gb%run_advertise_hook` → `gb%run_reexport_hook` → legacy `process_connections` → `gb%run_activate_hook` → `gb%run_propagate_hook` → `registry%propagate_unsatisfied_imports` → `gb%run_export_propagate_hook` → `registry%propagate_exports` → either `gb%run_populate_state_hook(..., own_only=.true.)` (user-state switch on) or `registry%add_to_states(mode='user')` |
-| `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
+| `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%service_port_connect` (temporary SERVICE support; `graphbuilder-integration.md`), then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
 | `initialize_geom_b.F90` | `gb%run_geometry_hook` |
 | `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_internals` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` |
 | `initialize_graph_freeze.F90` | `gb%run_graph_freeze_hook` (root only) |
@@ -53,8 +53,8 @@ The internal gets no port or mirror of its own.
 
 With the user-state switch off (default) legacy fills the real user states and
 the graph creates, completes and aliases Fields, creates and completes VECTOR
-and BRACKET bundles (`graphbuilder-integration.md`, "Resolution coverage by item class"), and aliases the legacy FieldBundle of a VECTOR,
-SERVICE or BRACKET export (`graphbuilder-integration.md`, "Aliasing the legacy export"); `populate` inserts only completed Fields
+and BRACKET bundles (`graphbuilder-integration.md`, "Resolution coverage by item class"), and aliases the legacy FieldBundle of a VECTOR
+or BRACKET export (`graphbuilder-integration.md`, "Aliasing the legacy export"); `populate` inserts only completed Fields
 (never a bundle). With the switch off it writes only the real import state
 and skips INTERNAL and EXPORT, which legacy filled and its gridcomp holds
 (`populate_one`). At accept_transfer, off: legacy fills
@@ -92,8 +92,9 @@ direct children (`populate_descendants`), each against the forward network;
 below the direct children an import with no producer yet gets no
 own-created fallback, because an ancestor whose connection supplies it
 inserts the right Field and the fallback would replace it. `allocate_internals` allocates each INTERNAL whose
-descriptor is complete by then; an unconnected export stays created, never
-allocated. With the switch on, `populate` also walks the component's
+descriptor is complete by then, and each EXPORT too when the component sets
+`activate_all_exports` (legacy activates and allocates it, consumer or not); any
+other unconnected export stays created, never allocated. With the switch on, `populate` also walks the component's
 export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the
@@ -117,7 +118,10 @@ own empty bundle, and an unconnected export keeps its empty bundle too.
 `allocate_internals` completes a VECTOR internal with its two members, as it
 does a Field internal. With the switch off legacy fills the states and the
 graph adds only Fields. `sync_alias_info` does nothing for a
-bundle alias.
+bundle alias. A SERVICE item is the exception: with the switch on,
+`populate_one` puts its own bundle in both the import and the export
+state (user and outer), as legacy `ServiceClassAspect%add_to_state`
+does, and never walks predecessors.
 
 The graph also fills the **outer** import and export states, the ones the
 parent sees, at `INIT_REALIZE_ACCEPTED` (not accept_transfer: a child's accept_transfer fill runs before the parent's
@@ -165,6 +169,17 @@ level's mirroring step reads child state, or it is needlessly mirrored
 upward. Legacy registry calls and graph hooks both run unconditionally;
 `graph_mode()` only gates whether the graph result feeds the real
 `ESMF_State` (see skill `generic-layer-architecture`, `references/interfaces-and-graph-seam.md`, "`GRAPH_MODE_*`" section).
+
+Activation. With the user-state switch on, `run_activate_hook` also calls
+`graphbuilder_activate_connected_items` (`GraphBuilder_ConnectionMatching_smod.F90`):
+for every Match or Simple connection (connect-all is a MatchConnection) it
+marks the graph's created Field or bundle of each matched destination import
+and of the exact-name source export `ACTIVE`, as legacy `Connection%activate`
+does for its specs. A provider that serves only the exports it finds `ACTIVE`
+(ExtData's `get_active_items`) depends on this, and it runs in
+`INIT_ADVERTISE`, before `INIT_REALIZE_PROVIDED`. `payload_is_created` counts
+`ACTIVE` like `CREATED`: the item is still not realized. Nothing is written
+without the switch, and an unconnected export stays `CREATED`.
 
 Provider read-back ordering. A provider that learns a value at realize time
 (ExtData, for the regrid method and the ungridded dims of a file variable)

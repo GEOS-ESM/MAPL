@@ -44,7 +44,8 @@ module Test_StateItemCharacteristicSubclasses
    use mapl_HorizontalDimsSpecCharacteristic_mod, only: HorizontalDimsSpecCharacteristic
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_SPECIFIED, &
-        CHARACTERISTIC_STATUS_UNCHECKED, operator(==)
+            CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DELEGATED, &
+            operator(==)
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_HorizontalDimsSpec_mod, only: HorizontalDimsSpec, HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, &
         HORIZONTAL_DIMS_MIRROR, operator(==)
@@ -591,8 +592,7 @@ contains
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(entry%wants_harvest())
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
@@ -623,8 +623,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       call entry%resolve_deferred(defaults, rc=status)
@@ -648,8 +647,7 @@ contains
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call marked%set_waits_for_provider()
+      call marked%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call marked%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertFalse(defaults%has_vert_stagger())
@@ -657,7 +655,7 @@ contains
       call defaults%set_component_scope()
       call marked%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
-      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
 
       call plain%set_status(CHARACTERISTIC_STATUS_DEFERRED)
       call plain%resolve_deferred(defaults, rc=status)
@@ -812,8 +810,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call entry%harvest(handle, first, rc=status)
       @assertEqual(0, status)
       call entry%resolve_deferred(first, rc=status)
@@ -1376,7 +1373,7 @@ contains
       @assertEqual('standard_name convention: Import declares standard_name "surface_pressure" but the connected Export declares none.', unchecked%match_warning(b))
       @assertEqual('', a%match_warning(unchecked))
 
-      call use_validation('{validation_mode: permissive, suppress_standard_name_warnings: true}')
+      call use_validation('{validation_mode: permissive, suppress_field_name_warnings: true}')
       @assertEqual('', a%match_warning(b))
       @assertEqual('', unchecked%match_warning(b))
 
@@ -1872,7 +1869,7 @@ contains
       @assertTrue(a%get_signature() /= b%get_signature())
    end subroutine test_ungridded_dims_get_signature_distinguishes_values
 
-   ! A DEFERRED entry takes the dims the provider recorded on its Field and
+   ! A DELEGATED entry takes the dims the provider recorded on its Field and
    ! becomes SPECIFIED.
    @test
    subroutine test_ungridded_dims_deferred_fills_from_field()
@@ -1889,7 +1886,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(entry%wants_harvest())
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
@@ -1919,7 +1916,7 @@ contains
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertTrue(defaults%get_ungridded_dims() == UngriddedDims([2, 3]))
@@ -1930,7 +1927,7 @@ contains
       @assertTrue(entry%get_ungridded_dims() == UngriddedDims([2, 3]))
    end subroutine test_ungridded_dims_deferred_fills_from_bundle
 
-   ! Recorded empty dims are a value (a 2-D file): the DEFERRED entry takes
+   ! Recorded empty dims are a value (a 2-D file): the DELEGATED entry takes
    ! them and is settled, unlike nothing recorded.
    @test
    subroutine test_ungridded_dims_deferred_takes_recorded_empty()
@@ -1948,7 +1945,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
       @assertTrue(defaults%has_ungridded_dims())
@@ -2964,8 +2961,7 @@ contains
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(entry%wants_harvest())
       defaults = recorded_defaults()
       call entry%harvest(handle, defaults, rc=status)
@@ -2997,11 +2993,10 @@ contains
       call with_grid%set_component_scope()
       call without_grid%set_component_scope()
 
-      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call marked%set_waits_for_provider()
+      call marked%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call marked%resolve_deferred(with_grid, rc=status)
       @assertEqual(0, status)
-      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       @assertFalse(marked%has_vgrid())
       @assertFalse(marked%drop_if_unsupplied(without_grid))
 
@@ -3102,8 +3097,7 @@ contains
       call bare_handle%set(bare, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
 
       nothing = recorded_defaults()
       call entry%harvest(bare_handle, nothing, rc=status)
@@ -3138,8 +3132,7 @@ contains
       call handle%set(bundle, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(entry%wants_harvest())
       defaults = recorded_defaults()
       call entry%harvest(handle, defaults, rc=status)
@@ -3175,8 +3168,7 @@ contains
       call handle%set(field, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       defaults = recorded_defaults()
       call entry%harvest(handle, defaults, rc=status)
       @assertEqual(0, status)
@@ -3201,11 +3193,10 @@ contains
       call with_grid%set_component_scope()
       call without_grid%set_component_scope()
 
-      call marked%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call marked%set_waits_for_provider()
+      call marked%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       call marked%resolve_deferred(with_grid, rc=status)
       @assertEqual(0, status)
-      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(marked%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       @assertFalse(marked%drop_if_unsupplied(without_grid))
    end subroutine test_orientation_marked_ignores_component_grid
 
@@ -3311,8 +3302,7 @@ contains
       call bare_handle%set(bare, rc=status)
       @assertEqual(0, status)
 
-      call entry%set_status(CHARACTERISTIC_STATUS_DEFERRED)
-      call entry%set_waits_for_provider()
+      call entry%set_status(CHARACTERISTIC_STATUS_DELEGATED)
 
       nothing = recorded_defaults()
       call entry%harvest(bare_handle, nothing, rc=status)
@@ -3326,7 +3316,7 @@ contains
       @assertEqual(0, status)
       call entry%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
-      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DEFERRED)
+      @assertTrue(entry%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(entry%drop_if_unsupplied(defaults))
    end subroutine test_orientation_marked_dropped_when_none_recorded
 

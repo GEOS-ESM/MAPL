@@ -2,15 +2,17 @@
 ! CharacteristicStatus: status value every StateItemCharacteristic
 ! (StateItemCharacteristic.F90) carries (docs/graph/characteristics.md).
 !
-! Five values only: INVALID (no meaningful value yet, the
+! Six values only: INVALID (no meaningful value yet, the
 ! default-constructed state), SPECIFIED (fully resolved/authoritative),
 ! MIRRORED (not yet resolved, will be made to match a source once
 ! connected), UNCHECKED (connection allowed without reconciliation despite
 ! a known/possible mismatch - an explicit, dangerous opt-out that MUST
-! remain diagnostically distinguishable from SPECIFIED/MIRRORED), and
+! remain diagnostically distinguishable from SPECIFIED/MIRRORED),
 ! DEFERRED (processing deferred to a known, later point - distinct from
 ! INVALID, which implies "not yet touched" with no known future resolution
-! point). There is deliberately no ERROR/CONFLICT value: a reconciliation
+! point; a default may fill it), and DELEGATED (the spec marked it
+! `deferred`: only the value harvested from the created item may fill it,
+! never a default). There is deliberately no ERROR/CONFLICT value: a reconciliation
 ! failure that detection/mutator code cannot resolve is reported as an
 ! ordinary rc/_FAIL error at the call site, not encoded as a status.
 !
@@ -31,6 +33,7 @@ module mapl_CharacteristicStatus_mod
    public :: CHARACTERISTIC_STATUS_MIRRORED
    public :: CHARACTERISTIC_STATUS_UNCHECKED
    public :: CHARACTERISTIC_STATUS_DEFERRED
+   public :: CHARACTERISTIC_STATUS_DELEGATED
 
    type :: CharacteristicStatus
       private
@@ -48,6 +51,7 @@ module mapl_CharacteristicStatus_mod
    type(CharacteristicStatus), parameter :: CHARACTERISTIC_STATUS_MIRRORED   = CharacteristicStatus(2)
    type(CharacteristicStatus), parameter :: CHARACTERISTIC_STATUS_UNCHECKED  = CharacteristicStatus(3)
    type(CharacteristicStatus), parameter :: CHARACTERISTIC_STATUS_DEFERRED   = CharacteristicStatus(4)
+   type(CharacteristicStatus), parameter :: CHARACTERISTIC_STATUS_DELEGATED = CharacteristicStatus(5)
 
    interface operator(==)
       module procedure status_equal
@@ -81,6 +85,7 @@ contains
       case (2); name = 'MIRRORED'
       case (3); name = 'UNCHECKED'
       case (4); name = 'DEFERRED'
+      case (5); name = 'DELEGATED'
       case default; name = 'UNKNOWN'
       end select
    end function status_to_string

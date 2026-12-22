@@ -22,7 +22,7 @@
 ! opposite (UP and DOWN), match_warning says the data are copied in the
 ! export's level order. The entry records whether its grid came from the
 ! item itself (grid_known), so the component's grid cannot replace it.
-! A marked entry ignores the component and takes the provider's record
+! A DELEGATED entry ignores the component and takes the provider's record
 ! once; a directionless side orders no data, so it never conflicts.
 !
 ! An orientation-only difference on a Field or a VECTOR is a
@@ -35,7 +35,8 @@ module mapl_VerticalOrientationCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
    use mapl_CharacteristicStatus_mod, only: operator(==), operator(/=), &
-        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
+        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
+        CHARACTERISTIC_STATUS_DELEGATED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
@@ -72,8 +73,8 @@ module mapl_VerticalOrientationCharacteristic_mod
       logical :: directionless = .false.
       ! Built from the item's own grid; the component's grid is not consulted.
       logical :: grid_known = .false.
-      logical :: waits_for_provider = .false.
-      logical :: from_component_default = .false.
+      ! The value came from a default or the harvest, not a declaration.
+      logical :: filled_in = .false.
       character(:), allocatable :: recorded_conflict
    contains
       procedure, nopass :: get_kind => orientation_get_kind
@@ -90,7 +91,6 @@ module mapl_VerticalOrientationCharacteristic_mod
       procedure :: harvest => orientation_harvest
       procedure :: wants_harvest => orientation_wants_harvest
       procedure :: resolution_conflict => orientation_resolution_conflict
-      procedure :: set_waits_for_provider
       procedure :: get_direction
       procedure :: is_directionless
    end type VerticalOrientationCharacteristic
@@ -280,22 +280,14 @@ contains
       _UNUSED_DUMMY(this)
    end function orientation_is_structural
 
-   subroutine set_waits_for_provider(this)
-      class(VerticalOrientationCharacteristic), intent(inout) :: this
-
-      this%waits_for_provider = .true.
-   end subroutine set_waits_for_provider
-
-   ! A marked DEFERRED entry, and a declared SPECIFIED one to check it
-   ! against the record. What a marked entry took is the provider's.
+   ! A DELEGATED entry, and a declared SPECIFIED one to check it against the
+   ! record. What a DELEGATED entry took is the provider's.
    logical function orientation_wants_harvest(this) result(wants)
       class(VerticalOrientationCharacteristic), intent(in) :: this
 
-      wants = (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED .and. &
-           this%waits_for_provider) .or. &
+      wants = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
            (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED .and. &
-           .not. this%from_component_default .and. &
-           .not. this%waits_for_provider)
+           .not. this%filled_in)
    end function orientation_wants_harvest
 
    ! An explicit alignment keeps its value and only learns from the
@@ -313,7 +305,7 @@ contains
       end if
 
       _RETURN_IF(defaults%is_harvest_scope())
-      _RETURN_IF(this%waits_for_provider)
+      _RETURN_IF(this%get_status() == CHARACTERISTIC_STATUS_DELEGATED)
       _RETURN_UNLESS(defaults%has_vgrid())
 
       if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
@@ -325,7 +317,7 @@ contains
             this%directionless = .true.
          end if
          this%grid_known = .true.
-         this%from_component_default = .true.
+         this%filled_in = .true.
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       else if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
          _RETURN_IF(this%grid_known)
@@ -346,14 +338,14 @@ contains
 
       call defaults%get_vert_direction(recorded, recorded_directionless)
 
-      if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
-         if (.not. this%waits_for_provider) return
+      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
          this%direction = recorded
          this%directionless = recorded_directionless
          this%grid_known = .true.
+         this%filled_in = .true.
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       else if (this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED) then
-         if (this%from_component_default .or. this%waits_for_provider) return
+         if (this%filled_in) return
          if (this%directionless .or. recorded_directionless) return
          if (.not. (is_up_or_down(this%direction) .and. &
               is_up_or_down(recorded))) return
@@ -363,17 +355,16 @@ contains
       end if
    end subroutine take_recorded
 
-   ! Harvest-scope defaults lack the component's grid, so only a marked
+   ! Harvest-scope defaults lack the component's grid, so only a DELEGATED
    ! entry, on a recorded NONE, may be dropped there.
    logical function orientation_drop_if_unsupplied(this, defaults) result(drop)
       class(VerticalOrientationCharacteristic), intent(in) :: this
       type(CharacteristicDefaults), intent(in) :: defaults
 
       drop = .false.
-      if (this%get_status() /= CHARACTERISTIC_STATUS_DEFERRED) return
-      if (this%waits_for_provider) then
+      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
          drop = recorded_no_vertical_dim(defaults)
-      else
+      else if (this%get_status() == CHARACTERISTIC_STATUS_DEFERRED) then
          drop = .not. defaults%is_harvest_scope() .and. &
               .not. defaults%has_vgrid()
       end if
@@ -407,7 +398,7 @@ contains
 
       _RETURN_UNLESS(this%wants_harvest())
 
-      if (this%waits_for_provider) then
+      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
          call harvest_recorded_stagger(handle, defaults, _RC)
       end if
       call get_recorded_vgrid(handle, vgrid, _RC)

@@ -12,6 +12,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
+- MAPL3G graph mode: a typekind can be marked deferred
+  (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
+  an internal, so the graph takes the typekind the component records on the
+  item in its own phase. The statistics components use it for their
+  internals and exports, which fixes the typekind mismatch of
+  `TimeAverage` and the other time statistics in graph mode.
+  `MAPL_FieldGet` of a typekind nobody recorded now returns the mirror
+  sentinel instead of failing.
+- MAPL3G graph mode: ExtData declares its exports with the vertical grid,
+  vertical stagger and vertical alignment marked deferred, as it already
+  did for the ungridded dimensions, so the graph takes what ExtData records
+  on the export once it has read the file. Before, a 3-D or staggered
+  variable could not connect to an import that declares a vertical
+  dimension.
+- MAPL3G graph mode: `misc: activate_all_exports` now allocates the
+  component's exports at realize-accepted time, as legacy does, whether or
+  not anything consumes them. The component test `case18` (a vector
+  ExtData export the graph cannot yet connect) therefore moves to the
+  graph-mode known failures: it passed before only because nothing was
+  compared.
+- MAPL3G graph mode: a connection now marks the items it matches `ACTIVE`
+  (both ends, connect-all included), as legacy `Connection%activate` does, so
+  that a provider which serves only active exports, such as ExtData, sees
+  them. A created item that is `ACTIVE` still counts as created.
+- MAPL3 graph layer: temporary, limited support for SERVICE items
+  (`class: service`), so a GEOS component with a service finds its bundle
+  in graph mode. Each subscriber's INTERNAL fields named in `items:` are
+  shared in place in its own bundle and the provider's, which appear in
+  both the import and export state. A member on another grid or vertical
+  grid, a member with ungridded dimensions, a duplicate member name or a
+  component subscribing to itself is an error at connect. Units and
+  typekind are not compared. SERVICE is being retired in favor of
+  callbacks, and this support is deleted with it. Legacy (registry) mode
+  is unchanged.
+- Added the `mapl:` configuration key `callback_interfaces`, which names
+  the callback registration file (#5600). A configured file that is missing
+  is an error at start-up; without the key MAPL reads
+  `./callback_interfaces.yaml` and tolerates it missing, as before. MAPL
+  installs `geos_callback_interfaces.yaml` from GEOS_FieldDictionary to
+  `etc/` when that checkout has it, the way it installs
+  `geos_field_dictionary.yaml`.
+- Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
+  tests: `graph_mode:` is inserted under `mapl:` in each case's
+  configuration. Variants listed in
+  `tests/MAPL3G_Component_Testing_Framework/test_cases/graph_mode_known_failures.txt`
+  are labelled `PENDING`; the others are `ESSENTIAL`.
 - MAPL3 graph layer (off by default; selected with `mapl: graph_mode`):
   explicit deferred markers (`ungridded_dims`, `vertical_dim_spec`,
   `vertical_grid`, `vertical_alignment` set to `deferred`) let an item take
@@ -139,9 +185,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name), so a service provider could not tell the subscribed fields apart except
   through their `standard_name`. The data is shared with the subscriber's item,
   as before. `FieldClassAspect%add_to_bundle` has a new optional `name` argument.
+- Added mapl config option `suppress_field_name_warnings` to suppress warnings when standard and short-names are not in field dictionary
 
 ### Changed
 
+- Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
   `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
   `PrimaryExport` sets the bracket `interpolation_weights` to
@@ -331,6 +379,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Profiler (`AdvancedMeter`): add the NAG per-DSO OpenMP initialization workaround in `new_AdvancedMeter` (from #5390).
   - NCIO: skip incomplete placeholder fields in checkpoint read/write, strip `::` prefixes when writing bundle variables, and record the `from_bundle` attribute via `ESMF_Info` (from #5477, #5495).
   - LocStream (`MAPL_LocStreamMod`): guard `Local_GeoLocation` association in `LocStreamGet` under `__GFORTRAN__` for `tilelons` and `tilelats` (from #4901).
+- Fixed three small cleanups from the MAPL3 graph work (#5625):
+  `Test_TimeVariance.pf` is now built and run by `MAPL.statistics.tests`;
+  `Test_AspectMap.pf` `test_copy` no longer calls `ftn_end` on a
+  non-target map; source comments name `HierarchyGraph_DemandDrivenUpdate`
+  instead of the old `ComponentGraph_DemandDrivenUpdate`.
+- `MakeDirectory`, `RemoveDirectory` and `RemoveFile` in `utils/OS.F90` no
+  longer build unquoted `mkdir`/`rmdir`/`rm` shell commands for
+  `execute_command_line` (GEOS-ESM/MAPL#5464). They call C `mkdir`, `rmdir`
+  and `unlink` directly (`bind(C)`), so paths containing spaces or shell
+  metacharacters work and no shell is forked. `force` keeps its meaning
+  (`mkdir -p` / `rm -f` semantics). The root-only `make_directory` helper in
+  `CapDriver.F90` was removed in favor of calling `mapl_MakeDirectory` on the
+  root process directly. `test_DirPath.pf`, `pfio_ctest_io.F90` and the
+  `raw_bw` benchmark now use the OS utilities instead of shelling out, and
+  `test_OS.pf` gained coverage of the whole OS API.
+
+- Fixed `FileLock.acquire` (GEOS-ESM/MAPL#5461): it checked `OSError.errno` on the
+  class instead of the caught exception, so a held lock raised immediately
+  instead of waiting. Also fixed the `IOerror` typo in `python/MAPL/exp.py`, the
+  silent exit on tile input in `apps/split_restart.py`, the deprecated
+  `MPI_Type_extent` in `MpiMutex`, and a dead assignment in `MpiMutex.release`
+  (GEOS-ESM/MAPL#5465).
+- Initialized `ExtDataSample%exact` to `.false.` (and `time_interpolation` to `.true.`) in `ExtDataSample.F90` type definition and `set_defaults()`, fixing non-deterministic `MAPL_UNDEF` fill values when an ExtData YAML export omits `sample:` (also fixed on `release/v2` in #5575).
+- Distinguished provider-delegated graph characteristics (`DELEGATED`) from deferred characteristics eligible for component defaults (`DEFERRED`), preventing component defaults from filling explicit deferred markers for ungridded dimensions, vertical stagger, vertical grid, and vertical orientation (GEOS-ESM/MAPL#5640).
 - Fixed `CubedSphereGeomSpec` equality, which compared the Schmidt
   factors with `/=` joined by `.and.` (so two different stretched grids
   could compare equal and identical ones unequal), and
@@ -620,9 +692,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `infrastructure/geom/Mesh/raster_to_mesh/CMakeLists.txt` and `SHARED` to
   `MAPL.Apps.tests.acg3` in `apps/tests/acg3/CMakeLists.txt`, and replaced
   the stale `MAPL.shared` dependency with `MAPL.utils` and `MAPL.enums`.
+- Fix bugs in ACG that generated AddSpec calls without arguments.
+
+- Updated the bracket `interpolation_weights` in the `ProtoExtDataBracketGridComp` test gridcomp and in `test_bracket_expression_interpolates_before_evaluating` to the `[offset, scale, alpha]` layout introduced by the ExtData time interpolation change, which left `MAPL.generic.components` and `MAPL.generic.scenarios.shard0` to `shard5` failing (#5641).
 
 ### Removed
 
+- Removed the stale top-level `udunits2f/` copy; the build uses
+  `utils/udunits2f/` (GEOS-ESM/MAPL#5465).
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
   `make_file_metadata`/`make_gridded_dims`/`make_variable_attributes`,
   `MaplGeom%get_factory()`, and `VerticalGridManager%find_factory_for_spec`

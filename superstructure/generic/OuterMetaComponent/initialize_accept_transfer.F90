@@ -52,6 +52,7 @@ contains
       ! import would otherwise look resolved but have no bindings.
       call gb%run_connect_hook(this, callback_failures=callback_failures)
       call fail_on_callback_reports(callback_failures, _RC)
+      call gb%service_port_connect(this, _RC)
       ! After run_connect_hook (sibling exports are advertised) and before
       ! propagate_exports. A problem in an expression is fatal in every
       ! validation mode.

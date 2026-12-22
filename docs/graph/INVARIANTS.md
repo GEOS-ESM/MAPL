@@ -29,7 +29,7 @@ Every rule was checked against the source when the page was written; the rules a
 2. **GEOS code and YAML must work in both modes.**
    This holds for every GEOS-facing change (owner decision, 2026-12-10), not only for items the graph newly handles; otherwise GEOS would have to be changed twice.
    A feature that makes a component behave differently depending on the mode is a cost; avoid it.
-   Example: AERO States are filled by user code in legacy mode, so the graph carries them as opaque pass-through now; the callback port waits until legacy is retired.
+   Example: AERO States are filled by user code in legacy mode, so the graph carries them as opaque pass-through now; AERO States (STATE and FIELDBUNDLE) are carried as opaque pass-through ([#5613](https://github.com/GEOS-ESM/MAPL/issues/5613)).
    Callbacks are the exception by design (rule 21): they exist only in graph mode.
    - *Why:* avoid unnecessary and repeated code changes in external repositories.
 3. **Nothing legacy is disabled or deleted until the graph work is on `develop` and client code (GEOSgcm, GEOShs, ...) builds and passes its tests in graph mode.**
@@ -100,8 +100,10 @@ Every rule was checked against the source when the page was written; the rules a
     The marker is allowed on plain exports and internals.
     Imports and expression exports may not have any such marker.
     A concrete conflict between two values is an error.
-    - *Today:* the marker is `DEFERRED` plus a separate flag (`waits_for_provider`) in the code.
-      A distinct status for it is planned: [#5604](https://github.com/GEOS-ESM/MAPL/issues/5604).
+    - *Today:* the marker is the status `DELEGATED`
+      (`CHARACTERISTIC_STATUS_DELEGATED`); it replaced the flag
+      `waits_for_provider`.
+      Only a value harvested from the created item fills it, never a default.
 14. **Graph code reaches ESMF Info only through the MAPL setters and getters** (`MAPL_FieldSet/Get`, `MAPL_FieldBundleSet/Get`, `MAPL_StateSet/Get`).
     Info keys must match legacy so History and user code are unaffected.
     If a setter lacks an argument, add it to the setter.
@@ -176,7 +178,7 @@ Every rule was checked against the source when the page was written; the rules a
     `_FAIL` is for genuine errors only.
     - *Why:* one bad connection must not abort the wiring of the others, and the log must tell "not built yet" from "never possible".
 28. **One validation-mode surface.**
-    The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_standard_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
+    The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_field_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
     - *Why:* different parts of the graph must not apply different strictness to the same mismatch.
 29. **The three graph-mode settings are set together, once, from one key, before any hierarchy exists.**
     They are the mode, whether the graph owns the user States, and whether extensions are materialized (`mapl_GraphModeConfig_mod`).

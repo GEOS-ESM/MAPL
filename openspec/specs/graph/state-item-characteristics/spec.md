@@ -380,7 +380,7 @@ Two different SPECIFIED standard names SHALL need an extension only in
 strict validation mode, where `build_transform` reports the pair
 incompatible. In permissive mode (the default) the pair SHALL match, and
 `match_warning` SHALL return a warning naming both names, unless
-`suppress_standard_name_warnings` is set. An UNCHECKED export meeting a
+`suppress_field_name_warnings` is set. An UNCHECKED export meeting a
 SPECIFIED import SHALL also warn, in either mode. A FIELD and a BRACKET
 carry the kind.
 
@@ -396,5 +396,6 @@ carry the kind.
   `BUILD_TRANSFORM_INCOMPATIBLE`
 
 #### Scenario: Suppressed warnings
-- **WHEN** `suppress_standard_name_warnings` is set
-- **THEN** `match_warning` returns `''` for every standard-name pair
+- **WHEN** `suppress_field_name_warnings` is set
+- **THEN** `match_warning` returns `''` for every standard-name and
+  short-name pair

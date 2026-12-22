@@ -348,9 +348,11 @@ advection: various physics components declare their constituents as
 friendly to advection, and `PHYS` aggregates them into the bundle that
 the dynamical core imports.
 
-SERVICE is being replaced by a limited port that can be retired, plus
-callbacks (owner decision 2026-12-04; see the plan task
-`C2-service-exports` in `docs/graph/plans/separation-of-concerns.md`). A
+SERVICE is being retired in favor of callbacks. Until every GEOS use has
+moved to callbacks or explicit imports, the graph layer gets temporary,
+limited SERVICE support that is written to be deleted (owner decision
+2026-12-04; plan task `C2-service-exports` in
+`docs/graph/plans/separation-of-concerns.md`; GitHub issue #5597). A
 callback is a State a component exports, with a written contract; it is not a
 `StateItem` flag, and today it works only between components on the same
 grid.

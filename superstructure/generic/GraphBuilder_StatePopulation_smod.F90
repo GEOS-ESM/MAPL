@@ -269,6 +269,22 @@ contains
       end if
 
       owns = graph_populates_user_states()
+      ! The node's own bundle, never a predecessor's: no edge feeds it.
+      if (service_port_in_both_states(graph, item_id)) then
+         _RETURN_UNLESS(owns)
+         call get_item_if_materialized(graph, item_id, field, bundle, &
+              item_kind, found, _RC)
+         _RETURN_UNLESS(found)
+         call get_target_substate(multi_state, ESMF_STATEINTENT_IMPORT, &
+              short_name, substate, inner_name, _RC)
+         call insert_alias(graph, item_id, substate, inner_name, item_kind, &
+              field, bundle, _RC)
+         call get_target_substate(multi_state, ESMF_STATEINTENT_EXPORT, &
+              short_name, substate, inner_name, _RC)
+         call insert_alias(graph, item_id, substate, inner_name, item_kind, &
+              field, bundle, _RC)
+         _RETURN(_SUCCESS)
+      end if
       if (state_intent == ESMF_STATEINTENT_INTERNAL .and. .not. owns) then
          _RETURN(_SUCCESS)
       end if
@@ -538,8 +554,10 @@ contains
    end function node_is_internal
 
    ! Completes and allocates every INTERNAL Field of this component that is
-   ! still only created and whose descriptor is complete by now. One whose
-   ! descriptor is still incomplete stays created.
+   ! still only created and whose descriptor is complete by now, and every
+   ! EXPORT too when activate_all_exports is set (legacy activates and
+   ! allocates it, with or without a consumer). One whose descriptor is still
+   ! incomplete stays created.
    module subroutine graphbuilder_allocate_internals(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
@@ -555,8 +573,9 @@ contains
       graph => this%get_component_graph()
       spec => this%get_component_spec()
       call collect_spec_entries(graph, spec%var_specs, &
-           want_import=.false., want_export=.false., want_internal=.true., &
-           entries=entries)
+           want_import=.false., &
+           want_export=spec%misc%activate_all_exports, &
+           want_internal=.true., entries=entries)
       do i = 1, size(entries)
          ! prepare_created_field takes a non-pointer NodeId.
          if (.not. associated(entries(i)%id_ptr)) cycle

@@ -70,10 +70,11 @@ module Test_GraphBuilderMaterializeGate
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, &
-        CHARACTERISTIC_STATUS_DEFERRED, operator(==)
+         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_DELEGATED, &
+         operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, GEOMETRY_CHARACTERISTIC_KIND, &
-        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
+        UNGRIDDED_DIMS_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND, &
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, &
         VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
@@ -85,6 +86,7 @@ module Test_GraphBuilderMaterializeGate
         mapl_BasicVerticalGridSpec
    use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
    use mapl_UngriddedDimsCharacteristic_mod, only: UngriddedDimsCharacteristic
+   use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
    use mapl_VerticalStaggerCharacteristic_mod, only: &
         VerticalStaggerCharacteristic
@@ -431,9 +433,8 @@ contains
    end subroutine test_materialize_extensions_enabled_creates_real_field
 
    ! A BRACKET export -> FIELD import pairing reaches the narrowed export-side
-   ! gate and is NOT reported as unsupported_item_class - unlike a SERVICE
-   ! export (test_exact_match_service_without_alias_reported_unsupported
-   ! below) or a VECTORBRACKET export, which still correctly fail. Units/typekind
+   ! gate and is NOT reported as unsupported_item_class - unlike a
+   ! VECTORBRACKET export, which still correctly fails. Units/typekind
    ! match on both sides, isolating the shape axis exactly as the synthetic-node test
    ! test_bracket_to_field_mismatch_builds_interpolation_chain in
    ! Test_ExtensionResolution.pf does. Lives in
@@ -3231,7 +3232,7 @@ contains
    end subroutine test_harvest_declared_equal_ungridded_dims_pass
 
    ! Nothing recorded, or an export the component never realized, changes
-   ! nothing: a deferred item stays deferred (freeze fails it) and a
+   ! nothing: a delegated item stays delegated (freeze fails it) and a
    ! declared one stays as declared.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_harvest_ungridded_dims_nothing_recorded_changes_nothing(this)
@@ -3392,7 +3393,7 @@ contains
       class is (UngriddedDimsCharacteristic)
          @assertTrue(characteristic%get_ungridded_dims() == expected)
          @assertTrue(expect_deferred .eqv. &
-              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+               (characteristic%get_status() == CHARACTERISTIC_STATUS_DELEGATED))
       class default
          @assertTrue(.false.)
       end select
@@ -3439,6 +3440,225 @@ contains
          @assertEqual(0, held%get_num_ungridded())
       end if
    end subroutine check_provider_dims
+
+   ! Provider read-back of the typekind, set up as for the ungridded dims
+   ! above. A deferred item takes the typekind its provider records on the
+   ! item the graph put in its export state; with nothing recorded it stays
+   ! DEFERRED. `expected` is the label held afterwards.
+   subroutine check_provider_typekind(name, provider_kind, record, recorded, &
+        expect_deferred, expected)
+      character(*), intent(in) :: name
+      integer, intent(in) :: provider_kind
+      logical, intent(in) :: record, expect_deferred
+      type(ESMF_TypeKind_Flag), intent(in) :: recorded
+      character(*), intent(in) :: expected
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(NodeId), pointer :: export_id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+      class(StateItemCharacteristic), allocatable :: characteristic
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Field) :: field
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 343, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      var_spec%typekind_deferred = .true.
+      if (provider_kind == PROVIDER_BUNDLE) then
+         var_spec%itemType = MAPL_STATEITEM_BRACKET
+      else
+         var_spec%itemType = MAPL_STATEITEM_FIELD
+      end if
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call gb%populate_state(meta, states, status, own_only=.true.)
+      @assertEqual(0, status)
+      if (record) then
+         if (provider_kind == PROVIDER_BUNDLE) then
+            call ESMF_StateGet(states%exportState, 'E', bundle, rc=status)
+            @assertEqual(0, status)
+            call MAPL_FieldBundleSet(bundle, typekind=recorded, rc=status)
+            @assertEqual(0, status)
+         else
+            call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+            @assertEqual(0, status)
+            call MAPL_FieldSet(field, typekind=recorded, rc=status)
+            @assertEqual(0, status)
+         end if
+      end if
+
+      call gb%harvest_deferred(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'E'))
+      @assertTrue(associated(export_id))
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+      class default
+         @assertTrue(.false.)
+         return
+      end select
+      call descriptor%get_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, characteristic, rc=status)
+      @assertEqual(0, status)
+      select type (characteristic)
+      class is (TypeKindCharacteristic)
+         @assertTrue(expect_deferred .eqv. &
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+         @assertEqual(expected, characteristic%get_type_kind())
+      class default
+         @assertTrue(.false.)
+      end select
+   end subroutine check_provider_typekind
+
+   ! A deferred item takes the typekind its provider records on the
+   ! memberless bundle.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_typekind_from_memberless_bundle(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_bundle', PROVIDER_BUNDLE, record=.true., &
+           recorded=ESMF_TYPEKIND_R8, expect_deferred=.false., expected='R8')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_typekind_from_memberless_bundle
+
+   ! The same for a Field export, here an integer kind a component sets.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_reads_typekind_from_field_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_field', PROVIDER_FIELD, record=.true., &
+           recorded=ESMF_TYPEKIND_I4, expect_deferred=.false., expected='I4')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_reads_typekind_from_field_export
+
+   ! Nothing recorded leaves the entry DEFERRED, for freeze to report.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_harvest_leaves_typekind_deferred_when_unrecorded(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_provider_typekind('tk_none', PROVIDER_FIELD, record=.false., &
+           recorded=ESMF_TYPEKIND_R4, expect_deferred=.true., expected='')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_harvest_leaves_typekind_deferred_when_unrecorded
+
+   ! activate_all_exports: legacy activates and allocates every export of the
+   ! component, whether or not anything consumes it. The graph allocates the
+   ! export Field at realize-accepted time only when the flag is set.
+   subroutine check_activate_all_exports(name, activate, expect_allocated)
+      character(*), intent(in) :: name
+      logical, intent(in) :: activate, expect_allocated
+
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ESMF_GridComp) :: gc
+      type(VariableSpec) :: var_spec
+      type(GriddedComponentDriver), pointer :: driver
+      type(MultiState) :: states
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: field
+      type(ESMF_FieldStatus_Flag) :: field_status
+      type(MAPL_StateItemAllocation) :: alloc
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+      call GeomSetId(geom, 344, rc=status)
+      @assertEqual(0, status)
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.true.)
+      call make_outer_meta(name, gc, meta, _RC)
+      spec => meta%get_component_spec()
+      spec%misc%activate_all_exports = activate
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      var_spec%units = 'm'
+      var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      var_spec%itemType = MAPL_STATEITEM_FIELD
+      var_spec%geom = geom
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, _RC)
+
+      driver => meta%get_user_gc_driver()
+      states = driver%get_states()
+      call gb%populate_state(meta, states, status, own_only=.true.)
+      @assertEqual(0, status)
+
+      call gb%allocate_internals(meta, rc=status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_graph_owns_user_states(.false.)
+      @assertEqual(0, status)
+
+      call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldGet(field, status=field_status, rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldGet(field, allocation_status=alloc, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(expect_allocated .eqv. &
+           (alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED))
+      @assertTrue(expect_allocated .eqv. &
+           (field_status == ESMF_FIELDSTATUS_COMPLETE))
+   end subroutine check_activate_all_exports
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_activate_all_exports_allocates_unconsumed_export(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_activate_all_exports('aae_on', activate=.true., &
+           expect_allocated=.true.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_activate_all_exports_allocates_unconsumed_export
+
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_export_stays_created_without_activate_all_exports(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_activate_all_exports('aae_off', activate=.false., &
+           expect_allocated=.false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_export_stays_created_without_activate_all_exports
 
    ! Provider read-back of the vertical stagger, set up as for the ungridded
    ! dims above. The helper checks the harvested descriptor entry and whether
@@ -3642,7 +3862,7 @@ contains
             @assertEqual(expected%to_string(), held%to_string())
          end if
          @assertTrue(expect_deferred .eqv. &
-              (characteristic%get_status() == CHARACTERISTIC_STATUS_DEFERRED))
+              (characteristic%get_status() == CHARACTERISTIC_STATUS_DELEGATED))
       class default
          @assertTrue(.false.)
       end select
@@ -3747,7 +3967,7 @@ contains
            characteristic, rc=status)
       @assertEqual(0, status)
       @assertTrue(characteristic%get_status() == &
-           CHARACTERISTIC_STATUS_DEFERRED)
+          CHARACTERISTIC_STATUS_DELEGATED)
       @assertTrue(descriptor%has_characteristic( &
            VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
 
@@ -4812,14 +5032,40 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_alias_vector_export_aliases_bundle
 
-   ! Switch OFF, a SERVICE export is aliased like any other bundle.
+   ! Switch OFF, a SERVICE pair is left to service_port_connect: the export
+   ! keeps its own graph bundle, even though legacy put one in the user
+   ! export state, and the pair is reported neither unresolved nor
+   ! unsupported.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_alias_service_export_aliases_bundle(this)
+   subroutine test_service_port_export_keeps_graph_bundle(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call check_bundle_alias(BUNDLE_SERVICE)
+      type(OuterMetaComponent), pointer :: p_meta, src_meta
+      type(ESMF_FieldBundle) :: legacy_bundle
+      type(GraphResolutionEntryVector) :: unresolved, unsupported
+      logical :: is_bundle, aliased
+      integer :: status, st_n, n_unresolved, n_unsupported
+
+      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_graph_owns_user_states(.false.)
+      call make_bundle_alias_fixture(BUNDLE_SERVICE, p_meta, src_meta, &
+           legacy_bundle, unresolved, unsupported, status)
+      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      @assertEqual(0, status)
+
+      call get_node_bundle_aliased(src_meta, legacy_bundle, is_bundle, &
+           aliased, st_n)
+      n_unresolved = unresolved%size()
+      n_unsupported = unsupported%size()
+      @assertEqual(0, st_n)
+      @assertEqual(0, n_unresolved)
+      @assertEqual(0, n_unsupported)
+      @assertTrue(is_bundle)
+      @assertFalse(aliased)
+
       _UNUSED_DUMMY(this)
-   end subroutine test_alias_service_export_aliases_bundle
+      _UNUSED_DUMMY(p_meta)
+   end subroutine test_service_port_export_keeps_graph_bundle
 
    ! Switch OFF, a BRACKET export into a FIELD import: the connection goes
    ! through the extension chain (shape mismatch), and the chain input is the
@@ -4990,17 +5236,15 @@ contains
    end subroutine count_node_bundle_members
 
    ! Switch OFF, a SERVICE pair with legacy having left no item to alias:
-   ! only FIELD (and, for a chain, VECTOR and BRACKET) can be created, so the
-   ! pair is reported as unsupported_item_class:SERVICE.
+   ! the pair needs no created payload, so nothing is reported unsupported.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_exact_match_service_without_alias_reported_unsupported(this)
+   subroutine test_service_port_pair_without_legacy_not_unsupported(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: p_meta, src_meta
       type(ESMF_FieldBundle) :: legacy_bundle
       type(GraphResolutionEntryVector) :: unresolved, unsupported
-      type(GraphResolutionEntry), pointer :: entry
-      integer :: status, st_e, n_unsupported
+      integer :: status, n_unsupported
 
       call set_graph_mode(GRAPH_MODE_GRAPH)
       call set_graph_owns_user_states(.false.)
@@ -5010,17 +5254,12 @@ contains
       @assertEqual(0, status)
 
       n_unsupported = unsupported%size()
-      @assertEqual(1, n_unsupported)
-      if (n_unsupported == 1) then
-         entry => unsupported%at(1, st_e)
-         @assertEqual(0, st_e)
-         @assertEqual('unsupported_item_class:SERVICE', entry%reason)
-      end if
+      @assertEqual(0, n_unsupported)
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(p_meta)
       _UNUSED_DUMMY(src_meta)
-   end subroutine test_exact_match_service_without_alias_reported_unsupported
+   end subroutine test_service_port_pair_without_legacy_not_unsupported
 
    ! Switch OFF, a propagated (qualified) VECTOR export: the bundle is in the
    ! user export state of the producing component, found by the port walk.
@@ -5312,7 +5551,7 @@ contains
    end subroutine find_expression_evaluation
 
    ! Fills the two members of the BRACKET export `name` of meta and sets
-   ! the interpolation weights (offset, weight of member 1, of member 2).
+   ! the interpolation weights (offset, scale, alpha).
    subroutine fill_bracket_export(meta, name, member_1, member_2, weights)
       type(OuterMetaComponent), pointer, intent(in) :: meta
       character(*), intent(in) :: name
@@ -5482,8 +5721,8 @@ contains
       @assertTrue(result_id%is_valid())
       if (.not. result_id%is_valid()) return
 
-      call fill_bracket_export(src_meta, 'E1', 1., 3., [0., .25, .75])
-      call fill_bracket_export(src_meta, 'E2', 2., 10., [0., .5, .5])
+      call fill_bracket_export(src_meta, 'E1', 1., 3., [0., 1., .75])
+      call fill_bracket_export(src_meta, 'E2', 2., 10., [0., 1., .5])
       pg => p_meta%get_component_graph()
       call pg%update(result_id, rc=status)
       @assertEqual(0, status)

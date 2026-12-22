@@ -37,9 +37,11 @@ module mapl_ExtensionMaterialization_mod
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_BRACKET
+   use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_SERVICE
    use mapl_enums_api, only: MAPL_VectorBasisKind, MAPL_VECTOR_BASIS_KIND_NS
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ALLOCATED
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_CREATED
+   use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ACTIVE
    use mapl_enums_api, only: MAPL_StateItemAllocation, operator(==)
    use ESMF, only: ESMF_Field, ESMF_FieldEmptyCreate, ESMF_FieldGet
    use ESMF, only: ESMF_FieldBundleAdd, ESMF_Info, ESMF_InfoGetFromHost, &
@@ -342,6 +344,7 @@ contains
       type(ESMF_FieldBundle) :: bundle
       type(ESMF_Info) :: info
       type(MAPL_StateItemAllocation) :: alloc_status
+      type(MAPL_FieldBundleType_Flag) :: bundle_type
       integer :: alias_id
 
       payload_is_created = .false.
@@ -365,12 +368,18 @@ contains
          if (status /= 0) return
          if (.not. ESMF_InfoIsPresent(info, &
               key=INFO_INTERNAL_NAMESPACE // KEY_ALLOCATION_STATUS)) return
-         call MAPL_FieldBundleGet(bundle, allocation_status=alloc_status, rc=status)
+         call MAPL_FieldBundleGet(bundle, allocation_status=alloc_status, &
+              fieldBundleType=bundle_type, rc=status)
          if (status /= 0) return
+         ! A SERVICE bundle is ACTIVE from advertise but is never completed.
+         if (bundle_type == MAPL_FIELDBUNDLETYPE_SERVICE) return
       else
          return
       end if
-      payload_is_created = (alloc_status == MAPL_STATEITEM_ALLOCATION_CREATED)
+      ! ACTIVE (a connection wants the item) is still not yet realized.
+      payload_is_created = &
+           (alloc_status == MAPL_STATEITEM_ALLOCATION_CREATED .or. &
+            alloc_status == MAPL_STATEITEM_ALLOCATION_ACTIVE)
    end function payload_is_created
 
    ! Builds a complete field from the node's descriptor and installs it

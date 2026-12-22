@@ -54,8 +54,10 @@ IMPORT nodes of FIELD class when graph mode is not `REGISTRY`, and the empty
 bundle (`create_bundle_extension`) for every VECTOR item and for a BRACKET
 export, whichever way the user-state switch is set. A BRACKET import or
 internal gets none (a bracket exists only for ExtData, as an export).
-Composites, expressions, services, state items and plain FIELDBUNDLEs get
-no payload. A declared name
+Composites, expressions, state items and plain FIELDBUNDLEs get no
+payload. A SERVICE item gets an empty `ACTIVE` SERVICE bundle from the
+temporary SERVICE support (`service_port_create_bundle`), not from
+`create_bundle_extension`. A declared name
 containing `/` gets a Field or bundle named by the part after the last slash.
 `make_characteristics` records a VECTOR's `vector_basis_kind` and component
 names (split from a `(n1,n2) suffix` standard name; none when there is no
