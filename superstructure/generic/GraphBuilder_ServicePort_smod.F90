@@ -127,7 +127,7 @@ contains
       integer :: status
       type(StringVector) :: failures
       type(ConnectionPt) :: src_pt, dst_pt
-      character(:), allocatable :: simple_source_name
+      class(Connection), pointer :: cur_conn => null()
       type(OuterMetaComponent), pointer :: src_meta, dst_meta
       type(ComponentGraph), pointer :: dst_graph
       character(:), allocatable :: message
@@ -156,29 +156,25 @@ contains
    contains
 
       subroutine connect_pair(conn, done, rc)
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
 
          integer :: status
-         type(ConnectionPt) :: source_pt
 
          done = .false.
+         cur_conn => conn
          src_pt = conn%get_source()
          dst_pt = conn%get_destination()
-         if (allocated(simple_source_name)) deallocate(simple_source_name)
-         select type (conn)
-         class is (SimpleConnection)
-            source_pt = conn%get_source()
-            simple_source_name = source_pt%get_esmf_name()
-         end select
 
          src_meta => resolve_qualified_component(this, &
               src_pt%component_name, _RC)
          dst_meta => resolve_qualified_component(this, &
               dst_pt%component_name, _RC)
          dst_graph => dst_meta%get_component_graph()
-         call for_each_matching_import(dst_graph, dst_pt, connect_one, _RC)
+         call for_each_matching_import(dst_graph, dst_pt, connect_one, status)
+         cur_conn => null()
+         _VERIFY(status)
 
          _RETURN(_SUCCESS)
       end subroutine connect_pair
@@ -205,8 +201,7 @@ contains
               import_item%get_declared_item_type() == MAPL_STATEITEM_SERVICE
          _RETURN_UNLESS(is_service)
 
-         source_name = dst_node%get_short_name()
-         if (allocated(simple_source_name)) source_name = simple_source_name
+         source_name = cur_conn%effective_source_name(dst_node%get_short_name())
          has_export = find_export_node_id(this, src_pt%component_name, &
               source_name, export_node_id, export_node, _RC)
          _RETURN_UNLESS(has_export)

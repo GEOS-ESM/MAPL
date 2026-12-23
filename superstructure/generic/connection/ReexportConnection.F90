@@ -29,6 +29,7 @@ module mapl_ReexportConnection_mod
       procedure :: get_destination
       procedure :: activate
       procedure :: connect
+      procedure :: is_reexport
       procedure :: connect_export_to_export
    end type ReexportConnection
 
@@ -59,6 +60,11 @@ contains
       class(ReexportConnection), intent(in) :: this
       destination = this%destination
    end function get_destination
+
+   pure logical function is_reexport(this)
+      class(ReexportConnection), intent(in) :: this
+      is_reexport = .true.
+   end function is_reexport
 
    ! No-op: reexports are always active
    recursive subroutine activate(this, registry, rc)
