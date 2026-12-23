@@ -28,7 +28,7 @@ module mapl_UngriddedDimsCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), &
-        CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DELEGATED
+        CHARACTERISTIC_STATUS_SPECIFIED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
@@ -161,7 +161,7 @@ contains
    logical function ungridded_dims_wants_harvest(this) result(wants)
       class(UngriddedDimsCharacteristic), intent(in) :: this
 
-      wants = this%get_status() == CHARACTERISTIC_STATUS_DELEGATED .or. &
+      wants = this%waits_for_provider() .or. &
            this%get_status() == CHARACTERISTIC_STATUS_SPECIFIED
    end function ungridded_dims_wants_harvest
 
@@ -207,7 +207,7 @@ contains
       _RETURN_UNLESS(this%wants_harvest())
       _RETURN_UNLESS(defaults%has_ungridded_dims())
 
-      if (this%get_status() == CHARACTERISTIC_STATUS_DELEGATED) then
+      if (this%waits_for_provider()) then
          this%ungridded_dims = defaults%get_ungridded_dims()
          call this%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
       else if (defaults%ungridded_dims_differ(this%ungridded_dims)) then

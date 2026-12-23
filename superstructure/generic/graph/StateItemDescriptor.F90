@@ -24,8 +24,7 @@ module mapl_StateItemDescriptor_mod
         VERTICAL_STAGGER_CHARACTERISTIC_KIND, VERTICAL_ORIENTATION_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_MIRRORED, &
-        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED, &
-        CHARACTERISTIC_STATUS_DELEGATED
+        CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_DEFERRED
    use mapl_StateItemCharacteristicKind_mod, only: &
         ITEM_SHAPE_CHARACTERISTIC_KIND, EXPRESSION_CHARACTERISTIC_KIND, &
         HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND
@@ -303,10 +302,9 @@ contains
       e = export_c%get_status()
       i = import_c%get_status()
 
-      if (.not. (is_valid(e) .and. is_valid(i))) then
+      if (.not. (e%is_valid() .and. i%is_valid())) then
          outcome = PAIR_INVALID
-      else if (e == CHARACTERISTIC_STATUS_DEFERRED .or. i == CHARACTERISTIC_STATUS_DEFERRED .or. &
-           e == CHARACTERISTIC_STATUS_DELEGATED .or. i == CHARACTERISTIC_STATUS_DELEGATED) then
+      else if (e%is_unresolved() .or. i%is_unresolved()) then
          outcome = PAIR_WAIT
       else if (e == CHARACTERISTIC_STATUS_UNCHECKED .and. i == CHARACTERISTIC_STATUS_MIRRORED) then
          outcome = PAIR_ADOPT
@@ -323,15 +321,6 @@ contains
       else
          outcome = PAIR_MATCH
       end if
-
-   contains
-
-      logical function is_valid(s)
-         type(CharacteristicStatus), intent(in) :: s
-         is_valid = s == CHARACTERISTIC_STATUS_SPECIFIED .or. s == CHARACTERISTIC_STATUS_MIRRORED .or. &
-              s == CHARACTERISTIC_STATUS_UNCHECKED .or. s == CHARACTERISTIC_STATUS_DEFERRED .or. &
-              s == CHARACTERISTIC_STATUS_DELEGATED
-      end function is_valid
 
    end function resolve_pair
 
@@ -543,9 +532,9 @@ contains
       _RETURN(_SUCCESS)
    end subroutine resolve_descriptors
 
-   ! Kinds whose status is DEFERRED or INVALID. MIRRORED is not listed: an
-   ! unreached mirrored import is reported as unresolved elsewhere, and an
-   ! unconsumed mirrored export is never extended.
+   ! Kinds whose status is DEFERRED, DELEGATED or INVALID. MIRRORED is not
+   ! listed: an unreached mirrored import is reported as unresolved elsewhere,
+   ! and an unconsumed mirrored export is never extended.
    function descriptor_get_unresolved_kinds(this) result(kinds)
       class(StateItemDescriptor), target, intent(in) :: this
       type(StateItemCharacteristicKind), allocatable :: kinds(:)
@@ -561,8 +550,7 @@ contains
             call iter%next()
             c => iter%second()
             s = c%get_status()
-            if (s == CHARACTERISTIC_STATUS_SPECIFIED .or. s == CHARACTERISTIC_STATUS_UNCHECKED .or. &
-                 s == CHARACTERISTIC_STATUS_MIRRORED) cycle
+            if (s%is_valid() .and. .not. s%is_unresolved()) cycle
             kinds = [kinds, iter%first()]
          end do
       end associate
@@ -713,10 +701,8 @@ contains
             call iter%next()
             c => iter%second()
             s = c%get_status()
-            if (s == CHARACTERISTIC_STATUS_DEFERRED .or. &
-                 s == CHARACTERISTIC_STATUS_DELEGATED .or. &
-                 s == CHARACTERISTIC_STATUS_UNCHECKED .or. &
-                 s == CHARACTERISTIC_STATUS_SPECIFIED) then
+            if (s%is_valid() .and. &
+                 .not. (s == CHARACTERISTIC_STATUS_MIRRORED)) then
                call c%resolve_deferred(defaults, _RC)
             end if
          end do

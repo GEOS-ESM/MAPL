@@ -49,7 +49,9 @@
 !------------------------------------------------------------------------------
 module mapl_StateItemCharacteristic_mod
    use iso_fortran_env, only: INT64
-   use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, CHARACTERISTIC_STATUS_INVALID
+   use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, &
+        operator(==), CHARACTERISTIC_STATUS_INVALID, &
+        CHARACTERISTIC_STATUS_SPECIFIED
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, operator(<)
    use mapl_NodeId_mod, only: NodeId
    use mapl_TransformBase_mod, only: TransformBase
@@ -103,6 +105,9 @@ module mapl_StateItemCharacteristic_mod
    type, abstract :: StateItemCharacteristic
       private
       type(CharacteristicStatus) :: status = CHARACTERISTIC_STATUS_INVALID
+      ! Set where a fill from a default or a provider's record should not be
+      ! checked against a later record; not every fill path sets it.
+      logical :: filled_in = .false.
    contains
       procedure(I_get_kind), deferred, nopass :: get_kind
       procedure(I_needs_extension_for), deferred :: needs_extension_for
@@ -112,6 +117,11 @@ module mapl_StateItemCharacteristic_mod
       procedure :: build_transform_for_item => char_build_transform_for_item
       procedure :: get_status => char_get_status
       procedure :: set_status => char_set_status
+      procedure :: is_unresolved => char_is_unresolved
+      procedure :: waits_for_provider => char_waits_for_provider
+      procedure :: is_filled_in => char_is_filled_in
+      procedure :: mark_filled_in => char_mark_filled_in
+      procedure :: is_declared_unfilled => char_is_declared_unfilled
       procedure :: write_info => char_write_info
       procedure :: is_structural => char_is_structural
       procedure :: is_per_alias => char_is_per_alias
@@ -289,6 +299,39 @@ contains
       _ASSERT(present(rc), 'build_transform reported incompatible but the caller passed no rc')
       rc = BUILD_TRANSFORM_INCOMPATIBLE
    end subroutine report_build_transform_incompatible
+
+   pure logical function char_is_unresolved(this) result(unresolved)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      unresolved = this%status%is_unresolved()
+   end function char_is_unresolved
+
+   pure logical function char_waits_for_provider(this) result(waits)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      waits = this%status%waits_for_provider()
+   end function char_waits_for_provider
+
+   pure logical function char_is_filled_in(this) result(filled)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      filled = this%filled_in
+   end function char_is_filled_in
+
+   pure subroutine char_mark_filled_in(this)
+      class(StateItemCharacteristic), intent(inout) :: this
+
+      this%filled_in = .true.
+   end subroutine char_mark_filled_in
+
+   ! A SPECIFIED value that came from the declaration, so a provider's record
+   ! is still to be checked against it.
+   pure logical function char_is_declared_unfilled(this) result(declared)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      declared = this%status == CHARACTERISTIC_STATUS_SPECIFIED .and. &
+           .not. this%filled_in
+   end function char_is_declared_unfilled
 
    subroutine char_set_status(this, status)
       class(StateItemCharacteristic), intent(inout) :: this
