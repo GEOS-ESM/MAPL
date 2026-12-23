@@ -51,6 +51,7 @@ module mapl_ExtensionResolution_mod
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use mapl_Transform_mod, only: Transform
    use mapl_TransformBase_mod, only: TransformBase
+   use mapl_GraphMode_mod, only: default_graph_mode, GRAPH_MODE_REGISTRY
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -59,6 +60,8 @@ module mapl_ExtensionResolution_mod
    public :: find_or_build_extension_chain
    public :: set_materialize_extensions
    public :: materialize_extensions_enabled
+   public :: clear_materialize_extensions_override
+   public :: resolve_materialize_extensions
 
    character(*), parameter :: INPUT_PORT_NAME = 'source_field'
    character(*), parameter :: OUTPUT_PORT_NAME = 'destination_field'
@@ -66,20 +69,34 @@ module mapl_ExtensionResolution_mod
    ! Gates only whether GraphBuilder.F90 performs the real FieldCreate-based
    ! materialization (mapl_ExtensionMaterialization_mod) for a resolved chain;
    ! chain structure built here (NodeIds, edges, resource-index entries) is
-   ! unaffected. Off by default; set it only together with the graph mode
-   ! (configure_graph_mode), never alone.
-   logical, save :: materialize_extensions = .false.
+   ! unaffected. Each hierarchy stores its own value (set with its graph
+   ! mode); the setter below is a live process-wide test override that wins
+   ! over every hierarchy while active, and false clears it.
+   logical, save :: override_active = .false.
 
 contains
 
    subroutine set_materialize_extensions(enabled)
       logical, intent(in) :: enabled
 
-      materialize_extensions = enabled
+      override_active = enabled
    end subroutine set_materialize_extensions
 
+   subroutine clear_materialize_extensions_override()
+      override_active = .false.
+   end subroutine clear_materialize_extensions_override
+
+   logical function resolve_materialize_extensions(hierarchy_value) &
+        result(enabled)
+      logical, intent(in) :: hierarchy_value
+
+      enabled = override_active .or. hierarchy_value
+   end function resolve_materialize_extensions
+
+   ! Process-wide view with no hierarchy: override, else the default.
    logical function materialize_extensions_enabled() result(enabled)
-      enabled = materialize_extensions
+      enabled = resolve_materialize_extensions( &
+           default_graph_mode() /= GRAPH_MODE_REGISTRY)
    end function materialize_extensions_enabled
 
    ! Which characteristic kinds does the export

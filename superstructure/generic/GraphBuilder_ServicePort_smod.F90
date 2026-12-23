@@ -42,7 +42,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ServicePort_smod
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_SERVICE, &
         MAPL_STATEITEM_ALLOCATION_ACTIVE
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY, &
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, &
         GRAPH_MODE_GRAPH
    use mapl_GeomId_mod, only: GeomId
    use mapl_StateItemDescriptor_mod, only: resolve_characteristics
@@ -134,12 +134,12 @@ contains
       class(Logger), pointer :: lgr
       integer :: i
 
-      _RETURN_IF(graph_mode() == GRAPH_MODE_REGISTRY)
+      _RETURN_IF(this%graph_mode() == GRAPH_MODE_REGISTRY)
 
       call for_each_connection_pair(this, connect_pair, _RC)
       _RETURN_IF(failures%size() == 0)
 
-      if (graph_mode() == GRAPH_MODE_GRAPH) then
+      if (this%graph_mode() == GRAPH_MODE_GRAPH) then
          message = ''
          do i = 1, int(failures%size())
             if (i > 1) message = message // new_line('a')

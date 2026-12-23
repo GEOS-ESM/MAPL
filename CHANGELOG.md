@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
+  default for every new hierarchy, a root component's own `graph_mode` key in
+  its hconfig overrides it for that hierarchy, and a child that asks for a
+  different mode than its hierarchy is an error. Two hierarchies in one
+  process can run in different modes.
 - Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
 - Added CF `time_bnds` (and fixed `hour`/`minute` swap and integer day division) in `apps/forcing_converter/` (#5642, ported from #5643).
 - MAPL3G graph mode: a typekind can be marked deferred

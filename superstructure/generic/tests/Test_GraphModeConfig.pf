@@ -19,10 +19,9 @@ module Test_GraphModeConfig
 
 contains
 
+   ! Also resets the framework default these tests change.
    subroutine restore_registry()
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
    end subroutine restore_registry
 
    ! The three settings as one string: mode, owns user States, materialize.

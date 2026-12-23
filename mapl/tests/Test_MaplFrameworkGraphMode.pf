@@ -13,16 +13,20 @@ module Test_MaplFrameworkGraphMode
         graph_owns_user_states
    use mapl_ExtensionResolution_mod, only: set_materialize_extensions, &
         materialize_extensions_enabled
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        get_hierarchy_resources, release_hierarchy
+   use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyId_mod, only: HierarchyId
    use esmf, only: ESMF_HConfig, ESMF_HConfigCreate
    use pfunit
    implicit none(type, external)
 
 contains
 
+   ! Also resets the framework default these tests change.
    subroutine restore_registry()
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
    end subroutine restore_registry
 
    ! The three settings as one string: mode, owns user States, materialize.
@@ -137,5 +141,30 @@ contains
       @assertTrue(status /= 0)
       @assertEqual('registry not-owns not-materialize', after)
    end subroutine test_invalid_graph_mode_fails_and_names_the_key
+
+   ! The configured mode is the default of every hierarchy created after it,
+   ! with the two derived settings that mode implies.
+   @test
+   subroutine test_configured_mode_is_the_default_of_new_hierarchies()
+      type(HierarchyId) :: id
+      type(HierarchyResources), pointer :: resources
+      character(:), allocatable :: mode
+      logical :: owns, materialize
+      integer :: status, hierarchy_status
+
+      call configure_from('{mapl: {graph_mode: both}}', status)
+      id = request_new_hierarchy(rc=hierarchy_status)
+      resources => get_hierarchy_resources(id)
+      mode = resources%graph_mode
+      owns = resources%owns_user_states
+      materialize = resources%materialize_extensions
+      call release_hierarchy(id)
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual(0, hierarchy_status)
+      @assertEqual('both', mode)
+      @assertFalse(owns)
+      @assertTrue(materialize)
+   end subroutine test_configured_mode_is_the_default_of_new_hierarchies
 
 end module Test_MaplFrameworkGraphMode

@@ -12,6 +12,7 @@ submodule (mapl_OuterMetaComponent_mod) add_child_by_spec_smod
    use mapl_Provenance_mod, only: PROVENANCE_KEY, resolve_component_provenance
    use mapl_HierarchyResources_mod, only: HierarchyResources
    use mapl_HierarchyRegistry_mod, only: get_hierarchy_resources
+   use mapl_GraphModeConfig_mod, only: component_graph_mode_from_hconfig
    use mapl_ErrorHandling_mod
    use esmf
 
@@ -36,6 +37,7 @@ contains
       character(:), allocatable :: this_name
       type(HierarchyResources), pointer :: resources
       logical :: child_has_provenance
+      character(:), allocatable :: child_graph_mode, msg
 
       _ASSERT(is_valid_name(child_name), 'Child name <' // child_name //'> does not conform to GEOS standards.')
       _ASSERT(this%children%count(child_name) == 0, 'duplicate child name: <'//child_name//'>.')
@@ -43,6 +45,18 @@ contains
       ! is not sufficient; names must be unique across the entire hierarchy.
       resources => get_hierarchy_resources(this%hierarchy_id)
       _ASSERT(resources%component_names%count(child_name) == 0, 'duplicate component name elsewhere in the hierarchy: <'//child_name//'>.')
+
+      ! A hierarchy has one graph mode; a child may repeat it (merge_hconfig
+      ! passes the parent's value down) but not change it.
+      call component_graph_mode_from_hconfig(child_spec%hconfig, &
+           child_graph_mode, _RC)
+      if (allocated(child_graph_mode)) then
+         msg = 'child <' // child_name // '> asks for graph_mode <' // &
+              child_graph_mode // '> but its parent <' // &
+              this%get_name() // '> runs in a hierarchy with graph_mode <' // &
+              resources%graph_mode // '>'
+         _ASSERT(child_graph_mode == resources%graph_mode, msg)
+      end if
 
       total_hconfig = merge_hconfig(this%hconfig, child_spec%hconfig, _RC)
       child_has_provenance = ESMF_HConfigIsDefined(child_spec%hconfig, keyString=PROVENANCE_KEY, _RC)

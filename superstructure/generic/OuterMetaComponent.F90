@@ -123,6 +123,13 @@ module mapl_OuterMetaComponent_mod
       procedure :: get_registry
       procedure :: get_component_graph
       procedure :: get_hierarchy_graph
+      ! This component's hierarchy's graph mode and the settings derived
+      ! from it, after any live test override.
+      procedure :: graph_mode => outer_graph_mode
+      procedure :: graph_populates_user_states => &
+           outer_graph_populates_user_states
+      procedure :: materialize_extensions_enabled => &
+           outer_materialize_extensions_enabled
       ! NodeId of the run-phase MethodGraphNode. Set only by
       ! graphbuilder_build_run_phase_node, which no lifecycle hook calls,
       ! and read by nothing.
@@ -636,6 +643,23 @@ module mapl_OuterMetaComponent_mod
       ! The one HierarchyGraph shared by every component in this hierarchy.
       ! The pointer is valid within one routine; do not store it (see
       ! mapl_HierarchyRegistry_mod).
+      module function outer_graph_mode(this) result(mode)
+         character(:), allocatable :: mode
+         class(OuterMetaComponent), intent(in) :: this
+      end function outer_graph_mode
+
+      module function outer_graph_populates_user_states(this) &
+           result(populates)
+         logical :: populates
+         class(OuterMetaComponent), intent(in) :: this
+      end function outer_graph_populates_user_states
+
+      module function outer_materialize_extensions_enabled(this) &
+           result(enabled)
+         logical :: enabled
+         class(OuterMetaComponent), intent(in) :: this
+      end function outer_materialize_extensions_enabled
+
       module function get_hierarchy_graph(this) result(hierarchy_graph)
          type(HierarchyGraph), pointer :: hierarchy_graph
          class(OuterMetaComponent), intent(in) :: this

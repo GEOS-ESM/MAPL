@@ -28,10 +28,12 @@ contains
 
    ! Directly builds a top-level OuterMetaComponent, bypassing
    ! SetServices/DSO machinery.
-   subroutine make_outer_meta(name, outer_gc, outer_meta, rc)
+   ! hconfig_content is the component's hconfig as YAML text; default {}.
+   subroutine make_outer_meta(name, outer_gc, outer_meta, hconfig_content, rc)
       character(*), intent(in) :: name
       type(ESMF_GridComp), intent(out) :: outer_gc
       type(OuterMetaComponent), pointer, intent(out) :: outer_meta
+      character(*), optional, intent(in) :: hconfig_content
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -39,7 +41,11 @@ contains
       type(GriddedComponentDriver) :: user_gc_driver
       type(ESMF_HConfig) :: hconfig
 
-      hconfig = ESMF_HConfigCreate(content='{}', _RC)
+      if (present(hconfig_content)) then
+         hconfig = ESMF_HConfigCreate(content=hconfig_content, _RC)
+      else
+         hconfig = ESMF_HConfigCreate(content='{}', _RC)
+      end if
       outer_gc = ESMF_GridCompCreate(name='['//trim(name)//']', _RC)
       user_gc = ESMF_GridCompCreate(name=name, _RC)
       user_gc_driver = GriddedComponentDriver(user_gc)

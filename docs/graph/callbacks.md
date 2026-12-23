@@ -925,8 +925,9 @@ tests in `gridcomps/callback_test/tests/`.
 - **A possible later option, not planned:** a YAML `attributes:` block on a
   Handler export that assigns attribute values. Attributes are mostly per
   tracer and best set in source.
-- **A per-hierarchy graph mode.** The mode is one setting for the whole
-  process (`mapl: graph_mode:`); two hierarchies in one process cannot differ.
+- **A Cap-level way to give one hierarchy its own mode.** The mode is per
+  hierarchy (`mapl: graph_mode:` is the default, a root hconfig `graph_mode`
+  overrides it), but no Cap or GEOS configuration sets a root's key today.
 - **A Cap-driven end-to-end run with callbacks.** The lifecycle test selects
   graph mode through the framework key but builds its GCM without the Cap.
 

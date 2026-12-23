@@ -18,7 +18,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetCallbackHandler
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_GraphNode_mod, only: GraphNode
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -51,7 +50,7 @@ contains
       character(:), allocatable :: handler_name
       integer :: j, n_matched
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       handler_name = this%get_name(_RC)
       graph => this%get_component_graph()
@@ -294,7 +293,7 @@ contains
       character(:), allocatable :: collection_key
       type(NodeId), pointer :: collection_id
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       graph => this%get_component_graph()
       spec => this%get_component_spec()

@@ -19,7 +19,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_PayloadMaterialization_smod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator, operator(/=)
    use mapl_ExpressionTransform_mod, only: ExpressionTransform
-   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain, materialize_extensions_enabled
    use mapl_StateItemDescriptor_mod, only: resolve_descriptors, &
         resolve_characteristics
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
@@ -28,8 +27,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_PayloadMaterialization_smod
    use mapl_StateItemCharacteristic_mod, only: &
         StateItemCharacteristicMapIterator, operator(/=)
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_ItemClassPredicates_mod, only: is_graph_creatable_class
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
    use mapl_FieldCreate_mod, only: FieldsAreAliased
@@ -97,7 +95,7 @@ contains
       type(GraphStateItem), pointer :: payload
 
       found = .false.
-      _RETURN_IF(graph_populates_user_states())
+      _RETURN_IF(this%graph_populates_user_states())
 
       slash = index(export_port_name, '/', back=.true.)
       leaf = export_port_name(slash + 1:)
@@ -362,7 +360,7 @@ contains
       type(ESMF_StateItem_Flag) :: payload_type
 
       failure = ''
-      _RETURN_IF(graph_mode() == GRAPH_MODE_REGISTRY)
+      _RETURN_IF(this%graph_mode() == GRAPH_MODE_REGISTRY)
 
       alias_found = .false.
       if (try_alias) then

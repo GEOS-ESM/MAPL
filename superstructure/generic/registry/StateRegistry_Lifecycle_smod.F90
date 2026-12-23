@@ -20,6 +20,20 @@ contains
       r%name = name
    end function new_StateRegistry
 
+   module subroutine set_graph_populates_states(this, populates)
+      class(StateRegistry), intent(inout) :: this
+      logical, intent(in) :: populates
+
+      this%graph_populates_states = populates
+   end subroutine set_graph_populates_states
+
+   module function get_graph_populates_states(this) result(populates)
+      logical :: populates
+      class(StateRegistry), intent(in) :: this
+
+      populates = this%graph_populates_states
+   end function get_graph_populates_states
+
    module function get_name(this) result(name)
       character(:), allocatable :: name
       class(StateRegistry), intent(in) :: this

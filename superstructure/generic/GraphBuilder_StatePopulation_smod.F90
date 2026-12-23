@@ -8,11 +8,10 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
         ESMF_STATEITEM_FIELDBUNDLE, operator(==), ESMF_STATEINTENT_INTERNAL
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_DESCRIPTIVE
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH
    use mapl_ExtensionMaterialization_mod, only: complete_created_field, &
         describe_created_field, field_extension_is_created, &
         write_advertised_keys
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
@@ -87,10 +86,10 @@ contains
       type(GriddedComponentDriver), pointer :: child_driver
       type(MultiState) :: child_states
 
-      _RETURN_IF(graph_mode() /= GRAPH_MODE_GRAPH)
+      _RETURN_IF(this%graph_mode() /= GRAPH_MODE_GRAPH)
       only_own = .false.
       if (present(own_only)) only_own = own_only
-      _RETURN_IF(only_own .and. .not. graph_populates_user_states())
+      _RETURN_IF(only_own .and. .not. this%graph_populates_user_states())
 
       graph => this%get_component_graph()
       net => graph%get_network(graph%get_forward_network_id())
@@ -103,12 +102,13 @@ contains
       do i = 1, size(entries)
          call populate_one(graph, net, multi_state, entries(i)%id_ptr, &
               entries(i)%var_spec%state_intent, &
-              entries(i)%var_spec%short_name, only_own, .true., _RC)
+              entries(i)%var_spec%short_name, only_own, .true., &
+              this%graph_populates_user_states(), _RC)
       end do
 
       ! Export ports: a re-exported or propagated item is an export under the
       ! port's name that no declared item names.
-      if (graph_populates_user_states()) then
+      if (this%graph_populates_user_states()) then
          call populate_export_ports(graph, multi_state, only_own, .false., _RC)
       end if
 
@@ -141,7 +141,7 @@ contains
       type(SpecEntry), allocatable :: entries(:)
       integer :: i
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       graph => this%get_component_graph()
       net => graph%get_network(graph%get_forward_network_id())
@@ -153,7 +153,8 @@ contains
       do i = 1, size(entries)
          call populate_one(graph, net, multi_state, entries(i)%id_ptr, &
               entries(i)%var_spec%state_intent, &
-              entries(i)%var_spec%short_name, .false., .true., _RC)
+              entries(i)%var_spec%short_name, .false., .true., &
+              this%graph_populates_user_states(), _RC)
       end do
 
       call populate_export_ports(graph, multi_state, .false., .true., _RC)
@@ -197,9 +198,10 @@ contains
          do k = 1, size(entries)
             call populate_one(graph, net, child_states, entries(k)%id_ptr, &
                  entries(k)%var_spec%state_intent, &
-                 entries(k)%var_spec%short_name, .false., direct, _RC)
+                 entries(k)%var_spec%short_name, .false., direct, &
+                 owner%graph_populates_user_states(), _RC)
          end do
-         if (graph_populates_user_states()) then
+         if (owner%graph_populates_user_states()) then
             call populate_descendants(child_meta, graph, net, .false., _RC)
          end if
       end do
@@ -218,7 +220,8 @@ contains
    ! GENERIC_INIT_ACCEPT_TRANSFER pass. Mirrors legacy
    ! FieldClassAspect%add_to_state.
    module subroutine populate_one(graph, net, multi_state, id_ptr, &
-        state_intent, short_name, own_only, may_fallback, rc)
+        state_intent, short_name, own_only, may_fallback, graph_owns_states, &
+        rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(DependencyNetwork), intent(in) :: net
       type(MultiState), intent(inout) :: multi_state
@@ -227,6 +230,7 @@ contains
       character(*), intent(in) :: short_name
       logical, intent(in) :: own_only
       logical, intent(in) :: may_fallback
+      logical, intent(in) :: graph_owns_states
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -268,7 +272,7 @@ contains
          end if
       end if
 
-      owns = graph_populates_user_states()
+      owns = graph_owns_states
       ! The node's own bundle, never a predecessor's: no edge feeds it.
       if (service_port_in_both_states(graph, item_id)) then
          _RETURN_UNLESS(owns)
@@ -568,7 +572,7 @@ contains
       type(SpecEntry), allocatable :: entries(:)
       integer :: i
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       graph => this%get_component_graph()
       spec => this%get_component_spec()
