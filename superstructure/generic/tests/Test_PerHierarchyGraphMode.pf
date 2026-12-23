@@ -1,0 +1,341 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! Graph mode is per hierarchy: two hierarchies in one process can run in
+! different modes. Precedence, highest first: the root component's own
+! `graph_mode` hconfig key, the framework default (`mapl: graph_mode:`),
+! registry. A test changes a live hierarchy with the per-hierarchy setters
+! of mapl_HierarchyRegistry_mod.
+module Test_PerHierarchyGraphMode
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphBuilder_mod
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_NodeId_mod, only: NodeId
+   use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, &
+        GRAPH_MODE_BOTH
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
+   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        get_hierarchy_resources, release_hierarchy, set_hierarchy_graph_mode, &
+        set_hierarchy_owns_user_states, set_hierarchy_materialize_extensions
+   use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyId_mod, only: HierarchyId
+   use esmf
+   use pfunit
+   implicit none(type, external)
+
+contains
+
+   ! Back to the process defaults, whatever a test did or failed to do.
+   subroutine restore_defaults()
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
+   end subroutine restore_defaults
+
+   function settings(meta) result(text)
+      type(OuterMetaComponent), intent(in) :: meta
+      character(:), allocatable :: text
+
+      text = meta%graph_mode()
+      if (meta%graph_populates_user_states()) then
+         text = text // ' populates'
+      else
+         text = text // ' not-populates'
+      end if
+      if (meta%materialize_extensions_enabled()) then
+         text = text // ' materialize'
+      else
+         text = text // ' not-materialize'
+      end if
+   end function settings
+
+   ! Advertises one qualified import and says whether the graph created a
+   ! Field for it (done outside registry mode only).
+   function advertise_creates_field(meta, rc) result(created)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      integer, optional, intent(out) :: rc
+      logical :: created
+
+      integer :: status
+      type(ComponentSpec), pointer :: comp_spec
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id_ptr
+      type(GraphBuilder) :: gb
+
+      comp_spec => meta%get_component_spec()
+      call comp_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'A/X'))
+      call gb%advertise(meta, _RC)
+      graph => meta%get_component_graph()
+      id_ptr => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, 'A/X'))
+      created = field_extension_is_created(graph, id_ptr)
+
+      _RETURN(_SUCCESS)
+   end function advertise_creates_field
+
+   @test(npes=[0])
+   subroutine test_two_hierarchies_run_in_different_modes(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc_a, gc_b
+      type(OuterMetaComponent), pointer :: meta_a, meta_b
+      logical :: created_a, created_b
+      integer :: status, status_a, status_b
+
+      call restore_defaults()
+      call make_outer_meta('hier_graph', gc_a, meta_a, &
+           hconfig_content='{graph_mode: graph}', _RC)
+      call make_outer_meta('hier_registry', gc_b, meta_b, _RC)
+
+      @assertEqual('graph populates materialize', settings(meta_a))
+      @assertEqual('registry not-populates not-materialize', settings(meta_b))
+
+      created_a = advertise_creates_field(meta_a, status_a)
+      created_b = advertise_creates_field(meta_b, status_b)
+      @assertEqual(0, status_a)
+      @assertEqual(0, status_b)
+      @assertTrue(created_a)
+      @assertFalse(created_b)
+
+      ! The other hierarchy's mode is unchanged by the first one's work.
+      @assertEqual('graph populates materialize', settings(meta_a))
+      @assertEqual('registry not-populates not-materialize', settings(meta_b))
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_hierarchies_run_in_different_modes
+
+   @test(npes=[0])
+   subroutine test_both_mode_hierarchy_materializes_without_populating(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('hier_both', gc, meta, &
+           hconfig_content='{graph_mode: both}', _RC)
+      @assertEqual('both not-populates materialize', settings(meta))
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_both_mode_hierarchy_materializes_without_populating
+
+   @test(npes=[0])
+   subroutine test_root_hconfig_overrides_framework_default(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc_default, gc_own
+      type(OuterMetaComponent), pointer :: meta_default, meta_own
+      integer :: status, status_default, status_own
+
+      call configure_graph_mode(GRAPH_MODE_BOTH, rc=status)
+      call make_outer_meta('hier_default', gc_default, meta_default, &
+           rc=status_default)
+      call make_outer_meta('hier_own', gc_own, meta_own, &
+           hconfig_content='{graph_mode: registry}', rc=status_own)
+      call restore_defaults()
+
+      @assertEqual(0, status)
+      @assertEqual(0, status_default)
+      @assertEqual(0, status_own)
+      @assertEqual('both not-populates materialize', settings(meta_default))
+      @assertEqual('registry not-populates not-materialize', &
+           settings(meta_own))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_root_hconfig_overrides_framework_default
+
+   @test(npes=[0])
+   subroutine test_framework_default_applies_to_new_hierarchies_only(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc_before, gc_after
+      type(OuterMetaComponent), pointer :: meta_before, meta_after
+      integer :: status, status_before, status_after
+
+      call restore_defaults()
+      call make_outer_meta('hier_before', gc_before, meta_before, &
+           rc=status_before)
+      call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+      call make_outer_meta('hier_after', gc_after, meta_after, &
+           rc=status_after)
+      call restore_defaults()
+
+      @assertEqual(0, status_before)
+      @assertEqual(0, status)
+      @assertEqual(0, status_after)
+      @assertEqual('registry not-populates not-materialize', &
+           settings(meta_before))
+      @assertEqual('graph populates materialize', settings(meta_after))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_framework_default_applies_to_new_hierarchies_only
+
+   @test(npes=[0])
+   subroutine test_setting_one_hierarchy_leaves_the_others_alone(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc_graph, gc_registry
+      type(OuterMetaComponent), pointer :: meta_graph, meta_registry
+      character(:), allocatable :: changed, graph_after
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('hier_g', gc_graph, meta_graph, &
+           hconfig_content='{graph_mode: graph}', _RC)
+      call make_outer_meta('hier_r', gc_registry, meta_registry, _RC)
+
+      call set_hierarchy_graph_mode(meta_registry%get_hierarchy_id(), &
+           GRAPH_MODE_BOTH, _RC)
+      changed = settings(meta_registry)
+      graph_after = settings(meta_graph)
+      call set_hierarchy_graph_mode(meta_registry%get_hierarchy_id(), &
+           GRAPH_MODE_REGISTRY, _RC)
+
+      @assertEqual('both not-populates materialize', changed)
+      @assertEqual('graph populates materialize', graph_after)
+      @assertEqual('registry not-populates not-materialize', &
+           settings(meta_registry))
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_setting_one_hierarchy_leaves_the_others_alone
+
+   @test(npes=[0])
+   subroutine test_owns_and_materialize_are_set_independently(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      character(:), allocatable :: owns_only, materialize_only
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('hier_independent', gc, meta, &
+           hconfig_content='{graph_mode: graph}', _RC)
+
+      call set_hierarchy_owns_user_states(meta%get_hierarchy_id(), &
+           .false., _RC)
+      owns_only = settings(meta)
+      call set_hierarchy_owns_user_states(meta%get_hierarchy_id(), &
+           .true., _RC)
+      call set_hierarchy_materialize_extensions(meta%get_hierarchy_id(), &
+           .false., _RC)
+      materialize_only = settings(meta)
+
+      @assertEqual('graph not-populates materialize', owns_only)
+      @assertEqual('graph populates not-materialize', materialize_only)
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_owns_and_materialize_are_set_independently
+
+   @test(npes=[0])
+   subroutine test_child_with_a_different_graph_mode_is_rejected(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ChildSpec) :: child_spec
+      type(ESMF_HConfig) :: kid_hconfig
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('root_gm', gc, meta, &
+           hconfig_content='{graph_mode: graph}', _RC)
+
+      kid_hconfig = ESMF_HConfigCreate(content='{graph_mode: registry}', &
+           rc=status)
+      @assertEqual(0, status)
+      child_spec = ChildSpec(hconfig=kid_hconfig)
+      call meta%add_child('kid', child_spec, rc=status)
+      @assertExceptionMatches( &
+           'child <kid> asks for graph_mode <registry> but its ' // &
+           'parent <.root_gm.> runs in')
+      @assertTrue(status /= 0)
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_child_with_a_different_graph_mode_is_rejected
+
+   @test(npes=[0])
+   subroutine test_child_repeating_or_omitting_graph_mode_is_accepted(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta, kid_meta
+      type(ChildSpec) :: child_spec
+      type(ESMF_HConfig) :: kid_hconfig
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('root_ok', gc, meta, &
+           hconfig_content='{graph_mode: graph}', _RC)
+
+      kid_hconfig = ESMF_HConfigCreate(content='{graph_mode: graph}', &
+           rc=status)
+      @assertEqual(0, status)
+      child_spec = ChildSpec(hconfig=kid_hconfig)
+      call meta%add_child('same', child_spec, _RC)
+      child_spec = ChildSpec()
+      call meta%add_child('omitted', child_spec, _RC)
+
+      kid_meta => meta%get_child_outer_meta('omitted', _RC)
+      @assertEqual('graph populates materialize', settings(kid_meta))
+
+      call restore_defaults()
+      _UNUSED_DUMMY(this)
+   end subroutine test_child_repeating_or_omitting_graph_mode_is_accepted
+
+   @test(npes=[0])
+   subroutine test_invalid_root_graph_mode_is_an_error(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: gc
+      type(OuterMetaComponent), pointer :: meta
+      integer :: status
+
+      call restore_defaults()
+      call make_outer_meta('hier_bad', gc, meta, &
+           hconfig_content='{graph_mode: bogus}', rc=status)
+      @assertExceptionMatches('component graph_mode is <bogus>')
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_invalid_root_graph_mode_is_an_error
+
+   @test(npes=[0])
+   subroutine test_registry_hierarchy_mode_can_be_changed_for_a_test(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(HierarchyId) :: id
+      type(HierarchyResources), pointer :: resources
+      character(:), allocatable :: mode
+      logical :: owns
+      integer :: status
+
+      call restore_defaults()
+      id = request_new_hierarchy(graph_mode=GRAPH_MODE_BOTH, rc=status)
+      @assertEqual(0, status)
+      call set_hierarchy_graph_mode(id, GRAPH_MODE_GRAPH, rc=status)
+      @assertEqual(0, status)
+      resources => get_hierarchy_resources(id)
+      mode = resources%graph_mode
+      owns = resources%owns_user_states
+      call release_hierarchy(id)
+
+      @assertEqual(GRAPH_MODE_GRAPH, mode)
+      @assertTrue(owns)
+
+      id = request_new_hierarchy(graph_mode='bogus', rc=status)
+      @assertExceptionMatches('invalid graph mode <bogus>')
+      @assertTrue(status /= 0)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_registry_hierarchy_mode_can_be_changed_for_a_test
+
+end module Test_PerHierarchyGraphMode

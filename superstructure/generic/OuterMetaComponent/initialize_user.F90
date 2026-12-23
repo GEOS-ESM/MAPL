@@ -5,7 +5,6 @@ submodule (mapl_OuterMetaComponent_mod) initialize_user_smod
    use mapl_enums_api, only: MAPL_GENERIC_INIT_USER, MAPL_GENERIC_COUPLER_INITIALIZE
    use mapl_ComponentDriver_mod
    use mapl_ComponentDriverPtrVector_mod
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ErrorHandling_mod
    use pflogger, only: logger_t => logger
 
@@ -29,7 +28,7 @@ contains
 
       ! run_user does not run these couplers when the graph populates the user
       ! states, so they need no initialization.
-      if (.not. graph_populates_user_states()) then
+      if (.not. this%graph_populates_user_states()) then
          import_couplers = this%registry%get_import_couplers()
          do i = 1, import_couplers%size()
             drvr = import_couplers%of(i)

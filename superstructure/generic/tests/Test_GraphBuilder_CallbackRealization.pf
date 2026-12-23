@@ -32,8 +32,7 @@ module Test_GraphBuilder_CallbackRealization
    use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELDBUNDLE => MAPL_STATEITEM_FIELDBUNDLE, &
         MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
    use mapl_GeomUtilities_mod, only: GeomSetId
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_field_api, only: MAPL_FieldGet
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_InfoUtilities_mod, only: MAPL_InfoHasCallbackInterface, MAPL_InfoGetCallbackInterface
@@ -50,10 +49,12 @@ module Test_GraphBuilder_CallbackRealization
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, test_settings, &
+             TestHierarchySettings
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
    use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
    use mapl_StateAddMethod_mod, only: StateAddMethod
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_NodeRevision_mod, only: NodeRevision, operator(/=)
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
@@ -93,10 +94,9 @@ contains
       call GeomSetId(geom, 401, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_new_field', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -118,8 +118,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', itemType=cb_kind, rc=status)
@@ -168,10 +168,9 @@ contains
       call GeomSetId(geom, 402, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_alias', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       internal_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR1', units='kg kg-1')
@@ -198,8 +197,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -269,10 +268,9 @@ contains
       call GeomSetId(geom, 450, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_template', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001', units='kg kg-1')
@@ -310,8 +308,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       ! Exactly the two expansions, never the un-expanded declared name.
@@ -397,10 +395,9 @@ contains
       call GeomSetId(geom, 451, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_template_zero', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       other_var = make_var(ESMF_STATEINTENT_INTERNAL, 'OTHER', units='kg kg-1')
@@ -428,8 +425,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
@@ -469,10 +466,9 @@ contains
       call GeomSetId(geom, 452, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_template_literal', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       internal_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR1', units='kg kg-1')
@@ -500,8 +496,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       ! Exactly one expansion ('cb_TR1'), named with a generated, unique
@@ -558,10 +554,9 @@ contains
       call GeomSetId(geom, 453, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_template_three', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       tr1_var = make_var(ESMF_STATEINTENT_INTERNAL, 'TR001', units='kg kg-1')
@@ -599,8 +594,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       ! All three expansions, correctly named - a corrupted
@@ -722,10 +717,9 @@ contains
       call register_callback_interface('svc-realize-name', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_iface_name', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -748,8 +742,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -795,10 +789,9 @@ contains
       call GeomSetId(geom, 404, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_idempotent', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -828,8 +821,8 @@ contains
       @assertEqual(0, status)
 
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, itemCount=export_item_count, rc=status)
@@ -878,10 +871,9 @@ contains
       call GeomSetId(geom, 405, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_geom_default', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom)
       spec => meta%get_component_spec()
 
@@ -909,8 +901,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -952,10 +944,9 @@ contains
       call GeomSetId(geom, 406, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_nested', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -983,8 +974,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -1036,10 +1027,9 @@ contains
       call register_callback_interface('svc-concrete-unit-fill', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_concrete_unit', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1064,8 +1054,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -1103,10 +1093,9 @@ contains
       call register_callback_interface('svc-concrete-unit-mismatch', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_concrete_mismatch', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1124,8 +1113,8 @@ contains
            'expects unit "kg kg-1", member declares "g g-1"'
 
       call gb%advertise(meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
 
       matched = catch(expected_message)
       do while (catch('status=1'))
@@ -1161,10 +1150,9 @@ contains
       call register_callback_interface('svc-conflicting-placeholder', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_conflicting_placeholder', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1189,8 +1177,8 @@ contains
            '"kg kg-1" and "g g-1" by different arguments'
 
       call gb%advertise(meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
 
       matched = catch(expected_message)
       do while (catch('status=1'))
@@ -1219,10 +1207,9 @@ contains
 
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_empty_state', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       empty_state = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1237,8 +1224,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       @assertTrue(ESMF_StateIsCreated(export_state, rc=status))
@@ -1276,10 +1263,9 @@ contains
       call register_callback_interface('svc-missing-placeholder', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_missing_placeholder', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1299,8 +1285,8 @@ contains
            'expects unit placeholder "U" bound on its member, but the member binds none'
 
       call gb%advertise(meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
 
       matched = catch(expected_message)
       do while (catch('status=1'))
@@ -1335,10 +1321,9 @@ contains
       call register_callback_interface('svc-wrong-placeholder-name', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_wrong_placeholder', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1359,8 +1344,8 @@ contains
            'binds placeholder "V", interface expects "U"'
 
       call gb%advertise(meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
 
       matched = catch(expected_message)
       do while (catch('status=1'))
@@ -1413,10 +1398,9 @@ contains
       call register_callback_interface('svc-yaml-new-field', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_new_field', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       spec => meta%get_component_spec()
 
@@ -1446,8 +1430,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -1509,10 +1493,9 @@ contains
       call register_callback_interface('toy_yaml_alias', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_alias', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       spec => meta%get_component_spec()
 
@@ -1548,8 +1531,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -1616,10 +1599,9 @@ contains
       call register_callback_interface('svc-yaml-unit-placeholder', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_unit_placeholder', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       spec => meta%get_component_spec()
 
@@ -1649,8 +1631,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -1700,10 +1682,9 @@ contains
       call GeomSetId(geom, 409, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_both_exports', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1730,8 +1711,8 @@ contains
       call gb%realize_callback_states(meta, outer_export_state, status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, user_export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(outer_export_state, 'cb', itemType=cb_kind, rc=status)
@@ -1789,10 +1770,9 @@ contains
       call GeomSetId(geom, 410, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_init_realize_accepted', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -1821,8 +1801,8 @@ contains
       @assertEqual(0, status)
 
       call meta%initialize_realize_accepted(import_state, outer_export_state, clock, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(outer_export_state, 'cb', itemType=cb_kind, rc=status)
@@ -1893,10 +1873,9 @@ contains
       call register_callback_interface('svc-yaml-vertical-stagger', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_vstagger', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       ! MAPL_FieldGet's num_levels resolves vert_staggerloc against the
       ! item's stored vgrid id by looking it up in the process-wide
@@ -1934,8 +1913,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2009,10 +1988,9 @@ contains
       call register_callback_interface('svc-yaml-own-vgrid', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_own_vgrid', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       ! Component's vertical grid must come from the manager so
       ! MAPL_FieldGet's num_levels lookup (by stored id) succeeds; see
@@ -2048,8 +2026,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2104,10 +2082,9 @@ contains
       call register_callback_interface('svc-yaml-stay-2d', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_stay_2d', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       spec => meta%get_component_spec()
 
@@ -2136,8 +2113,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2200,10 +2177,9 @@ contains
       call register_callback_interface('svc-yaml-2d-with-vgrid', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_2d_with_vgrid', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       vgrid_manager => mapl_get_vertical_grid_manager(_RC)
       comp_vgrid => vgrid_manager%create_grid(mapl_BasicVerticalGridSpec(num_levels=3), _RC)
@@ -2235,8 +2211,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2294,10 +2270,9 @@ contains
       call register_callback_interface('svc-yaml-vgrid-defaults-center', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_vgrid_defaults_center', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       spec => meta%get_component_spec()
 
@@ -2327,8 +2302,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2387,10 +2362,9 @@ contains
       call register_callback_interface('svc-yaml-dims-z', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_yaml_dims_z', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_geom(geom, _RC)
       vgrid_manager => mapl_get_vertical_grid_manager(_RC)
       comp_vgrid => vgrid_manager%create_grid(mapl_BasicVerticalGridSpec(num_levels=4), _RC)
@@ -2423,8 +2397,8 @@ contains
       export_state = ESMF_StateCreate(name='export', rc=status)
       @assertEqual(0, status)
       call gb%realize_callback_states(meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(export_state, 'cb', cb_state, rc=status)
@@ -2458,7 +2432,8 @@ contains
    ! on handler_meta are left to each test, since not every test needs the
    ! matched member's own Field actually materialized.
    subroutine build_invoker_fixture(service_name, geom, parent_meta, handler_meta, invoker_meta, &
-        interface_id, rc)
+        interface_id, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
@@ -2484,7 +2459,8 @@ contains
       call register_callback_interface(service_name, iface, interface_id, status)
       @assertEqual(0, status)
 
-      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('HANDLER', child_spec, _RC)
       child_spec = ChildSpec()
@@ -2562,11 +2538,9 @@ contains
       call GeomSetId(geom, 420, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_invoker_fixture('svc-5-2-wires', geom, parent_meta, handler_meta, invoker_meta, &
-           interface_id, _RC)
+           interface_id, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
       call gb%allocate_internals(handler_meta, status)
       @assertEqual(0, status)
@@ -2578,8 +2552,12 @@ contains
       invoker_import_state = ESMF_StateCreate(name='invoker_import', rc=status)
       @assertEqual(0, status)
       call gb%fill_callback_collections(invoker_meta, invoker_import_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(handler_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(handler_meta, .false.)
+      call set_test_graph_mode(invoker_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(invoker_meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(invoker_import_state, 'cb', itemType=item_kind, rc=status)
@@ -2631,11 +2609,9 @@ contains
       call GeomSetId(geom, 421, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_invoker_fixture('svc-5-2-replace', geom, parent_meta, handler_meta, invoker_meta, &
-           interface_id, _RC)
+           interface_id, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
       call gb%allocate_internals(handler_meta, status)
       @assertEqual(0, status)
@@ -2655,8 +2631,12 @@ contains
       @assertTrue(item_kind == ESMF_STATEITEM_FIELD)
 
       call gb%fill_callback_collections(invoker_meta, invoker_import_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(handler_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(handler_meta, .false.)
+      call set_test_graph_mode(invoker_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(invoker_meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(invoker_import_state, 'cb', itemType=item_kind, rc=status)
@@ -2690,11 +2670,9 @@ contains
       call GeomSetId(geom, 422, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_invoker_fixture('svc-5-2-idempotent', geom, parent_meta, handler_meta, invoker_meta, &
-           interface_id, _RC)
+           interface_id, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
       call gb%allocate_internals(handler_meta, status)
       @assertEqual(0, status)
@@ -2709,8 +2687,12 @@ contains
       call gb%fill_callback_collections(invoker_meta, invoker_import_state, status)
       @assertEqual(0, status)
       call gb%fill_callback_collections(invoker_meta, invoker_import_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(handler_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(handler_meta, .false.)
+      call set_test_graph_mode(invoker_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(invoker_meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(invoker_import_state, itemCount=import_item_count, rc=status)
@@ -2751,10 +2733,9 @@ contains
       call register_callback_interface('svc-5-2-unmet', iface, interface_id, status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call make_outer_meta('comp_cb_fill_unmet', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
 
       cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
@@ -2769,8 +2750,8 @@ contains
       import_state = ESMF_StateCreate(name='import', rc=status)
       @assertEqual(0, status)
       call gb%fill_callback_collections(meta, import_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(import_state, itemName='cb', itemType=item_kind, rc=status)
@@ -2786,7 +2767,9 @@ contains
    ! gb%resolve_connections exercises the plain-name zero-Handler case
    ! through production connection-resolution code, not a hand-built
    ! reuse entry.
-   subroutine build_invoker_fixture_no_handler(service_name, parent_meta, invoker_meta, interface_id, rc)
+   subroutine build_invoker_fixture_no_handler(service_name, parent_meta, &
+        invoker_meta, interface_id, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
       type(OuterMetaComponent), pointer, intent(out) :: invoker_meta
@@ -2811,7 +2794,8 @@ contains
       call register_callback_interface(service_name, iface, interface_id, status)
       @assertEqual(0, status)
 
-      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('SRC', child_spec, _RC)
       child_spec = ChildSpec()
@@ -2871,10 +2855,9 @@ contains
 
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
-      call build_invoker_fixture_no_handler('svc-fill-no-handler', parent_meta, invoker_meta, interface_id, _RC)
+      call build_invoker_fixture_no_handler('svc-fill-no-handler', &
+           parent_meta, invoker_meta, interface_id, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
       call gb%allocate_internals(invoker_meta, status)
       @assertEqual(0, status)
@@ -2882,8 +2865,10 @@ contains
       invoker_import_state = ESMF_StateCreate(name='invoker_import', rc=status)
       @assertEqual(0, status)
       call gb%fill_callback_collections(invoker_meta, invoker_import_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(invoker_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(invoker_meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(invoker_import_state, 'cb', itemType=item_kind, rc=status)
@@ -2941,11 +2926,9 @@ contains
       call GeomSetId(geom, 423, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_invoker_fixture('svc-5-2-no-clobber', geom, parent_meta, handler_meta, invoker_meta, &
-           interface_id, _RC)
+           interface_id, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
       call gb%allocate_internals(handler_meta, status)
       @assertEqual(0, status)
@@ -2986,8 +2969,12 @@ contains
       ! Round 2: a second ACCEPT_TRANSFER must leave the user importState's
       ! collection STATE alone.
       call invoker_meta%initialize_accept_transfer(outer_import, outer_export, clock, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(handler_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(handler_meta, .false.)
+      call set_test_graph_mode(invoker_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(invoker_meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(invoker_user_states%importState, 'cb', itemType=cb_kind, rc=status)
@@ -3001,8 +2988,6 @@ contains
    subroutine reset_graph_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine reset_graph_gates
 
@@ -3010,9 +2995,6 @@ contains
    subroutine restore_graph_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
       call reset_callback_registry_for_testing()
       _UNUSED_DUMMY(this)
    end subroutine restore_graph_gates

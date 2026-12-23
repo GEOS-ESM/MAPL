@@ -180,8 +180,8 @@ Every rule was checked against the source when the page was written; the rules a
 28. **One validation-mode surface.**
     The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_field_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
     - *Why:* different parts of the graph must not apply different strictness to the same mismatch.
-29. **The three graph-mode settings are set together, once, from one key, before any hierarchy exists.**
-    They are the mode, whether the graph owns the user States, and whether extensions are materialized (`mapl_GraphModeConfig_mod`).
+29. **The three graph-mode settings are set together, from one value, when a hierarchy is created, and each hierarchy keeps its own.**
+    They are the mode, whether the graph owns the user States, and whether extensions are materialized. `mapl: graph_mode:` gives the default for new hierarchies; a root component's own `graph_mode` hconfig key overrides it for its hierarchy; a child may not name a different mode (`mapl_GraphModeConfig_mod`, `HierarchyResources`). Only tests change one setting alone, through process-wide overrides that win over every hierarchy.
     - *Why:* a half-set combination is a state nobody tests; the scenario tests set them one at a time on purpose, and production never should.
 
 Already in rule 15: a write-back into an item and that item's forward producer must not both fire within one pull (inout items: the borrower's data returns to its owner after a method has modified it).
@@ -191,7 +191,7 @@ A design that assumes geometry is fixed after initialization would close that of
 
 ## 7. What is not a rule
 
-These were open or deliberately left to the implementer; do not treat them as decided: how SERVICE is implemented (only that it is limited, isolated and retirable, with no transforms); the name of the callback-file configuration key; whether graph mode eventually becomes per hierarchy (the global switch is a deliberate first step); ungridded split for bins (DU/SS); `FIELDBUNDLE` handling beyond opaque pass-through; the physical-constants profile design (#5593).
+These were open or deliberately left to the implementer; do not treat them as decided: how SERVICE is implemented (only that it is limited, isolated and retirable, with no transforms); the name of the callback-file configuration key; ungridded split for bins (DU/SS); `FIELDBUNDLE` handling beyond opaque pass-through; the physical-constants profile design (#5593).
 
 ## Work this page implies
 

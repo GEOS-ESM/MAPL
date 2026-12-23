@@ -71,6 +71,7 @@ set(scenarios_test_srcs
   Test_GraphBuilderEquivalence.pf
   Test_GraphEquivalenceHarness.pf
   Test_GraphModeDemonstration.pf
+  Test_PerHierarchyGraphModeLifecycle.pf
 )
 
 add_pfunit_ctest(
@@ -204,6 +205,7 @@ set(components_test_srcs
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
   Test_GraphModeConfig.pf
+  Test_PerHierarchyGraphMode.pf
   Test_OuterMetaComponentDriverResolver.pf
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf

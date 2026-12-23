@@ -11,10 +11,8 @@ module Test_GraphServicePort
    use mapl_MultiState_mod
    use mapl_OuterMetaComponent_mod
    use mapl_GraphScenarioBootstrap_mod, only: build_scenario_tree
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, &
-        GRAPH_MODE_REGISTRY, GRAPH_MODE_BOTH
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_GraphMode_mod, only: &
+        GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY, GRAPH_MODE_BOTH
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_GraphBuilder_mod, only: GraphBuilder
    use mapl_ChildSpec_mod, only: ChildSpec
@@ -25,6 +23,7 @@ module Test_GraphServicePort
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_StateItem_mod, only: MAPL_STATEITEM_SERVICE
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: set_test_graph_mode
    use gFTL2_StringVector, only: StringVector
    use esmf
    use nuopc
@@ -54,9 +53,6 @@ contains
    end subroutine teardown
 
    subroutine reset_graph_mode_switches()
-      call set_materialize_extensions(.false.)
-      call set_graph_owns_user_states(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
    end subroutine reset_graph_mode_switches
 
    ! service_service: subscriber_A offers Z_A1 and Z_A2, subscriber_B offers
@@ -112,14 +108,13 @@ contains
       type(MultiState) :: provider
       type(ESMF_FieldBundle) :: bundle
 
-      call set_graph_mode(GRAPH_MODE_BOTH, _RC)
-      call set_materialize_extensions(.true.)
       call NUOPC_FieldDictionarySetup( &
            filename='./scenarios/FieldDictionary.yml', _RC)
       call build_scenario_tree( &
            './scenarios/service_duplicate_member/parent.yaml', outer_gc, &
            outer_meta, clock=clock, importState=import_state, &
-           exportState=export_state, rc=status)
+           exportState=export_state, graph_mode=GRAPH_MODE_BOTH, &
+           materialize_extensions=.true., rc=status)
       @assertEqual(0, status)
 
       call get_user_states(outer_gc, 'provider', provider, _RC)
@@ -149,8 +144,8 @@ contains
       type(GraphBuilder) :: gb
       character(:), allocatable :: expected
 
-      call set_graph_mode(GRAPH_MODE_GRAPH, _RC)
       call make_outer_meta('comp_service_port_parent', parent_gc, parent, _RC)
+      call set_test_graph_mode(parent, GRAPH_MODE_GRAPH, _RC)
       call add_child_meta(parent, 'SUB', subscriber, _RC)
       call add_child_meta(parent, 'PROV', provider, _RC)
 
@@ -237,13 +232,12 @@ contains
       type(ESMF_Clock) :: clock
       type(ESMF_State) :: import_state, export_state
 
-      call set_graph_mode(GRAPH_MODE_GRAPH, _RC)
-      call set_materialize_extensions(.true.)
-      call set_graph_owns_user_states(.true.)
       call NUOPC_FieldDictionarySetup( &
            filename='./scenarios/FieldDictionary.yml', _RC)
       call build_scenario_tree(file_name, outer_gc, outer_meta, clock=clock, &
-           importState=import_state, exportState=export_state, _RC)
+           importState=import_state, exportState=export_state, &
+           graph_mode=GRAPH_MODE_GRAPH, owns_user_states=.true., &
+           materialize_extensions=.true., _RC)
 
       _RETURN(_SUCCESS)
    end subroutine start_scenario

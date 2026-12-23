@@ -57,30 +57,11 @@ module mapl_ExtensionResolution_mod
 
    public :: find_mismatched_characteristics
    public :: find_or_build_extension_chain
-   public :: set_materialize_extensions
-   public :: materialize_extensions_enabled
 
    character(*), parameter :: INPUT_PORT_NAME = 'source_field'
    character(*), parameter :: OUTPUT_PORT_NAME = 'destination_field'
 
-   ! Gates only whether GraphBuilder.F90 performs the real FieldCreate-based
-   ! materialization (mapl_ExtensionMaterialization_mod) for a resolved chain;
-   ! chain structure built here (NodeIds, edges, resource-index entries) is
-   ! unaffected. Off by default; set it only together with the graph mode
-   ! (configure_graph_mode), never alone.
-   logical, save :: materialize_extensions = .false.
-
 contains
-
-   subroutine set_materialize_extensions(enabled)
-      logical, intent(in) :: enabled
-
-      materialize_extensions = enabled
-   end subroutine set_materialize_extensions
-
-   logical function materialize_extensions_enabled() result(enabled)
-      enabled = materialize_extensions
-   end function materialize_extensions_enabled
 
    ! Which characteristic kinds does the export
    ! declare that the import also declares, needing a Transform? Status is

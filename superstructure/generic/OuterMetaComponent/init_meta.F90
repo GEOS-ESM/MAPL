@@ -2,8 +2,9 @@
 
 submodule (mapl_OuterMetaComponent_mod) init_meta_smod
    use mapl_ErrorHandling_mod
-   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources
+   use mapl_HierarchyRegistry_mod, only: new_hierarchy, get_hierarchy_resources
    use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_GraphModeConfig_mod, only: component_graph_mode_from_hconfig
    use mapl_Provenance_mod, only: resolve_component_provenance
    use pFlogger, only: logging
    implicit none(type,external)
@@ -22,6 +23,7 @@ contains
       integer :: status
       character(:), allocatable :: user_gc_name
       type(HierarchyResources), pointer :: resources
+      character(:), allocatable :: root_graph_mode
 
       user_gc_name = this%user_gc_driver%get_name(_RC)
       this%registry = StateRegistry(user_gc_name)
@@ -30,7 +32,11 @@ contains
       if (present(hierarchy_id)) then
          this%hierarchy_id = hierarchy_id
       else
-         this%hierarchy_id = request_new_hierarchy()
+         ! A graph_mode in the root's hconfig overrides the framework
+         ! default for this hierarchy only.
+         call component_graph_mode_from_hconfig(this%hconfig, &
+              root_graph_mode, _RC)
+         call new_hierarchy(this%hierarchy_id, root_graph_mode, _RC)
          ! True hierarchy root: only root registers its own name in hierarchy registry.
          this%is_hierarchy_root = .true.
          ! graph/component-hierarchy delta spec "Component names are

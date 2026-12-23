@@ -7,19 +7,9 @@
 ! FieldCreate/populate_state on a real ESMF_Geom, needing a real per-test ESMF
 ! VM that a plain MpiTestMethod sub-communicator does not provide).
 !
-! The direct trigger: mapl_ExtensionResolution_mod's
-! materialize-extensions gate is MODULE-LEVEL GLOBAL state
-! (set_materialize_extensions/materialize_extensions_enabled). A test
-! that calls set_materialize_extensions(.true.) and then
-! fails/aborts/raises before reaching its own closing
-! set_materialize_extensions(.false.) call leaks .true. into every
-! subsequent test in the same process - corrupting unrelated later
-! tests' own materialization behavior nondeterministically (observed
-! under gfortran: a later, unrelated test segfaulted, with the exact
-! test varying by MPI rank/process scheduling). Fixed via a suite-level
-! @before/@after pair that unconditionally resets the gate to .false.
-! before and after every test in this file - restored even when a test
-! fails.
+! The materialize-extensions gate is per hierarchy, set with
+! set_test_materialize_extensions on a test's own components, so no test
+! can leak it into another.
 !
 ! Why all five tests, not just the one that touches the flag: pFUnit's
 ! @before/@after is NOT disambiguated by the @test subroutine's own
@@ -65,7 +55,6 @@ module Test_GraphBuilderMaterializeGate
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use mapl_GraphStateItem_mod, only: GraphStateItem, operator(==)
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, complete_created_field
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
@@ -92,7 +81,6 @@ module Test_GraphBuilderMaterializeGate
         VerticalStaggerCharacteristic
    use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc, &
         VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER, VERTICAL_STAGGER_EDGE
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_FIELD
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_SERVICE
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELDBUNDLE
@@ -102,13 +90,18 @@ module Test_GraphBuilderMaterializeGate
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag, MAPL_FIELDBUNDLETYPE_BRACKET
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
    use mapl_UnitsConverterTransform_mod, only: UnitsConverterTransform
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
+   use mapl_GraphMode_mod, only: &
+        GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
    use mapl_MultiState_mod, only: MultiState
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_FieldGet_mod, only: FieldGet
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, &
+             set_test_materialize_extensions, test_settings, &
+        TestHierarchySettings
    use ESMF_TestMethod_mod
    use esmf
    use pfunit
@@ -211,11 +204,17 @@ contains
       call states%get_state(export_state, ESMF_STATEINTENT_EXPORT, _RC)
       call ESMF_StateAdd(export_state, [source_field], _RC)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
+      call set_test_graph_mode(parent, GRAPH_MODE_GRAPH)
+      call set_test_materialize_extensions(parent, .true.)
+      call set_test_graph_mode(src, GRAPH_MODE_GRAPH)
+      call set_test_materialize_extensions(src, .true.)
+      call set_test_graph_mode(dst, GRAPH_MODE_GRAPH)
+      call set_test_materialize_extensions(dst, .true.)
       call gb%resolve_connections(parent, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
       @assertEqual(0, unsupported%size())
       if (unsupported%size() /= 0) return
@@ -270,7 +269,6 @@ contains
    subroutine reset_materialize_extensions_gate(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_materialize_extensions(.false.)
       _UNUSED_DUMMY(this)
    end subroutine reset_materialize_extensions_gate
 
@@ -278,9 +276,6 @@ contains
    subroutine restore_materialize_extensions_gate(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_materialize_extensions(.false.)
-      call set_graph_owns_user_states(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
       _UNUSED_DUMMY(this)
    end subroutine restore_materialize_extensions_gate
 
@@ -397,10 +392,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       @assertEqual(0, unsupported%size())
@@ -511,10 +510,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       ! A BRACKET export reaching try_materialize_field_extension/
@@ -611,10 +614,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       @assertEqual(0, unsupported%size())
@@ -745,10 +752,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       if (unsupported%size() > 0) then
@@ -877,10 +888,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       @assertEqual(0, unsupported%size())
@@ -1008,7 +1023,9 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
       @assert_that(status, is(0))
@@ -1022,7 +1039,9 @@ contains
       multi_state = MultiState(importState=real_import_state, exportState=real_export_state)
 
       call gb%populate_state(parent_meta, multi_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       ! The export's own real field, fetched directly from child_src's own real
@@ -1142,7 +1161,9 @@ contains
       call dst_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'T', units='m'))
 
       ! Graph mode at advertise, so the export node holds a Field.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
       call gb%advertise(src_meta, status)
       @assert_that(status, is(0))
       call gb%advertise(dst_meta, status)
@@ -1194,7 +1215,9 @@ contains
       parent_multi_state = MultiState(importState=parent_import_state, exportState=parent_export_state)
 
       call gb%populate_state(parent_meta, parent_multi_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       ! child_src's own real EXPORT state still holds legacy's Field, not
@@ -1336,8 +1359,12 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(parent_meta, .true.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(src_meta, .true.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
       @assert_that(status, is(0))
@@ -1367,8 +1394,12 @@ contains
       parent_multi_state = MultiState(importState=parent_import_state, exportState=parent_export_state)
 
       call gb%populate_state(parent_meta, parent_multi_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       src_own_driver => src_meta%get_user_gc_driver()
@@ -1489,7 +1520,9 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_graph_mode(GRAPH_MODE_BOTH)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_BOTH)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_BOTH)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_BOTH)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
       @assert_that(status, is(0))
@@ -1501,7 +1534,9 @@ contains
       multi_state = MultiState(importState=real_import_state, exportState=real_export_state)
 
       call gb%populate_state(parent_meta, multi_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(real_import_state, itemCount=item_count, rc=status)
@@ -1521,7 +1556,8 @@ contains
    ! leaves them after advertise (fields E_unconn, E_conn and Z, returned in
    ! legacy_fields in that order) before connections resolve.
    subroutine make_field_per_node_fixture(parent_name, parent_meta, src_meta, &
-        dst_meta, prefill, legacy_conn_status, legacy_fields, rc)
+        dst_meta, prefill, legacy_conn_status, legacy_fields, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: parent_name
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
       type(OuterMetaComponent), pointer, intent(out) :: src_meta, dst_meta
@@ -1550,7 +1586,8 @@ contains
       geom = ESMF_GeomCreate(grid, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta(parent_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta(parent_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('child_src', child_spec, _RC)
       child_spec = ChildSpec()
@@ -1669,11 +1706,10 @@ contains
       type(GraphBuilder) :: gb
       type(ESMF_Field) :: legacy(3)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_fpn_graph', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       internal_state = ESMF_StateCreate(name='internal', rc=status)
@@ -1703,8 +1739,12 @@ contains
       @assert_that(status, is(0))
       call gb%populate_state(src_meta, src_states, status)
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
 
       call ESMF_StateGet(internal_state, 'Z', z_field, rc=status_z)
       call ESMF_StateGet(export_state, 'E_unconn', unconn_field, rc=status_u)
@@ -1857,11 +1897,10 @@ contains
       integer :: export_count
       logical :: pz_same, eren_same, pe_same
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_ports', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
@@ -1877,8 +1916,12 @@ contains
            long_name='raw long name', rc=status)
       @assert_that(status, is(0))
       call gb%populate_state(parent_meta, parent_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(export_state, itemCount=export_count, rc=status)
@@ -1945,26 +1988,35 @@ contains
       type(ESMF_Field) :: legacy(3)
       integer :: status, off_count, both_count
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_ports_off', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
 
-      call set_graph_owns_user_states(.false.)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_owns_user_states(dst_meta, .false.)
       call populate_parent_twice(parent_meta, export_state, status)
       @assert_that(status, is(0))
       call ESMF_StateGet(export_state, itemCount=off_count, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_BOTH)
-      call set_graph_owns_user_states(.true.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(parent_meta, .true.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(src_meta, .true.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(dst_meta, .true.)
       call populate_parent_twice(parent_meta, export_state, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
       call ESMF_StateGet(export_state, itemCount=both_count, rc=status)
       @assertEqual(0, status)
@@ -1992,11 +2044,10 @@ contains
       type(GraphBuilder) :: gb
       integer :: status, st_sub, export_count
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_ports_own', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
@@ -2007,8 +2058,12 @@ contains
       states = MultiState(importState=import_state, exportState=export_state)
 
       call gb%populate_state(parent_meta, states, status, own_only=.true.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(export_state, 'child_src', sub_state, rc=st_sub)
@@ -2073,11 +2128,10 @@ contains
       logical :: pe_same, pz_same, er_same, ec_same, iu_same
       integer :: status, st(10), sa(5)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_outer', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
@@ -2088,8 +2142,12 @@ contains
       dst_driver => dst_meta%get_user_gc_driver()
       dst_user = dst_driver%get_states()
       call populate_dst_outer(dst_meta, dst_user, dst_outer, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(user_states%exportState, 'PE', u_pe, rc=st(1))
@@ -2161,18 +2219,21 @@ contains
       logical :: conn_same, unconn_same
       integer :: status, st(8)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_outer_prop', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
       call populate_user_and_outer(parent_meta, user_states, outer_states, 2, &
            status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(user_states%exportState, 'child_src', u_sub, rc=st(1))
@@ -2220,11 +2281,10 @@ contains
       integer :: status, st_pz, st_e, st_ec, st_sub
       integer :: import_count, export_count, internal_count, src_export_count, child_count
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_outer_int', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
@@ -2239,8 +2299,12 @@ contains
       outer_states = MultiState(importState=o_import, exportState=o_export, &
            internalState=o_internal)
       call gb%populate_outer_state(parent_meta, outer_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(outer_states%exportState, 'PZ', f, rc=st_pz)
@@ -2293,16 +2357,17 @@ contains
       type(ESMF_Field) :: legacy(3)
       integer :: status, off_count, both_count
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_outer_off', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
 
-      call set_graph_owns_user_states(.false.)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_owns_user_states(dst_meta, .false.)
       call populate_user_and_outer(parent_meta, user_states, outer_states, 2, &
            status)
       @assert_that(status, is(0))
@@ -2310,12 +2375,20 @@ contains
            rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_BOTH)
-      call set_graph_owns_user_states(.true.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(parent_meta, .true.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(src_meta, .true.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_BOTH)
+      call set_test_owns_user_states(dst_meta, .true.)
       call populate_user_and_outer(parent_meta, user_states, outer_states, 2, &
            status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
       call ESMF_StateGet(outer_states%exportState, itemCount=both_count, &
            rc=status)
@@ -2344,11 +2417,10 @@ contains
       logical :: same
       integer :: status, st(6), count_before, count_after, sub_before, sub_after
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_outer_idem', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
       call add_export_port_cases(parent_meta, status)
       @assert_that(status, is(0))
@@ -2363,8 +2435,12 @@ contains
 
       call gb%populate_outer_state(parent_meta, outer_states, status)
       call gb%populate_outer_state(parent_meta, outer_states, rc=st(5))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
       @assert_that(st(5), is(0))
 
@@ -2405,10 +2481,10 @@ contains
 
       intents = [ESMF_STATEINTENT_INTERNAL, ESMF_STATEINTENT_EXPORT]
       names = ['Z       ', 'E_unconn']
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
       call make_field_per_node_fixture('comp_parent_fpn_reg', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_REGISTRY))
       @assert_that(status, is(0))
 
       internal_state = ESMF_StateCreate(name='internal', rc=status)
@@ -2421,11 +2497,19 @@ contains
            exportState=export_state, internalState=internal_state)
 
       ! Registry mode: populate is a no-op, and the nodes hold no Field.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(parent_meta, .true.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(src_meta, .true.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(dst_meta, .true.)
       call gb%populate_state(src_meta, src_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(internal_state, itemCount=internal_count, rc=status)
@@ -2486,7 +2570,9 @@ contains
    ! Builds one component with an internal Z, an export E, an import I and a
    ! qualified import A/X, advertised in GRAPH mode and not connected. The
    ! caller sets graph mode and the switch first: advertise reads them.
-   subroutine make_advertise_population_fixture(name, meta, states, rc)
+   subroutine make_advertise_population_fixture(name, meta, states, rc, &
+        settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: name
       type(OuterMetaComponent), pointer, intent(out) :: meta
       type(MultiState), intent(out) :: states
@@ -2508,7 +2594,7 @@ contains
       call GeomSetId(geom, 311, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta(name, gc, meta, _RC)
+      call make_outer_meta(name, gc, meta, settings=settings, _RC)
       spec => meta%get_component_spec()
       var_spec = make_var(ESMF_STATEINTENT_INTERNAL, 'Z', units='m')
       var_spec%geom = geom
@@ -2605,10 +2691,9 @@ contains
       integer :: status, status_early, status_late
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_advertise_population_fixture('comp_adv_pop', meta, states, &
-           status)
+           status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       call gb%populate_state(meta, states, status, own_only=.true.)
@@ -2619,8 +2704,8 @@ contains
       call gb%populate_state(meta, states, status)
       @assert_that(status, is(0))
       call gb%populate_state(meta, states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assert_that(status, is(0))
       call read_advertise_population(meta, states, late, status_late)
 
@@ -2674,14 +2759,13 @@ contains
       integer :: st_i, st_e, st_z, st_en, st_in, st_eu, st_iu
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_advertise_population_fixture('comp_adv_pop_off', meta, &
-           states, status)
+           states, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
       @assert_that(status, is(0))
 
       call gb%populate_state(meta, states, status, own_only=.true.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call ESMF_StateGet(states%importState, itemCount=import_count, rc=st_i)
@@ -2732,10 +2816,9 @@ contains
       integer :: status, st(6)
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_three_level_fixture(p_meta, mid_meta, src_meta, src2_meta, &
-           dst_meta, status)
+           dst_meta, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       p_states = make_plain_states('p')
@@ -2745,8 +2828,16 @@ contains
       call gb%populate_state(p_meta, p_states, status)
       @assert_that(status, is(0))
       call gb%populate_state(p_meta, p_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(p_meta, .false.)
+      call set_test_graph_mode(mid_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(mid_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(src2_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src2_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       dst_own_driver => dst_meta%get_user_gc_driver()
@@ -2817,10 +2908,9 @@ contains
       integer :: status, st(6), n_members
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_bundle_alias_fixture(mode, p_meta, src_meta, legacy_bundle, &
-           unresolved, unsupported, status, no_legacy=.true.)
+           unresolved, unsupported, status, no_legacy=.true., &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assertEqual(0, status)
       driver = p_meta%get_child('DST', rc=status)
       gc = driver%get_gridcomp()
@@ -2830,8 +2920,12 @@ contains
       call gb%populate_state(p_meta, p_states, status)
       @assertEqual(0, status)
       call gb%populate_state(p_meta, p_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(p_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assertEqual(0, status)
 
       src_driver => src_meta%get_user_gc_driver()
@@ -2891,9 +2985,9 @@ contains
       integer :: status, st(4), early_members, late_members
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta('comp_unconnected_vector', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       var_spec = make_var(ESMF_STATEINTENT_EXPORT, 'V', units='m')
       var_spec%itemType = MAPL_STATEITEM_VECTOR
@@ -2911,8 +3005,8 @@ contains
       call ESMF_FieldBundleGet(early_bundle, fieldCount=early_members, rc=st(3))
 
       call gb%populate_state(meta, states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
       call ESMF_StateGet(states%exportState, 'V', late_bundle, rc=st(4))
       call ESMF_FieldBundleGet(late_bundle, fieldCount=late_members, rc=status)
@@ -3063,9 +3157,9 @@ contains
       @assertEqual(0, status)
       param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       ! No geom_id (make_var assigns one): without a declared geom the
       ! geometry stays DEFERRED.
@@ -3116,8 +3210,8 @@ contains
       end if
 
       call gb%harvest_deferred(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
@@ -3330,9 +3424,9 @@ contains
       call GeomSetId(geom, 342, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       var_spec%state_intent = item_intent
       var_spec%short_name = 'E'
@@ -3372,8 +3466,8 @@ contains
       end if
 
       call gb%harvest_deferred(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
@@ -3414,11 +3508,11 @@ contains
       ! The full population then writes the entry on the item (the structural
       ! keys go on after the harvest), so what the provider recorded is what
       ! the item holds, for a bundle and for a Field export alike.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call gb%populate_state(meta, states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
       select type (node)
       class is (StateItemNode)
@@ -3478,9 +3572,9 @@ contains
       call GeomSetId(geom, 343, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       var_spec%state_intent = ESMF_STATEINTENT_EXPORT
       var_spec%short_name = 'E'
@@ -3515,8 +3609,8 @@ contains
       end if
 
       call gb%harvest_deferred(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
@@ -3604,9 +3698,9 @@ contains
       call GeomSetId(geom, 344, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       spec%misc%activate_all_exports = activate
       var_spec%state_intent = ESMF_STATEINTENT_EXPORT
@@ -3624,8 +3718,8 @@ contains
       @assertEqual(0, status)
 
       call gb%allocate_internals(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(states%exportState, 'E', field, rc=status)
@@ -3795,9 +3889,9 @@ contains
       call GeomSetId(geom, 343, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       var_spec%state_intent = item_intent
       var_spec%short_name = 'E'
@@ -3837,8 +3931,8 @@ contains
       end if
 
       call gb%harvest_deferred(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
@@ -3939,9 +4033,9 @@ contains
            mapl_BasicVerticalGridSpec(num_levels=3), rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       call meta%set_vertical_grid(component_grid, _RC)
       spec => meta%get_component_spec()
       var_spec%state_intent = item_intent
@@ -3992,8 +4086,8 @@ contains
       end if
 
       call gb%harvest_deferred(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call descriptor%get_characteristic(VERTICAL_GRID_CHARACTERISTIC_KIND, &
@@ -4068,9 +4162,9 @@ contains
       call GeomSetId(geom, 317, rc=status)
       _VERIFY(status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta('comp_vector_imp_int', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       var_spec = make_var(ESMF_STATEINTENT_IMPORT, 'VI', units='m')
       var_spec%itemType = MAPL_STATEITEM_VECTOR
@@ -4088,8 +4182,8 @@ contains
       call gb%allocate_internals(meta, status)
       @assertEqual(0, status)
       call gb%populate_state(meta, states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(states%importState, 'VI', itemType=import_kind, rc=st(1))
@@ -4133,7 +4227,8 @@ contains
    ! (imports T and X). Advertised deepest first, connections resolved MID
    ! then P, as the lifecycle does.
    subroutine make_three_level_fixture(p_meta, mid_meta, src_meta, &
-        src2_meta, dst_meta, rc)
+        src2_meta, dst_meta, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       type(OuterMetaComponent), pointer, intent(out) :: p_meta, mid_meta
       type(OuterMetaComponent), pointer, intent(out) :: src_meta, src2_meta
       type(OuterMetaComponent), pointer, intent(out) :: dst_meta
@@ -4158,7 +4253,8 @@ contains
       call GeomSetId(geom, 312, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta('comp_three_level_p', p_gc, p_meta, _RC)
+      call make_outer_meta('comp_three_level_p', p_gc, p_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call p_meta%add_child('SRC', child_spec, _RC)
       child_spec = ChildSpec()
@@ -4231,7 +4327,8 @@ contains
    !   ALIAS_RENAMED:    MID re-exports SRC.T as Tren; MID port Tren to DST.T,
    !                     with legacy_t in the user export state of MID named Tren
    subroutine make_alias_owner_fixture(mode, p_meta, &
-        src_meta, src2_meta, legacy_t, legacy_x, unsupported, rc)
+        src_meta, src2_meta, legacy_t, legacy_x, unsupported, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       integer, intent(in) :: mode
       type(OuterMetaComponent), pointer, intent(out) :: p_meta
       type(OuterMetaComponent), pointer, intent(out) :: src_meta, src2_meta
@@ -4261,7 +4358,8 @@ contains
       call GeomSetId(geom, 313, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta('comp_alias_owner_p', p_gc, p_meta, _RC)
+      call make_outer_meta('comp_alias_owner_p', p_gc, p_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call p_meta%add_child('MID', child_spec, _RC)
       child_spec = ChildSpec()
@@ -4386,11 +4484,12 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_alias_owner_fixture(ALIAS_PROPAGATED, p_meta, src_meta, src2_meta, &
-           legacy_t, legacy_x, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_t, legacy_x, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src2_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'T', node_t, st_n)
@@ -4420,11 +4519,12 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_alias_owner_fixture(ALIAS_QUALIFIED, p_meta, src_meta, src2_meta, &
-           legacy_t, legacy_x, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_t, legacy_x, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src2_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src2_meta, ESMF_STATEINTENT_EXPORT, 'X', node_x, st_n)
@@ -4455,11 +4555,12 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_alias_owner_fixture(ALIAS_EXPRESSION, p_meta, src_meta, &
-           src2_meta, legacy_t, legacy_x, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           src2_meta, legacy_t, legacy_x, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src2_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src2_meta, ESMF_STATEINTENT_EXPORT, 'X', node_x, st_n)
@@ -4504,9 +4605,6 @@ contains
       integer :: status, st_n, st_a, st_f, st_s
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
-
       grid = ESMF_GridCreateNoPeriDim(maxIndex=[2,2], rc=status)
       @assertEqual(0, status)
       geom = ESMF_GeomCreate(grid, rc=status)
@@ -4515,6 +4613,8 @@ contains
       @assertEqual(0, status)
 
       call make_outer_meta('comp_alias_owner_g2', g2_gc, g2_meta, _RC)
+      call set_test_graph_mode(g2_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(g2_meta, .false.)
       child_spec = ChildSpec()
       call g2_meta%add_child('GP', child_spec, _RC)
       child_spec = ChildSpec()
@@ -4567,7 +4667,11 @@ contains
       call spec%add_connection(conn)
       call gb%resolve_connections(g2_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=st_s)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(g2_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(gp_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(mid_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, st_s)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'T', node_t, st_n)
@@ -4598,11 +4702,12 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_alias_owner_fixture(ALIAS_RENAMED, p_meta, src_meta, &
-           src2_meta, legacy_t, legacy_x, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           src2_meta, legacy_t, legacy_x, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src2_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'T', node_t, st_n)
@@ -4625,7 +4730,8 @@ contains
    ! SRC, as FieldClassAspect%add_to_state does, when with_legacy is true;
    ! otherwise legacy has put nothing there.
    subroutine make_slash_export_fixture(port_name, with_legacy, src_meta, &
-        legacy_qv, unsupported, rc)
+        legacy_qv, unsupported, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: port_name
       logical, intent(in) :: with_legacy
       type(OuterMetaComponent), pointer, intent(out) :: src_meta
@@ -4657,7 +4763,8 @@ contains
       call GeomSetId(geom, 317, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta('comp_slash_export_p', p_gc, p_meta, _RC)
+      call make_outer_meta('comp_slash_export_p', p_gc, p_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call p_meta%add_child('SRC', child_spec, _RC)
       child_spec = ChildSpec()
@@ -4734,11 +4841,10 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_slash_export_fixture('A/QV', .true., src_meta, legacy_qv, &
-           unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'A/QV', &
@@ -4765,11 +4871,10 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_slash_export_fixture('A/B/QV', .true., src_meta, legacy_qv, &
-           unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'A/B/QV', &
@@ -4800,11 +4905,10 @@ contains
       logical :: aliased
       integer :: status, st_n, st_a, st_s
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_slash_export_fixture('A/QV', .false., src_meta, legacy_qv, &
-           unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'A/QV', &
@@ -4842,7 +4946,8 @@ contains
    ! expr to import I for BUNDLE_EXPRESSION).
    ! With no_legacy, legacy leaves nothing under V, so nothing is aliased.
    subroutine make_bundle_alias_fixture(mode, p_meta, src_meta, legacy_bundle, &
-        unresolved, unsupported, rc, no_legacy, advertised_bundle)
+        unresolved, unsupported, rc, no_legacy, advertised_bundle, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       integer, intent(in) :: mode
       logical, optional, intent(in) :: no_legacy
       type(ESMF_FieldBundle), optional, intent(out) :: advertised_bundle
@@ -4877,7 +4982,8 @@ contains
       call GeomSetId(geom, 315, rc=status)
       _VERIFY(status)
 
-      call make_outer_meta('comp_bundle_alias_p', p_gc, p_meta, _RC)
+      call make_outer_meta('comp_bundle_alias_p', p_gc, p_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call p_meta%add_child('MID', child_spec, _RC)
       child_spec = ChildSpec()
@@ -5046,11 +5152,11 @@ contains
       logical :: is_bundle, aliased
       integer :: status, st_n, n_unresolved, n_unsupported
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_SERVICE, p_meta, src_meta, &
-           legacy_bundle, unresolved, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_bundle, unresolved, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       call get_node_bundle_aliased(src_meta, legacy_bundle, is_bundle, &
@@ -5118,12 +5224,12 @@ contains
       logical :: is_bundle, aliased, was_advertised
       integer :: status, st_n, st_v
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_VECTOR, p_meta, src_meta, &
            legacy_bundle, unresolved, unsupported, status, &
-           advertised_bundle=advertised)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           advertised_bundle=advertised, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       call get_node_bundle_aliased(src_meta, legacy_bundle, is_bundle, aliased, st_n)
@@ -5154,11 +5260,11 @@ contains
       logical :: is_bundle, aliased
       integer :: status, st_n, n_unsupported, n_members
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_VECTOR, p_meta, src_meta, &
-           legacy_bundle, unresolved, unsupported, status, no_legacy=.true.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_bundle, unresolved, unsupported, status, no_legacy=.true., &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       n_unsupported = unsupported%size()
@@ -5188,11 +5294,11 @@ contains
       logical :: is_bundle, aliased
       integer :: status, st_n, n_unsupported, n_members
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_BRACKET, p_meta, src_meta, &
-           legacy_bundle, unresolved, unsupported, status, no_legacy=.true.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_bundle, unresolved, unsupported, status, no_legacy=.true., &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       n_unsupported = unsupported%size()
@@ -5246,11 +5352,11 @@ contains
       type(GraphResolutionEntryVector) :: unresolved, unsupported
       integer :: status, n_unsupported
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_SERVICE, p_meta, src_meta, &
-           legacy_bundle, unresolved, unsupported, status, no_legacy=.true.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_bundle, unresolved, unsupported, status, no_legacy=.true., &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       n_unsupported = unsupported%size()
@@ -5285,11 +5391,11 @@ contains
       logical :: is_bundle, aliased, successor_is_transform
       integer :: status, st_n, n_unresolved, n_unsupported
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(mode, p_meta, src_meta, legacy_bundle, &
-           unresolved, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           unresolved, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       call get_node_bundle_aliased(src_meta, legacy_bundle, is_bundle, aliased, st_n)
@@ -5336,11 +5442,11 @@ contains
       logical :: still_created
       integer :: status, st_n, n_unresolved, n_unsupported
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_NESTED, p_meta, src_meta, legacy_bundle, &
-           unresolved, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           unresolved, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'V', node_v, st_n)
@@ -5389,11 +5495,11 @@ contains
       logical :: is_bundle, aliased
       integer :: status, st_n, st_e, n_unsupported
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_bundle_alias_fixture(BUNDLE_EXPRESSION, p_meta, src_meta, &
-           legacy_bundle, unresolved, unsupported, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           legacy_bundle, unresolved, unsupported, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       n_unsupported = unsupported%size()
@@ -5506,14 +5612,22 @@ contains
          call spec%add_connection(conn)
       end if
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.true.)
+      call set_test_graph_mode(p_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(p_meta, .false.)
+      call set_test_materialize_extensions(p_meta, .true.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(dst_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%advertise(src_meta, _RC)
       call gb%advertise(dst_meta, _RC)
       call gb%resolve_connections(p_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(p_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
       _VERIFY(status)
       rc = 0
    end subroutine make_expression_input_fixture
@@ -5892,11 +6006,10 @@ contains
       integer :: status, st_z, st_u, st_c, st_n, st_a, st_b, st_d, st_e
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.false.)
       call make_field_per_node_fixture('comp_parent_fpn_off', parent_meta, &
            src_meta, dst_meta, .true., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.false.))
       @assert_that(status, is(0))
 
       p_import = ESMF_StateCreate(name='p_import', rc=status)
@@ -5914,7 +6027,9 @@ contains
       @assert_that(status, is(0))
       call gb%populate_state(src_meta, src_states, status)
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
 
       call ESMF_StateGet(src_states%internalState, 'Z', z_field, rc=st_z)
       call ESMF_StateGet(src_states%exportState, 'E_unconn', unconn_field, &
@@ -5958,14 +6073,17 @@ contains
       logical :: same
       integer :: status, st_n, st_a, st_s
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_fpn_on', parent_meta, &
            src_meta, dst_meta, .true., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_conn', &
            node_conn, st_n)
@@ -6004,11 +6122,10 @@ contains
       type(GraphBuilder) :: gb
       type(GraphStateItem) :: empty_payload
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_fpn_imp', parent_meta, &
            src_meta, dst_meta, .false., &
-           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status)
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       ! Put the producer back to created-only: a fresh Field, no allocation.
@@ -6037,8 +6154,12 @@ contains
       @assertEqual(0, status)
       parent_states = MultiState(importState=p_import, exportState=p_export)
       call gb%populate_state(parent_meta, parent_states, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
       @assert_that(status, is(0))
 
       dst_own_driver => dst_meta%get_user_gc_driver()
@@ -6073,10 +6194,10 @@ contains
       integer :: status, st_n, st_i, st_a, st_b
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
       call make_field_per_node_fixture('comp_parent_fpn_s1', parent_meta, &
            src_meta, dst_meta, .true., MAPL_STATEITEM_ALLOCATION_CREATED, &
-           legacy, status)
+           legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH))
       @assert_that(status, is(0))
 
       p_import = ESMF_StateCreate(name='p_import', rc=status)
@@ -6086,7 +6207,9 @@ contains
       parent_states = MultiState(importState=p_import, exportState=p_export)
       call gb%populate_state(parent_meta, parent_states, status)
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_conn', &
            node_conn, st_n)
@@ -6128,11 +6251,10 @@ contains
       class(GraphNode), pointer :: node
       type(StateItemDescriptor), pointer :: descriptor
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_fpn_alloc', parent_meta, &
            src_meta, dst_meta, .false., MAPL_STATEITEM_ALLOCATION_ACTIVE, &
-           legacy, status)
+           legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       ! Make Zdef incomplete: a geometry with no value yet.
@@ -6154,8 +6276,12 @@ contains
 
       call gb%allocate_internals(src_meta, status)
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_INTERNAL, 'Z', z_field, &
            st_z)
@@ -6191,11 +6317,10 @@ contains
       integer :: status, st_p, st_i, st_o, st_a, st_f, st_g
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_field_per_node_fixture('comp_parent_fpn_prod', parent_meta, &
            src_meta, dst_meta, .false., MAPL_STATEITEM_ALLOCATION_ACTIVE, &
-           legacy, status)
+           legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assert_that(status, is(0))
 
       p_import = ESMF_StateCreate(name='p_import', rc=status)
@@ -6205,8 +6330,12 @@ contains
       parent_states = MultiState(importState=p_import, exportState=p_export)
       call gb%populate_state(parent_meta, parent_states, status)
       @assert_that(status, is(0))
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
 
       call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_conn', &
            producer, st_p)

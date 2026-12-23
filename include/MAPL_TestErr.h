@@ -11,6 +11,8 @@
       if (anyExceptions()) return; \
    endif
 #define _RC rc=status); _VERIFY(status
+#define _USERRC userRC=user_status, rc=status); _VERIFY(status); \
+   _VERIFY(user_status
 
 #define _HERE print*,__FILE__,__LINE__
 

@@ -33,8 +33,7 @@ module Test_CallbackStoragePinning
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetShared
    use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
    use mapl_GeomUtilities_mod, only: GeomSetId
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ChildSpec_mod, only: ChildSpec
@@ -43,9 +42,12 @@ module Test_CallbackStoragePinning
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, &
+             set_test_materialize_extensions, test_settings, &
+        TestHierarchySettings
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
    use mapl_StateAddMethod_mod, only: StateAddMethod
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
    use esmf
@@ -138,7 +140,9 @@ contains
    ! alias_member the member is an alias of the Handler's own INTERNAL
    ! tracer TR1.
    subroutine build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
-        parent_meta, handlers, hpos, invoker_meta, ordered, invoker2_meta, invoker_geom, rc)
+        parent_meta, handlers, hpos, invoker_meta, ordered, invoker2_meta, &
+             invoker_geom, rc, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       logical, intent(in) :: handler_first
@@ -183,7 +187,8 @@ contains
          names(n_invokers + 1:nchild) = HANDLER_NAMES(1:n_handlers)
       end if
 
-      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       do k = 1, nchild
          child_spec = ChildSpec()
          call parent_meta%add_child(trim(names(k)), child_spec, _RC)
@@ -261,9 +266,9 @@ contains
          call parent_spec%add_connection(conn)
       end do
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
 
       _RETURN(status)
    end subroutine build_pin_fixture
@@ -302,15 +307,17 @@ contains
       call GeomSetId(geom, geom_id, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       if (present(invoker2_meta)) then
          call build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
-              parent_meta, handlers, hpos, invoker_meta, ordered, invoker2_meta, invoker_geom, status)
+              parent_meta, handlers, hpos, invoker_meta, ordered, &
+                   invoker2_meta, invoker_geom, status, &
+              settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       else
          call build_pin_fixture(service_name, geom, handler_first, n_handlers, alias_member, &
-              parent_meta, handlers, hpos, invoker_meta, ordered, invoker_geom=invoker_geom, rc=status)
+              parent_meta, handlers, hpos, invoker_meta, ordered, &
+                   invoker_geom=invoker_geom, &
+              settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), &
+              rc=status)
       end if
       @assertEqual(0, status)
 
@@ -983,8 +990,6 @@ contains
    subroutine reset_pin_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine reset_pin_gates
 
@@ -992,9 +997,6 @@ contains
    subroutine restore_pin_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
       call reset_callback_registry_for_testing()
       _UNUSED_DUMMY(this)
    end subroutine restore_pin_gates

@@ -35,9 +35,7 @@ module Test_GraphModeDemonstration
    use mapl_GenericPhases_mod
    use mapl_MultiState_mod
    use mapl_OuterMetaComponent_mod
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_GraphBuilder_mod, only: item_key
@@ -49,6 +47,9 @@ module Test_GraphModeDemonstration
    use esmf
    use nuopc
    use pfunit
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, &
+             set_test_materialize_extensions
    implicit none(type, external)
 
 contains
@@ -81,6 +82,9 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP_GRAPH_MODE_DEMO', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       _VERIFY(user_status)
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_GRAPH, _RC)
+      call set_test_materialize_extensions(cap_meta, .true., _RC)
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
       call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
@@ -93,9 +97,7 @@ contains
       ! GRAPH_MODE_GRAPH, not BOTH - graph-native population is the
       ! SOLE real producer; legacy StateRegistry%add_to_states is
       ! unconditionally skipped (initialize_accept_transfer.F90's own
-      ! existing graph_mode()-gated branch).
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
+      ! existing graph-mode-gated branch).
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             call ESMF_GridCompInitialize(cap_gc, &
@@ -104,8 +106,8 @@ contains
             _VERIFY(user_status)
          end associate
       end do
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_materialize_extensions(cap_meta, .false., _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       ! a real GENERIC_RUN_USER phase invocation - mirroring
       ! Test_GraphEquivalenceHarness.pf's own equivalence_fixture_setup
@@ -181,6 +183,9 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP_GRAPH_MODE_DEMO_2CHAR', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       _VERIFY(user_status)
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_GRAPH, _RC)
+      call set_test_materialize_extensions(cap_meta, .true., _RC)
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
       call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
@@ -190,8 +195,6 @@ contains
       importState = ESMF_StateCreate(_RC)
       exportState = ESMF_StateCreate(_RC)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             call ESMF_GridCompInitialize(cap_gc, &
@@ -200,8 +203,8 @@ contains
             _VERIFY(user_status)
          end associate
       end do
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_materialize_extensions(cap_meta, .false., _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       cap_meta => get_outer_meta(cap_gc, _RC)
 
@@ -241,12 +244,9 @@ contains
 
       call NUOPC_FieldDictionarySetup( &
            filename='./scenarios/FieldDictionary.yml', _RC)
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call build_scenario_tree_to_phase('./scenarios/statistics/cap.yaml', &
-           3, cap_gc, importState, exportState, clock, phase_status)
-      call set_graph_owns_user_states(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           3, cap_gc, importState, exportState, clock, phase_status, &
+           graph_mode=GRAPH_MODE_GRAPH, owns_user_states=.true.)
       @assertEqual(0, phase_status)
 
       _UNUSED_DUMMY(this)
@@ -275,12 +275,9 @@ contains
 
       call NUOPC_FieldDictionarySetup( &
            filename='./scenarios/FieldDictionary.yml', _RC)
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call build_scenario_tree_to_phase('./graph-scenarios/plain_field/cap.yaml', &
-           8, cap_gc, importState, exportState, clock, phase_status)
-      call set_graph_owns_user_states(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+           8, cap_gc, importState, exportState, clock, phase_status, &
+           graph_mode=GRAPH_MODE_GRAPH, owns_user_states=.true.)
       @assertEqual(0, phase_status)
 
       cap_meta => get_outer_meta(cap_gc, _RC)
@@ -320,14 +317,18 @@ contains
    ! GENERIC_INIT_PHASE_SEQUENCE. phase_status is the first nonzero user or
    ! framework status, else 0.
    subroutine build_scenario_tree_to_phase(config_file, last_phase, cap_gc, &
-        importState, exportState, clock, phase_status)
+        importState, exportState, clock, phase_status, graph_mode, &
+        owns_user_states)
       character(*), intent(in) :: config_file
       integer, intent(in) :: last_phase
       type(ESMF_GridComp), intent(out) :: cap_gc
       type(ESMF_State), intent(out) :: importState, exportState
       type(ESMF_Clock), intent(out) :: clock
       integer, intent(out) :: phase_status
+      character(*), optional, intent(in) :: graph_mode
+      logical, optional, intent(in) :: owns_user_states
 
+      type(OuterMetaComponent), pointer :: meta
       type(ESMF_HConfig) :: config
       type(ESMF_Config) :: config_cf
       type(ESMF_Time) :: t0, t1
@@ -348,6 +349,25 @@ contains
       if (status /= 0 .or. user_status /= 0) then
          phase_status = max(abs(status), abs(user_status))
          return
+      end if
+      meta => get_outer_meta(cap_gc, rc=status)
+      if (status /= 0) then
+         phase_status = abs(status)
+         return
+      end if
+      if (present(graph_mode)) then
+         call set_test_graph_mode(meta, graph_mode, rc=status)
+         if (status /= 0) then
+            phase_status = abs(status)
+            return
+         end if
+      end if
+      if (present(owns_user_states)) then
+         call set_test_owns_user_states(meta, owns_user_states, rc=status)
+         if (status /= 0) then
+            phase_status = abs(status)
+            return
+         end if
       end if
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", rc=status)
@@ -415,6 +435,8 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP_GRAPH_MODE_PROPAGATION_DEMO', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       _VERIFY(user_status)
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_GRAPH, _RC)
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
       call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
@@ -434,7 +456,6 @@ contains
       ! not inserted into any real ESMF_State under a child-qualified name), so
       ! GRAPH_MODE_REGISTRY vs GRAPH_MODE_GRAPH makes no observable difference
       ! to what this test checks.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             call ESMF_GridCompInitialize(cap_gc, &
@@ -443,7 +464,7 @@ contains
             _VERIFY(user_status)
          end associate
       end do
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       cap_meta => get_outer_meta(cap_gc, _RC)
 
@@ -521,6 +542,9 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP_RESTART_META_TEST', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       _VERIFY(user_status)
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_GRAPH, _RC)
+      call set_test_materialize_extensions(cap_meta, .true., _RC)
 
       call ESMF_TimeSet(t0, timeString='2000-04-03T21:00:00', _RC)
       call ESMF_TimeSet(t1, timeString='2000-04-03T22:00:00', _RC)
@@ -530,8 +554,6 @@ contains
       ! GRAPH_MODE_GRAPH: graph-native materialization is the sole real
       ! producer; legacy FieldClassAspect%add_to_state (which sets
       ! RestartMode metadata in the legacy path) is skipped entirely.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
       importState = ESMF_StateCreate(_RC)
       exportState = ESMF_StateCreate(_RC)
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
@@ -542,8 +564,8 @@ contains
             _VERIFY(user_status)
          end associate
       end do
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_materialize_extensions(cap_meta, .false., _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       cap_meta => get_outer_meta(cap_gc, _RC)
       dst_driver = cap_meta%get_child('comp_dst', _RC)

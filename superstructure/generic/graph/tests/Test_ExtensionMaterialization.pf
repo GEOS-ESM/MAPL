@@ -1,15 +1,11 @@
 ! Real payload materialization for a framework-created extension item
-! (mapl_ExtensionMaterialization_mod), gated by
-! mapl_ExtensionResolution_mod's materialize_extensions_enabled()/
-! set_materialize_extensions(). Synthetic ComponentGraph/StateItemNode
+! (mapl_ExtensionMaterialization_mod). The gate that decides whether a
+! hierarchy materializes is per hierarchy and is tested with the
+! GraphBuilder. Synthetic ComponentGraph/StateItemNode
 ! setup, same style as Test_ExtensionResolution.pf - extended here with a
 ! real ESMF_Geom (ESMF_GridCreateNoPeriDim/ESMF_GeomCreate,
 ! Test_FieldCreate.pf's own precedent) since this capability's whole job
 ! is a real, allocated ESMF_Field, not a synthetic MockPayload.
-!
-! Gate hygiene (module-level mutable state can leak across pFUnit
-! tests): every test that calls set_materialize_extensions
-! resets it to .false. before returning.
 module Test_ExtensionMaterialization
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
@@ -28,8 +24,8 @@ module Test_ExtensionMaterialization
    use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
    use mapl_HorizontalDimsSpecCharacteristic_mod, only: HorizontalDimsSpecCharacteristic
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM
-   use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain, &
-        set_materialize_extensions, materialize_extensions_enabled
+   use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, &
+        find_or_build_extension_chain
    use mapl_ExtensionMaterialization_mod, only: materialize_field_extension, &
         create_field_extension, field_extension_is_created, &
              rebuild_field_extension, create_bundle_extension
@@ -67,20 +63,6 @@ module Test_ExtensionMaterialization
    implicit none
 
 contains
-
-   ! -- gate ----------------------------------------------------------------
-
-   @test
-   subroutine test_gate_defaults_off_and_setter_round_trips()
-      call set_materialize_extensions(.false.)
-      @assertFalse(materialize_extensions_enabled())
-
-      call set_materialize_extensions(.true.)
-      @assertTrue(materialize_extensions_enabled())
-
-      call set_materialize_extensions(.false.)
-      @assertFalse(materialize_extensions_enabled())
-   end subroutine test_gate_defaults_off_and_setter_round_trips
 
    ! -- materialization -------------------------------------------------------
 
@@ -148,10 +130,8 @@ contains
       end select
       @assertTrue(result_payload%itemType(rc=status) == ESMF_STATEITEM_NOTFOUND)
 
-      call set_materialize_extensions(.true.)
       call materialize_field_extension(graph, final_id, rc=status)
       @assertEqual(0, status)
-      call set_materialize_extensions(.false.)
 
       node => graph%get_node(final_id)
       select type (node)
@@ -223,7 +203,6 @@ contains
       call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
            mismatched, final_id, intermediate_ids, unsupported, rc=status)
 
-      call set_materialize_extensions(.true.)
 
       call materialize_field_extension(graph, final_id, rc=status)
       @assertEqual(0, status)
@@ -238,7 +217,6 @@ contains
       call materialize_field_extension(graph, final_id, rc=status)
       @assertEqual(0, status)
 
-      call set_materialize_extensions(.false.)
 
       node => graph%get_node(final_id)
       select type (node)
@@ -319,10 +297,8 @@ contains
          call node%set_payload(input_payload)
       end select
 
-      call set_materialize_extensions(.true.)
       call materialize_field_extension(graph, final_id, rc=status)
       @assertEqual(0, status)
-      call set_materialize_extensions(.false.)
 
       call graph%update(final_id, rc=status)
       @assertEqual(0, status)

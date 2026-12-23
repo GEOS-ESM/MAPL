@@ -19,7 +19,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator, operator(/=)
    use mapl_ExpressionTransform_mod, only: ExpressionTransform
-   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain, materialize_extensions_enabled
+   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain
    use mapl_StateItemDescriptor_mod, only: resolve_descriptors, &
         resolve_characteristics
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
@@ -28,8 +28,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_StateItemCharacteristic_mod, only: &
         StateItemCharacteristicMapIterator, operator(/=)
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy, MAPL_FieldBundleSet
@@ -113,7 +111,7 @@ contains
 
       integer :: status
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       call for_each_connection_pair(this, activate_pair, _RC)
 
@@ -474,7 +472,7 @@ contains
          !
          ! materialize_extension_chain materializes every link in
          ! intermediate_node_ids from that link's own descriptor.
-         if (materialize_extensions_enabled()) then
+         if (this%materialize_extensions_enabled()) then
             call materialize_extension_chain(export_item, import_item, &
                  intermediate_node_ids, this_graph, &
                  materialization_failure, _RC)
