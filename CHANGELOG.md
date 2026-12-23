@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
+- Added CF `time_bnds` (and fixed `hour`/`minute` swap and integer day division) in `apps/forcing_converter/` (#5642, ported from #5643).
 - MAPL3G graph mode: a typekind can be marked deferred
   (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
   an internal, so the graph takes the typekind the component records on the
@@ -35,8 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (both ends, connect-all included), as legacy `Connection%activate` does, so
   that a provider which serves only active exports, such as ExtData, sees
   them. A created item that is `ACTIVE` still counts as created.
-<<<<<<< HEAD
-=======
 - MAPL3 graph layer: temporary, limited support for SERVICE items
   (`class: service`), so a GEOS component with a service finds its bundle
   in graph mode. Each subscriber's INTERNAL fields named in `items:` are
@@ -54,7 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installs `geos_callback_interfaces.yaml` from GEOS_FieldDictionary to
   `etc/` when that checkout has it, the way it installs
   `geos_field_dictionary.yaml`.
->>>>>>> develop
 - Added graph-mode variants (`_graph` and `_both`) of the MAPL3G component
   tests: `graph_mode:` is inserted under `mapl:` in each case's
   configuration. Variants listed in
@@ -350,6 +349,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The module and its file were renamed to match: `mapl_LoadBalance_mod` in
   `mp_utils/MAPL_LoadBalance.F90` is now `mapl_LoadBalancer_mod` in
   `mp_utils/MAPL_LoadBalancer.F90`
+- Enforced minimum supported gfortran versions (14.4, 15.2, 16.1) in `CMakeLists.txt`
+  via a `CMAKE_Fortran_COMPILER_VERSION` check that fails the configure step with
+  `FATAL_ERROR` on older, buggy compiler releases; with this floor in place, the
+  `__GFORTRAN__`-guarded workaround subroutines for direct assignment to
+  derived-type actual results (previously needed due to a gfortran bug) were
+  removed from `GenericGridComp.F90`, `StateRegistry_Extensions_smod.F90`,
+  `GenericCoupler.F90`, and `add_child_by_spec.F90` in favor of plain assignment;
+  also re-enabled the DTIO `write(formatted)` code in `MultiState.F90` and the
+  `Test_WriteYaml.pf` tests, which were previously disabled for gfortran
 - `MAPL_FieldBundleFilter` now takes a predicate object, an extension of the
   new abstract type `MAPL_FieldPredicate` with a `remove(this, field, rc)`
   method, instead of a predicate procedure, so a predicate can carry the data
@@ -375,6 +383,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ported fixes from `release/v2` (#5642):
+  - ExtData (`AbstractDataSetFileSelector`): snap `find_any_file` onto `ref_time + n*file_frequency` and skip the trial loop for single-file datasets (from #5480).
+  - ExtData (`ExtDataSample`): default-initialize `exact` to `.false.` and `time_interpolation` to `.true.` (from #5575).
+  - Profiler (`AdvancedMeter`): add the NAG per-DSO OpenMP initialization workaround in `new_AdvancedMeter` (from #5390).
+  - NCIO: skip incomplete placeholder fields in checkpoint read/write, strip `::` prefixes when writing bundle variables, and record the `from_bundle` attribute via `ESMF_Info` (from #5477, #5495).
+  - LocStream (`MAPL_LocStreamMod`): guard `Local_GeoLocation` association in `LocStreamGet` under `__GFORTRAN__` for `tilelons` and `tilelats` (from #4901).
 - Fixed three small cleanups from the MAPL3 graph work (#5625):
   `Test_TimeVariance.pf` is now built and run by `MAPL.statistics.tests`;
   `Test_AspectMap.pf` `test_copy` no longer calls `ftn_end` on a

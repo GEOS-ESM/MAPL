@@ -58,7 +58,7 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status, i
-      type(ESMF_Time) :: useable_time
+      type(ESMF_Time) :: useable_time, start_time
       character(len=ESMF_MAXPATHLEN) :: trial_file
       logical :: file_found
 
@@ -70,16 +70,37 @@ contains
          filename = trial_file
          _RETURN(_SUCCESS)
       end if
-      useable_time = this%ref_time
-      do i=0, MAX_TRIALS
-         call mapl_fill_grads_template(trial_file, this%file_template, time=useable_time, _RC)
-         useable_time = useable_time + this%file_frequency
-         inquire(file=trim(trial_file),exist=file_found)
-         if (file_found) then
-            filename = trial_file
-            _RETURN(_SUCCESS)
-         end if
-      enddo
+
+      ! Snap to the file grid implied by ref_time and file_frequency before searching
+      if (allocated(this%valid_range)) then
+         start_time = this%valid_range(1)
+      else
+         start_time = current_time
+      end if
+      if (start_time <= this%ref_time) then
+         useable_time = this%ref_time
+      else
+         useable_time = this%compute_trial_time(start_time, 0, _RC)
+      end if
+
+      call mapl_fill_grads_template(trial_file, this%file_template, time=useable_time, _RC)
+      inquire(file=trim(trial_file),exist=file_found)
+      if (file_found) then
+         filename = trial_file
+         _RETURN(_SUCCESS)
+      end if
+
+      if (.not. this%single_file) then
+         do i=1, MAX_TRIALS
+            useable_time = useable_time + this%file_frequency
+            call mapl_fill_grads_template(trial_file, this%file_template, time=useable_time, _RC)
+            inquire(file=trim(trial_file),exist=file_found)
+            if (file_found) then
+               filename = trial_file
+               _RETURN(_SUCCESS)
+            end if
+         enddo
+      end if
 
       _FAIL("could not find a file")
    end function find_any_file
