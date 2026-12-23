@@ -124,7 +124,8 @@ module mapl_OuterMetaComponent_mod
       procedure :: get_component_graph
       procedure :: get_hierarchy_graph
       ! This component's hierarchy's graph mode and the settings derived
-      ! from it, after any live test override.
+      ! from it.
+      procedure :: get_hierarchy_id => outer_get_hierarchy_id
       procedure :: graph_mode => outer_graph_mode
       procedure :: graph_populates_user_states => &
            outer_graph_populates_user_states
@@ -643,6 +644,11 @@ module mapl_OuterMetaComponent_mod
       ! The one HierarchyGraph shared by every component in this hierarchy.
       ! The pointer is valid within one routine; do not store it (see
       ! mapl_HierarchyRegistry_mod).
+      module function outer_get_hierarchy_id(this) result(id)
+         type(HierarchyId) :: id
+         class(OuterMetaComponent), intent(in) :: this
+      end function outer_get_hierarchy_id
+
       module function outer_graph_mode(this) result(mode)
          character(:), allocatable :: mode
          class(OuterMetaComponent), intent(in) :: this

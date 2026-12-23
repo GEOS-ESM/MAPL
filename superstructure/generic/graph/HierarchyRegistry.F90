@@ -39,9 +39,12 @@ module mapl_HierarchyRegistry_mod
    private
 
    public :: request_new_hierarchy
+   public :: new_hierarchy
    public :: get_hierarchy_resources
    public :: release_hierarchy
    public :: set_hierarchy_graph_mode
+   public :: set_hierarchy_owns_user_states
+   public :: set_hierarchy_materialize_extensions
 
    type :: HierarchyRegistry
       private
@@ -70,6 +73,20 @@ contains
       integer, optional, intent(out) :: rc
       type(HierarchyId) :: id
 
+      integer :: status
+
+      call new_hierarchy(id, graph_mode, _RC)
+
+      _RETURN(_SUCCESS)
+   end function request_new_hierarchy
+
+   ! Subroutine form, so callers can use the error macros. An unallocated
+   ! allocatable actual argument for graph_mode counts as absent.
+   subroutine new_hierarchy(id, graph_mode, rc)
+      type(HierarchyId), intent(out) :: id
+      character(*), optional, intent(in) :: graph_mode
+      integer, optional, intent(out) :: rc
+
       type(HierarchyRegistry), pointer :: registry
       type(HierarchyResources) :: resources
       integer :: status
@@ -88,7 +105,7 @@ contains
       call registry%hierarchies%insert(id, resources)
 
       _RETURN(_SUCCESS)
-   end function request_new_hierarchy
+   end subroutine new_hierarchy
 
    ! The consistent triple for one mode: registry -> off/off, both ->
    ! off/on, graph -> on/on (owns user States / materialize extensions).
@@ -125,6 +142,35 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine set_hierarchy_graph_mode
+
+   ! For tests: set one derived setting on its own, leaving the mode alone.
+   subroutine set_hierarchy_owns_user_states(id, enabled, rc)
+      type(HierarchyId), intent(in) :: id
+      logical, intent(in) :: enabled
+      integer, optional, intent(out) :: rc
+
+      type(HierarchyResources), pointer :: resources
+
+      resources => get_hierarchy_resources(id)
+      _ASSERT(associated(resources), 'HierarchyRegistry: unknown hierarchy')
+      resources%owns_user_states = enabled
+
+      _RETURN(_SUCCESS)
+   end subroutine set_hierarchy_owns_user_states
+
+   subroutine set_hierarchy_materialize_extensions(id, enabled, rc)
+      type(HierarchyId), intent(in) :: id
+      logical, intent(in) :: enabled
+      integer, optional, intent(out) :: rc
+
+      type(HierarchyResources), pointer :: resources
+
+      resources => get_hierarchy_resources(id)
+      _ASSERT(associated(resources), 'HierarchyRegistry: unknown hierarchy')
+      resources%materialize_extensions = enabled
+
+      _RETURN(_SUCCESS)
+   end subroutine set_hierarchy_materialize_extensions
 
    function get_hierarchy_resources(id) result(resources)
       type(HierarchyId), intent(in) :: id

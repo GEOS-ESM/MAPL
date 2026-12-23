@@ -2,7 +2,7 @@
 
 submodule (mapl_OuterMetaComponent_mod) init_meta_smod
    use mapl_ErrorHandling_mod
-   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources
+   use mapl_HierarchyRegistry_mod, only: new_hierarchy, get_hierarchy_resources
    use mapl_HierarchyResources_mod, only: HierarchyResources
    use mapl_GraphModeConfig_mod, only: component_graph_mode_from_hconfig
    use mapl_Provenance_mod, only: resolve_component_provenance
@@ -36,13 +36,7 @@ contains
          ! default for this hierarchy only.
          call component_graph_mode_from_hconfig(this%hconfig, &
               root_graph_mode, _RC)
-         if (allocated(root_graph_mode)) then
-            this%hierarchy_id = request_new_hierarchy( &
-                 graph_mode=root_graph_mode, rc=status)
-         else
-            this%hierarchy_id = request_new_hierarchy(rc=status)
-         end if
-         _VERIFY(status)
+         call new_hierarchy(this%hierarchy_id, root_graph_mode, _RC)
          ! True hierarchy root: only root registers its own name in hierarchy registry.
          this%is_hierarchy_root = .true.
          ! graph/component-hierarchy delta spec "Component names are

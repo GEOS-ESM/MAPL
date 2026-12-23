@@ -6,7 +6,6 @@
 ! make sense in the combinations below. The key sets the default for every
 ! hierarchy created afterwards; each hierarchy stores the triple derived
 ! from its mode (a hierarchy's root hconfig may name its own mode).
-! Configuring also clears any live test overrides.
 !
 !   registry  mode registry, graph does not own user States, no extension
 !             materialization (the default)
@@ -18,13 +17,8 @@
 ! Graph mode without owning the user States is a comparison setup for the
 ! scenario tests and has no value here.
 module mapl_GraphModeConfig_mod
-   use mapl_GraphMode_mod, only: set_default_graph_mode, &
-        clear_graph_mode_override, &
+   use mapl_GraphMode_mod, only: set_default_graph_mode, is_valid_graph_mode, &
         GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
-   use mapl_GraphOwnsUserStates_mod, only: &
-        clear_graph_owns_user_states_override
-   use mapl_ExtensionResolution_mod, only: &
-        clear_materialize_extensions_override
    use mapl_ErrorHandling_mod
    use esmf, only: ESMF_HConfig, ESMF_HConfigIsDefined, ESMF_HConfigAsString
    implicit none(type, external)
@@ -59,8 +53,7 @@ contains
 
       value = ESMF_HConfigAsString(mapl_hconfig, &
            keystring=GRAPH_MODE_KEY, _RC)
-      is_valid_mode = any([value == GRAPH_MODE_REGISTRY, &
-           value == GRAPH_MODE_GRAPH, value == GRAPH_MODE_BOTH])
+      is_valid_mode = is_valid_graph_mode(value)
       msg = 'mapl: ' // GRAPH_MODE_KEY // ' is <' // value // &
            '> - must be one of "' // GRAPH_MODE_REGISTRY // '", "' // &
            GRAPH_MODE_BOTH // '", "' // GRAPH_MODE_GRAPH // '"'
@@ -87,8 +80,7 @@ contains
       _RETURN_UNLESS(has_key)
 
       value = ESMF_HConfigAsString(hconfig, keystring=GRAPH_MODE_KEY, _RC)
-      is_valid_mode = any([value == GRAPH_MODE_REGISTRY, &
-           value == GRAPH_MODE_GRAPH, value == GRAPH_MODE_BOTH])
+      is_valid_mode = is_valid_graph_mode(value)
       msg = 'component ' // GRAPH_MODE_KEY // ' is <' // value // &
            '> - must be one of "' // GRAPH_MODE_REGISTRY // '", "' // &
            GRAPH_MODE_BOTH // '", "' // GRAPH_MODE_GRAPH // '"'
@@ -107,9 +99,6 @@ contains
       integer :: status
 
       call set_default_graph_mode(mode, _RC)
-      call clear_graph_mode_override()
-      call clear_graph_owns_user_states_override()
-      call clear_materialize_extensions_override()
 
       _RETURN(_SUCCESS)
    end subroutine configure_graph_mode

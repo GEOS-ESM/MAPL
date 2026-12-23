@@ -156,9 +156,12 @@ mapl:
 ```
 
 `MaplFramework%initialize` reads the key right after it loads the
-registration file and before any component exists, so every hierarchy in the
-process has the same mode. The one value sets three process-wide settings
-together (`mapl_GraphModeConfig_mod`):
+registration file and before any component exists. The value is the default
+for every hierarchy created afterwards; a root component whose own hconfig
+names `graph_mode:` overrides it for that hierarchy, and the children of a
+hierarchy follow their root. Each hierarchy stores its own settings, so two
+hierarchies in one process can run in different modes. The one value sets
+three settings together (`mapl_GraphModeConfig_mod`):
 
 | `graph_mode` | graph mode | graph fills the user States | extension Fields created |
 |---|---|---|---|
@@ -170,13 +173,14 @@ together (`mapl_GraphModeConfig_mod`):
 logs one warning line at initialization, and callback States do not exist in
 it. Any other value fails initialization with a message naming the key and
 the three allowed values. There is no environment variable. Graph mode
-without the graph filling the States stays a test setup (the scenario tests
-set the three settings one at a time).
+without the graph filling the States stays a test setup. The scenario tests
+set the three settings of one hierarchy one at a time, through
+`mapl_HierarchyRegistry_mod`.
 
 Programs without a framework configuration, such as a unit-test executable,
-stay in `registry` and may still call the test setters. In a `registry` run,
-advertising a callback declaration logs a warning that nothing wires it, and
-the warning names the key to set. The registration file itself is loaded in
+stay in `registry` unless a root component's hconfig names a mode. In a
+`registry` run, advertising a callback declaration logs a warning that
+nothing wires it. The warning names the key to set. The registration file itself is loaded in
 every MAPL program at initialization, graph mode or not. Only a program
 driven by the Cap (`mapl_cap_create`) also reports it and freezes the
 registry; a program without the Cap, such as a unit test, can still register

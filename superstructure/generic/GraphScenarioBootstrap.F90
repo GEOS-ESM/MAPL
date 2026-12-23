@@ -44,6 +44,9 @@ module mapl_GraphScenarioBootstrap_mod
    use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
    use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE
    use mapl_Generic_api, only: mapl_GenericSetservices
+   use mapl_HierarchyId_mod, only: HierarchyId
+   use mapl_HierarchyRegistry_mod, only: set_hierarchy_graph_mode, &
+        set_hierarchy_owns_user_states, set_hierarchy_materialize_extensions
    use mapl_KeywordEnforcer_mod, only: KE => KeywordEnforcer
    use mapl_ErrorHandling_mod
    use esmf
@@ -69,12 +72,20 @@ contains
    ! get_num_children/get_child_name/get_child_outer_meta, exactly as
    ! GraphBuilder_Freeze_smod.F90's own freeze_subtree_ does.
    !
+   ! graph_mode, owns_user_states and materialize_extensions, when present,
+   ! are applied to the tree's hierarchy right after SetServices, before any
+   ! init phase runs. graph_mode sets the mode's own defaults for ownership
+   ! of the user States and extension materialization; owns_user_states and
+   ! materialize_extensions then override those. Absent ones leave the
+   ! hierarchy's own settings.
+   !
    ! clock/importState/exportState are returned because they remain
    ! live ESMF handles the caller owns (e.g. to run a further
    ! GENERIC_RUN_USER phase, as Test_GraphModeDemonstration.pf's own
    ! fixtures do) - this subroutine does not destroy them.
    subroutine build_scenario_tree(config_file, outer_gc, outer_meta, unusable, &
-        root_name, clock, importState, exportState, rc)
+        root_name, clock, importState, exportState, graph_mode, &
+        owns_user_states, materialize_extensions, rc)
       character(*), intent(in) :: config_file
       type(ESMF_GridComp), intent(out) :: outer_gc
       type(OuterMetaComponent), pointer, intent(out) :: outer_meta
@@ -83,6 +94,9 @@ contains
       type(ESMF_Clock), optional, intent(out) :: clock
       type(ESMF_State), optional, intent(out) :: importState
       type(ESMF_State), optional, intent(out) :: exportState
+      character(*), optional, intent(in) :: graph_mode
+      logical, optional, intent(in) :: owns_user_states
+      logical, optional, intent(in) :: materialize_extensions
       integer, optional, intent(out) :: rc
 
       integer :: status, user_status
@@ -94,6 +108,7 @@ contains
       type(ESMF_Clock) :: clock_
       type(ESMF_Time) :: t0, t1
       type(ESMF_TimeInterval) :: dt
+      type(HierarchyId) :: hierarchy
 
       name_ = 'ROOT'
       if (present(root_name)) name_ = root_name
@@ -109,6 +124,23 @@ contains
       outer_gc = ESMF_GridCompCreate(name=name_, config=config_cf, contextFlag=ESMF_CONTEXT_PARENT_VM, _RC)
       call ESMF_GridCompSetServices(outer_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       _VERIFY(user_status)
+
+      if (present(graph_mode) .or. present(owns_user_states) .or. &
+           present(materialize_extensions)) then
+         outer_meta => get_outer_meta(outer_gc, _RC)
+         hierarchy = outer_meta%get_hierarchy_id()
+         if (present(graph_mode)) then
+            call set_hierarchy_graph_mode(hierarchy, graph_mode, _RC)
+         end if
+         if (present(owns_user_states)) then
+            call set_hierarchy_owns_user_states( &
+                 hierarchy, owns_user_states, _RC)
+         end if
+         if (present(materialize_extensions)) then
+            call set_hierarchy_materialize_extensions( &
+                 hierarchy, materialize_extensions, _RC)
+         end if
+      end if
 
       importState_ = ESMF_StateCreate(_RC)
       exportState_ = ESMF_StateCreate(_RC)

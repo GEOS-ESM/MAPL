@@ -52,10 +52,8 @@ module Test_TurbulentMixingLifecycle
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE, GENERIC_RUN_USER, GENERIC_RUN_CLOCK_ADVANCE
    use mapl_Generic_api, only: mapl_GenericSetServices
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_GraphModeConfig_mod, only: configure_graph_mode
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_MaplFramework_mod, only: MaplFramework
    use mapl_CallbackRegistrationLoader_mod, only: load_callback_registration_file
    use mapl_CallbackInterfaceRegistry_mod, only: reset_callback_registry_for_testing
@@ -143,9 +141,8 @@ contains
          call framework%initialize_graph_mode(rc=status)
          if (status /= 0) return
       else
-         call set_graph_mode(GRAPH_MODE_GRAPH)
-         call set_materialize_extensions(.true.)
-         call set_graph_owns_user_states(.true.)
+         call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+         if (status /= 0) return
       end if
 
       hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
@@ -185,7 +182,7 @@ contains
    end subroutine start_gcm
 
    subroutine stop_gcm()
-      ! Also resets the framework default the config-driven path sets.
+      ! Restores the framework default both start paths set.
       call configure_graph_mode(GRAPH_MODE_REGISTRY)
       call reset_callback_registry_for_testing()
    end subroutine stop_gcm
