@@ -23,7 +23,7 @@
 !------------------------------------------------------------------------------
 module mapl_CallbackStateConformance_mod
    use, intrinsic :: iso_fortran_env, only: INT64, REAL64
-   use esmf, only: ESMF_State, ESMF_StateGet, ESMF_StateItem_Flag
+   use esmf, only: ESMF_State, ESMF_StateGet, ESMF_StateItem_Flag, ESMF_MethodGet
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE
    use esmf, only: ESMF_STATEITEM_STATE, ESMF_STATEITEM_ROUTEHANDLE
    use esmf, only: ESMF_STATEITEM_NOTFOUND
@@ -59,6 +59,8 @@ module mapl_CallbackStateConformance_mod
         CallbackAttributeSpecMapIterator, operator(/=)
    use mapl_CallbackCallScalarSpecMap_mod, only: CallbackCallScalarSpecMap, &
         CallbackCallScalarSpecMapIterator, operator(/=)
+   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, &
+        CallbackMethodSpecMapIterator, operator(/=)
    use mapl_CallbackRule_mod, only: CallbackRule
    use mapl_CallbackRuleVector_mod, only: CallbackRuleVector
    use mapl_CallbackValueType_mod, only: CallbackValueType, operator(==)
@@ -68,13 +70,16 @@ module mapl_CallbackStateConformance_mod
         missing_argument_violation, kind_mismatch_violation, rank_mismatch_violation, &
         missing_attribute_violation, attribute_type_violation, &
         attribute_value_not_allowed_violation, rule_not_met_violation, &
-        unknown_key_violation, weight_missing_violation, weight_geometry_violation
+        unknown_key_violation, method_missing_violation, weight_missing_violation, weight_geometry_violation
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
 
    public :: check_callback_state_conformance
    public :: integer_text
+   public :: attached_method_names
+   public :: no_method_attached_text
+   public :: check_callback_methods_attached
 
    ! Outcome of one attribute's own checks, consulted by the rules.
    type :: AttributeOutcome
@@ -119,6 +124,78 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_callback_state_conformance
+
+   ! Names of the methods attached to state, in ESMF order; empty when
+   ! none is attached.
+   function attached_method_names(state, rc) result(names)
+      type(ESMF_State), intent(in) :: state
+      integer, optional, intent(out) :: rc
+      type(StringVector) :: names
+
+      integer :: status, i
+      character(:), allocatable :: labels(:)
+
+      call ESMF_MethodGet(state, labelList=labels, rc=status)
+      _VERIFY(status)
+      do i = 1, size(labels)
+         call names%push_back(trim(labels(i)))
+      end do
+
+      _RETURN(_SUCCESS)
+   end function attached_method_names
+
+   ! The tail of the message for a method nothing attached.
+   function no_method_attached_text(method_name, attached) result(text)
+      character(*), intent(in) :: method_name
+      type(StringVector), intent(in) :: attached
+      character(:), allocatable :: text
+
+      integer :: i
+
+      text = "has no method '" // method_name // "' attached; "
+      if (attached%size() == 0) then
+         text = text // 'no method is attached'
+      else
+         text = text // 'attached methods: '
+         do i = 1, attached%size()
+            if (i > 1) text = text // ', '
+            text = text // attached%of(i)
+         end do
+      end if
+      text = text // ". If the Handler has no work to do in '" // method_name // &
+           "', attach MAPL_NOOP_METHOD."
+   end function no_method_attached_text
+
+   ! Appends one violation per method the interface declares that nothing
+   ! attached to state, without running any method.
+   subroutine check_callback_methods_attached(state, iface, violations, rc)
+      type(ESMF_State), intent(in) :: state
+      type(CallbackInterface), intent(in) :: iface
+      type(CallbackContractViolation), allocatable, intent(inout) :: violations(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: is_present
+      type(CallbackMethodSpecMap), target :: methods
+      type(CallbackMethodSpecMapIterator) :: iter
+      type(StringVector) :: attached
+      character(:), allocatable :: name
+
+      methods = iface%get_methods()
+      iter = methods%begin()
+      do while (iter /= methods%end())
+         name = iter%first()
+         call ESMF_MethodGet(state, label=name, isPresent=is_present, rc=status)
+         _VERIFY(status)
+         if (.not. is_present) then
+            attached = attached_method_names(state, _RC)
+            call append(violations, method_missing_violation(name, no_method_attached_text(name, attached)))
+         end if
+         call iter%next()
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine check_callback_methods_attached
 
    subroutine append(violations, violation)
       type(CallbackContractViolation), allocatable, intent(inout) :: violations(:)

@@ -12,7 +12,7 @@ module Test_EsmfStateMethodInvoker
    use mapl_NodeId_mod, only: NodeId
    use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
-   use mapl_StateAddMethod_mod, only: StateAddMethod
+   use mapl_StateAddMethod_mod, only: StateAddMethod, MAPL_NOOP_METHOD
    use ESMF, only: ESMF_State, ESMF_StateCreate
    use funit
    implicit none
@@ -41,22 +41,23 @@ contains
 
    ! Builds one StateItemNode whose payload is a real ESMF_State with
    ! 'do_it' attached, registers it in graph, and returns its NodeId.
-   subroutine build_state_node(graph, node_id, rc)
+   subroutine build_state_node(graph, node_id, state, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(out) :: node_id
+      type(ESMF_State), optional, intent(out) :: state
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(ESMF_State) :: state
+      type(ESMF_State) :: st
       type(GraphStateItem) :: payload
       type(NodeRevision) :: revision
       type(StateItemNode) :: node
 
-      state = ESMF_StateCreate(rc=status)
+      st = ESMF_StateCreate(rc=status)
       @assertEqual(0, status)
-      call StateAddMethod(state, 'do_it', recording_method, rc=status)
+      call StateAddMethod(st, 'do_it', recording_method, rc=status)
       @assertEqual(0, status)
-      call payload%set(state, rc=status)
+      call payload%set(st, rc=status)
       @assertEqual(0, status)
 
       node_id = graph%next_node_id(rc=status)
@@ -65,6 +66,7 @@ contains
       call graph%register_node(node, rc=status)
       @assertEqual(0, status)
 
+      if (present(state)) state = st
       if (present(rc)) rc = status
    end subroutine build_state_node
 
@@ -117,7 +119,7 @@ contains
    end subroutine test_invoke_method_propagates_a_failing_user_rc
 
    @test
-   subroutine test_invoke_method_is_a_noop_for_a_method_name_never_attached()
+   subroutine test_invoke_method_fails_for_a_method_name_never_attached()
       type(ComponentGraph), pointer :: graph
       type(NodeId) :: state_id
       type(EsmfStateMethodInvoker) :: invoker
@@ -131,16 +133,39 @@ contains
       @assertEqual(0, status)
 
       invoker = EsmfStateMethodInvoker(graph)
-      call invoker%invoke_method(state_id, 'never_attached', arguments, bindings, rc=status)
+      call invoker%invoke_method(state_id, 'never_attached', &
+           arguments, bindings, rc=status)
+      @assertTrue(status /= 0)
+      @assertEqual(0, g_call_count)
+   end subroutine test_invoke_method_fails_for_a_method_name_never_attached
+
+   @test
+   subroutine test_invoke_method_succeeds_for_an_attached_noop_method()
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: state_id
+      type(EsmfStateMethodInvoker) :: invoker
+      type(ArgumentSpecMap) :: arguments
+      type(StateItemMemberMap) :: bindings
+      type(ESMF_State) :: state
+      integer :: status
+
+      allocate(graph)
+      graph = ComponentGraph()
+      call build_state_node(graph, state_id, state=state, rc=status)
+      @assertEqual(0, status)
+      call StateAddMethod(state, 'put', MAPL_NOOP_METHOD, rc=status)
+      @assertEqual(0, status)
+
+      invoker = EsmfStateMethodInvoker(graph)
+      call invoker%invoke_method(state_id, 'put', &
+           arguments, bindings, rc=status)
       @assertEqual(0, status)
       @assertEqual(0, g_call_count)
 
-      ! The warning is logged once per State and method; later calls stay
-      ! silent and still succeed.
-      call invoker%invoke_method(state_id, 'never_attached', arguments, bindings, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(0, g_call_count)
-   end subroutine test_invoke_method_is_a_noop_for_a_method_name_never_attached
+      ! An unattached name still fails when another is the no-op.
+      call invoker%invoke_method(state_id, 'putt', arguments, bindings, rc=status)
+      @assertTrue(status /= 0)
+   end subroutine test_invoke_method_succeeds_for_an_attached_noop_method
 
    @test
    subroutine test_invoke_method_fails_for_an_unknown_node_id()

@@ -17,17 +17,14 @@
 ! cross-layering abstraction is needed to reach it from a StateMethodInvoker
 ! that lives in the same graph-neutral tree.
 !
-! A method nothing attached to this State is a no-op, not an error (a
-! server with nothing to do in get or put attaches nothing), but it is
-! logged once, as a warning naming the method and the State (a run loop
-! would otherwise repeat it every call). "Once" is per State node and method
-! for the life of the process, kept in a module-level set because the graph
-! side may not touch Info.
+! A method nothing attached always fails, naming the State, the method
+! and the methods that are attached. A Handler with no work to do in a
+! method attaches MAPL_NOOP_METHOD; the call is still made.
 !------------------------------------------------------------------------------
 module mapl_EsmfStateMethodInvoker_mod
    use ESMF, only: ESMF_State, ESMF_MethodExecute, ESMF_StateGet, ESMF_MAXSTR
-   use pflogger, only: logging, Logger
-   use gFTL2_StringSet, only: StringSet
+   use mapl_CallbackStateConformance_mod, only: attached_method_names, no_method_attached_text
+   use gFTL2_StringVector, only: StringVector
    use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
    use mapl_ComponentGraph_mod, only: ComponentGraph
@@ -41,9 +38,6 @@ module mapl_EsmfStateMethodInvoker_mod
    private
 
    public :: EsmfStateMethodInvoker
-
-   ! Keys "<state NodeId>|<method>" already warned about.
-   type(StringSet), save :: warned_unattached
 
    type, extends(StateMethodInvoker) :: EsmfStateMethodInvoker
       private
@@ -86,8 +80,8 @@ contains
       type(ESMF_State) :: state
       character(:), allocatable :: msg
       character(len=ESMF_MAXSTR) :: state_name
-      character(:), allocatable :: warn_key
-      class(Logger), pointer :: lgr
+      character(:), allocatable :: configured_name
+      type(StringVector) :: attached
 
       _ASSERT(associated(this%graph), 'EsmfStateMethodInvoker: invoke_method - no ComponentGraph attached')
 
@@ -97,6 +91,7 @@ contains
       select type (generic_node)
       class is (StateItemNode)
          payload => generic_node%get_payload_ptr()
+         configured_name = generic_node%get_short_name()
       class default
          _FAIL('EsmfStateMethodInvoker: invoke_method - callback State NodeId is not a StateItemNode: ' // method_name)
       end select
@@ -110,16 +105,17 @@ contains
       if (exists) then
          _VERIFY(userRc)
       else
-         warn_key = state_node_id%to_string() // '|' // method_name
-         if (warned_unattached%count(warn_key) == 0) then
-            call warned_unattached%insert(warn_key)
+         ! The ESMF name of a materialized State is auto-generated; the
+         ! node's short name is the configured one.
+         if (len(configured_name) == 0) then
             call ESMF_StateGet(state, name=state_name, rc=status)
             _VERIFY(status)
-            lgr => logging%get_logger('mapl.generic')
-            ! Pre-concatenated: pflogger would treat '%' in the text as a format.
-            call lgr%warning("callback State '" // trim(state_name) // "' has no method '" // method_name // &
-                 "' attached; nothing was run (further calls are not logged)")
+            configured_name = trim(state_name)
          end if
+         attached = attached_method_names(state, _RC)
+         msg = "callback State '" // configured_name // "' " // &
+              no_method_attached_text(method_name, attached)
+         _FAIL(msg)
       end if
 
       _RETURN(_SUCCESS)

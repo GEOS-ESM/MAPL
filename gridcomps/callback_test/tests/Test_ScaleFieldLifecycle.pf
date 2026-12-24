@@ -234,11 +234,17 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_apply_scales_by_factor
 
-   ! A Handler that never attached apply: the Invoker still executes it
-   ! (and gets a warning, not an error), and the field is unchanged.
+   ! A Handler that never attached apply: the Invoker's execute of apply
+   ! fails, so the run step fails.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_unattached_apply_leaves_field_unchanged(this)
+   subroutine test_unattached_apply_fails_the_run(this)
       class(ESMF_TestMethod), intent(inout) :: this
+
+      character(*), parameter :: EXPECTED = &
+           "callback contract violation: interface 'scale_field' (version 1), " // &
+           "Handler '[OWNER_S]', callback State 'SCALE_CB':" // NEW_LINE('a') // &
+           "  has no method 'apply' attached; no method is attached. " // &
+           "If the Handler has no work to do in 'apply', attach MAPL_NOOP_METHOD."
 
       real(ESMF_KIND_R8) :: value
       logical :: same
@@ -247,13 +253,12 @@ contains
       call run_and_read('lifecycle/cap_scale_unattached.yaml', value, same, &
            num_requests, status)
 
-      @assertEqual([0, 0, 0], status, 'start, run or read failed')
-      @assertTrue(same, 'the cells differ')
-      @assertEqual(3.0_ESMF_KIND_R8, value, tolerance=TOL)
-      @assertEqual(1, num_requests, &
-           'the Invoker asks once per Handler per step')
+      @assertExceptionRaised(EXPECTED)
+
+      @assertEqual(0, status(1), 'start failed')
+      @assertTrue(status(2) /= 0, 'the run step should fail')
 
       _UNUSED_DUMMY(this)
-   end subroutine test_unattached_apply_leaves_field_unchanged
+   end subroutine test_unattached_apply_fails_the_run
 
 end module Test_ScaleFieldLifecycle

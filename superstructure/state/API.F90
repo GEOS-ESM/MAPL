@@ -4,6 +4,7 @@ module mapl_state_api
    use mapl_StateArithmeticParser_mod, only: MAPL_ParserVariablesInExpression => parser_variables_in_expression
    use mapl_StateArithmeticParser_mod, only: mapl_StateEval => StateEval
    use mapl_StateAddMethod_mod, only: mapl_StateAddMethod => StateAddMethod
+   use mapl_StateAddMethod_mod, only: MAPL_NOOP_METHOD
    use mapl_StateDestroy_mod, only: MAPL_StateDestroy => StateDestroy
    use mapl_StateGet_mod, only: MAPL_StateGet => StateGet
    use mapl_StateSet_mod, only: MAPL_StateSet => StateSet
@@ -18,6 +19,7 @@ module mapl_state_api
 
    public :: MAPL_ParserVariablesInExpression
    public :: mapl_StateAddMethod
+   public :: MAPL_NOOP_METHOD
    public :: MAPL_StateDestroy
    public :: MAPL_StateGet
    public :: MAPL_StateSet

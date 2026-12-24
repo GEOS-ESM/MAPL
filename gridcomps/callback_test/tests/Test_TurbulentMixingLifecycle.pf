@@ -575,41 +575,69 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_config_key_selects_graph_mode_for_callbacks
 
-   ! An owner that attached neither callback method is mixed all the same:
-   ! the missing methods are skipped. The framework's once-per-process
-   ! warning is not asserted here: the log has no per-test capture.
+   ! An owner that attached neither callback method fails the run step
+   ! before get runs, and the report names both methods.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_unattached_methods_do_not_break_the_run(this)
+   subroutine test_unattached_methods_fail_the_run(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      type(Gcm) :: g
-      real(ESMF_KIND_R8) :: a_step1(2), a_step2(2)
-      logical :: same1, same2
-      integer :: status, step_status(2), read_status(2)
+      character(*), parameter :: EXPECTED = &
+           "callback contract violation: interface 'turbulent_mixing' (version 1), " // &
+           "Handler '[OWNER_A]', callback State 'MIXING_CB':" // NEW_LINE('a') // &
+           "  has no method 'get' attached; no method is attached. " // &
+           "If the Handler has no work to do in 'get', attach MAPL_NOOP_METHOD." // NEW_LINE('a') // &
+           "  has no method 'put' attached; no method is attached. " // &
+           "If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."
 
-      step_status = -1
-      read_status = -1
+      type(Gcm) :: g
+      integer :: status, step_status
+
+      step_status = 0
       call start_gcm('lifecycle/cap_one_owner_unattached.yaml', g, status)
-      if (status == 0) then
-         call run_one_step(g, step_status(1))
-         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status(1))
-         call run_one_step(g, step_status(2))
-         call read_tracer(g, 'OWNER_A', 'DU001', a_step2, same2, read_status(2))
-      end if
+      if (status == 0) call run_one_step(g, step_status)
       call stop_gcm()
 
-      @assertEqual(0, status, 'initialize phases failed')
-      @assertEqual([0, 0], step_status, 'a run step failed')
-      @assertEqual([0, 0], read_status, 'reading the tracer failed')
-      @assertTrue(same1 .and. same2, 'the columns differ')
+      @assertExceptionRaised(EXPECTED)
 
-      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
-      @assertEqual([11.0_ESMF_KIND_R8/3, 10.0_ESMF_KIND_R8/3], a_step2, tolerance=TOL)
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(step_status /= 0, 'the run step should fail')
       @assertEqual(0, get_method_calls())
       @assertEqual(0, put_method_calls())
 
       _UNUSED_DUMMY(this)
-   end subroutine test_unattached_methods_do_not_break_the_run
+   end subroutine test_unattached_methods_fail_the_run
+
+   ! An owner that attached MAPL_NOOP_METHOD for put (through use MAPL) and
+   ! its own procedure for get runs: the Invoker calls both, and only get
+   ! reaches the owner's code.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_owner_with_noop_put_runs(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      real(ESMF_KIND_R8) :: a_step1(2)
+      logical :: same1
+      integer :: status, step_status, read_status
+
+      step_status = -1
+      read_status = -1
+      call start_gcm('lifecycle/cap_one_owner_noop_put.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         call read_tracer(g, 'OWNER_A', 'DU001', a_step1, same1, read_status)
+      end if
+      call stop_gcm()
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(0, read_status, 'reading the tracer failed')
+      @assertTrue(same1, 'the columns differ')
+      @assertEqual([3.0_ESMF_KIND_R8, 2.0_ESMF_KIND_R8], a_step1, tolerance=TOL)
+      @assertEqual(1, get_method_calls())
+      @assertEqual(0, put_method_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_owner_with_noop_put_runs
 
    ! Two Invokers on the same owner run one after the other, so the second
    ! one mixes what the first one left.
