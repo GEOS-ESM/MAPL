@@ -119,7 +119,7 @@ contains
    contains
 
       subroutine activate_pair(conn, done, rc)
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
 
@@ -519,7 +519,7 @@ contains
    contains
 
       subroutine check_pair(conn, done, rc)
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
 
@@ -638,7 +638,7 @@ contains
    contains
 
       subroutine try_pair(conn, done, rc)
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
 
@@ -771,7 +771,7 @@ contains
    contains
 
       subroutine resolve_pair(conn, done, rc)
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
 

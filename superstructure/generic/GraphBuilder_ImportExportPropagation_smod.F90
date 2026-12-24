@@ -39,7 +39,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ImportExportPropagation_smod
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use gFTL2_StringVector, only: StringVectorIterator, operator(/=)
    use pflogger, only: Logger
-   use mapl_ReexportConnection_mod, only: ReexportConnection
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -173,13 +172,10 @@ contains
          do while (iter /= e)
             call iter%next()
             c => iter%of()
-            select type (c)
-            type is (ReexportConnection)
+            if (c%is_reexport()) then
                call reexport_one(this, c, status)
                _VERIFY(status)
-            class default
-               ! Not a re-export.
-            end select
+            end if
          end do
       end associate
 

@@ -79,8 +79,6 @@ module mapl_GraphBuilder_mod
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_KeywordEnforcer_mod, only: KE => KeywordEnforcer
-   use mapl_MatchConnection_mod, only: MatchConnection
-   use mapl_SimpleConnection_mod, only: SimpleConnection
    use mapl_MultiState_mod, only: MultiState
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_NodeIdLabelMap_mod, only: NodeIdLabelMap
@@ -291,7 +289,7 @@ module mapl_GraphBuilder_mod
    abstract interface
       subroutine I_pair_op(conn, done, rc)
          import Connection
-         class(Connection), intent(in) :: conn
+         class(Connection), target, intent(in) :: conn
          logical, intent(out) :: done
          integer, optional, intent(out) :: rc
       end subroutine I_pair_op

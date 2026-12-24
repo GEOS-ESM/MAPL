@@ -272,6 +272,7 @@ add_dependencies(MAPL.generic.components.quiet proto_extdata_gc proto_stat_gc)
 set(core_test_srcs
   Test_VirtualConnectionPt.pf
   Test_ConnectionPt.pf
+  Test_ConnectionPredicates.pf
   Test_FieldDictionary.pf
   Test_FieldDictIntegration.pf
   Test_StateRegistry.pf

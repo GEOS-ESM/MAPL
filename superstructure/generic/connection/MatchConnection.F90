@@ -31,6 +31,7 @@ module mapl_MatchConnection_mod
       procedure :: get_destination
       procedure :: activate
       procedure :: connect
+      procedure :: is_pairwise
    end type MatchConnection
 
    interface MatchConnection
@@ -61,6 +62,11 @@ contains
       class(MatchConnection), intent(in) :: this
       destination = this%destination
    end function get_destination
+
+   pure logical function is_pairwise(this)
+      class(MatchConnection), intent(in) :: this
+      is_pairwise = .true.
+   end function is_pairwise
 
    recursive subroutine activate(this, registry, rc)
       class(MatchConnection), target, intent(in) :: this
