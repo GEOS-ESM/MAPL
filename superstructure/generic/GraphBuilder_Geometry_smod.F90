@@ -12,7 +12,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Geometry_smod
    use mapl_GeomProxyField_mod, only: new_geom_proxy_item, &
         add_geom_proxy_identity
    use mapl_UnownedGeom_mod, only: get_unowned_geom
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_MultiState_mod, only: MultiState
    use mapl_geom_api, only: MAPL_GeomGetId
@@ -41,7 +41,7 @@ contains
       call graphbuilder_resolve_deferred(this, status)
       call report_if_failed(this, 'resolve_deferred', status)
 
-      if (graph_mode() == GRAPH_MODE_REGISTRY) return
+      if (this%graph_mode() == GRAPH_MODE_REGISTRY) return
 
       call graphbuilder_advertise_geometry(this, status)
       call report_if_failed(this, 'advertise_geometry', status)

@@ -1,45 +1,53 @@
 #include "MAPL_TestErr.h"
 
-! MaplFramework reads `mapl: graph_mode:` and applies it to the whole
-! process. The framework object is a local one: initialize_esmf with an
+! MaplFramework reads `mapl: graph_mode:` and applies it as the default of
+! every hierarchy created afterwards. The framework object is a local one:
+! initialize_esmf with an
 ! hconfig is the embedded path and needs only the ESMF the pFUnit driver
 ! already started. Every test restores registry before it asserts, so a
 ! failure cannot leave a later suite in graph mode.
 module Test_MaplFrameworkGraphMode
    use mapl_MaplFramework_mod, only: MaplFramework
-   use mapl_GraphMode_mod, only: set_graph_mode, graph_mode, &
-        GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states, &
-        graph_owns_user_states
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions, &
-        materialize_extensions_enabled
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        get_hierarchy_resources, release_hierarchy
+   use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyId_mod, only: HierarchyId
    use esmf, only: ESMF_HConfig, ESMF_HConfigCreate
    use pfunit
    implicit none(type, external)
 
 contains
 
+   ! Also resets the framework default these tests change.
    subroutine restore_registry()
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
    end subroutine restore_registry
 
-   ! The three settings as one string: mode, owns user States, materialize.
+   ! The three settings of a hierarchy created now, as one string: mode,
+   ! owns user States, materialize.
    function settings() result(text)
       character(:), allocatable :: text
 
-      text = graph_mode()
-      if (graph_owns_user_states()) then
+      type(HierarchyId) :: id
+      type(HierarchyResources), pointer :: resources
+      integer :: status
+
+      id = request_new_hierarchy(rc=status)
+      resources => get_hierarchy_resources(id)
+      text = resources%graph_mode
+      if (resources%owns_user_states) then
          text = text // ' owns'
       else
          text = text // ' not-owns'
       end if
-      if (materialize_extensions_enabled()) then
+      if (resources%materialize_extensions) then
          text = text // ' materialize'
       else
          text = text // ' not-materialize'
       end if
+      call release_hierarchy(id)
    end function settings
 
    ! The framework reads the whole configuration, `mapl:` section included.
@@ -57,15 +65,13 @@ contains
       call framework%initialize_graph_mode(rc=status)
    end subroutine configure_from
 
-   ! No `mapl:` key: registry, even over settings left by an earlier mode.
+   ! No `mapl:` key: registry, even over a default left by an earlier mode.
    @test
    subroutine test_no_graph_mode_key_selects_registry()
       character(:), allocatable :: after
       integer :: status
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-      call set_materialize_extensions(.true.)
+      call configure_graph_mode(GRAPH_MODE_GRAPH)
 
       call configure_from('{}', status)
       after = settings()
@@ -91,7 +97,7 @@ contains
       character(:), allocatable :: after
       integer :: status
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call configure_graph_mode(GRAPH_MODE_GRAPH)
       call configure_from('{mapl: {graph_mode: registry}}', status)
       after = settings()
       call restore_registry()
@@ -137,5 +143,30 @@ contains
       @assertTrue(status /= 0)
       @assertEqual('registry not-owns not-materialize', after)
    end subroutine test_invalid_graph_mode_fails_and_names_the_key
+
+   ! The configured mode is the default of every hierarchy created after it,
+   ! with the two derived settings that mode implies.
+   @test
+   subroutine test_configured_mode_is_the_default_of_new_hierarchies()
+      type(HierarchyId) :: id
+      type(HierarchyResources), pointer :: resources
+      character(:), allocatable :: mode
+      logical :: owns, materialize
+      integer :: status, hierarchy_status
+
+      call configure_from('{mapl: {graph_mode: both}}', status)
+      id = request_new_hierarchy(rc=hierarchy_status)
+      resources => get_hierarchy_resources(id)
+      mode = resources%graph_mode
+      owns = resources%owns_user_states
+      materialize = resources%materialize_extensions
+      call release_hierarchy(id)
+      call restore_registry()
+      @assertEqual(0, status)
+      @assertEqual(0, hierarchy_status)
+      @assertEqual('both', mode)
+      @assertFalse(owns)
+      @assertTrue(materialize)
+   end subroutine test_configured_mode_is_the_default_of_new_hierarchies
 
 end module Test_MaplFrameworkGraphMode

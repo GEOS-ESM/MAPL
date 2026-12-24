@@ -8,7 +8,6 @@ submodule (mapl_OuterMetaComponent_mod) run_user_smod
    use mapl_GraphBuilder_mod, only: GraphBuilder
    use mapl_ErrorHandling_mod
    use pflogger, only: logger_t => logger
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
 
    implicit none(type,external)
 
@@ -48,7 +47,7 @@ contains
 
       ! With graph-populated user states the couplers' payload Fields are
       ! never written, so running them would convert unwritten data.
-      if (.not. graph_populates_user_states()) then
+      if (.not. this%graph_populates_user_states()) then
          import_couplers = this%registry%get_import_couplers()
          do i = 1, import_couplers%size()
             drvr = import_couplers%of(i)
@@ -68,7 +67,7 @@ contains
       call logger%info(phase_name//": ...completed")
 
       ! Same gate as the import couplers above.
-      if (.not. graph_populates_user_states()) then
+      if (.not. this%graph_populates_user_states()) then
          export_couplers = this%registry%get_export_couplers()
          do i = 1, export_couplers%size()
             drvr = export_couplers%of(i)

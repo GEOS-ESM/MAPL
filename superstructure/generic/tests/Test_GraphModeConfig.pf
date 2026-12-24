@@ -1,45 +1,53 @@
 #include "MAPL_TestErr.h"
 #include "unused_dummy.H"
 
-! The production switch: one value of `mapl: graph_mode:` sets the graph
+! The production switch: one value of `mapl: graph_mode:` sets the default
+! of every hierarchy created afterwards, and that default carries the graph
 ! mode, graph ownership of the user States and extension materialization
 ! together. Every test restores registry before it asserts, so a failure
-! cannot leave a later suite in graph mode.
+! cannot leave a later suite with another default.
 module Test_GraphModeConfig
    use mapl_GraphModeConfig_mod
-   use mapl_GraphMode_mod, only: set_graph_mode, graph_mode, &
-        GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states, &
-        graph_owns_user_states
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions, &
-        materialize_extensions_enabled
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, &
+        GRAPH_MODE_BOTH
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        get_hierarchy_resources, release_hierarchy
+   use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyId_mod, only: HierarchyId
    use esmf, only: ESMF_HConfig, ESMF_HConfigCreate
    use pfunit
    implicit none(type, external)
 
 contains
 
+   ! Also resets the framework default these tests change.
    subroutine restore_registry()
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
    end subroutine restore_registry
 
-   ! The three settings as one string: mode, owns user States, materialize.
+   ! The three settings of a hierarchy created now, as one string: mode,
+   ! owns user States, materialize.
    function settings() result(text)
       character(:), allocatable :: text
 
-      text = graph_mode()
-      if (graph_owns_user_states()) then
+      type(HierarchyId) :: id
+      type(HierarchyResources), pointer :: resources
+      integer :: status
+
+      id = request_new_hierarchy(rc=status)
+      resources => get_hierarchy_resources(id)
+      text = resources%graph_mode
+      if (resources%owns_user_states) then
          text = text // ' owns'
       else
          text = text // ' not-owns'
       end if
-      if (materialize_extensions_enabled()) then
+      if (resources%materialize_extensions) then
          text = text // ' materialize'
       else
          text = text // ' not-materialize'
       end if
+      call release_hierarchy(id)
    end function settings
 
    function mapl_section(content) result(hconfig)
@@ -108,10 +116,8 @@ contains
       character(:), allocatable :: after
       integer :: status
 
-      ! Stale settings from an earlier mode must be cleared.
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-      call set_materialize_extensions(.true.)
+      ! The settings of an earlier mode must be replaced.
+      call configure_graph_mode(GRAPH_MODE_GRAPH)
 
       call configure_graph_mode(GRAPH_MODE_REGISTRY, rc=status)
       after = settings()
@@ -145,7 +151,7 @@ contains
    end subroutine test_graph_sets_the_graph_triple
 
    @test
-   subroutine test_invalid_mode_leaves_all_three_unchanged()
+   subroutine test_invalid_mode_leaves_the_default_unchanged()
       character(:), allocatable :: after
       integer :: status
 
@@ -156,6 +162,6 @@ contains
       @assertExceptionMatches('invalid graph mode <bogus>')
       @assertTrue(status /= 0)
       @assertEqual('both not-owns materialize', after)
-   end subroutine test_invalid_mode_leaves_all_three_unchanged
+   end subroutine test_invalid_mode_leaves_the_default_unchanged
 
 end module Test_GraphModeConfig

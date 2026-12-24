@@ -1,58 +1,66 @@
 #include "MAPL_TestErr.h"
 #include "unused_dummy.H"
 
-! mapl_GraphMode_mod's own 3-way selector (registry/graph/both), replacing the
-! module's earlier binary flag - default value, observable round-trip for each
-! of the three named values, and explicit rejection of anything else.
+! mapl_GraphMode_mod: the three named modes (registry/graph/both) and the
+! framework default every new hierarchy starts from. Each hierarchy's own
+! mode is tested with the hierarchy registry.
 module Test_GraphMode
-   use mapl_GraphMode_mod, only: set_graph_mode, graph_mode, &
+   use mapl_GraphMode_mod, only: set_default_graph_mode, default_graph_mode, &
+        is_valid_graph_mode, &
         GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH, GRAPH_MODE_BOTH
    use pfunit
    implicit none(type, external)
 
 contains
 
-   ! Spec "Default mode preserves today's behavior": before any test in
-   ! this suite has ever called set_graph_mode, the selector reports
-   ! GRAPH_MODE_REGISTRY. Run first and resets to GRAPH_MODE_REGISTRY at
-   ! the end so later tests/suites observe the same default regardless
-   ! of pFUnit's own test ordering.
+   ! Before anything sets it, the default is registry. Every test that
+   ! changes the default restores registry before it asserts, so this holds
+   ! whatever the order of the tests.
    @test
    subroutine test_default_mode_is_registry()
-      @assertEqual(GRAPH_MODE_REGISTRY, graph_mode())
+      @assertEqual(GRAPH_MODE_REGISTRY, default_graph_mode())
    end subroutine test_default_mode_is_registry
 
-   ! Spec "Selecting a mode is observable": each of the three named
-   ! values round-trips through set_graph_mode/graph_mode.
    @test
-   subroutine test_set_graph_mode_round_trips_all_three_values()
-      integer :: status
+   subroutine test_set_default_graph_mode_round_trips_all_three_values()
+      character(:), allocatable :: m_graph, m_both, m_registry
+      integer :: s_graph, s_both, s_registry
 
-      call set_graph_mode(GRAPH_MODE_GRAPH, status)
-      @assertEqual(0, status)
-      @assertEqual(GRAPH_MODE_GRAPH, graph_mode())
+      call set_default_graph_mode(GRAPH_MODE_GRAPH, s_graph)
+      m_graph = default_graph_mode()
+      call set_default_graph_mode(GRAPH_MODE_BOTH, s_both)
+      m_both = default_graph_mode()
+      call set_default_graph_mode(GRAPH_MODE_REGISTRY, s_registry)
+      m_registry = default_graph_mode()
 
-      call set_graph_mode(GRAPH_MODE_BOTH, status)
-      @assertEqual(0, status)
-      @assertEqual(GRAPH_MODE_BOTH, graph_mode())
-
-      call set_graph_mode(GRAPH_MODE_REGISTRY, status)
-      @assertEqual(0, status)
-      @assertEqual(GRAPH_MODE_REGISTRY, graph_mode())
-   end subroutine test_set_graph_mode_round_trips_all_three_values
+      @assertEqual([0, 0, 0], [s_graph, s_both, s_registry])
+      @assertEqual(GRAPH_MODE_GRAPH, m_graph)
+      @assertEqual(GRAPH_MODE_BOTH, m_both)
+      @assertEqual(GRAPH_MODE_REGISTRY, m_registry)
+   end subroutine test_set_default_graph_mode_round_trips_all_three_values
 
    ! An invalid mode is a caller defect, reported rather than silently
-   ! normalized to a default (mapl_GraphMode_mod's own module header).
+   ! normalized to a default.
    @test
-   subroutine test_set_graph_mode_rejects_invalid_value()
+   subroutine test_set_default_graph_mode_rejects_invalid_value()
+      character(:), allocatable :: after
       integer :: status
 
-      call set_graph_mode('bogus', status)
+      call set_default_graph_mode('bogus', status)
+      after = default_graph_mode()
+
       @assertExceptionMatches('invalid graph mode <bogus> - must be one of "registry", "graph", "both"$')
       @assertEqual(1, status)
+      ! The rejected call must not have changed the default.
+      @assertEqual(GRAPH_MODE_REGISTRY, after)
+   end subroutine test_set_default_graph_mode_rejects_invalid_value
 
-      ! Rejected setter call must not have changed the selector.
-      @assertEqual(GRAPH_MODE_REGISTRY, graph_mode())
-   end subroutine test_set_graph_mode_rejects_invalid_value
+   @test
+   subroutine test_only_the_three_names_are_valid()
+      @assertTrue(is_valid_graph_mode(GRAPH_MODE_REGISTRY))
+      @assertTrue(is_valid_graph_mode(GRAPH_MODE_GRAPH))
+      @assertTrue(is_valid_graph_mode(GRAPH_MODE_BOTH))
+      @assertFalse(is_valid_graph_mode('bogus'))
+   end subroutine test_only_the_three_names_are_valid
 
 end module Test_GraphMode

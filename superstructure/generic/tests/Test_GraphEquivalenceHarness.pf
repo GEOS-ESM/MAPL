@@ -38,8 +38,9 @@ module Test_GraphEquivalenceHarness
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_BOTH, GRAPH_MODE_REGISTRY
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_GraphMode_mod, only: GRAPH_MODE_BOTH, GRAPH_MODE_REGISTRY
+   use GraphBuilderTestSupport_mod, only: set_test_graph_mode, &
+        set_test_materialize_extensions
    use mapl_FieldGet_mod, only: FieldGet
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_Generic_api, only: mapl_GenericSetServices
@@ -177,17 +178,12 @@ contains
       importState = ESMF_StateCreate(_RC)
       exportState = ESMF_StateCreate(_RC)
 
-      call set_graph_mode(GRAPH_MODE_BOTH)
-      ! Without this, resolve_one's mismatch branch
-      ! (GraphBuilder.F90) never materializes a real payload for
-      ! units_and_typekind_mismatch's own connection - neither the export
-      ! (that's the exact-match branch's own job, gated on graph_mode alone)
-      ! nor the chain's final item (gated on this flag too). Mirrors
-      ! Test_GraphBuilderEquivalence.pf's own existing
-      ! set_materialize_extensions usage; harmless for the three existing
-      ! exact-match fixtures, which never take the mismatch branch this flag
-      ! gates.
-      call set_materialize_extensions(.true.)
+      ! Both mode with extension materialization on: the mismatch branch
+      ! then materializes real payloads for the units_and_typekind_mismatch
+      ! connection, and the exact-match fixtures never take that branch.
+      this%cap_meta => get_outer_meta(this%cap_gc, _RC)
+      call set_test_graph_mode(this%cap_meta, GRAPH_MODE_BOTH, _RC)
+      call set_test_materialize_extensions(this%cap_meta, .true., _RC)
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             call ESMF_GridCompInitialize(this%cap_gc, &
@@ -196,8 +192,9 @@ contains
             _VERIFY(user_status)
          end associate
       end do
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      ! The optional run below stays a legacy oracle.
+      call set_test_materialize_extensions(this%cap_meta, .false., _RC)
+      call set_test_graph_mode(this%cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       ! Run the fixture's own GENERIC_RUN_USER phase only when has_run_phase is
       ! true (plain_field only) - comp_src's own 'run:' section sets the known
@@ -211,7 +208,6 @@ contains
          _VERIFY(user_status)
       end if
 
-      this%cap_meta => get_outer_meta(this%cap_gc, _RC)
    end subroutine equivalence_fixture_setup
 
    subroutine equivalence_fixture_teardown(this)

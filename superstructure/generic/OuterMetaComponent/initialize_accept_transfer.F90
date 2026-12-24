@@ -8,8 +8,7 @@ submodule (mapl_OuterMetaComponent_mod) initialize_accept_transfer_smod
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator
    use mapl_ConnectionVector_mod, only: operator(/=)
    use mapl_GraphBuilder_mod, only: GraphBuilder
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use mapl_ErrorHandling_mod
@@ -66,16 +65,16 @@ contains
       tmp_states = MultiState(importState=user_states%importState)
       ! Legacy add_to_states is skipped in GRAPH mode, so legacy and the
       ! graph do not both fill the user states. When
-      ! graph_populates_user_states() is on, the graph fills the real user
+      ! this%graph_populates_user_states() is on, the graph fills the real user
       ! states here and the outer states at realize_accepted
       ! (initialize_realize_accepted.F90).
-      if (graph_mode() /= GRAPH_MODE_GRAPH) then
+      if (this%graph_mode() /= GRAPH_MODE_GRAPH) then
          call this%registry%add_to_states(tmp_states, mode='user', _RC)
       end if
       ! Off: legacy filled the user states and the graph populates only
       ! what it always did (the real import state; export and internal go to
       ! throwaway states). On: the graph fills all three real user states.
-      if (graph_populates_user_states()) then
+      if (this%graph_populates_user_states()) then
          graph_states = user_states
       else
          graph_states = tmp_states
@@ -83,7 +82,7 @@ contains
       call gb%run_populate_state_hook(this, graph_states)
 
       outer_states = MultiState(importState=importState, exportState=exportState)
-      if (graph_mode() /= GRAPH_MODE_GRAPH) then
+      if (this%graph_mode() /= GRAPH_MODE_GRAPH) then
          call this%registry%add_to_states(outer_states, mode='outer', _RC)
       end if
 
@@ -161,6 +160,8 @@ contains
       type(ConnectionVectorIterator) :: iter
       class(Connection), pointer :: c
 
+      call this%registry%set_graph_populates_states( &
+           this%graph_populates_user_states())
       associate (e => this%component_spec%connections%end())
         iter = this%component_spec%connections%begin()
         do while (iter /= e)

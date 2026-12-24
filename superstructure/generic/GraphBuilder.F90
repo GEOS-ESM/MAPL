@@ -228,7 +228,7 @@ module mapl_GraphBuilder_mod
       ! unwired as UNSUPPORTED; otherwise a no-op. Joins
       ! run_graph_freeze_hook once legacy no longer connects such pairs.
       procedure, nopass :: check_unsupported_pairs => graphbuilder_check_unsupported_pairs
-      ! No-op when graph_mode() is GRAPH_MODE_REGISTRY.
+      ! No-op when this%graph_mode() is GRAPH_MODE_REGISTRY.
       procedure, nopass :: run_geometry_hook => graphbuilder_run_geometry_hook
       ! Fills DEFERRED item characteristics from the component's default
       ! geom (GEOM_B) or from the geom the component put on the item
@@ -244,7 +244,7 @@ module mapl_GraphBuilder_mod
       procedure, nopass :: run_populate_state_hook => graphbuilder_run_populate_state_hook
       ! Fills the import/export States the PARENT sees (legacy
       ! add_to_states mode='outer') with the same Fields as the user
-      ! states. GRAPH_MODE_GRAPH with graph_populates_user_states() only.
+      ! states. GRAPH_MODE_GRAPH with this%graph_populates_user_states() only.
       procedure, nopass :: populate_outer_state => graphbuilder_populate_outer_state
       procedure, nopass :: run_populate_outer_hook => graphbuilder_run_populate_outer_hook
       ! Dormant: no lifecycle hook builds the run-phase node; see
@@ -404,9 +404,10 @@ module mapl_GraphBuilder_mod
       integer, optional, intent(out) :: rc
 
    end subroutine graphbuilder_advertise
-   module subroutine advertise_one(graph, var_spec, rc)
+   module subroutine advertise_one(graph, var_spec, create_fields, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
+      logical, intent(in) :: create_fields
       integer, optional, intent(out) :: rc
 
    end subroutine advertise_one
@@ -863,7 +864,8 @@ module mapl_GraphBuilder_mod
 
    end subroutine graphbuilder_populate_outer_state
    module subroutine populate_one(graph, net, multi_state, id_ptr, &
-        state_intent, short_name, own_only, may_fallback, rc)
+        state_intent, short_name, own_only, may_fallback, graph_owns_states, &
+        rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(DependencyNetwork), intent(in) :: net
       type(MultiState), intent(inout) :: multi_state
@@ -872,6 +874,7 @@ module mapl_GraphBuilder_mod
       character(*), intent(in) :: short_name
       logical, intent(in) :: own_only
       logical, intent(in) :: may_fallback
+      logical, intent(in) :: graph_owns_states
       integer, optional, intent(out) :: rc
 
    end subroutine populate_one

@@ -30,8 +30,7 @@ module Test_GraphBuilder_CallbackExecution
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetShared, MAPL_InfoIsCallbackChecked
    use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
    use mapl_GeomUtilities_mod, only: GeomSetId
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ChildSpec_mod, only: ChildSpec
@@ -40,9 +39,12 @@ module Test_GraphBuilder_CallbackExecution
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, &
+             set_test_materialize_extensions, test_settings, &
+        TestHierarchySettings
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
    use mapl_StateAddMethod_mod, only: StateAddMethod
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
    use pflogger, only: logging, Logger, AbstractHandler, WARNING
@@ -244,7 +246,8 @@ contains
    ! attribute "mode" (fast or slow) that nothing sets until a test does.
    subroutine build_execution_fixture(service_name, geom, connect, &
         parent_meta, handler_meta, invoker_meta, interface_id, rc, with_optional_argument, &
-        with_mode_attribute, handler_declares, invoker_declares)
+        with_mode_attribute, handler_declares, invoker_declares, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       logical, intent(in) :: connect
@@ -297,7 +300,8 @@ contains
       call register_callback_interface(service_name, iface, interface_id, status)
       @assertEqual(0, status)
 
-      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('HANDLER', child_spec, _RC)
       child_spec = ChildSpec()
@@ -348,9 +352,13 @@ contains
          call parent_spec%add_connection(conn)
       end if
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(handler_meta, .true.)
+      call set_test_materialize_extensions(invoker_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(handler_meta, .false.)
+      call set_test_materialize_extensions(invoker_meta, .false.)
 
       _RETURN(status)
    end subroutine build_execution_fixture
@@ -393,13 +401,12 @@ contains
       call GeomSetId(geom, geom_id, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_execution_fixture(service_name, geom, connect, &
            parent_meta, handler_meta, invoker_meta, interface_id, status, &
            with_optional_argument=with_optional_argument, with_mode_attribute=with_mode_attribute, &
-           handler_declares=handler_declares, invoker_declares=invoker_declares)
+           handler_declares=handler_declares, &
+                invoker_declares=invoker_declares, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assertEqual(0, status)
 
       call gb%allocate_internals(handler_meta, status)
@@ -440,7 +447,9 @@ contains
    ! for the same import as already resolved and returns without
    ! looking at further matches.
    subroutine build_two_handler_fixture(service_name, geom, &
-        parent_meta, handler_meta, handler2_meta, invoker_meta, interface_id, rc, with_mode_attribute)
+        parent_meta, handler_meta, handler2_meta, invoker_meta, interface_id, &
+             rc, with_mode_attribute, settings)
+      type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
@@ -480,7 +489,8 @@ contains
       call register_callback_interface(service_name, iface, interface_id, status)
       @assertEqual(0, status)
 
-      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, _RC)
+      call make_outer_meta('parent_' // service_name, parent_gc, parent_meta, &
+           settings=settings, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('HANDLER', child_spec, _RC)
       child_spec = ChildSpec()
@@ -542,9 +552,15 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(handler_meta, .true.)
+      call set_test_materialize_extensions(handler2_meta, .true.)
+      call set_test_materialize_extensions(invoker_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(handler_meta, .false.)
+      call set_test_materialize_extensions(handler2_meta, .false.)
+      call set_test_materialize_extensions(invoker_meta, .false.)
 
       _RETURN(status)
    end subroutine build_two_handler_fixture
@@ -583,12 +599,10 @@ contains
       call GeomSetId(geom, geom_id, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
-
       call build_two_handler_fixture(service_name, geom, &
            parent_meta, handler_meta, handler2_meta, invoker_meta, interface_id, status, &
-           with_mode_attribute=with_mode_attribute)
+           with_mode_attribute=with_mode_attribute, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assertEqual(0, status)
 
       call gb%allocate_internals(handler_meta, status)
@@ -669,8 +683,6 @@ contains
       @assertEqual(0, status)
       @assertTrue(aliased)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_single_member_advance_current
 
@@ -693,8 +705,6 @@ contains
       call iter%advance()
       @assertTrue(iter%done())
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_single_member_second_advance_done
 
@@ -716,8 +726,6 @@ contains
       call iter%advance()
       @assertTrue(iter%done())
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_empty_collection_done_after_first_advance
 
@@ -747,8 +755,6 @@ contains
       @assertTrue(g_cb_get_called)
       @assertFalse(g_cb_put_called)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_execute_get_runs_attached_method
 
@@ -788,8 +794,6 @@ contains
       @assertEqual(0, status)
       @assertEqual(42.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_execute_put_writes_member_in_place
 
@@ -838,8 +842,6 @@ contains
       @assertEqual(0, status)
       @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_execute_unknown_method_fails
 
@@ -868,8 +870,6 @@ contains
       @assertEqual(0, status)
       @assertTrue(g_cb_get_called)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_server_without_optional_argument_binds_and_executes_get
 
@@ -913,8 +913,6 @@ contains
       @assertEqual(0, status)
       @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_execute_unattached_get_and_put_are_noops
 
@@ -958,9 +956,6 @@ contains
       @assertTrue(iter%done())
       handle = iter%current(status)
       @assertExceptionRaised('CallbackCollectionIterator: current() called before advance() or after done()')
-
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
 
       _UNUSED_DUMMY(this)
    end subroutine test_current_before_advance_or_after_done_fails
@@ -1014,8 +1009,6 @@ contains
       @assertEqual(0, status)
       @assertTrue(g_cb_put_called)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       _UNUSED_DUMMY(this)
    end subroutine test_two_member_iteration_sees_both_handlers
 
@@ -1555,10 +1548,10 @@ contains
       type(GraphBuilder) :: gb
       integer :: status
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call capture_warnings_of('wired_cb')
       call make_outer_meta('wired_cb', gc, meta, rc=status)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       @assertEqual(0, status)
       cb_import = make_var(ESMF_STATEINTENT_IMPORT, 'cb')
       cb_import%callback_interface_id = register_other_invoker_interface('svc-wired', .false.)
@@ -1579,8 +1572,6 @@ contains
    subroutine reset_execution_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
       g_cb_get_called = .false.
       g_cb_put_called = .false.
       _UNUSED_DUMMY(this)
@@ -1590,9 +1581,6 @@ contains
    subroutine restore_execution_gates(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
       call reset_callback_registry_for_testing()
       call release_captured_logger()
       _UNUSED_DUMMY(this)

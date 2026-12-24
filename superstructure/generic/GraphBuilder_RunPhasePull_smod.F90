@@ -4,7 +4,7 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_RunPhasePull_smod
    use esmf, only: operator(==)
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_GRAPH
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
    use mapl_ErrorHandling_mod
@@ -33,7 +33,7 @@ contains
       type(VariableSpec), pointer :: var_spec
       type(NodeId), pointer :: import_id
 
-      _RETURN_IF(graph_mode() /= GRAPH_MODE_GRAPH)
+      _RETURN_IF(this%graph_mode() /= GRAPH_MODE_GRAPH)
 
       graph => this%get_component_graph()
       spec => this%get_component_spec()
@@ -68,7 +68,7 @@ contains
       type(NodeId), pointer :: export_id
       class(GraphNode), pointer :: node
 
-      _RETURN_IF(graph_mode() /= GRAPH_MODE_GRAPH)
+      _RETURN_IF(this%graph_mode() /= GRAPH_MODE_GRAPH)
 
       graph => this%get_component_graph()
       spec => this%get_component_spec()
