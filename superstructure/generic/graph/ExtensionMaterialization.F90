@@ -26,6 +26,7 @@ module mapl_ExtensionMaterialization_mod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
         SYNC_PHASE_ADVERTISED
    use mapl_GraphStateItem_mod, only: GraphStateItem
@@ -34,10 +35,14 @@ module mapl_ExtensionMaterialization_mod
    use mapl_field_bundle_api, only: MAPL_FieldBundleCreate, MAPL_FieldBundleSet
    use mapl_field_bundle_api, only: MAPL_FieldBundleGet
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE
+   use mapl_ItemClassPredicates_mod, only: is_graph_passthrough_class
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_enums_api, only: MAPL_FieldBundleType_Flag
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_BRACKET
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_SERVICE
+   use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_BASIC
    use mapl_enums_api, only: MAPL_VectorBasisKind, MAPL_VECTOR_BASIS_KIND_NS
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ALLOCATED
    use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_CREATED
@@ -48,6 +53,7 @@ module mapl_ExtensionMaterialization_mod
         ESMF_InfoIsPresent
    use mapl_esmf_info_keys_mod, only: INFO_INTERNAL_NAMESPACE, KEY_ALLOCATION_STATUS
    use ESMF, only: ESMF_FieldBundle, ESMF_STATEITEM_FIELDBUNDLE
+   use ESMF, only: ESMF_State, ESMF_StateCreate, ESMF_STATEITEM_STATE
    use ESMF, only: ESMF_NamedAliasGet
    use ESMF, only: ESMF_StateItem_Flag, ESMF_STATEITEM_FIELD, operator(==)
    use mapl_FieldUtilities_mod, only: FieldSet
@@ -60,6 +66,9 @@ module mapl_ExtensionMaterialization_mod
    public :: rebuild_field_extension
    public :: create_field_extension
    public :: create_bundle_extension
+   public :: create_passthrough_extension
+   public :: is_passthrough_node
+   public :: node_id_is_passthrough
    public :: field_extension_is_created
    public :: complete_created_field
    public :: describe_created_field
@@ -246,6 +255,101 @@ contains
       _RETURN(_SUCCESS)
    end subroutine create_bundle_extension
 
+   ! True for a plain STATE or FIELDBUNDLE item: the graph carries it as an
+   ! empty ESMF_State or ESMF_FieldBundle and never looks inside, because the
+   ! component fills it. A STATE with declared members or a callback interface
+   ! is not plain.
+   function is_passthrough_node(node) result(is_plain)
+      class(StateItemNode), target, intent(in) :: node
+      logical :: is_plain
+
+      type(StateItemDescriptor), pointer :: descriptor
+      type(GraphStateItem), pointer :: payload
+      type(StateItemMemberMap), pointer :: members
+      type(CallbackInterfaceId) :: callback_interface_id
+      type(ESMF_StateItem_Flag) :: item_class
+
+      is_plain = .false.
+      descriptor => node%get_descriptor()
+      item_class = descriptor%get_declared_item_type()
+      if (.not. is_graph_passthrough_class(item_class)) return
+      callback_interface_id = node%get_callback_interface_id()
+      if (callback_interface_id%is_valid()) return
+      if (item_class == MAPL_STATEITEM_STATE) then
+         payload => node%get_payload_ptr()
+         members => payload%state_members_ptr()
+         if (members%size() > 0) return
+      end if
+      is_plain = .true.
+   end function is_passthrough_node
+
+   ! is_passthrough_node for the node node_id names; false for an unknown id.
+   logical function node_id_is_passthrough(graph, node_id) result(is_plain)
+      class(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+
+      class(GraphNode), pointer :: node
+
+      is_plain = .false.
+      node => graph%get_node(node_id)
+      if (.not. associated(node)) return
+      select type (node)
+      class is (StateItemNode)
+         is_plain = is_passthrough_node(node)
+      end select
+   end function node_id_is_passthrough
+
+   ! Gives a plain STATE or FIELDBUNDLE node an empty ESMF_State or
+   ! ESMF_FieldBundle as its payload, as legacy StateClassAspect and
+   ! FieldBundleClassAspect create one. The bundle is marked ACTIVE, never
+   ! CREATED: nothing completes it. A no-op for any other node or if the
+   ! node already has a payload.
+   subroutine create_passthrough_extension(graph, node_id, name, rc)
+      class(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: node_id
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag, item_class
+      type(StateItemDescriptor), pointer :: descriptor
+      type(ESMF_State) :: state
+      type(ESMF_FieldBundle) :: bundle
+      logical :: has_payload
+
+      node => graph%get_node(node_id)
+      _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
+
+      select type (node)
+      class is (StateItemNode)
+         _RETURN_UNLESS(is_passthrough_node(node))
+         payload => node%get_payload_ptr()
+         kind_flag = payload%itemType(_RC)
+         has_payload = (kind_flag == ESMF_STATEITEM_STATE) .or. &
+              (kind_flag == ESMF_STATEITEM_FIELDBUNDLE)
+         _RETURN_IF(has_payload)
+         descriptor => node%get_descriptor()
+         item_class = descriptor%get_declared_item_type()
+         if (item_class == MAPL_STATEITEM_STATE) then
+            state = ESMF_StateCreate(name=name, &
+                 stateIntent=node%get_state_intent(), _RC)
+            call payload%set(state, _RC)
+         else
+            bundle = MAPL_FieldBundleCreate(name=name, &
+                 fieldBundleType=MAPL_FIELDBUNDLETYPE_BASIC, _RC)
+            call MAPL_FieldBundleSet(bundle, &
+                 allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
+            call payload%set(bundle, _RC)
+         end if
+      class default
+         _FAIL('ExtensionMaterialization: NodeId is not a StateItemNode')
+      end select
+
+      _RETURN(_SUCCESS)
+   end subroutine create_passthrough_extension
+
    ! True when node_id's payload is a Field or FieldBundle that has only been
    ! created, not yet completed and allocated.
    function field_extension_is_created(graph, node_id) result(is_created)
@@ -373,6 +477,8 @@ contains
          if (status /= 0) return
          ! A SERVICE bundle is ACTIVE from advertise but is never completed.
          if (bundle_type == MAPL_FIELDBUNDLETYPE_SERVICE) return
+         ! A plain bundle is ACTIVE from advertise and never completed.
+         if (bundle_type == MAPL_FIELDBUNDLETYPE_BASIC) return
       else
          return
       end if

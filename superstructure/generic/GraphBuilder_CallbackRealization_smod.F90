@@ -14,6 +14,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove, ESMF_StateGet, ESMF_StateCreate
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_STATEITEM_STATE, ESMF_STATEITEM_NOTFOUND
+   use mapl_ExtensionMaterialization_mod, only: node_id_is_passthrough
    use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetCallbackHandler
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
@@ -112,10 +113,12 @@ contains
                cycle
             end select
             ! A zero-member STATE var_spec is registered via advertise_one's
-            ! flat-item branch with a completely unallocated payload, not
-            ! through CompositeStateMaterialization; skip it here.
+            ! flat-item branch, not through CompositeStateMaterialization:
+            ! it holds a plain empty State (or none) and is no callback
+            ! composite; skip it here.
             kind_flag = payload%itemType(_RC)
             if (.not. (kind_flag == ESMF_STATEITEM_STATE)) cycle
+            if (node_id_is_passthrough(graph, id_ptr)) cycle
             call realize_callback_state(graph, id_ptr, var_spec%short_name, export_state, handler_name, _RC)
          end do
       end associate

@@ -1,0 +1,24 @@
+mapl:
+  children:
+    src:
+      config_file: scenarios/fieldbundle_passthrough/src.yaml
+    dst:
+      config_file: scenarios/fieldbundle_passthrough/dst.yaml
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - src_name: FB
+      dst_name: FB
+      src_comp: src
+      dst_comp: dst
+
+    - src_name: FB
+      dst_name: FB_R
+      src_intent: export
+      src_comp: src
+      dst_comp: <self>
+      dst_intent: export

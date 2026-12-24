@@ -5,13 +5,15 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
    use esmf, only: ESMF_StateAddReplace, ESMF_STATEITEM_FIELD, &
-        ESMF_STATEITEM_FIELDBUNDLE, operator(==), ESMF_STATEINTENT_INTERNAL
+        ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, operator(==), &
+        ESMF_STATEINTENT_INTERNAL
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_DESCRIPTIVE
    use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH
    use mapl_ExtensionMaterialization_mod, only: complete_created_field, &
         describe_created_field, field_extension_is_created, &
-        write_advertised_keys
+        write_advertised_keys, &
+        is_passthrough_node
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
@@ -238,6 +240,7 @@ contains
       logical :: found
       type(ESMF_Field) :: field
       type(ESMF_FieldBundle) :: bundle
+      type(ESMF_State) :: state
       type(ESMF_StateItem_Flag) :: item_kind
       type(ESMF_State) :: substate
       logical :: owns, created_only
@@ -277,16 +280,16 @@ contains
       if (service_port_in_both_states(graph, item_id)) then
          _RETURN_UNLESS(owns)
          call get_item_if_materialized(graph, item_id, field, bundle, &
-              item_kind, found, _RC)
+              item_kind, found, state=state, _RC)
          _RETURN_UNLESS(found)
          call get_target_substate(multi_state, ESMF_STATEINTENT_IMPORT, &
               short_name, substate, inner_name, _RC)
          call insert_alias(graph, item_id, substate, inner_name, item_kind, &
-              field, bundle, _RC)
+              field, bundle, state, _RC)
          call get_target_substate(multi_state, ESMF_STATEINTENT_EXPORT, &
               short_name, substate, inner_name, _RC)
          call insert_alias(graph, item_id, substate, inner_name, item_kind, &
-              field, bundle, _RC)
+              field, bundle, state, _RC)
          _RETURN(_SUCCESS)
       end if
       if (state_intent == ESMF_STATEINTENT_INTERNAL .and. .not. owns) then
@@ -307,7 +310,7 @@ contains
       if (own_only .or. state_intent == ESMF_STATEINTENT_EXPORT .or. &
            state_intent == ESMF_STATEINTENT_INTERNAL) then
          call get_item_if_materialized(graph, item_id, field, bundle, &
-              item_kind, found, _RC)
+              item_kind, found, state=state, _RC)
       else
          field_node_id = find_materialized_predecessor(graph, net, item_id, found)
          ! Keep the if-then-end-if block: a one-line `if` guarding a call
@@ -315,13 +318,13 @@ contains
          ! unguarded and reads an uninitialized status.
          if (found) then
             call get_item_if_materialized(graph, field_node_id, field, &
-                 bundle, item_kind, found, _RC)
+                 bundle, item_kind, found, state=state, _RC)
          else if (owns .and. may_fallback) then
             ! No producer: the import's own created Field, as legacy leaves
             ! an unconnected import.
             call prepare_created_field(graph, item_id, .false., _RC)
             call get_item_if_materialized(graph, item_id, field, bundle, &
-                 item_kind, found, _RC)
+                 item_kind, found, state=state, _RC)
          end if
       end if
       if (.not. found) then
@@ -330,7 +333,8 @@ contains
       ! Legacy fills the state with its own bundles (it adds them under the
       ! same name and rejects a different one), so the graph adds only Fields
       ! unless it owns the states.
-      if (item_kind == ESMF_STATEITEM_FIELDBUNDLE .and. .not. owns) then
+      if ((item_kind == ESMF_STATEITEM_FIELDBUNDLE .or. &
+           item_kind == ESMF_STATEITEM_STATE) .and. .not. owns) then
          _RETURN(_SUCCESS)
       end if
       if (.not. owns) then
@@ -353,7 +357,7 @@ contains
       ! the exporting item and are not touched here. For a bundle alias
       ! sync_alias_info runs and does nothing.
       call insert_alias(graph, item_id, substate, inner_name, item_kind, &
-           field, bundle, _RC)
+           field, bundle, state, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine populate_one
@@ -415,12 +419,13 @@ contains
       logical :: found
       type(ESMF_Field) :: field
       type(ESMF_FieldBundle) :: bundle
+      type(ESMF_State) :: state
       type(ESMF_StateItem_Flag) :: item_kind
       type(ESMF_State) :: substate
       character(:), allocatable :: inner_name
 
       call get_item_if_materialized(graph, node_id, field, bundle, &
-           item_kind, found, _RC)
+           item_kind, found, state=state, _RC)
       if (.not. found) then
          _RETURN(_SUCCESS)
       end if
@@ -435,7 +440,7 @@ contains
            port_name, substate, inner_name, _RC)
 
       call insert_alias(graph, node_id, substate, inner_name, item_kind, &
-           field, bundle, _RC)
+           field, bundle, state, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine populate_export_port
@@ -445,7 +450,7 @@ contains
    ! Keyed by the alias's stable name, so it is idempotent across the two
    ! ACCEPT_TRANSFER passes.
    subroutine insert_alias(graph, node_id, substate, inner_name, item_kind, &
-        field, bundle, rc)
+        field, bundle, state, rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(NodeId), intent(in) :: node_id
       type(ESMF_State), intent(inout) :: substate
@@ -453,13 +458,21 @@ contains
       type(ESMF_StateItem_Flag), intent(in) :: item_kind
       type(ESMF_Field), intent(in) :: field
       type(ESMF_FieldBundle), intent(in) :: bundle
+      type(ESMF_State), intent(in) :: state
       integer, optional, intent(out) :: rc
 
       integer :: status
       type(ESMF_Field) :: alias
       type(ESMF_FieldBundle) :: bundle_alias
+      type(ESMF_State) :: state_alias
       type(GraphStateItem) :: alias_handle
 
+      ! A plain State has no per-alias keys to sync.
+      if (item_kind == ESMF_STATEITEM_STATE) then
+         state_alias = MAPL_NamedAlias(state, name=inner_name, _RC)
+         call ESMF_StateAddReplace(substate, [state_alias], _RC)
+         _RETURN(_SUCCESS)
+      end if
       if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
          bundle_alias = MAPL_NamedAlias(bundle, name=inner_name, _RC)
          call ESMF_StateAddReplace(substate, [bundle_alias], _RC)
@@ -646,7 +659,7 @@ contains
    ! export and (resolved) import cases. The payload is a Field or a
    ! FieldBundle (item_kind says which; the unused output is reset to its default).
    module subroutine get_item_if_materialized(graph, node_id, field, bundle, &
-        item_kind, found, rc)
+        item_kind, found, rc, state)
       type(ComponentGraph), target, intent(in) :: graph
       type(NodeId), intent(in) :: node_id
       type(ESMF_Field), intent(out) :: field
@@ -654,6 +667,7 @@ contains
       type(ESMF_StateItem_Flag), intent(out) :: item_kind
       logical, intent(out) :: found
       integer, optional, intent(out) :: rc
+      type(ESMF_State), optional, intent(out) :: state
 
       integer :: status
       class(GraphNode), pointer :: node
@@ -675,6 +689,14 @@ contains
          else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
             bundle = payload%get_field_bundle(_RC)
             found = .true.
+         else if (item_kind == ESMF_STATEITEM_STATE .and. &
+              present(state)) then
+            ! Only a plain State is carried; a composite or callback State
+            ! has its own population.
+            if (is_passthrough_node(node)) then
+               state = payload%get_state(_RC)
+               found = .true.
+            end if
          end if
       end select
 
@@ -723,7 +745,7 @@ contains
       integer, parameter :: MAX_CHAIN_HOPS = 64
       type(NodeId) :: current
       class(GraphNode), pointer :: node
-      type(GraphStateItem) :: payload
+      type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       ! target required: the ftn_begin() iterator points into preds.
       type(NodeIdSet), target :: preds
@@ -739,10 +761,17 @@ contains
 
          select type (node)
          class is (StateItemNode)
-            payload = node%get_payload()
+            payload => node%get_payload_ptr()
             kind_flag = payload%itemType(rc=status)
-            if (status == 0 .and. (kind_flag == ESMF_STATEITEM_FIELD .or. &
-                 kind_flag == ESMF_STATEITEM_FIELDBUNDLE)) then
+            ! A plain STATE or FIELDBUNDLE import holds an empty payload of
+            ! its own: it is no producer, so the walk passes it.
+            if (hop == 1 .and. is_passthrough_node(node)) then
+               continue
+            else if (status == 0 .and. &
+                 (kind_flag == ESMF_STATEITEM_FIELD .or. &
+                 kind_flag == ESMF_STATEITEM_FIELDBUNDLE .or. &
+                 (kind_flag == ESMF_STATEITEM_STATE .and. &
+                 is_passthrough_node(node)))) then
                if (.not. field_extension_is_created(graph, current)) then
                   field_node_id = current
                   found = .true.

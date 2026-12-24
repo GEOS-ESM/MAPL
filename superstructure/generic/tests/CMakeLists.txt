@@ -89,7 +89,7 @@ set_target_properties(MAPL.generic.scenarios PROPERTIES Fortran_MODULE_DIRECTORY
 # The unsharded ctest entry created above is replaced by the
 # MAPL.generic.scenarios.shard<k> entries defined after TEST_ENV below.
 set_tests_properties(MAPL.generic.scenarios PROPERTIES DISABLED TRUE)
-add_dependencies(MAPL.generic.scenarios proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
+add_dependencies(MAPL.generic.scenarios proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc proto_state_passthrough_gc copy_scenarios copy_graph_scenarios)
 
 # 2. MAPL.generic.transforms - Data transformation tests
 set(transforms_test_srcs
@@ -211,6 +211,7 @@ set(components_test_srcs
   Test_GridCompDriverPhaseInvoker.pf
   Test_GraphAddressStability.pf
   Test_GraphServicePort.pf
+  Test_GraphStatePassthrough.pf
 )
 
 add_pfunit_ctest(
@@ -224,7 +225,7 @@ add_pfunit_ctest(
 )
 set_target_properties(MAPL.generic.components PROPERTIES Fortran_MODULE_DIRECTORY "${MODULE_DIRECTORY}/components")
 set_tests_properties(MAPL.generic.components PROPERTIES LABELS "ESSENTIAL")
-add_dependencies(MAPL.generic.components proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
+add_dependencies(MAPL.generic.components proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc proto_state_passthrough_gc copy_scenarios copy_graph_scenarios)
 
 # 5b. MAPL.generic.components.quiet - same as MAPL.generic.components above,
 # but holds the two .pf files whose tests deliberately drive a GraphBuilder

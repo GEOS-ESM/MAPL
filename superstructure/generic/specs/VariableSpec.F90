@@ -284,6 +284,9 @@ module mapl_VariableSpec_mod
       ! plain field assignment only, no make_VariableSpec keyword, same
       ! as callback_member_alias itself.
       logical :: callback_member_template = .false.
+      ! Set by declare_member: a bundle member keeps its field-level
+      ! characteristics, unlike a plain top-level FIELDBUNDLE.
+      logical :: is_declared_member = .false.
 
       !=====================
       ! Callback unit placeholder binding
@@ -1205,10 +1208,18 @@ contains
       type(VariableSpec), intent(in) :: member
       integer, optional, intent(out) :: rc
 
+      class(VariableSpecTag), pointer :: inserted
+
       _ASSERT(this%itemType == MAPL_STATEITEM_STATE, 'VariableSpec: declare_member called on a non-STATE itemType')
       _ASSERT(this%members%count(name) == 0, 'VariableSpec: duplicate member name at this level: '//name)
 
       call this%members%insert(name, member)
+      ! Marked in place: copying a VariableSpec copies its member map.
+      inserted => this%members%at(name)
+      select type (inserted)
+      type is (VariableSpec)
+         inserted%is_declared_member = .true.
+      end select
 
       _RETURN(_SUCCESS)
    end subroutine declare_member

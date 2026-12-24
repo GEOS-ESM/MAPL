@@ -175,14 +175,14 @@ contains
    end subroutine test_unknown_units_are_unchecked
 
    @test
-   subroutine test_bundle_units_are_inserted()
+   subroutine test_vector_bundle_units_are_inserted()
       character(:), allocatable :: units
       integer :: status
 
-      @assertTrue(units_status(make_spec(MAPL_STATEITEM_FIELDBUNDLE, 'K'), units, rc=status) == CHARACTERISTIC_STATUS_SPECIFIED)
+      @assertTrue(units_status(make_spec(MAPL_STATEITEM_VECTOR, 'K'), units, rc=status) == CHARACTERISTIC_STATUS_SPECIFIED)
       @assertEqual(0, status)
       @assertEqual('K', units)
-   end subroutine test_bundle_units_are_inserted
+   end subroutine test_vector_bundle_units_are_inserted
 
    @test
    subroutine test_all_unit_carrying_shapes_get_specified_units()
@@ -260,12 +260,12 @@ contains
 
    @test
    subroutine test_all_typekind_carrying_shapes_get_an_entry()
-      type(ESMF_StateItem_Flag) :: shapes(6)
+      type(ESMF_StateItem_Flag) :: shapes(5)
       character(:), allocatable :: type_kind
       integer :: i, status
 
       shapes = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_EXPRESSION]
+           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(shapes)
          @assertTrue(typekind_status(make_spec(shapes(i)), type_kind, rc=status) == CHARACTERISTIC_STATUS_SPECIFIED)
          @assertEqual(0, status)
@@ -1201,12 +1201,12 @@ contains
 
    @test
    subroutine test_all_ungridded_dims_carrying_shapes_get_an_entry()
-      type(ESMF_StateItem_Flag) :: shapes(6)
+      type(ESMF_StateItem_Flag) :: shapes(5)
       type(UngriddedDims) :: dims
       integer :: i, status
 
       shapes = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_VECTORBRACKET, &
            MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(shapes)
          @assertTrue(ungridded_dims_status(make_spec(shapes(i)), dims, rc=status) == CHARACTERISTIC_STATUS_SPECIFIED)
@@ -1304,13 +1304,13 @@ contains
 
    @test
    subroutine test_geometry_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(4)
+      type(ESMF_StateItem_Flag) :: with_entry(4), without_entry(5)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE]
+           MAPL_STATEITEM_VECTORBRACKET]
       do i = 1, size(with_entry)
          var_spec = make_spec(with_entry(i))
          call var_spec%make_characteristics(descriptor, rc=status)
@@ -1319,7 +1319,8 @@ contains
       end do
 
       without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, &
-           MAPL_STATEITEM_SERVICE]
+           MAPL_STATEITEM_SERVICE, &
+           MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -1418,13 +1419,13 @@ contains
 
    @test
    subroutine test_horizontal_dims_spec_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(5)
+      type(ESMF_StateItem_Flag) :: with_entry(4), without_entry(6)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE]
+           MAPL_STATEITEM_VECTORBRACKET]
       do i = 1, size(with_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(with_entry(i))
@@ -1434,7 +1435,8 @@ contains
       end do
 
       without_entry = [MAPL_STATEITEM_EXPRESSION, MAPL_STATEITEM_SERVICE, MAPL_STATEITEM_STATE, &
-           MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN]
+           MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, &
+           MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -2044,13 +2046,13 @@ contains
 
    @test
    subroutine test_vertical_stagger_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(6), without_entry(4)
+      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(5)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_EXPRESSION]
+           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(with_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(with_entry(i))
@@ -2059,7 +2061,8 @@ contains
          @assertTrue(descriptor%has_characteristic(VERTICAL_STAGGER_CHARACTERISTIC_KIND))
       end do
 
-      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE]
+      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE, &
+           MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -2071,13 +2074,13 @@ contains
 
    @test
    subroutine test_vertical_orientation_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(6), without_entry(4)
+      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(5)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_EXPRESSION]
+           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(with_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(with_entry(i))
@@ -2086,7 +2089,8 @@ contains
          @assertTrue(descriptor%has_characteristic(VERTICAL_ORIENTATION_CHARACTERISTIC_KIND))
       end do
 
-      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE]
+      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE, &
+           MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -2098,13 +2102,13 @@ contains
 
    @test
    subroutine test_vertical_grid_applicability()
-      type(ESMF_StateItem_Flag) :: with_entry(5), without_entry(4)
+      type(ESMF_StateItem_Flag) :: with_entry(4), without_entry(5)
       type(StateItemDescriptor) :: descriptor, empty_descriptor
       type(VariableSpec) :: var_spec
       integer :: i, status
 
       with_entry = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE]
+           MAPL_STATEITEM_VECTORBRACKET]
       do i = 1, size(with_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(with_entry(i))
@@ -2113,7 +2117,8 @@ contains
          @assertTrue(descriptor%has_characteristic(VERTICAL_GRID_CHARACTERISTIC_KIND))
       end do
 
-      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE]
+      without_entry = [MAPL_STATEITEM_STATE, MAPL_STATEITEM_WILDCARD, MAPL_STATEITEM_UNKNOWN, MAPL_STATEITEM_SERVICE, &
+           MAPL_STATEITEM_FIELDBUNDLE]
       do i = 1, size(without_entry)
          descriptor = empty_descriptor
          var_spec = make_spec(without_entry(i))
@@ -2177,13 +2182,13 @@ contains
 
    @test
    subroutine test_all_attribute_carrying_shapes_get_an_entry()
-      type(ESMF_StateItem_Flag) :: shapes(6)
+      type(ESMF_StateItem_Flag) :: shapes(5)
       type(StringVector) :: names
       type(CharacteristicStatus) :: char_status
       integer :: i, status
 
       shapes = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_VECTORBRACKET, &
            MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(shapes)
          names = attribute_names_of(make_spec(shapes(i)), char_status, rc=status)
@@ -2683,11 +2688,11 @@ contains
 
    @test
    subroutine test_all_metadata_carrying_shapes_get_an_entry()
-      type(ESMF_StateItem_Flag) :: shapes(6)
+      type(ESMF_StateItem_Flag) :: shapes(5)
       integer :: i, status
 
       shapes = [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_VECTOR, &
-           MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_VECTORBRACKET, &
            MAPL_STATEITEM_EXPRESSION]
       do i = 1, size(shapes)
           @assertTrue(metadata_status(make_spec(shapes(i)), &

@@ -269,7 +269,7 @@ contains
       type(PhysicalUnitsCharacteristic) :: units
       logical :: declared
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       declared = allocated(spec%units)
       if (declared) declared = spec%units /= UNKNOWN_UNITS
@@ -296,7 +296,7 @@ contains
       integer :: status
       type(TypeKindCharacteristic) :: type_kind
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       if (spec%typekind_deferred) then
          call type_kind%set_status(CHARACTERISTIC_STATUS_DEFERRED)
@@ -325,7 +325,7 @@ contains
       integer :: status
       type(UngriddedDimsCharacteristic) :: ungridded_dims
 
-      _RETURN_UNLESS(has_field_metadata(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       if (spec%ungridded_dims_deferred) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_DELEGATED)
@@ -364,9 +364,9 @@ contains
       character(20) :: id_buffer
       logical :: compared
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
-      compared = .not. (has_horizontal_dims_spec(spec%itemType) .and. spec%horizontal_dims_spec == HORIZONTAL_DIMS_NONE)
+      compared = .not. ((spec_carries_field_description(spec) .and. spec%itemType /= MAPL_STATEITEM_EXPRESSION) .and. spec%horizontal_dims_spec == HORIZONTAL_DIMS_NONE)
 
       if (allocated(spec%geom)) then
          if (spec%geom_id%is_assigned()) then
@@ -406,7 +406,7 @@ contains
 
       integer :: status
 
-      _RETURN_UNLESS(has_horizontal_dims_spec(spec%itemType))
+      _RETURN_UNLESS((spec_carries_field_description(spec) .and. spec%itemType /= MAPL_STATEITEM_EXPRESSION))
 
       call descriptor%set_characteristic(HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND, &
            HorizontalDimsSpecCharacteristic(spec%horizontal_dims_spec), _RC)
@@ -438,7 +438,7 @@ contains
          end if
       end if
 
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
       if (allocated(spec%vertical_stagger)) then
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
@@ -504,7 +504,7 @@ contains
 
       integer :: status
 
-      _RETURN_UNLESS(has_field_metadata(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       call descriptor%set_characteristic(ATTRIBUTES_CHARACTERISTIC_KIND, AttributesCharacteristic(spec%attributes), _RC)
 
@@ -532,7 +532,7 @@ contains
       if (allocated(spec%state_item_variant)) then
          _RETURN_IF(spec%state_item_variant == MAPL_STATEITEM_VERTICALGRID)
       end if
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       declared = allocated(spec%vertical_stagger)
       real_stagger = .false.
@@ -581,7 +581,7 @@ contains
       if (allocated(spec%state_item_variant)) then
          _RETURN_IF(spec%state_item_variant == MAPL_STATEITEM_VERTICALGRID)
       end if
-      _RETURN_UNLESS(carries_field_description(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
       if (allocated(spec%vertical_stagger)) then
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
@@ -740,7 +740,7 @@ contains
       integer :: status
       type(QuantityTypeCharacteristic) :: quantity_type
 
-      _RETURN_UNLESS(has_field_metadata(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       if (spec%quantity_type == QUANTITY_UNKNOWN) then
          if (spec%state_intent == ESMF_STATEINTENT_IMPORT) then
@@ -770,7 +770,7 @@ contains
       integer :: status
       type(ConservationCharacteristic) :: conservation
 
-      _RETURN_UNLESS(has_field_metadata(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       if (spec%conservation%is_mirror()) then
          call conservation%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -795,7 +795,7 @@ contains
       integer :: status
       type(NormalizationCharacteristic) :: normalization
 
-      _RETURN_UNLESS(has_field_metadata(spec%itemType))
+      _RETURN_UNLESS(spec_carries_field_description(spec))
 
       if (spec%normalization%is_mirror()) then
          call normalization%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -850,10 +850,15 @@ contains
       _RETURN(_SUCCESS)
    end subroutine make_non_negative_characteristic
 
-   ! Shapes that carry the per-field metadata kinds (ungridded dims,
-   ! attributes, quantity type, conservation, normalization): every
-   ! field-carrying shape, EXPRESSION included (it declares these itself, like
-   ! a FIELD). Kept as a named wrapper over carries_field_description.
+   ! Whether the spec's shape gets the field-level kinds: a field-carrying
+   ! shape, or a FIELDBUNDLE declared as a member (a plain one is opaque).
+   logical function spec_carries_field_description(spec) result(carries)
+      class(VariableSpec), intent(in) :: spec
+
+      carries = carries_field_description(spec%itemType) .or. &
+           (spec%itemType == MAPL_STATEITEM_FIELDBUNDLE .and. spec%is_declared_member)
+   end function spec_carries_field_description
+
    logical function has_field_metadata(item_type) result(has)
       type(ESMF_StateItem_Flag), intent(in) :: item_type
 
@@ -868,14 +873,15 @@ contains
       has = carries_field_description(item_type) .and. item_type /= MAPL_STATEITEM_EXPRESSION
    end function has_horizontal_dims_spec
 
-   ! Shapes whose payload is a Field or FieldBundle (or an expression that
-   ! evaluates to one) and so carry the field-level kinds.
+   ! Shapes whose payload the graph describes (or an expression that
+   ! evaluates to one) and so carry the field-level kinds. A plain
+   ! FIELDBUNDLE or STATE is opaque and carries only its shape.
    logical function carries_field_description(item_type) result(carries)
       type(ESMF_StateItem_Flag), intent(in) :: item_type
 
       carries = item_type == MAPL_STATEITEM_FIELD .or. item_type == MAPL_STATEITEM_BRACKET .or. &
            item_type == MAPL_STATEITEM_VECTOR .or. item_type == MAPL_STATEITEM_VECTORBRACKET .or. &
-           item_type == MAPL_STATEITEM_FIELDBUNDLE .or. item_type == MAPL_STATEITEM_EXPRESSION
+           item_type == MAPL_STATEITEM_EXPRESSION
    end function carries_field_description
 
 end submodule make_characteristics_smod

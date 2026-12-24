@@ -239,6 +239,10 @@ contains
                 graph_only=.true., expected_exception=SERVICE_SELF_ERROR, &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('export_dependency',       'parent.yaml',      .true.), &
+           ScenarioEntry('state_passthrough',       'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
+           ScenarioEntry('fieldbundle_passthrough', 'cap.yaml',         .true., &
+                graph_owns_user_states=.true.), &
            ScenarioEntry('regrid',                  'cap.yaml',         .true., &
                 graph_owns_user_states=.true.), &
            ScenarioEntry('regrid_r8',               'cap.yaml',         .true., &
@@ -399,7 +403,8 @@ contains
       ! Service oriented tests
       params = [params, add_params('fieldcount', check_fieldcount, &
            only=['service_service         ', 'service_with_options    ', &
-           'service_unconnected     ', 'service_provider_no_geom'])]
+           'service_unconnected     ', 'service_provider_no_geom', &
+           'fieldbundle_passthrough '])]
 
       call apply_shard(params, env_value('MAPL_SCENARIO_SHARD'))
 
@@ -1447,6 +1452,8 @@ contains
             expected_itemtype = ESMF_STATEITEM_FIELD
          case ('bundle')
             expected_itemtype = ESMF_STATEITEM_FIELDBUNDLE
+         case ('state')
+            expected_itemtype = ESMF_STATEITEM_STATE
          case default
             expected_itemtype = ESMF_STATEITEM_UNKNOWN
          end select

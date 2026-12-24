@@ -44,6 +44,8 @@ to "Verified root causes" below.
 | precision_extension | yes | passes |
 | precision_extension_3d | yes | passes |
 | export_dependency | yes | passes |
+| state_passthrough | yes | new (#5613). A provider (`ProtoStatePassthroughGridComp`, since YAML cannot declare a plain STATE) exports an empty `STATE` `ST` and fills it in its run phase with a member and an `ESMF_MethodAdd` method; a sibling imports it and the root re-exports it as `ST_R`. The consumer's run fails unless it sees the member and can execute the method. The table entry sets `graph_owns_user_states`. Unit tests: `Test_GraphStatePassthrough.pf` |
+| fieldbundle_passthrough | yes | new (#5613). As `state_passthrough` for a plain `FIELDBUNDLE` `FB` with one member added by the provider; the `fieldcount` check applies |
 | expression | yes | passes |
 | expression_match | yes | passes |
 | invalidate | yes | passes. The table entry sets `graph_owns_user_states` (measured 2026-11-09 with the switch on, NAG: passes; the `T(1)`, `T(2)` expectations are `legacy_only`) |
