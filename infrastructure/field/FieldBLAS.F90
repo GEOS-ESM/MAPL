@@ -188,7 +188,7 @@ contains
       real(kind=ESMF_KIND_R4), pointer :: tmp(:,:,:)
       integer :: ix, jy, kv
       integer :: condensed_shp(3)
-
+      real(kind=ESMF_KIND_R8), allocatable :: s(:,:)
       integer :: status
 
       select case (trans)
@@ -219,8 +219,9 @@ contains
 
 !      y = matmul(A, x)
       do jy = 1, size(y)
+         allocate(s(n_horz, n_vert*n_ungridded))
          call assign_fptr(y(jy), [n_horz, n_vert*n_ungridded], y_ptr, _RC)
-         y_ptr(:,:) = beta * y_ptr(:,:)
+         s(:,:) = beta * y_ptr(:,:)
 
          do ix = 1, size(x)
             call assign_fptr(x(ix), [n_horz, n_vert*n_ungridded], x_ptr, _RC)
@@ -232,13 +233,15 @@ contains
             end select
             do kv = 1, n_vert*n_ungridded
                where((x_ptr(:,kv) /= MAPL_UNDEFINED_REAL32) .and. (y_ptr(:,kv) /= MAPL_UNDEFINED_REAL32))
-                  y_ptr(:,kv) = y_ptr(:,kv) + alpha * A_ptr(:)*x_ptr(:,kv)
+                  s(:,kv) = s(:,kv) + alpha * A_ptr(:)*x_ptr(:,kv)
                elsewhere
-                  y_ptr(:,kv) = MAPL_UNDEFINED_REAL32
+                  s(:,kv) = MAPL_UNDEFINED_REAL32
                end where
             end do
 
          end do
+         y_ptr = s
+         deallocate(s)
       end do
 
       _RETURN(_SUCCESS)
