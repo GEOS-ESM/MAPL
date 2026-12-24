@@ -11,7 +11,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackExecution_smod
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
    use mapl_InfoUtilities_mod, only: MAPL_InfoGetCallbackHandler, MAPL_InfoIsCallbackChecked, &
         MAPL_InfoSetCallbackChecked
-   use mapl_CallbackStateConformance_mod, only: check_callback_state_conformance
+   use mapl_CallbackStateConformance_mod, only: check_callback_state_conformance, &
+        check_callback_methods_attached
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -242,6 +243,7 @@ contains
       call check_callback_state_conformance(handle%member_state, iface, interface_name, handler_name, &
            violations, rc=status)
       _VERIFY(status)
+      call check_callback_methods_attached(handle%member_state, iface, violations, _RC)
 
       if (size(violations) > 0) then
          report = format_callback_contract_report(interface_name, iface%get_version(), handler_name, &

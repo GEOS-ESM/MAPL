@@ -35,7 +35,7 @@ end module mapl_CallbackMap_mod
 module mapl_StateAddMethod_mod
    use ESMF, only: ESMF_State, ESMF_MethodAdd
    use ESMF, only: ESMF_Info, ESMF_InfoGetFromHost, ESMF_InfoIsPresent, ESMF_InfoSet, ESMF_InfoGet
-   use ESMF, only: ESMF_KIND_I4
+   use ESMF, only: ESMF_KIND_I4, ESMF_SUCCESS
    use mapl_CallbackMap_mod
    use mapl_ESMF_Interfaces_mod, only: I_CallBackMethod
    use mapl_CallbackMap_private_mod, only: CallbackMethodWrapper
@@ -44,6 +44,7 @@ module mapl_StateAddMethod_mod
    private
 
    public :: StateAddMethod
+   public :: MAPL_NOOP_METHOD
    public :: CallbackMap
    public :: CallbackMapIterator
    public :: CallbackMethodWrapper
@@ -73,6 +74,16 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine state_add_method
+
+   ! Attached by a Handler that has no work to do in a callback method;
+   ! the Invoker still calls the method.
+   subroutine MAPL_NOOP_METHOD(state, rc)
+      type(ESMF_State) :: state
+      integer, intent(out) :: rc
+
+      rc = ESMF_SUCCESS
+      _UNUSED_DUMMY(state)
+   end subroutine MAPL_NOOP_METHOD
 
    subroutine get_callbacks(state, callbacks, rc)
       type(ESMF_State), intent(inout) :: state

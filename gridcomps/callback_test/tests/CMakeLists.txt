@@ -32,6 +32,7 @@ set(lifecycle_files
   cap_one_owner.yaml
   cap_one_owner_two_invokers.yaml
   cap_one_owner_unattached.yaml
+  cap_one_owner_noop_put.yaml
   cap_bad_owner_value.yaml
   cap_bad_owner_missing.yaml
   cap_two_owners.yaml
@@ -44,6 +45,7 @@ set(lifecycle_files
   owner_d.yaml
   owner_a.yaml
   owner_a_unattached.yaml
+  owner_a_noop_put.yaml
   owner_a_bad_value.yaml
   owner_a_missing_attribute.yaml
   owner_b.yaml

@@ -35,9 +35,9 @@ contract defines.** The framework cannot tell the Invoker whether a Handler
 attached a method, and the Invoker cannot know that a Handler's
 characteristics match its own, so a Handler's hook may be doing conversion
 or other work. A contract therefore has no `required:` flag on a method
-(the framework could not detect a missing one, and the flag would not be
-right anyway). A Handler that did not attach a method gets one warning per
-State and method, and the call does nothing.
+(a Handler with no work to do in a method says so by attaching
+`MAPL_NOOP_METHOD`). A method that no Handler attached makes the call fail,
+naming the State and the method.
 
 ### Words used here
 
@@ -120,7 +120,9 @@ because the Invoker and the Handler share the same Field storage.
 3. Before the first `execute` on a Handler's State (or at `check_all`), the
    *realized* State is checked: attribute values, allowed values, unknown
    keys, rules, weights, Field rank. This is lazy because a Handler sets its
-   attribute values in its own initialize, after the State exists.
+   attribute values in its own initialize, after the State exists. The
+   same check reports every contract method the State has no attachment for,
+   all in one error, before any method runs (see "Unattached methods").
 
 **What happens on a grid mismatch.** Suppose the Handler component `OWNER_X`
 runs on a coarser grid than the mixer, `INVOKER`. At step 2, the connect phase fails. The error
@@ -705,12 +707,23 @@ matching two children).
 - `%check_conformance(rc)`.
 
 **Unattached methods.** A method the interface declares but the server did
-not attach is a no-op in `EsmfStateMethodInvoker` (a server with nothing to
-do in `get` attaches nothing). It logs one warning, naming the method and the
-State, once per State and method, because a typo in a method label is
-otherwise silent. The record of what has been warned about is a process-wide
-set with no reset, so which warnings a test sees depends on test order.
-The target rule is a failure (issue #5619); today it is a warning.
+not attach fails the run. Before the first `execute` on a State (or at
+`check_all`), the conformance check inspects every method declared by the
+interface with `ESMF_MethodGet(state, label, isPresent=)` and reports all
+missing methods for that State together in one error, so nothing runs and a
+tracer is not changed before a missing `put` is found. Handlers attach in
+their initialize, which finishes before any Invoker's run phase, so the check
+sees the attachments; calling `check_all` from an Invoker's initialize is not
+supported for the same reason the attribute checks are not. As a fallback,
+`EsmfStateMethodInvoker` also fails at the call if an unattached method ever
+reaches dispatch. Both checks use the same diagnostic wording naming the
+missing method and listing the attached ones: `has no method 'put' attached;
+attached methods: get, putt. If the Handler has no work to do in 'put', attach
+MAPL_NOOP_METHOD.` A Handler with no work to do in a method explicitly
+attaches `MAPL_NOOP_METHOD` (exported by `StateAddMethod.F90` and available
+through `use MAPL`); the Invoker still calls the method. Attached names the
+contract does not declare are not rejected. MAPL transforms around the call
+are not built yet, so today the call runs only what the Handler attached.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so
@@ -959,5 +972,3 @@ semantics without overloading `StateIntent`). Smaller known gaps:
   can crash nondeterministically under gfortran. Several graph routines that
   hand back such a map (for example a descriptor's characteristics and the
   `StateItemNode` payload accessors) still do this.
-- The unattached-method warning is logged once per State and method from a
-  process-wide set that cannot be reset, so a test cannot reliably count it.

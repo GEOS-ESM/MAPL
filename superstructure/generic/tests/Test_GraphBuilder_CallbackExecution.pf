@@ -44,7 +44,7 @@ module Test_GraphBuilder_CallbackExecution
              set_test_materialize_extensions, test_settings, &
         TestHierarchySettings
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
-   use mapl_StateAddMethod_mod, only: StateAddMethod
+   use mapl_StateAddMethod_mod, only: StateAddMethod, MAPL_NOOP_METHOD
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
    use pflogger, only: logging, Logger, AbstractHandler, WARNING
@@ -873,23 +873,75 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_server_without_optional_argument_binds_and_executes_get
 
-   ! A get or put nothing attached to the server's State is a no-op, not an
-   ! error, and leaves the member untouched.
-   @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_execute_unattached_get_and_put_are_noops(this)
-      class(ESMF_TestMethod), intent(inout) :: this
+   ! Executes method_name on the first member of the collection, which must
+   ! fail before any method runs with exactly this report: one line per
+   ! entry of lines(:), under the header for interface_name and 'cb'.
+   subroutine execute_expecting_report(handle, method_name, interface_name, &
+        lines, status)
+      type(CallbackMemberHandle), intent(inout) :: handle
+      character(*), intent(in) :: method_name
+      character(*), intent(in) :: interface_name
+      character(*), intent(in) :: lines(:)
+      integer, intent(out) :: status
+
+      character(:), allocatable :: report
+      integer :: i
+
+      report = "callback contract violation: interface '" // interface_name // &
+           "' (version 0), Handler '[HANDLER]', callback State 'cb':"
+      do i = 1, size(lines)
+         report = report // NEW_LINE('a') // '  ' // trim(lines(i))
+      end do
+
+      call handle%execute(method_name, status)
+      @assertExceptionRaised(report)
+      ! Drop the propagated copies of the error.
+      do while (catch('status=1'))
+      end do
+   end subroutine execute_expecting_report
+
+   ! Fixture shared by the unattached-method tests: builds the Handler and
+   ! Invoker, sets the member to 7, attaches the methods named by attach
+   ! ('none', 'noop', 'typo', 'real'), and positions handle on the member.
+   ! 'typo' attaches get as MAPL_NOOP_METHOD and the put procedure as 'putt'.
+   subroutine prepare_unattached_case(service_name, geom_id, attach, &
+        quantity_field, handle, status)
+      character(*), intent(in) :: service_name
+      integer, intent(in) :: geom_id
+      character(*), intent(in) :: attach
+      type(ESMF_Field), intent(out) :: quantity_field
+      type(CallbackMemberHandle), intent(out) :: handle
+      integer, intent(out) :: status
 
       type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
       type(ESMF_State) :: cb_state
-      type(ESMF_Field) :: quantity_field
       real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
       type(CallbackCollectionIterator) :: iter
-      type(CallbackMemberHandle) :: handle
-      integer :: status
 
-      call prepare_execution_iterator('svc-exec-unattached', 610, .true., &
-           parent_meta, invoker_meta, cb_state, iter, status, attach_methods=.false.)
+      call prepare_execution_iterator(service_name, geom_id, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, &
+           attach_methods=.false.)
       @assertEqual(0, status)
+
+      select case (attach)
+      case ('noop')
+         call StateAddMethod(cb_state, 'get', MAPL_NOOP_METHOD, rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'put', MAPL_NOOP_METHOD, rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'extra', MAPL_NOOP_METHOD, rc=status)
+         @assertEqual(0, status)
+      case ('typo')
+         call StateAddMethod(cb_state, 'get', cb_get_method, rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'putt', cb_put_method, rc=status)
+         @assertEqual(0, status)
+      case ('real')
+         call StateAddMethod(cb_state, 'get', cb_get_method, rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'put', cb_put_method, rc=status)
+         @assertEqual(0, status)
+      end select
 
       call ESMF_StateGet(cb_state, 'quantity', quantity_field, rc=status)
       @assertEqual(0, status)
@@ -901,6 +953,60 @@ contains
       @assertFalse(iter%done())
       handle = iter%current(status)
       @assertEqual(0, status)
+   end subroutine prepare_unattached_case
+
+   subroutine assert_member_is_seven(quantity_field)
+      type(ESMF_Field), intent(inout) :: quantity_field
+
+      real(ESMF_KIND_R4), pointer :: quantity_fptr(:)
+      integer :: status
+
+      call assign_fptr(quantity_field, quantity_fptr, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), &
+           tolerance=1.0e-4_ESMF_KIND_R4)
+   end subroutine assert_member_is_seven
+
+   ! With neither method attached, the first execute fails before anything
+   ! runs, and one report names both methods.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_two_unattached_methods_are_both_reported(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_unattached_case('svc-exec-unattached', 610, 'none', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
+
+      call execute_expecting_report(handle, 'get', 'svc-exec-unattached', &
+           ["has no method 'get' attached; no method is attached." // &
+            " If the Handler has no work to do in 'get', attach MAPL_NOOP_METHOD.", &
+            "has no method 'put' attached; no method is attached." // &
+            " If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."], status)
+      @assertTrue(status /= 0)
+      @assertFalse(g_cb_get_called)
+      @assertFalse(g_cb_put_called)
+      call assert_member_is_seven(quantity_field)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_execute_two_unattached_methods_are_both_reported
+
+   ! A Handler that attached MAPL_NOOP_METHOD for both methods succeeds,
+   ! and no Handler procedure runs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_methods_attached_as_mapl_noop_succeed(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_unattached_case('svc-exec-noop', 611, 'noop', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
 
       call handle%execute('get', status)
       @assertEqual(0, status)
@@ -908,13 +1014,59 @@ contains
       @assertEqual(0, status)
       @assertFalse(g_cb_get_called)
       @assertFalse(g_cb_put_called)
-
-      call assign_fptr(quantity_field, quantity_fptr, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(7.0_ESMF_KIND_R4, quantity_fptr(1), tolerance=1.0e-4_ESMF_KIND_R4)
+      call assert_member_is_seven(quantity_field)
 
       _UNUSED_DUMMY(this)
-   end subroutine test_execute_unattached_get_and_put_are_noops
+   end subroutine test_execute_methods_attached_as_mapl_noop_succeed
+
+   ! A misspelled name ('putt') leaves 'put' missing. The failure comes at
+   ! the first execute, so 'get' has not run, and the report lists the
+   ! attached names.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_misspelled_method_fails_before_get_runs(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_unattached_case('svc-exec-typo', 613, 'typo', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
+
+      call execute_expecting_report(handle, 'get', 'svc-exec-typo', &
+           ["has no method 'put' attached; attached methods: get, putt." // &
+            " If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."], status)
+      @assertTrue(status /= 0)
+      @assertFalse(g_cb_get_called)
+      @assertFalse(g_cb_put_called)
+      call assert_member_is_seven(quantity_field)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_execute_misspelled_method_fails_before_get_runs
+
+   ! Methods the Handler attached itself run.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_attached_methods_run(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_unattached_case('svc-exec-override', 612, 'real', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      call handle%execute('put', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_get_called)
+      @assertTrue(g_cb_put_called)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_execute_attached_methods_run
 
    ! 7. current() before any advance(), or after done() is true, is a
    ! caller-ordering bug: fails loudly (one assertion each), returns a

@@ -16,7 +16,8 @@
 ! layer, or one per layer), a constant source this owner adds
 ! to its own tracer on every Run (the part the owner computes itself;
 ! mixing is the callback's), a constant dry_deposition_velocity, and
-! whether it attaches the get and put methods.
+! whether it attaches the get and put methods, and with put_noop true,
+! attaches MAPL_NOOP_METHOD for put.
 !
 ! An attribute left out of the YAML is not set, so a non-conforming owner
 ! is one with its mix_like missing or not allowed. extra_attribute_name
@@ -30,6 +31,7 @@
 module mapl_MockTracerOwner_mod
    use mapl_Generic_api, only: MAPL_GridCompSetEntryPoint, MAPL_GridCompGet, &
         MAPL_GridCompGetInternalState
+   use MAPL, only: MAPL_NOOP_METHOD
    use mapl_StateAddMethod_mod, only: StateAddMethod
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetShared
    use mapl_TurbulentMixingConstants_mod, only: TURBULENT_MIXING_INTERFACE_NAME, &
@@ -156,7 +158,7 @@ contains
       real(ESMF_KIND_R8), pointer :: tracer(:,:,:), deposition_velocity(:,:)
       real(ESMF_KIND_R8), allocatable :: profile(:)
       character(:), allocatable :: tracer_name, value, extra_name
-      logical :: is_present, attach
+      logical :: is_present, attach, put_noop
       integer :: k, status
 
       tracer_name = ESMF_HConfigAsString(tracer_cfg, keyString='tracer', _RC)
@@ -198,7 +200,14 @@ contains
          attach = ESMF_HConfigAsLogical(tracer_cfg, keyString='attach_methods', _RC)
          if (attach) then
             call StateAddMethod(cb_state, 'get', get_method, _RC)
-            call StateAddMethod(cb_state, 'put', put_method, _RC)
+            is_present = ESMF_HConfigIsDefined(tracer_cfg, keyString='put_noop', _RC)
+            put_noop = .false.
+            if (is_present) put_noop = ESMF_HConfigAsLogical(tracer_cfg, keyString='put_noop', _RC)
+            if (put_noop) then
+               call StateAddMethod(cb_state, 'put', MAPL_NOOP_METHOD, _RC)
+            else
+               call StateAddMethod(cb_state, 'put', put_method, _RC)
+            end if
          end if
       end if
 

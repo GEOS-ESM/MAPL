@@ -35,6 +35,7 @@ module mapl_CallbackContractViolation_mod
    public :: rule_not_met_violation
    public :: unknown_key_violation
    public :: weight_missing_violation
+   public :: method_missing_violation
    public :: weight_geometry_violation
 
    type :: CallbackContractViolation
@@ -239,6 +240,15 @@ contains
            "'" // key // "' is not a declared attribute or call scalar; legal names: " // &
            join(legal_names))
    end function unknown_key_violation
+
+   ! text is the full sentence naming the method and the attached ones.
+   function method_missing_violation(method_name, text) result(violation)
+      character(*), intent(in) :: method_name
+      character(*), intent(in) :: text
+      type(CallbackContractViolation) :: violation
+
+      violation = new_violation('method_missing:' // method_name, text)
+   end function method_missing_violation
 
    ! Spec scenario MF1b "Optional weighted pair half bound".
    function weight_missing_violation(weight_name, argument_name) result(violation)
