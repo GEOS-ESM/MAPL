@@ -1,0 +1,23 @@
+# A plain state item is created empty by the framework, filled by the
+# provider's run phase, and reaches the consumer and the re-export as the
+# same object (the consumer's run fails unless it sees the contents).
+
+- component: src/<user>
+  export:
+    ST: {class: state}
+
+- component: src
+  export:
+    ST: {class: state}
+
+- component: dst/<user>
+  import:
+    ST: {class: state}
+
+- component: dst
+  import:
+    ST: {class: state}
+
+- component: <user>
+  export:
+    ST_R: {class: state}

@@ -4,11 +4,13 @@
 module mapl_ItemClassPredicates_mod
    use esmf, only: ESMF_StateItem_Flag, operator(==)
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD, &
-        MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
+        MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET, &
+        MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE
    implicit none
    private
 
    public :: is_graph_creatable_class
+   public :: is_graph_passthrough_class
 
 contains
 
@@ -22,5 +24,16 @@ contains
            (item_class == MAPL_STATEITEM_VECTOR) .or. &
            (item_class == MAPL_STATEITEM_BRACKET)
    end function is_graph_creatable_class
+
+   ! The classes the graph carries as an empty ESMF_State or ESMF_FieldBundle
+   ! it never looks inside: a plain STATE or FIELDBUNDLE. A STATE that
+   ! declares members or a callback interface is not plain; that needs the
+   ! item, not the class (is_passthrough_node).
+   logical function is_graph_passthrough_class(item_class) result(ok)
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+
+      ok = (item_class == MAPL_STATEITEM_STATE) .or. &
+           (item_class == MAPL_STATEITEM_FIELDBUNDLE)
+   end function is_graph_passthrough_class
 
 end module mapl_ItemClassPredicates_mod

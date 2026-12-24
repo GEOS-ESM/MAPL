@@ -11,6 +11,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
+   use mapl_ExtensionMaterialization_mod, only: is_passthrough_node
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
@@ -373,6 +374,19 @@ contains
          ! Wired by service_port_connect instead, with no edge.
          if (service_port_owns_pair(export_item, import_item)) then
             _RETURN(_SUCCESS)
+         end if
+         ! A plain STATE and a composite STATE (declared members) are not
+         ! interchangeable: wiring one to the other would replace the
+         ! composite's payload.
+         if (export_item%get_declared_item_type() == ESMF_STATEITEM_STATE .and. &
+              import_item%get_declared_item_type() == ESMF_STATEITEM_STATE) then
+            if (is_passthrough_node(export_node) .neqv. &
+                 is_passthrough_node(dst_node)) then
+               call push_entry(conflicts, dst_pt, dst_node, &
+                    'incompatible ITEM_SHAPE: export and import are not both ' // &
+                    'plain STATE items')
+               _RETURN(_SUCCESS)
+            end if
          end if
          ! An EXPRESSION export is a placeholder: the consumer is connected to
          ! an evaluation of it, then resolved as an ordinary pair.

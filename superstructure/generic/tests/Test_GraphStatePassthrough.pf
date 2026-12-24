@@ -1,0 +1,864 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! A plain STATE or FIELDBUNDLE item is carried by the graph as an empty
+! ESMF_State or ESMF_FieldBundle it never looks inside: the component fills
+! it, and the same object is aliased along connections and re-exports.
+! Class mismatches still fail, and a composite STATE is left alone.
+module Test_GraphStatePassthrough
+   use mapl_Generic_mod
+   use mapl_GenericPhases_mod
+   use mapl_MultiState_mod
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphScenarioBootstrap_mod, only: build_scenario_tree
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY, &
+        GRAPH_MODE_BOTH
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_GraphBuilder_mod, only: GraphBuilder, item_key
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_MatchConnection_mod, only: MatchConnection
+   use mapl_ConnectionPt_mod, only: ConnectionPt
+   use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
+   use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceIdGenerator, &
+        CallbackInterfaceId
+   use mapl_geom_api, only: mapl_new_GeomId
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, &
+        MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_FIELD, &
+        MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_SERVICE
+   use mapl_ExtensionMaterialization_mod, only: is_passthrough_node, &
+        field_extension_is_created
+   use mapl_StateAddMethod_mod, only: StateAddMethod
+   use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        GEOMETRY_CHARACTERISTIC_KIND, PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+        TYPE_KIND_CHARACTERISTIC_KIND
+   use mapl_field_bundle_api, only: MAPL_FieldBundleGet
+   use mapl_enums_api, only: MAPL_FieldBundleType_Flag, &
+        MAPL_FIELDBUNDLETYPE_BASIC, operator(==)
+   use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var, &
+        set_test_graph_mode, set_test_owns_user_states
+   use esmf
+   use nuopc
+   use ESMF_TestMethod_mod
+   use pfunit
+   implicit none(type, external)
+
+   integer :: method_calls = 0
+   integer, parameter :: PAIR_BARE = 0
+   integer, parameter :: PAIR_DIVERGENT = 1
+   integer, parameter :: PAIR_IMPORT_COMPOSITE = 2
+   integer, parameter :: PAIR_EXPORT_COMPOSITE = 3
+
+contains
+
+   subroutine counting_method(state, rc)
+      type(ESMF_State) :: state
+      integer, intent(out) :: rc
+
+      method_calls = method_calls + 1
+      rc = ESMF_SUCCESS
+      _UNUSED_DUMMY(state)
+   end subroutine counting_method
+
+   ! The provider's State is created empty, filled by the component, and the
+   ! consumer's import and the root's re-export are aliases of it.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_state_aliased_through_connection_and_reexport(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status, n
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: provider, consumer, root
+      type(ESMF_State) :: provided, imported, reexported
+      type(ESMF_Field) :: member
+      integer :: user_rc
+
+      call start_scenario('./scenarios/state_passthrough/cap.yaml', &
+           GRAPH_MODE_GRAPH, outer_gc, _RC)
+      call get_user_states(outer_gc, 'src', provider, _RC)
+      call get_user_states(outer_gc, 'dst', consumer, _RC)
+      call get_root_user_states(outer_gc, root, _RC)
+
+      call ESMF_StateGet(provider%exportState, itemName='ST', &
+           nestedState=provided, _RC)
+      call ESMF_StateGet(provided, itemCount=n, _RC)
+      @assertEqual(0, n)
+
+      ! What the component adds after the framework created the State.
+      member = ESMF_FieldEmptyCreate(name='M', _RC)
+      call ESMF_StateAdd(provided, [member], _RC)
+      call StateAddMethod(provided, 'hello', counting_method, _RC)
+
+      call ESMF_StateGet(consumer%importState, itemName='ST', &
+           nestedState=imported, _RC)
+      call ESMF_StateGet(imported, itemCount=n, _RC)
+      @assertEqual(1, n)
+      call ESMF_StateGet(root%exportState, itemName='ST_R', &
+           nestedState=reexported, _RC)
+      call ESMF_StateGet(reexported, itemCount=n, _RC)
+      @assertEqual(1, n)
+
+      ! The re-export carries the method too, not only the member.
+      method_calls = 0
+      call ESMF_MethodExecute(reexported, label='hello', userRc=user_rc, _RC)
+      @assertEqual(0, user_rc)
+      @assertEqual(1, method_calls)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_state_aliased_through_connection_and_reexport
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_aliased_through_connection_and_reexport(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status, n
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: provider, consumer, root
+      type(ESMF_FieldBundle) :: provided, imported, reexported
+      type(ESMF_Field) :: member
+
+      call start_scenario('./scenarios/fieldbundle_passthrough/cap.yaml', &
+           GRAPH_MODE_GRAPH, outer_gc, _RC)
+      call get_user_states(outer_gc, 'src', provider, _RC)
+      call get_user_states(outer_gc, 'dst', consumer, _RC)
+      call get_root_user_states(outer_gc, root, _RC)
+
+      call ESMF_StateGet(provider%exportState, itemName='FB', &
+           fieldBundle=provided, _RC)
+      call ESMF_FieldBundleGet(provided, fieldCount=n, _RC)
+      @assertEqual(0, n)
+
+      member = ESMF_FieldEmptyCreate(name='M', _RC)
+      call ESMF_FieldBundleAdd(provided, [member], _RC)
+
+      call ESMF_StateGet(consumer%importState, itemName='FB', &
+           fieldBundle=imported, _RC)
+      call ESMF_FieldBundleGet(imported, fieldCount=n, _RC)
+      @assertEqual(1, n)
+      call ESMF_StateGet(root%exportState, itemName='FB_R', &
+           fieldBundle=reexported, _RC)
+      call ESMF_FieldBundleGet(reexported, fieldCount=n, _RC)
+      @assertEqual(1, n)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_aliased_through_connection_and_reexport
+
+   ! Nothing connects them: each side keeps its own empty State, and
+   ! initialization (which freezes the graph) succeeds.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unconnected_state_import_and_export_stay_empty(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status, n
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: provider, consumer
+      type(ESMF_State) :: exported, imported
+
+      call start_scenario('./scenarios/passthrough_unconnected/cap.yaml', &
+           GRAPH_MODE_GRAPH, outer_gc, _RC)
+      call get_user_states(outer_gc, 'src', provider, _RC)
+      call get_user_states(outer_gc, 'dst', consumer, _RC)
+
+      call ESMF_StateGet(provider%exportState, itemName='ST', &
+           nestedState=exported, _RC)
+      call ESMF_StateGet(exported, itemCount=n, _RC)
+      @assertEqual(0, n)
+      call ESMF_StateGet(consumer%importState, itemName='ST', &
+           nestedState=imported, _RC)
+      call ESMF_StateGet(imported, itemCount=n, _RC)
+      @assertEqual(0, n)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unconnected_state_import_and_export_stay_empty
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unconnected_bundle_import_and_export_stay_empty(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status, n
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: provider, consumer
+      type(ESMF_FieldBundle) :: exported, imported
+
+      call start_scenario('./scenarios/passthrough_unconnected/cap_bundle.yaml', &
+           GRAPH_MODE_GRAPH, outer_gc, _RC)
+      call get_user_states(outer_gc, 'src', provider, _RC)
+      call get_user_states(outer_gc, 'dst', consumer, _RC)
+
+      call ESMF_StateGet(provider%exportState, itemName='FB', &
+           fieldBundle=exported, _RC)
+      call ESMF_FieldBundleGet(exported, fieldCount=n, _RC)
+      @assertEqual(0, n)
+      call ESMF_StateGet(consumer%importState, itemName='FB', &
+           fieldBundle=imported, _RC)
+      call ESMF_FieldBundleGet(imported, fieldCount=n, _RC)
+      @assertEqual(0, n)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unconnected_bundle_import_and_export_stay_empty
+
+   ! A bare declaration (no units, geometry or standard name) has nothing
+   ! deferred, so an unconnected plain item freezes with no report.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unconnected_state_freezes_cleanly(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_unconnected_freezes(MAPL_STATEITEM_STATE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unconnected_state_freezes_cleanly
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unconnected_bundle_freezes_cleanly(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_unconnected_freezes(MAPL_STATEITEM_FIELDBUNDLE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unconnected_bundle_freezes_cleanly
+
+   subroutine check_unconnected_freezes(item_class)
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: var_spec
+      type(GraphBuilder) :: gb
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: descriptor
+
+      call make_outer_meta('comp_unconnected_freeze', outer_gc, meta, rc=status)
+      @assertEqual(0, status)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH, rc=status)
+      @assertEqual(0, status)
+      call set_test_owns_user_states(meta, .true., rc=status)
+      @assertEqual(0, status)
+      spec => meta%get_component_spec()
+      var_spec%state_intent = ESMF_STATEINTENT_IMPORT
+      var_spec%short_name = 'I'
+      var_spec%itemType = item_class
+      call spec%add_var_spec(var_spec)
+      var_spec%state_intent = ESMF_STATEINTENT_EXPORT
+      var_spec%short_name = 'E'
+      call spec%add_var_spec(var_spec)
+
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+      call gb%freeze(meta, status)
+      @assertEqual(0, status)
+
+      ! Nothing is left deferred: a plain item has only its shape.
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'I'))
+      @assertTrue(associated(id))
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         descriptor => node%get_descriptor()
+         @assertFalse(descriptor%has_characteristic(GEOMETRY_CHARACTERISTIC_KIND))
+         @assertFalse(descriptor%has_characteristic(PHYSICAL_UNITS_CHARACTERISTIC_KIND))
+         @assertFalse(descriptor%has_characteristic(TYPE_KIND_CHARACTERISTIC_KIND))
+      class default
+         @assertTrue(.false., 'node is not a StateItemNode')
+      end select
+   end subroutine check_unconnected_freezes
+
+   ! In registry mode legacy supplies the item and the graph adds nothing.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_registry_mode_state_comes_from_legacy(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(MultiState) :: consumer
+      type(ESMF_State) :: imported
+
+      call start_scenario('./scenarios/state_passthrough/cap.yaml', &
+           GRAPH_MODE_REGISTRY, outer_gc, _RC)
+      call get_user_states(outer_gc, 'dst', consumer, _RC)
+      call ESMF_StateGet(consumer%importState, itemName='ST', &
+           nestedState=imported, _RC)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_registry_mode_state_comes_from_legacy
+
+   ! Two STATE items connect with a direct edge and no transform, and the
+   ! export's payload is an empty ESMF_State.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_state_pair_wires_directly(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_wires(MAPL_STATEITEM_STATE, MAPL_STATEITEM_STATE, &
+           ESMF_STATEITEM_STATE, PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_state_pair_wires_directly
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_pair_wires_directly(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_wires(MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_FIELDBUNDLE, PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_pair_wires_directly
+
+   ! Different units and geometries on the two sides do not matter: the
+   ! graph does not look inside a plain bundle or State.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_pair_ignores_units_and_geometry(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_wires(MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_FIELDBUNDLE, &
+           PAIR_DIVERGENT)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_pair_ignores_units_and_geometry
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_state_pair_ignores_units_and_geometry(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_wires(MAPL_STATEITEM_STATE, MAPL_STATEITEM_STATE, &
+           ESMF_STATEITEM_STATE, PAIR_DIVERGENT)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_state_pair_ignores_units_and_geometry
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_state_export_field_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD, &
+           PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_state_export_field_import_refused
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_export_field_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_FIELD, PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_export_field_import_refused
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_state_export_bundle_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_STATE, &
+           MAPL_STATEITEM_FIELDBUNDLE, PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_state_export_bundle_import_refused
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_field_export_state_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_FIELD, MAPL_STATEITEM_STATE, &
+           PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_field_export_state_import_refused
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_export_vector_service_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_VECTOR, PAIR_BARE)
+      call check_pair_refused(MAPL_STATEITEM_FIELDBUNDLE, &
+           MAPL_STATEITEM_SERVICE, PAIR_BARE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_export_vector_service_import_refused
+
+   ! A plain State never connects to a composite State (declared members),
+   ! in either direction: wiring it would replace the composite's payload.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_plain_export_composite_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_STATE, MAPL_STATEITEM_STATE, &
+           PAIR_IMPORT_COMPOSITE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_plain_export_composite_import_refused
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_composite_export_plain_import_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_pair_refused(MAPL_STATEITEM_STATE, MAPL_STATEITEM_STATE, &
+           PAIR_EXPORT_COMPOSITE)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_composite_export_plain_import_refused
+
+   ! A STATE with members is a composite, not a plain State: the graph does
+   ! not treat it as an opaque pass-through.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_composite_state_is_not_passthrough(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: composite, plain, callback
+      type(CallbackInterfaceIdGenerator) :: generator
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('comp_composite_not_plain', outer_gc, outer_meta, &
+           _RC)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_GRAPH, _RC)
+      call set_test_owns_user_states(outer_meta, .true., _RC)
+      spec => outer_meta%get_component_spec()
+
+      composite = make_var(ESMF_STATEINTENT_EXPORT, 'COMPOSITE')
+      composite%itemType = MAPL_STATEITEM_STATE
+      call composite%declare_member('leaf', &
+           make_var(ESMF_STATEINTENT_EXPORT, 'leaf'), rc=status)
+      @assertEqual(0, status)
+      call spec%add_var_spec(composite)
+      plain = make_var(ESMF_STATEINTENT_EXPORT, 'PLAIN')
+      plain%itemType = MAPL_STATEITEM_STATE
+      call spec%add_var_spec(plain)
+      callback = make_var(ESMF_STATEINTENT_EXPORT, 'CALLBACK')
+      callback%itemType = MAPL_STATEITEM_STATE
+      callback%callback_interface_id = generator%next()
+      call spec%add_var_spec(callback)
+
+      call gb%advertise(outer_meta, status)
+      @assertEqual(0, status)
+
+      @assertFalse(export_is_passthrough(outer_meta, 'COMPOSITE'))
+      @assertTrue(export_is_passthrough(outer_meta, 'PLAIN'))
+      @assertFalse(export_is_passthrough(outer_meta, 'CALLBACK'))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_composite_state_is_not_passthrough
+
+   logical function export_is_passthrough(meta, name) result(is_plain)
+      type(OuterMetaComponent), pointer, intent(in) :: meta
+      character(*), intent(in) :: name
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: node
+
+      is_plain = .false.
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, name))
+      @assertTrue(associated(id))
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         is_plain = is_passthrough_node(node)
+      class default
+         @assertTrue(.false., 'node is not a StateItemNode')
+      end select
+   end function export_is_passthrough
+
+   ! A plain bundle is ACTIVE from advertise but never completed; a VECTOR
+   ! or BRACKET bundle is created and completed by the graph, and SERVICE
+   ! is neither.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_basic_bundle_is_not_a_created_payload(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(VariableSpec) :: var_spec
+      type(NodeId), pointer :: id
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('comp_bundle_kinds', outer_gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH, _RC)
+      call set_test_owns_user_states(meta, .true., _RC)
+      spec => meta%get_component_spec()
+      call add_export(spec, 'PLAIN', MAPL_STATEITEM_FIELDBUNDLE)
+      call add_export(spec, 'VEC', MAPL_STATEITEM_VECTOR)
+      call add_export(spec, 'BRK', MAPL_STATEITEM_BRACKET)
+      call add_export(spec, 'SVC', MAPL_STATEITEM_SERVICE)
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      @assertFalse(created(graph, 'PLAIN'))
+      @assertTrue(is_basic_bundle(graph, 'PLAIN'))
+      @assertTrue(created(graph, 'VEC'))
+      @assertTrue(created(graph, 'BRK'))
+      @assertFalse(created(graph, 'SVC'))
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(var_spec)
+      _UNUSED_DUMMY(id)
+   contains
+
+      subroutine add_export(spec, name, item_class)
+         type(ComponentSpec), pointer, intent(in) :: spec
+         character(*), intent(in) :: name
+         type(ESMF_StateItem_Flag), intent(in) :: item_class
+
+         type(VariableSpec) :: v
+
+         v = make_var(ESMF_STATEINTENT_EXPORT, name)
+         v%itemType = item_class
+         call spec%add_var_spec(v)
+      end subroutine add_export
+
+      logical function is_basic_bundle(graph, name)
+         type(ComponentGraph), pointer, intent(in) :: graph
+         character(*), intent(in) :: name
+
+         type(NodeId), pointer :: node_id
+         class(GraphNode), pointer :: node
+         type(GraphStateItem), pointer :: payload
+         type(ESMF_FieldBundle) :: bundle
+         type(MAPL_FieldBundleType_Flag) :: bundle_type
+         integer :: rc
+
+         is_basic_bundle = .false.
+         node_id => graph%get_resource_index( &
+              item_key(ESMF_STATEINTENT_EXPORT, name))
+         node => graph%get_node(node_id)
+         select type (node)
+         class is (StateItemNode)
+            payload => node%get_payload_ptr()
+            @assertTrue(payload%itemType(rc=rc) == ESMF_STATEITEM_FIELDBUNDLE)
+            bundle = payload%get_field_bundle(rc=rc)
+            call MAPL_FieldBundleGet(bundle, fieldBundleType=bundle_type, rc=rc)
+            @assertEqual(0, rc)
+            is_basic_bundle = (bundle_type == MAPL_FIELDBUNDLETYPE_BASIC)
+         end select
+      end function is_basic_bundle
+
+      logical function created(graph, name)
+         type(ComponentGraph), pointer, intent(in) :: graph
+         character(*), intent(in) :: name
+
+         type(NodeId), pointer :: node_id
+
+         node_id => graph%get_resource_index( &
+              item_key(ESMF_STATEINTENT_EXPORT, name))
+         @assertTrue(associated(node_id))
+         created = field_extension_is_created(graph, node_id)
+      end function created
+   end subroutine test_basic_bundle_is_not_a_created_payload
+
+   ! Only a graph that fills the user states creates the empty payload:
+   ! registry mode, both mode and a graph that does not own the user
+   ! states leave the node without one.
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_registry_both_and_unowned_graph_allocate_nothing(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_no_payload(GRAPH_MODE_REGISTRY, .false.)
+      call check_no_payload(GRAPH_MODE_BOTH, .false.)
+      call check_no_payload(GRAPH_MODE_GRAPH, .false.)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_registry_both_and_unowned_graph_allocate_nothing
+
+   subroutine check_no_payload(mode, owns)
+      character(*), intent(in) :: mode
+      logical, intent(in) :: owns
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(OuterMetaComponent), pointer :: meta
+      type(ComponentSpec), pointer :: spec
+      type(ComponentGraph), pointer :: graph
+      type(VariableSpec) :: var_spec
+      type(NodeId), pointer :: id
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('comp_no_payload', outer_gc, meta, rc=status)
+      @assertEqual(0, status)
+      call set_test_graph_mode(meta, mode, rc=status)
+      @assertEqual(0, status)
+      call set_test_owns_user_states(meta, owns, rc=status)
+      @assertEqual(0, status)
+      spec => meta%get_component_spec()
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, 'ST')
+      var_spec%itemType = MAPL_STATEITEM_STATE
+      call spec%add_var_spec(var_spec)
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, 'FB')
+      var_spec%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call spec%add_var_spec(var_spec)
+      call gb%advertise(meta, status)
+      @assertEqual(0, status)
+
+      graph => meta%get_component_graph()
+      id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'ST'))
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         @assertTrue(payload%itemType(rc=status) == ESMF_STATEITEM_NOTFOUND)
+      class default
+         @assertTrue(.false., 'node is not a StateItemNode')
+      end select
+      id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'FB'))
+      node => graph%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         @assertTrue(payload%itemType(rc=status) == ESMF_STATEITEM_NOTFOUND)
+      class default
+         @assertTrue(.false., 'node is not a StateItemNode')
+      end select
+   end subroutine check_no_payload
+
+   function pair_var(state_intent, item_class, layout, is_export, composite) &
+        result(var_spec)
+      type(ESMF_StateIntent_Flag), intent(in) :: state_intent
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      integer, intent(in) :: layout
+      logical, intent(in) :: is_export
+      logical, intent(in) :: composite
+      type(VariableSpec) :: var_spec
+
+      integer :: status
+
+      if (layout == PAIR_DIVERGENT) then
+         var_spec = make_var(state_intent, 'X', units='m')
+         if (.not. is_export) then
+            var_spec%units = 'km'
+            var_spec%geom_id = mapl_new_GeomId(2)
+         end if
+      else
+         var_spec%state_intent = state_intent
+         var_spec%short_name = 'X'
+      end if
+      var_spec%itemType = item_class
+      if (composite) then
+         call var_spec%declare_member('leaf', make_var(state_intent, 'leaf'), &
+              rc=status)
+         @assertEqual(0, status)
+      end if
+   end function pair_var
+
+   ! Builds a parent with one child exporting 'X' of class export_class and
+   ! one importing it as import_class, connects them and returns the
+   ! results of the connect pass.
+   subroutine connect_pair(export_class, import_class, layout, outer_gc, &
+        graph, export_id, import_id, unresolved, unsupported, conflicts, rc)
+      type(ESMF_StateItem_Flag), intent(in) :: export_class
+      type(ESMF_StateItem_Flag), intent(in) :: import_class
+      integer, intent(in) :: layout
+      type(ESMF_GridComp), intent(out) :: outer_gc
+      type(ComponentGraph), pointer, intent(out) :: graph
+      type(NodeId), pointer, intent(out) :: export_id
+      type(NodeId), pointer, intent(out) :: import_id
+      type(GraphResolutionEntryVector), intent(out) :: unresolved
+      type(GraphResolutionEntryVector), intent(out) :: unsupported
+      type(GraphResolutionEntryVector), intent(out) :: conflicts
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: parent, src, dst
+      type(ESMF_GridComp) :: src_gc, dst_gc
+      type(GriddedComponentDriver) :: driver
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: spec
+      type(MatchConnection) :: conn
+      type(ComponentGraph), pointer :: src_graph, dst_graph
+      type(GraphBuilder) :: gb
+
+      call make_outer_meta('comp_passthrough_pair', outer_gc, parent, _RC)
+      call set_test_graph_mode(parent, GRAPH_MODE_GRAPH, _RC)
+      call set_test_owns_user_states(parent, .true., _RC)
+      child_spec = ChildSpec()
+      call parent%add_child('src', child_spec, _RC)
+      child_spec = ChildSpec()
+      call parent%add_child('dst', child_spec, _RC)
+      driver = parent%get_child('src', _RC)
+      src_gc = driver%get_gridcomp()
+      src => get_outer_meta(src_gc, _RC)
+      driver = parent%get_child('dst', _RC)
+      dst_gc = driver%get_gridcomp()
+      dst => get_outer_meta(dst_gc, _RC)
+
+      spec => src%get_component_spec()
+      call spec%add_var_spec(pair_var(ESMF_STATEINTENT_EXPORT, export_class, &
+           layout, .true., layout == PAIR_EXPORT_COMPOSITE))
+      spec => dst%get_component_spec()
+      call spec%add_var_spec(pair_var(ESMF_STATEINTENT_IMPORT, import_class, &
+           layout, .false., layout == PAIR_IMPORT_COMPOSITE))
+
+      call gb%advertise(src, _RC)
+      call gb%advertise(dst, _RC)
+
+      conn = MatchConnection( &
+           ConnectionPt('src', VirtualConnectionPt(state_intent='export', &
+           short_name='^.*$')), &
+           ConnectionPt('dst', VirtualConnectionPt(state_intent='import', &
+           short_name='^.*$')))
+      spec => parent%get_component_spec()
+      call spec%add_connection(conn)
+
+      call gb%resolve_connections(parent, unresolved_imports=unresolved, &
+           unsupported_characteristics=unsupported, &
+           connection_conflicts=conflicts, rc=status)
+      _VERIFY(status)
+
+      graph => parent%get_component_graph()
+      src_graph => src%get_component_graph()
+      dst_graph => dst%get_component_graph()
+      export_id => src_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_EXPORT, 'X'))
+      import_id => dst_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, 'X'))
+
+      _RETURN(_SUCCESS)
+   end subroutine connect_pair
+
+   subroutine check_pair_wires(export_class, import_class, expected_kind, &
+        layout)
+      type(ESMF_StateItem_Flag), intent(in) :: export_class
+      type(ESMF_StateItem_Flag), intent(in) :: import_class
+      type(ESMF_StateItem_Flag), intent(in) :: expected_kind
+      integer, intent(in) :: layout
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: export_id, import_id
+      type(GraphResolutionEntryVector) :: unresolved, unsupported, conflicts
+      type(DependencyNetwork), pointer :: net
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+
+      call connect_pair(export_class, import_class, layout, outer_gc, graph, &
+           export_id, import_id, unresolved, unsupported, conflicts, status)
+      @assertEqual(0, status)
+      @assertEqual(0, unresolved%size())
+      @assertEqual(0, unsupported%size())
+      @assertEqual(0, conflicts%size())
+
+      net => graph%get_network(graph%get_forward_network_id())
+      @assertTrue(net%contains_dependency(export_id, import_id))
+
+      node => graph%get_node(export_id)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         @assertTrue(payload%itemType(rc=status) == expected_kind)
+      class default
+         @assertTrue(.false., 'node is not a StateItemNode')
+      end select
+   end subroutine check_pair_wires
+
+   ! The pair gets no edge and exactly one ITEM_SHAPE conflict.
+   subroutine check_pair_refused(export_class, import_class, layout)
+      type(ESMF_StateItem_Flag), intent(in) :: export_class
+      type(ESMF_StateItem_Flag), intent(in) :: import_class
+      integer, intent(in) :: layout
+
+      integer :: status
+      type(ESMF_GridComp) :: outer_gc
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: export_id, import_id
+      type(GraphResolutionEntryVector) :: unresolved, unsupported, conflicts
+      type(GraphResolutionEntry), pointer :: entry
+      type(DependencyNetwork), pointer :: net
+
+      call connect_pair(export_class, import_class, layout, outer_gc, graph, &
+           export_id, import_id, unresolved, unsupported, conflicts, status)
+      @assertEqual(0, status)
+      @assertEqual(0, unsupported%size())
+      @assertEqual(1, conflicts%size())
+      entry => conflicts%at(1, status)
+      @assertEqual(1, index(entry%reason, 'incompatible ITEM_SHAPE'))
+
+      net => graph%get_network(graph%get_forward_network_id())
+      @assertFalse(net%contains_dependency(export_id, import_id))
+   end subroutine check_pair_refused
+
+   subroutine start_scenario(file_name, mode, outer_gc, rc)
+      character(*), intent(in) :: file_name
+      character(*), intent(in) :: mode
+      type(ESMF_GridComp), intent(out) :: outer_gc
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(ESMF_Clock) :: clock
+      type(ESMF_State) :: import_state, export_state
+
+      call NUOPC_FieldDictionarySetup( &
+           filename='./scenarios/FieldDictionary.yml', _RC)
+      call build_scenario_tree(file_name, outer_gc, outer_meta, clock=clock, &
+           importState=import_state, exportState=export_state, &
+           graph_mode=mode, owns_user_states=(mode == GRAPH_MODE_GRAPH), &
+           materialize_extensions=.true., _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine start_scenario
+
+   subroutine get_user_states(outer_gc, child_name, states, rc)
+      type(ESMF_GridComp), intent(inout) :: outer_gc
+      character(*), intent(in) :: child_name
+      type(MultiState), intent(out) :: states
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: outer_meta, child_meta
+      type(GriddedComponentDriver) :: child
+      type(GriddedComponentDriver), pointer :: user_driver
+      type(ESMF_GridComp) :: child_gc
+
+      outer_meta => get_outer_meta(outer_gc, _RC)
+      child = outer_meta%get_child(child_name, _RC)
+      child_gc = child%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+      user_driver => child_meta%get_user_gc_driver()
+      states = user_driver%get_states()
+
+      _RETURN(_SUCCESS)
+   end subroutine get_user_states
+
+   subroutine get_root_user_states(outer_gc, states, rc)
+      type(ESMF_GridComp), intent(inout) :: outer_gc
+      type(MultiState), intent(out) :: states
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: outer_meta
+      type(GriddedComponentDriver), pointer :: user_driver
+
+      outer_meta => get_outer_meta(outer_gc, _RC)
+      user_driver => outer_meta%get_user_gc_driver()
+      states = user_driver%get_states()
+
+      _RETURN(_SUCCESS)
+   end subroutine get_root_user_states
+
+end module Test_GraphStatePassthrough

@@ -5,6 +5,7 @@
 submodule (mapl_GraphBuilder_mod) GraphBuilder_Geometry_smod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain
+   use mapl_ExtensionMaterialization_mod, only: is_passthrough_node
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_StateItemNodeWalk_mod, only: for_each_state_item_node
    use mapl_GeometrySpec_mod, only: GEOMETRY_FROM_CHILD, GEOMETRY_FROM_PARENT
@@ -246,6 +247,8 @@ contains
 
       ! An import gets its geometry from the connected export.
       _RETURN_IF(node%get_state_intent() == ESMF_STATEINTENT_IMPORT)
+      ! The component fills a plain STATE or FIELDBUNDLE; never inspect it.
+      _RETURN_IF(is_passthrough_node(node))
 
       handle => node%get_payload_ptr()
       item_kind = handle%itemType(_RC)
