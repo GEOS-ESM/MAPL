@@ -181,14 +181,22 @@ contains
       type(ESMF_Field), intent(inout) :: y(:)
       integer, optional, intent(out) :: rc
 
+      type :: R4Ptr2D
+         real(kind=ESMF_KIND_R4), pointer :: p(:,:) => null()
+      end type R4Ptr2D
+      type :: R8Ptr1D
+         real(kind=ESMF_KIND_R8), pointer :: p(:) => null()
+      end type R8Ptr1D
+
       logical :: conformable
       integer(kind=ESMF_KIND_I8) :: n_horz, n_vert, n_ungridded
-      real(kind=ESMF_KIND_R4), pointer :: x_ptr(:,:), y_ptr(:,:) ! horz x (vert * ungridded)
-      real(kind=ESMF_KIND_R8), pointer :: A_ptr(:) ! horz        ! horz
+      type(R4Ptr2D), allocatable :: x_ptrs(:)
+      type(R8Ptr1D), allocatable :: A_ptrs(:)
+      real(kind=ESMF_KIND_R4), pointer :: y_ptr(:,:) ! horz x (vert * ungridded)
       real(kind=ESMF_KIND_R4), pointer :: tmp(:,:,:)
       integer :: ix, jy, kv
       integer :: condensed_shp(3)
-      real(kind=ESMF_KIND_R8), allocatable :: s(:,:)
+      real(kind=ESMF_KIND_R8), allocatable :: s(:)
       integer :: status
 
       select case (trans)
@@ -217,31 +225,36 @@ contains
       n_vert = condensed_shp(2)
       n_ungridded = condensed_shp(3)
 
+      allocate(s(n_horz))
+      allocate(x_ptrs(size(x)), A_ptrs(size(x)))
+      do ix = 1, size(x)
+         call assign_fptr(x(ix), [n_horz, n_vert*n_ungridded], x_ptrs(ix)%p, _RC)
+      end do
+
 !      y = matmul(A, x)
       do jy = 1, size(y)
-         allocate(s(n_horz, n_vert*n_ungridded))
          call assign_fptr(y(jy), [n_horz, n_vert*n_ungridded], y_ptr, _RC)
-         s(:,:) = beta * y_ptr(:,:)
-
          do ix = 1, size(x)
-            call assign_fptr(x(ix), [n_horz, n_vert*n_ungridded], x_ptr, _RC)
             select case (trans)
             case ('n','N')
-               call assign_fptr(A(jy,ix), A_ptr, _RC) ! 1D - no shape arg
+               call assign_fptr(A(jy,ix), A_ptrs(ix)%p, _RC) ! 1D - no shape arg
             case ('t','T')
-               call assign_fptr(A(ix,jy), A_ptr, _RC) ! 1D - no shape arg
+               call assign_fptr(A(ix,jy), A_ptrs(ix)%p, _RC) ! 1D - no shape arg
             end select
-            do kv = 1, n_vert*n_ungridded
-               where((x_ptr(:,kv) /= MAPL_UNDEFINED_REAL32) .and. (y_ptr(:,kv) /= MAPL_UNDEFINED_REAL32))
-                  s(:,kv) = s(:,kv) + alpha * A_ptr(:)*x_ptr(:,kv)
+         end do
+
+         do kv = 1, n_vert*n_ungridded
+            s(:) = beta * y_ptr(:,kv)
+            do ix = 1, size(x)
+               where ((x_ptrs(ix)%p(:,kv) /= MAPL_UNDEFINED_REAL32) .and. &
+                      (s(:) /= MAPL_UNDEFINED_REAL32))
+                  s(:) = s(:) + alpha * A_ptrs(ix)%p(:) * x_ptrs(ix)%p(:,kv)
                elsewhere
-                  s(:,kv) = MAPL_UNDEFINED_REAL32
+                  s(:) = MAPL_UNDEFINED_REAL32
                end where
             end do
-
+            y_ptr(:,kv) = s(:)
          end do
-         y_ptr = s
-         deallocate(s)
       end do
 
       _RETURN(_SUCCESS)
