@@ -205,6 +205,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error names all missing methods before any method runs. A Handler that has no
   work to do in a method attaches the new `MAPL_NOOP_METHOD`, available through
   `use MAPL`.
+- Modified  GEMV_r4 in FieldBLAS.F90 to do the matmul multiplication in R8. This achieves zero-diff with MAPL2	
 - Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
   `(L + alpha*(R-L))*scale + offset`, to remove round-off differences.
