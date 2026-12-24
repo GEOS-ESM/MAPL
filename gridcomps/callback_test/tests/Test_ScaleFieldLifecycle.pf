@@ -254,9 +254,6 @@ contains
            num_requests, status)
 
       @assertExceptionRaised(EXPECTED)
-      ! Drop the propagated copies of the error.
-      do while (catch('status=1'))
-      end do
 
       @assertEqual(0, status(1), 'start failed')
       @assertTrue(status(2) /= 0, 'the run step should fail')

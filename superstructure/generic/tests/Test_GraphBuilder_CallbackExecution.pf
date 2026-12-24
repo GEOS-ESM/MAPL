@@ -895,15 +895,12 @@ contains
 
       call handle%execute(method_name, status)
       @assertExceptionRaised(report)
-      ! Drop the propagated copies of the error.
-      do while (catch('status=1'))
-      end do
    end subroutine execute_expecting_report
 
    ! Fixture shared by the unattached-method tests: builds the Handler and
    ! Invoker, sets the member to 7, attaches the methods named by attach
    ! ('none', 'noop', 'typo', 'real'), and positions handle on the member.
-   ! 'typo' attaches get as MAPL_NOOP_METHOD and the put procedure as 'putt'.
+   ! 'typo' attaches cb_get_method as 'get' and the put procedure as 'putt'.
    subroutine prepare_unattached_case(service_name, geom_id, attach, &
         quantity_field, handle, status)
       character(*), intent(in) :: service_name

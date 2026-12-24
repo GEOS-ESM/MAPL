@@ -598,9 +598,6 @@ contains
       call stop_gcm()
 
       @assertExceptionRaised(EXPECTED)
-      ! Drop the propagated copies of the error.
-      do while (catch('status=1'))
-      end do
 
       @assertEqual(0, status, 'initialize phases failed')
       @assertTrue(step_status /= 0, 'the run step should fail')
