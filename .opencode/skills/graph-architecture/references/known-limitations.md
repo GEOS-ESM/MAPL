@@ -5,6 +5,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 
 ## 3. Known limitations (current)
 
+- Callbacks work in place on one grid. The design (owner, 2026-12-28) is a per-Invoker put network, pulled by MAPL inside `execute`: `get` runs the Handler first, then advances the owner item and pulls the Invoker's item through the forward network; `put` advances the Invoker item, pulls the owner's item through the put network, then runs the Handler. It is not built yet (`docs/graph/callbacks.md`, INVARIANTS rule 15).
 - A horizontal regrid is built only for a pair whose two sides hold an
   `ESMF_Geom` (`characteristic-details.md`, Geometry). An id-only geometry pair, and a geometry mismatch on a
   FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE or WILDCARD item, are reported

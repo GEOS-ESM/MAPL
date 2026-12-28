@@ -661,7 +661,7 @@ The Invoker works **in place** on the server's own State.
   from `%current()%get_state()` and reads and writes the members directly.
   Writing a member writes the owner's storage; the next Invoker sees it.
 - Nothing of the Invoker's is wired into a member. The forward network has no
-  edge whose target is a member, and there is no per-method put network.
+  edge whose target is a member, and today there is no per-method put network.
 - `%execute(method)` runs only the procedure the server attached to its
   State. Data moves because the Invoker and the server touch the same
   storage, not because anything is pulled or copied.
@@ -733,9 +733,22 @@ the message quoted in the overview. Nothing regrids or converts silently: the
 known use needs neither, and a silent conversion hides a configuration
 error. `provides:`/`receives:` are rejected at parse time.
 
-The later design for cross-grid and cross-units callbacks is to give the
-Invoker its own copy on its own grid, filled and drained by per-method
-networks whose last transform writes into the owner's Field. The data model
+The design for cross-grid and cross-units callbacks (owner decision,
+2026-12-28; not built yet) is a **put network** per (Invoker import,
+matched Handler State), created at connect and pulled by MAPL inside
+`execute`. Every graph edge is a pull from a source to a destination; the
+`put` is a pull whose destination is the Handler's owned item, fed from a
+private chain that starts at the Invoker's own item. For a `get` method
+(arguments `out` or `inout`) the Handler's procedure runs first; then MAPL
+advances the owner item's revision and pulls the Invoker's item through the
+forward network. For a `put` method (arguments `in` or `inout`) MAPL
+advances the Invoker item's revision and pulls the owner's item through the
+put network; then the Handler's procedure runs. The chain is private (not
+shared with other consumers of the same export), the Invoker still gets the
+whole callback State, and each pull walks exactly one network, so a put
+edge into an item that also has a forward producer is legal. Per-call
+metadata syncing is not part of this design. Last transforms write into the
+owner's Field. The data model
 leaves room for it (members own their storage, no edge goes into a member),
 and the same `resolve_characteristics` call would decide whether a copy is
 needed. The transforms for it exist and are tested stand-alone, but nothing
