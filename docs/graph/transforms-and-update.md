@@ -83,7 +83,8 @@ section for the full traversal. From a `Transform` author's point of
 view, the contract is:
 
 1. `ComponentGraph%update()` recursively ensures every declared input
-   port's `NodeId` is current first.
+   port's `NodeId` is current first (except an in-place input, see
+   `dependency-network.md`).
 2. It assembles the current input revision snapshot via
    `get_port_binding()` and asks the node's own staleness bookkeeping
    whether a run is needed (compares against the last recorded

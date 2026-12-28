@@ -107,7 +107,9 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   **write-back** networks it makes with `create_network` (today only the return
   edge of an inout borrower; a callback has none yet, but the design adds a
   per-Invoker callback put network that MAPL pulls inside `execute`), and an
-  ordinary pull never follows one. `ComponentGraph%update(node_id, rc)` takes no network id.
+  ordinary pull never follows one. `ComponentGraph%update(node_id, rc, network_id)`
+  walks exactly one network: the forward network unless `network_id` names
+  another.
   The transform `PortBindingTable` and the reuse index are shared the same
   way; the advertised-item resource index stays per component.
 - `HierarchyGraph%add_dependency` into the forward network (reached through

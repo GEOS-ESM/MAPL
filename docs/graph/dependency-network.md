@@ -77,3 +77,35 @@ hierarchy or component — e.g. the hierarchy's one forward network, plus a
 write-back network for each inout borrower's return edge. Instances are
 owned and keyed by `DependencyNetworkId` inside the shared `HierarchyGraph`
 (`hierarchy-and-component-graph.md`), not inside this module.
+
+## Put networks and in-place inputs
+
+A put network is an ordinary network made with
+`ComponentGraph%create_network`, and only that graph may add edges and port
+bindings to it. It is pulled by name:
+`graph%update(item, rc, network_id=put_id)`. Its last step may write an item
+that has a forward producer, and several put networks may write one item,
+because producer uniqueness is per network. A pull skips a transform whose
+inputs have not changed, so code that writes an item through a pointer must
+call `StateItemNode%advance_revision` before the pull.
+
+A transform that reads the item it (or a later step) writes has an
+**in-place input**: the port is bound, but the edge would close a cycle, so
+there is none. For every other input, edges and bindings match. An in-place
+input is read as it is: it is not pulled, does not make the transform stale,
+and is not drawn by `GraphExport`. Validation (at freeze) rejects a bound
+input port with no edge unless its item is downstream of the transform.
+
+### Target chains
+
+`find_or_build_extension_chain(..., target_node_id=)` builds a private chain
+from the source item that ends on an existing `StateItemNode` instead of a new
+extension item. The target must exist, be a `StateItemNode`, and differ from
+the source; any of these failing returns an error before nodes or edges are
+added. The target is the reported `final_node_id` but is not in
+`intermediate_node_ids`, which ends one step earlier. A step that covers
+several kinds may be the final step. A transform is bound in one network only
+(`bind_port` rejects binding it in a second, by an O(1) lookup in `PortBindingTable`), because it keeps one execution
+baseline. At freeze, a state item may have one predecessor in a network,
+whether an operation or another item, and every transform that has bindings is
+checked for input edges even if it has no edge.

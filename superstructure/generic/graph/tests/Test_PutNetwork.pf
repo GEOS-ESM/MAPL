@@ -1,0 +1,704 @@
+! A put network: a write-back network that is pulled by name, whose chain
+! ends on an item that another network may also produce.
+module Test_PutNetwork
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyId_mod, only: HierarchyId
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        release_hierarchy
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_NodeRevision_mod, only: NodeRevision
+   use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_Transform_mod, only: Transform
+   use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
+   use mapl_WeightedDeltaBackTransform_mod, only: WeightedDeltaBackTransform
+   use StateItemTestSupport_mod, only: make_latlon_geom
+   use mapl_field_api, only: MAPL_FieldCreate
+   use mapl_vertical_grid_api, only: mapl_VerticalGrid, &
+        mapl_BasicVerticalGridSpec
+   use mapl_vertical_grid_api, only: mapl_VerticalGridManager, &
+        mapl_get_vertical_grid_manager
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER
+   use ESMF, only: ESMF_Field, ESMF_FieldGet, ESMF_FieldDestroy, ESMF_Geom, &
+        ESMF_TYPEKIND_R8, ESMF_KIND_R8
+   use funit
+   implicit none(type, external)
+
+   integer, parameter :: R8 = ESMF_KIND_R8
+   integer, parameter :: LM = 3
+   real(R8), parameter :: TOL = 1.0e-12_R8
+
+   type, extends(Transform) :: CountingTransform
+      integer, pointer :: count => null()
+   contains
+      procedure :: compute => count_compute
+   end type CountingTransform
+
+contains
+
+   subroutine count_compute(this, inputs, outputs, rc)
+      class(CountingTransform), intent(inout) :: this
+      type(PortNameGraphStateItemMap), intent(in) :: inputs
+      type(PortNameGraphStateItemMap), intent(in) :: outputs
+      integer, intent(out) :: rc
+
+      if (associated(this%count)) this%count = this%count + 1
+      rc = 0
+   end subroutine count_compute
+
+   function add_item(graph, name, field) result(id)
+      type(ComponentGraph), intent(inout) :: graph
+      character(*), intent(in) :: name
+      type(ESMF_Field), optional, intent(in) :: field
+      type(NodeId) :: id
+
+      type(StateItemNode) :: node
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      integer :: status
+
+      if (present(field)) then
+         call payload%set(field, rc=status)
+         @assertEqual(0, status)
+      end if
+      id = graph%next_node_id(rc=status)
+      node = StateItemNode(id, payload, revision, name)
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end function add_item
+
+   function add_counter(graph, count) result(id)
+      type(ComponentGraph), intent(inout) :: graph
+      integer, target, intent(inout) :: count
+      type(NodeId) :: id
+
+      type(CountingTransform) :: strategy
+      type(TransformGraphNode) :: node
+      integer :: status
+
+      count = 0
+      strategy%count => count
+      id = graph%next_node_id(rc=status)
+      node = TransformGraphNode(id, strategy)
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end function add_counter
+
+   ! Declares the port on the registered node: gfortran's copy of a node into
+   ! the graph does not keep a port map with several entries.
+   subroutine declare_port(graph, transform_id, port, is_input)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: transform_id
+      character(*), intent(in) :: port
+      logical, intent(in) :: is_input
+
+      class(GraphNode), pointer :: node
+      integer :: status
+
+      node => graph%get_node(transform_id)
+      status = -1
+      select type (node)
+      class is (TransformGraphNode)
+         if (is_input) then
+            call node%declare_input_port(port, rc=status)
+         else
+            call node%declare_output_port(port, rc=status)
+         end if
+      end select
+      @assertEqual(0, status)
+   end subroutine declare_port
+
+   subroutine bind(graph, network_id, transform_id, port, item_id)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: network_id
+      type(NodeId), intent(in) :: transform_id, item_id
+      character(*), intent(in) :: port
+
+      integer :: status
+
+      call graph%bind_port(network_id, transform_id, port, item_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine bind
+
+   subroutine connect(graph, network_id, source, target)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: network_id
+      type(NodeId), intent(in) :: source, target
+
+      integer :: status
+
+      call graph%add_dependency(network_id, source, target, rc=status)
+      @assertEqual(0, status)
+   end subroutine connect
+
+   ! source -> counting transform -> target in network_id.
+   subroutine add_step(graph, network_id, source, target, count)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: network_id
+      type(NodeId), intent(in) :: source, target
+      integer, target, intent(inout) :: count
+
+      type(NodeId) :: id
+
+      id = add_counter(graph, count)
+      call declare_port(graph, id, 'in', .true.)
+      call declare_port(graph, id, 'out', .false.)
+      call bind(graph, network_id, id, 'in', source)
+      call bind(graph, network_id, id, 'out', target)
+      call connect(graph, network_id, source, id)
+      call connect(graph, network_id, id, target)
+   end subroutine add_step
+
+   ! What a writer through a pointer must do for the graph to see the change.
+   subroutine advance(graph, item_id)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: item_id
+
+      class(GraphNode), pointer :: node
+      integer :: status
+
+      node => graph%get_node(item_id)
+      status = -1
+      select type (node)
+      class is (StateItemNode)
+         call node%advance_revision(rc=status)
+      end select
+      @assertEqual(0, status)
+   end subroutine advance
+
+   subroutine pull(graph, item_id, network_id)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(NodeId), intent(in) :: item_id
+      type(DependencyNetworkId), optional, intent(in) :: network_id
+
+      integer :: status
+
+      call graph%update(item_id, rc=status, network_id=network_id)
+      @assertEqual(0, status)
+   end subroutine pull
+
+   ! -- the named pull -----------------------------------------------------
+
+   ! owner has a producer in both networks, and the union of the two networks
+   ! is a cycle; each pull runs only the producer in the network it names.
+   @test
+   subroutine test_pull_walks_only_the_named_network()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: forward_id, put_id
+      type(NodeId) :: source, owner, copy
+      integer, target :: n_source, n_get, n_put
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      forward_id = graph%get_forward_network_id()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      source = add_item(graph, 'source')
+      owner = add_item(graph, 'owner')
+      copy = add_item(graph, 'copy')
+      call add_step(graph, forward_id, source, owner, n_source)
+      call add_step(graph, forward_id, owner, copy, n_get)
+      call add_step(graph, put_id, copy, owner, n_put)
+
+      call pull(graph, owner)
+      @assertEqual([1, 0, 0], [n_source, n_get, n_put])
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual([1, 0, 1], [n_source, n_get, n_put])
+      call pull(graph, copy, network_id=forward_id)
+      @assertEqual([1, 1, 1], [n_source, n_get, n_put])
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_pull_walks_only_the_named_network
+
+   @test
+   subroutine test_pull_of_unknown_network_fails()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: never_created
+      type(NodeId) :: item
+      integer :: status
+
+      graph = ComponentGraph()
+      item = add_item(graph, 'item')
+      call graph%update(item, rc=status, network_id=never_created)
+      @assertTrue(status /= 0)
+   end subroutine test_pull_of_unknown_network_fails
+
+   ! The graph cannot see a write through a pointer: without the explicit
+   ! advance the pull is skipped.
+   @test
+   subroutine test_put_reruns_only_after_source_is_advanced()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, owner
+      integer, target :: n_put
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      owner = add_item(graph, 'owner')
+      call add_step(graph, put_id, copy, owner, n_put)
+
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(1, n_put)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(1, n_put)
+      call advance(graph, copy)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(2, n_put)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_put_reruns_only_after_source_is_advanced
+
+   ! -- freeze -------------------------------------------------------------
+
+   ! Two Invokers, each with its own graph, copy and put network, write into
+   ! one owner item that also has a forward producer.
+   @test
+   subroutine test_two_put_networks_into_one_owner_freeze()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: handler, invoker_a, invoker_b
+      type(DependencyNetworkId) :: forward_id, put_a, put_b
+      type(NodeId) :: source, owner, copy_a, copy_b
+      integer, target :: n_source, n_get_a, n_get_b, n_put_a, n_put_b
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      handler = ComponentGraph(hierarchy_id)
+      invoker_a = ComponentGraph(hierarchy_id)
+      invoker_b = ComponentGraph(hierarchy_id)
+      forward_id = handler%get_forward_network_id()
+      put_a = invoker_a%create_network(rc=status)
+      @assertEqual(0, status)
+      put_b = invoker_b%create_network(rc=status)
+      @assertEqual(0, status)
+      source = add_item(handler, 'source')
+      owner = add_item(handler, 'owner')
+      copy_a = add_item(invoker_a, 'copy_a')
+      copy_b = add_item(invoker_b, 'copy_b')
+      call add_step(handler, forward_id, source, owner, n_source)
+      call add_step(invoker_a, forward_id, owner, copy_a, n_get_a)
+      call add_step(invoker_b, forward_id, owner, copy_b, n_get_b)
+      call add_step(invoker_a, put_a, copy_a, owner, n_put_a)
+      call add_step(invoker_b, put_b, copy_b, owner, n_put_b)
+
+      call handler%freeze(rc=status)
+      @assertEqual(0, status)
+      call invoker_a%freeze(rc=status)
+      @assertEqual(0, status)
+      call invoker_b%freeze(rc=status)
+      @assertEqual(0, status)
+      call handler%freeze_forward_network(rc=status)
+      @assertEqual(0, status)
+
+      call pull(invoker_a, copy_a)
+      call pull(invoker_b, copy_b)
+      call pull(invoker_a, owner, network_id=put_a)
+      @assertEqual([1, 0], [n_put_a, n_put_b])
+      ! A's put changed the owner, so B's copy is stale.
+      call pull(invoker_b, copy_b)
+      @assertEqual([1, 1, 2], [n_source, n_get_a, n_get_b])
+      call pull(invoker_b, owner, network_id=put_b)
+      @assertEqual([1, 1], [n_put_a, n_put_b])
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_two_put_networks_into_one_owner_freeze
+
+   @test
+   subroutine test_two_producers_in_one_put_network_fail_at_freeze()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy_a, copy_b, owner
+      integer, target :: n_a, n_b
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy_a = add_item(graph, 'copy_a')
+      copy_b = add_item(graph, 'copy_b')
+      owner = add_item(graph, 'owner')
+      call add_step(graph, put_id, copy_a, owner, n_a)
+      call add_step(graph, put_id, copy_b, owner, n_b)
+
+      call graph%freeze(rc=status)
+      @assertTrue(status /= 0)
+      @assertFalse(graph%is_frozen())
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_two_producers_in_one_put_network_fail_at_freeze
+
+   ! -- in-place inputs ----------------------------------------------------
+
+   ! owner is both input and output of one transform. The input is bound with
+   ! no edge: the edge is rejected as a cycle.
+   @test
+   subroutine test_in_place_input_has_no_edge_and_never_triggers()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(DependencyNetwork), pointer :: network
+      type(NodeId) :: copy, owner, transform_id
+      integer, target :: n_put
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      owner = add_item(graph, 'owner')
+      transform_id = add_counter(graph, n_put)
+      call declare_port(graph, transform_id, 'value', .true.)
+      call declare_port(graph, transform_id, 'owner', .true.)
+      call declare_port(graph, transform_id, 'owner', .false.)
+      call bind(graph, put_id, transform_id, 'value', copy)
+      call connect(graph, put_id, copy, transform_id)
+      call connect(graph, put_id, transform_id, owner)
+      call graph%add_dependency(put_id, owner, transform_id, rc=status)
+      @assertTrue(status /= 0)
+      network => graph%get_network(put_id)
+      @assertFalse(network%contains_dependency(owner, transform_id))
+
+      ! One binding serves both: a port name has one binding per network.
+      call bind(graph, put_id, transform_id, 'owner', owner)
+      call graph%freeze(rc=status)
+      @assertEqual(0, status)
+
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(1, n_put)
+      ! The transform itself advanced owner; that must not make it stale.
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(1, n_put)
+      call advance(graph, owner)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(1, n_put)
+      call advance(graph, copy)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(2, n_put)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_in_place_input_has_no_edge_and_never_triggers
+
+   ! A bound input that is not downstream of the transform is a forgotten
+   ! edge: the transform would never see it change.
+   @test
+   subroutine test_forgotten_input_edge_fails_at_freeze()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, weight, owner, transform_id
+      integer, target :: n_put
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      weight = add_item(graph, 'weight')
+      owner = add_item(graph, 'owner')
+      transform_id = add_counter(graph, n_put)
+      call declare_port(graph, transform_id, 'value', .true.)
+      call declare_port(graph, transform_id, 'weight', .true.)
+      call declare_port(graph, transform_id, 'out', .false.)
+      call bind(graph, put_id, transform_id, 'value', copy)
+      call bind(graph, put_id, transform_id, 'weight', weight)
+      call bind(graph, put_id, transform_id, 'out', owner)
+      call connect(graph, put_id, copy, transform_id)
+      call connect(graph, put_id, transform_id, owner)
+
+      call graph%freeze(rc=status)
+      @assertTrue(status /= 0)
+      call connect(graph, put_id, weight, transform_id)
+      call graph%freeze(rc=status)
+      @assertEqual(0, status)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_forgotten_input_edge_fails_at_freeze
+
+   ! The real delta-back on real Fields, writing the owner
+   ! item in place. Each put is applied exactly once.
+   @test
+   subroutine test_delta_back_in_place_applies_each_put_once()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: value, snapshot, owner, delta
+      type(ESMF_Field) :: f_value, f_snapshot, f_owner
+      real(R8), pointer :: x(:,:,:), c(:,:,:)
+      integer :: status
+
+      graph = ComponentGraph()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      f_value = make_field([3.0_R8, 3.0_R8, 3.0_R8])
+      f_snapshot = make_field([2.0_R8, 2.0_R8, 2.0_R8])
+      f_owner = make_field([10.0_R8, 10.0_R8, 10.0_R8])
+      value = add_item(graph, 'value', f_value)
+      snapshot = add_item(graph, 'snapshot', f_snapshot)
+      owner = add_item(graph, 'owner', f_owner)
+      delta = add_transform(graph, WeightedDeltaBackTransform(weighted=.false.))
+      call bind(graph, put_id, delta, 'value', value)
+      call bind(graph, put_id, delta, 'snapshot', snapshot)
+      call bind(graph, put_id, delta, 'owner', owner)
+      call connect(graph, put_id, value, delta)
+      call connect(graph, put_id, snapshot, delta)
+      call connect(graph, put_id, delta, owner)
+      call graph%freeze(rc=status)
+      @assertEqual(0, status)
+
+      x => get_ptr(f_owner)
+      c => get_ptr(f_value)
+      call advance(graph, value)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(11.0_R8, x(1,1,:), TOL)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(11.0_R8, x(1,1,:), TOL)
+
+      ! The owner changing its own item is not a put.
+      x = 20.0_R8
+      call advance(graph, owner)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(20.0_R8, x(1,1,:), TOL)
+
+      c = 5.0_R8
+      call advance(graph, value)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual(23.0_R8, x(1,1,:), TOL)
+
+      call ESMF_FieldDestroy(f_value, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldDestroy(f_snapshot, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldDestroy(f_owner, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_delta_back_in_place_applies_each_put_once
+
+   ! Two steps that both change the owner cannot both produce it. The first
+   ! reads the owner in place and writes an intermediate item; the second
+   ! writes the owner. This needs different names for the port that reads the
+   ! owner and the port that writes it.
+   @test
+   subroutine test_two_step_put_through_intermediate_item()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, owner, changed, first
+      integer, target :: n_first, n_second
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      owner = add_item(graph, 'owner')
+      changed = add_item(graph, 'changed')
+      first = add_counter(graph, n_first)
+      call declare_port(graph, first, 'value', .true.)
+      call declare_port(graph, first, 'owner', .true.)
+      call declare_port(graph, first, 'changed', .false.)
+      call bind(graph, put_id, first, 'value', copy)
+      call bind(graph, put_id, first, 'owner', owner)
+      call bind(graph, put_id, first, 'changed', changed)
+      call connect(graph, put_id, copy, first)
+      call connect(graph, put_id, first, changed)
+      call add_step(graph, put_id, changed, owner, n_second)
+      call graph%freeze(rc=status)
+      @assertEqual(0, status)
+
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual([1, 1], [n_first, n_second])
+      ! The second step advanced owner after the first step ran.
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual([1, 1], [n_first, n_second])
+      call advance(graph, copy)
+      call pull(graph, owner, network_id=put_id)
+      @assertEqual([2, 2], [n_first, n_second])
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_two_step_put_through_intermediate_item
+
+   ! -- malformed networks ------------------------------------------------
+
+   ! A transform keeps one execution baseline, so two networks cannot share it.
+   @test
+   subroutine test_transform_cannot_be_bound_in_two_networks()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: forward_id, put_id
+      type(NodeId) :: source, owner, transform_id
+      integer, target :: n_step
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      forward_id = graph%get_forward_network_id()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      source = add_item(graph, 'source')
+      owner = add_item(graph, 'owner')
+      transform_id = add_counter(graph, n_step)
+      call declare_port(graph, transform_id, 'in', .true.)
+      call declare_port(graph, transform_id, 'out', .false.)
+      call bind(graph, forward_id, transform_id, 'in', source)
+
+      call graph%bind_port(put_id, transform_id, 'out', owner, rc=status)
+      @assertTrue(status /= 0)
+      call bind(graph, forward_id, transform_id, 'out', owner)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_transform_cannot_be_bound_in_two_networks
+
+   ! A transform with bindings but no edge is still validated.
+   @test
+   subroutine test_bound_transform_without_edges_fails_at_freeze()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, transform_id
+      integer, target :: n_step
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      transform_id = add_counter(graph, n_step)
+      call declare_port(graph, transform_id, 'in', .true.)
+      call bind(graph, put_id, transform_id, 'in', copy)
+
+      call graph%freeze(rc=status)
+      @assertTrue(status /= 0)
+      @assertFalse(graph%is_frozen())
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_bound_transform_without_edges_fails_at_freeze
+
+   ! An unfrozen pull does not skip a bound input that has no edge and is not
+   ! downstream of the transform.
+   @test
+   subroutine test_pull_with_forgotten_input_edge_fails()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, weight, owner, transform_id
+      integer, target :: n_step
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      weight = add_item(graph, 'weight')
+      owner = add_item(graph, 'owner')
+      transform_id = add_counter(graph, n_step)
+      call declare_port(graph, transform_id, 'value', .true.)
+      call declare_port(graph, transform_id, 'weight', .true.)
+      call declare_port(graph, transform_id, 'out', .false.)
+      call bind(graph, put_id, transform_id, 'value', copy)
+      call bind(graph, put_id, transform_id, 'weight', weight)
+      call bind(graph, put_id, transform_id, 'out', owner)
+      call connect(graph, put_id, copy, transform_id)
+      call connect(graph, put_id, transform_id, owner)
+
+      call graph%update(owner, rc=status, network_id=put_id)
+      @assertTrue(status /= 0)
+      @assertEqual(0, n_step)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_pull_with_forgotten_input_edge_fails
+
+   ! An item fed by a transform and by another item has two producers, which
+   ! is what the pull refuses.
+   @test
+   subroutine test_transform_and_item_producers_fail_at_freeze()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: copy, other, owner
+      integer, target :: n_step
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      graph = ComponentGraph(hierarchy_id)
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      copy = add_item(graph, 'copy')
+      other = add_item(graph, 'other')
+      owner = add_item(graph, 'owner')
+      call add_step(graph, put_id, copy, owner, n_step)
+      call connect(graph, put_id, other, owner)
+
+      call graph%freeze(rc=status)
+      @assertTrue(status /= 0)
+      call graph%update(owner, rc=status, network_id=put_id)
+      @assertTrue(status /= 0)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_transform_and_item_producers_fail_at_freeze
+
+   function add_transform(graph, strategy) result(id)
+      type(ComponentGraph), intent(inout) :: graph
+      class(Transform), intent(in) :: strategy
+      type(NodeId) :: id
+
+      type(TransformGraphNode) :: node
+      integer :: status
+
+      id = graph%next_node_id(rc=status)
+      node = TransformGraphNode(id, strategy)
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end function add_transform
+
+   ! R8 Field whose every column holds profile.
+   function make_field(profile) result(field)
+      real(R8), intent(in) :: profile(LM)
+      type(ESMF_Field) :: field
+
+      type(ESMF_Geom) :: geom
+      type(mapl_VerticalGridManager), pointer :: manager
+      class(mapl_VerticalGrid), pointer :: vgrid
+      real(R8), pointer :: x(:,:,:)
+      integer :: k, status
+
+      geom = make_latlon_geom(4, 5, status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%create_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=LM), rc=status)
+      @assertEqual(0, status)
+      field = MAPL_FieldCreate(geom, ESMF_TYPEKIND_R8, vgrid=vgrid, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, rc=status)
+      @assertEqual(0, status)
+      x => get_ptr(field)
+      do k = 1, LM
+         x(:,:,k) = profile(k)
+      end do
+   end function make_field
+
+   function get_ptr(field) result(x)
+      type(ESMF_Field), intent(in) :: field
+      real(R8), pointer :: x(:,:,:)
+
+      integer :: status
+
+      call ESMF_FieldGet(field, farrayPtr=x, rc=status)
+      @assertEqual(0, status)
+   end function get_ptr
+
+end module Test_PutNetwork
