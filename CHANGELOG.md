@@ -392,6 +392,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MAPL3G graph mode: unit conversion leaves undefined cells undefined.
+  Incompatible units (for example `m` and `s`) are reported as a
+  connection conflict during connection resolution instead of failing
+  at run time.
 - Ported fixes from `release/v2` (#5642):
   - ExtData (`AbstractDataSetFileSelector`): snap `find_any_file` onto `ref_time + n*file_frequency` and skip the trial loop for single-file datasets (from #5480).
   - ExtData (`ExtDataSample`): default-initialize `exact` to `.false.` and `time_interpolation` to `.true.` (from #5575).
