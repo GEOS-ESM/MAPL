@@ -57,7 +57,7 @@ Requesting an up-to-date value for a `StateItemNode` SHALL name only
 the item. It SHALL recursively ensure every required predecessor value
 is current first, following the hierarchy's forward network, whichever
 component's declaration added each edge and whichever component makes
-the request. Write-back networks SHALL NOT be followed. A
+the request. Write-back networks SHALL NOT be followed, except that MAPL pulls a callback's put network inside `execute` (callback-wiring; design, not built yet). Each pull walks exactly one network. A
 `TransformGraphNode` reached this way SHALL execute only if it has never
 executed, or if at least one of its declared inputs' current revisions
 differs from the revision recorded after its previous successful
