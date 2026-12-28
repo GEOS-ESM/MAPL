@@ -9,7 +9,7 @@ esma_add_library(${this}
   SRCS ConfigurableCallbackHandler.F90 TurbulentMixingConstants.F90
        TurbulentMixingStep.F90 TurbulentMixingTestInvoker.F90
        MockTracerOwner.F90 ScaleFieldConstants.F90 ScaleFieldHandler.F90
-       ScaleFieldInvoker.F90
+       ScaleFieldInvoker.F90 BridgeProbeHandler.F90 BridgeProbeInvoker.F90
        ${CMAKE_CURRENT_SOURCE_DIR}/../../superstructure/generic/tests/ImplicitColumnDiffusion.F90
   DEPENDENCIES MAPL.generic MAPL
   TYPE SHARED)

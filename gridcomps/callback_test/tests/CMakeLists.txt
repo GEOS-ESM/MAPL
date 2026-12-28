@@ -3,6 +3,7 @@ set(MODULE_DIRECTORY "${esma_include}/callback_test_gridcomp.tests")
 set (test_srcs
   Test_ConfigurableCallbackHandler.pf
   Test_MockTracerOwners.pf
+  Test_BridgeProbeLifecycle.pf
   Test_ScaleFieldLifecycle.pf
   Test_TurbulentMixingLifecycle.pf
   Test_TurbulentMixingRegistration.pf
@@ -16,6 +17,11 @@ set (test_srcs
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/../callback_interfaces_geos.yaml
   callback_interfaces_geos.yaml COPYONLY
+)
+
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../callback_interfaces_bridge_probe.yaml
+  callback_interfaces_bridge_probe.yaml COPYONLY
 )
 
 # The scale_field example contract is test-only and is not part of the
@@ -81,6 +87,17 @@ set(lifecycle_files
   scale_owner_factor.yaml
   scale_owner_unattached.yaml
   scale_invoker.yaml
+  bridge_owner.yaml
+  bridge_owner_noop.yaml
+  bridge_owner_plain.yaml
+  bridge_invoker_units.yaml
+  bridge_invoker_plain.yaml
+  cap_bridge_units.yaml
+  cap_bridge_two.yaml
+  cap_bridge_noop.yaml
+  cap_bridge_plain.yaml
+  cap_bridge_mutate.yaml
+  bridge_owner_mutate.yaml
   )
 foreach (lifecycle_file ${lifecycle_files})
   configure_file(

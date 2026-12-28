@@ -50,6 +50,7 @@ module mapl_UnitsConverterTransform_mod
    use ESMF, only: ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R8
    use ESMF, only: ESMF_KIND_R4, ESMF_KIND_R8
    use ESMF, only: operator(==)
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL, MAPL_UNDEFINED_REAL64
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -179,10 +180,18 @@ contains
 
       integer :: status
       real(kind=ESMF_KIND_R4), pointer :: x_in(:), x_out(:)
+      real(kind=ESMF_KIND_R4), allocatable :: converted(:)
 
       call assign_fptr(input_field, x_in, _RC)
       call assign_fptr(output_field, x_out, _RC)
-      x_out = converter%convert(x_in)
+      converted = converter%convert(x_in)
+      ! An undefined cell stays undefined: scaling the sentinel would make it
+      ! look like data.
+      where (x_in == MAPL_UNDEFINED_REAL)
+         x_out = MAPL_UNDEFINED_REAL
+      elsewhere
+         x_out = converted
+      end where
 
       _RETURN(_SUCCESS)
    end subroutine convert_r4
@@ -194,10 +203,16 @@ contains
 
       integer :: status
       real(kind=ESMF_KIND_R8), pointer :: x_in(:), x_out(:)
+      real(kind=ESMF_KIND_R8), allocatable :: converted(:)
 
       call assign_fptr(input_field, x_in, _RC)
       call assign_fptr(output_field, x_out, _RC)
-      x_out = converter%convert(x_in)
+      converted = converter%convert(x_in)
+      where (x_in == MAPL_UNDEFINED_REAL64)
+         x_out = MAPL_UNDEFINED_REAL64
+      elsewhere
+         x_out = converted
+      end where
 
       _RETURN(_SUCCESS)
    end subroutine convert_r8

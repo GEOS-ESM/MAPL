@@ -4,12 +4,20 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use esmf, only: ESMF_StateCreate
-   use mapl_AccessSpec_mod, only: AccessSpec
+   use mapl_AccessSpec_mod, only: AccessSpec, MAPL_ACCESS_IN, MAPL_ACCESS_OUT, operator(/=)
    use mapl_AccessSpecMap_mod, only: AccessSpecMap, AccessSpecMapIterator, operator(/=)
    use mapl_CallbackArgumentSpec_mod, only: CallbackArgumentSpec
    use mapl_CallbackArgumentSpecMap_mod, only: CallbackArgumentSpecMap, CallbackArgumentSpecMapIterator, operator(/=)
    use mapl_CallbackMethodSpec_mod, only: CallbackMethodSpec
+   use mapl_CallbackAttributeSpec_mod, only: CallbackAttributeSpec, CALLBACK_SCOPE_STATE, operator(==)
+   use mapl_CallbackAttributeSpecMap_mod, only: CallbackAttributeSpecMap, CallbackAttributeSpecMapIterator, operator(/=)
+   use mapl_CallbackCallScalarSpecMap_mod, only: CallbackCallScalarSpecMap, CallbackCallScalarSpecMapIterator, operator(/=)
+   use gFTL2_StringVector, only: StringVector
    use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, CallbackMethodSpecMapIterator, operator(/=)
+   use mapl_CallbackMemberBridge_mod, only: CallbackMemberBridge, single_port_name
+   use mapl_Transform_mod, only: Transform
+   use mapl_TransformBase_mod, only: TransformBase
+   use mapl_PortSpecMap_mod, only: PortSpecMap
    use mapl_EsmfStateMethodInvoker_mod, only: EsmfStateMethodInvoker
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
@@ -649,20 +657,23 @@ contains
       _RETURN(_SUCCESS)
    end function build_callback_method_binding
 
-   ! Every bound member must share the Invoker's grid and, where the
-   ! interface declares a concrete unit, its units: the Invoker works on the
-   ! member in place, so nothing converts between them. Runs once per
+   ! Compares every bound member with the Invoker's contract, once per
    ! matched member, before any method binding. The Invoker side is a probe
    ! spec carrying only its geometry and that one unit, so the comparison
-   ! names no characteristic and an undeclared unit compares nothing.
+   ! names no characteristic and an undeclared unit compares nothing. A member
+   ! that agrees is used in place. A member that differs only in
+   ! characteristics that bridge a callback copy gets an entry in `bridge`
+   ! (Transforms built by those characteristics); any other difference is
+   ! fatal, naming the characteristic.
    subroutine check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
-        state_binding, rc)
+        state_binding, bridge, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: src_component_name
       character(*), intent(in) :: caller_component_name
       type(QualifiedExportEntry), intent(in) :: entry
       type(CallbackInterface), intent(in) :: iface
       type(CallbackStateBinding), target, intent(in) :: state_binding
+      type(CallbackMemberBridge), intent(inout) :: bridge
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -676,7 +687,7 @@ contains
       type(NodeId), pointer :: member_id
       class(GraphNode), pointer :: member_node
       type(StateItemDescriptor), pointer :: member_descriptor
-      type(StateItemCharacteristicMap) :: member_map, caller_map
+      type(StateItemCharacteristicMap), target :: member_map, caller_map
       type(StateItemCharacteristicKind), allocatable :: mismatched(:), adopted(:), unresolved(:)
       character(:), allocatable :: conflict
       character(:), allocatable :: prefix, kinds, handler_name
@@ -755,12 +766,8 @@ contains
             prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
                  "' differs from Invoker '" // caller_component_name // "'"
             if (size(mismatched) > 0) then
-               kinds = ''
-               do i = 1, size(mismatched)
-                  if (i > 1) kinds = kinds // ', '
-                  kinds = kinds // mismatched(i)%to_string()
-               end do
-               _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
+               call plan_argument_bridge(bridge, argument_name, member_descriptor, member_map, caller_map, &
+                    mismatched, prefix, _RC)
             end if
             _ASSERT(conflict == '', prefix // ': ' // conflict)
             if (waiting) then
@@ -778,6 +785,209 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_callback_members_compatible
+
+   ! Records, for one argument whose member differs from the Invoker's
+   ! contract, the Transforms that move data between the owner's Field and
+   ! the Invoker's copy. Each differing characteristic builds its own
+   ! Transforms (build_transform_for_item); a characteristic that does not
+   ! bridge a callback copy, one with no Transform, or a member that is not
+   ! a Field is fatal, naming the argument and the characteristic.
+   subroutine plan_argument_bridge(bridge, argument_name, member_descriptor, member_map, caller_map, mismatched, &
+        prefix, rc)
+      type(CallbackMemberBridge), intent(inout) :: bridge
+      character(*), intent(in) :: argument_name
+      type(StateItemDescriptor), intent(in) :: member_descriptor
+      type(StateItemCharacteristicMap), target, intent(in) :: member_map, caller_map
+      type(StateItemCharacteristicKind), intent(in) :: mismatched(:)
+      character(*), intent(in) :: prefix
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i, k, slot
+      character(:), allocatable :: kinds, msg
+      class(StateItemCharacteristic), pointer :: member_char, caller_char
+      class(TransformBase), allocatable :: forward_base, back_base
+      type(StateItemCharacteristicKind), allocatable :: covered(:), covered_back(:)
+      type(PortSpecMap), target :: ports
+      logical :: is_covered, is_covered_back
+      character(:), allocatable :: problem
+
+      kinds = ''
+      do i = 1, size(mismatched)
+         if (i > 1) kinds = kinds // ', '
+         kinds = kinds // mismatched(i)%to_string()
+      end do
+      msg = prefix // ' in ' // kinds // '; only a Field member can be converted for a callback argument ' // &
+           '(FieldBundle and other items are not supported yet)'
+      _ASSERT(member_descriptor%get_declared_item_type() == MAPL_STATEITEM_FIELD, msg)
+
+      kinds = ''
+      do i = 1, size(mismatched)
+         member_char => member_map%at(mismatched(i))
+         if (member_char%bridges_callback_copy()) cycle
+         if (len(kinds) > 0) kinds = kinds // ', '
+         kinds = kinds // mismatched(i)%to_string()
+      end do
+      msg = prefix // ' in ' // kinds // "; MAPL cannot convert that characteristic for a callback argument yet, " // &
+           "so it must match the Invoker's (cross-grid callbacks are not supported yet)"
+      _ASSERT(len(kinds) == 0, msg)
+
+      do i = 1, size(mismatched)
+         member_char => member_map%at(mismatched(i))
+         caller_char => caller_map%at(mismatched(i))
+         problem = member_char%callback_copy_problem(caller_char)
+         msg = prefix // ' in ' // mismatched(i)%to_string() // ': ' // problem
+         _ASSERT(len(problem) == 0, msg)
+      end do
+
+      member_char => member_map%at(mismatched(1))
+      caller_char => caller_map%at(mismatched(1))
+
+      ! One conversion step, in each direction, must cover every differing
+      ! characteristic.
+      covered = member_char%covered_kinds(member_map, caller_map)
+      covered_back = caller_char%covered_kinds(caller_map, member_map)
+      do i = 2, size(mismatched)
+         is_covered = .false.
+         is_covered_back = .false.
+         do k = 1, size(covered)
+            if (covered(k) == mismatched(i)) is_covered = .true.
+         end do
+         do k = 1, size(covered_back)
+            if (covered_back(k) == mismatched(i)) is_covered_back = .true.
+         end do
+         msg = prefix // ' in ' // mismatched(i)%to_string() // '; a callback argument that differs in more than ' // &
+              'one conversion step is not supported yet'
+         _ASSERT(is_covered .and. is_covered_back, msg)
+      end do
+
+      call member_char%build_transform_for_item(caller_char, member_map, forward_base, status)
+      msg = prefix // ' in ' // mismatched(1)%to_string() // '; no conversion from the owner to the Invoker exists'
+      _ASSERT(status == 0, msg)
+      call caller_char%build_transform_for_item(member_char, caller_map, back_base, status)
+      msg = prefix // ' in ' // mismatched(1)%to_string() // '; no conversion from the Invoker back to the owner exists'
+      _ASSERT(status == 0, msg)
+
+      slot = 1
+      do while (slot <= size(bridge%arguments))
+         if (.not. bridge%arguments(slot)%active) exit
+         slot = slot + 1
+      end do
+      _ASSERT(slot <= size(bridge%arguments), 'GraphBuilder: callback bridge has no free argument slot')
+
+      bridge%arguments(slot)%active = .true.
+      bridge%arguments(slot)%name = argument_name
+
+      select type (forward_base)
+      class is (Transform)
+         allocate(bridge%arguments(slot)%forward, source=forward_base)
+      class default
+         _FAIL('GraphBuilder: callback bridge - build_transform allocated a non-Transform')
+      end select
+      select type (back_base)
+      class is (Transform)
+         allocate(bridge%arguments(slot)%back, source=back_base)
+      class default
+         _FAIL('GraphBuilder: callback bridge - build_transform allocated a non-Transform')
+      end select
+
+      ports = bridge%arguments(slot)%forward%get_input_ports()
+      bridge%arguments(slot)%forward_in = single_port_name(ports, _RC)
+      ports = bridge%arguments(slot)%forward%get_output_ports()
+      bridge%arguments(slot)%forward_out = single_port_name(ports, _RC)
+      ports = bridge%arguments(slot)%back%get_input_ports()
+      bridge%arguments(slot)%back_in = single_port_name(ports, _RC)
+      ports = bridge%arguments(slot)%back%get_output_ports()
+      bridge%arguments(slot)%back_out = single_port_name(ports, _RC)
+
+      allocate(bridge%arguments(slot)%goals(size(mismatched)))
+      do i = 1, size(mismatched)
+         caller_char => caller_map%at(mismatched(i))
+         allocate(bridge%arguments(slot)%goals(i)%characteristic, source=caller_char)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine plan_argument_bridge
+
+   ! The scalars a bridge keeps current: State-scoped attributes and call
+   ! scalars go Handler to copy after a method; call scalars also go copy to
+   ! Handler before one. Keys are relative to the shared namespace.
+   subroutine set_bridge_scalar_keys(bridge, interface_id, iface, rc)
+      type(CallbackMemberBridge), intent(inout) :: bridge
+      type(CallbackInterfaceId), intent(in) :: interface_id
+      type(CallbackInterface), intent(in) :: iface
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      character(:), allocatable :: interface_name, name
+      type(CallbackAttributeSpecMap), target :: attributes
+      type(CallbackAttributeSpecMapIterator) :: attr_iter
+      type(CallbackCallScalarSpecMap), target :: call_scalars
+      type(CallbackCallScalarSpecMapIterator) :: scalar_iter
+      type(CallbackAttributeSpec) :: spec
+      type(StringVector) :: forward_keys, return_keys
+
+      interface_name = get_callback_interface_name(interface_id, _RC)
+
+      attributes = iface%get_attributes()
+      attr_iter = attributes%ftn_begin()
+      do while (attr_iter /= attributes%ftn_end())
+         call attr_iter%next()
+         name = attr_iter%first()
+         spec = attr_iter%second()
+         if (spec%get_scope() == CALLBACK_SCOPE_STATE .and. .not. spec%is_list()) then
+            call forward_keys%push_back(interface_name // '/' // name)
+         end if
+      end do
+
+      call_scalars = iface%get_call_scalars()
+      scalar_iter = call_scalars%ftn_begin()
+      do while (scalar_iter /= call_scalars%ftn_end())
+         call scalar_iter%next()
+         name = scalar_iter%first()
+         call forward_keys%push_back(interface_name // '/' // name)
+         call return_keys%push_back(interface_name // '/' // name)
+      end do
+
+      call bridge%set_scalar_keys(forward_keys, return_keys)
+
+      _RETURN(_SUCCESS)
+   end subroutine set_bridge_scalar_keys
+
+   ! Per bridged argument a method touches: an `in`/`inout` argument sends the
+   ! copy back to the owner before the Handler's procedure, an `out`/`inout`
+   ! one refreshes the copy from the owner after it.
+   subroutine add_bridge_steps(iface, method_name, bridge, binding, rc)
+      type(CallbackInterface), intent(in) :: iface
+      character(*), intent(in) :: method_name
+      type(CallbackMemberBridge), pointer, intent(in) :: bridge
+      type(CallbackMethodBinding), intent(inout) :: binding
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: index
+      type(CallbackMethodSpec) :: method_spec
+      type(AccessSpecMap), target :: accesses
+      type(AccessSpecMapIterator) :: iter
+      character(:), allocatable :: argument_name
+      type(AccessSpec) :: access
+
+      call binding%set_bridge(bridge)
+      method_spec = iface%get_method(method_name, _RC)
+      accesses = method_spec%get_argument_accesses()
+      iter = accesses%ftn_begin()
+      do while (iter /= accesses%ftn_end())
+         call iter%next()
+         if (allocated(argument_name)) deallocate(argument_name)
+         allocate(argument_name, source=iter%first())
+         access = iter%second()
+         index = bridge%find(argument_name)
+         if (index == 0) cycle
+         call binding%add_step(index, back_first=(access /= MAPL_ACCESS_OUT), forward_after=(access /= MAPL_ACCESS_IN))
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine add_bridge_steps
 
    ! Builds and stores every (matched member, declared method) binding for
    ! one callback collection: a CallbackStateBinding (shared by every
@@ -803,12 +1013,32 @@ contains
       type(CallbackMethodSpecMapIterator) :: method_iter
       character(:), allocatable :: method_name
       type(CallbackMethodBinding) :: method_binding
+      type(CallbackMemberBridge), pointer :: bridge
+      type(CallbackArgumentSpecMap), target :: arguments
+      logical :: uses_bridge
+      integer :: i
 
       state_binding = build_callback_state_binding(this, src_component_name, entry, &
            expected_interface_id, iface, _RC)
 
+      arguments = iface%get_arguments()
+      allocate(bridge)
+      call bridge%init(int(arguments%size()))
       call check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
-           state_binding, _RC)
+           state_binding, bridge, rc=status)
+      if (status /= 0) deallocate(bridge)
+      _VERIFY(status)
+
+      uses_bridge = .false.
+      do i = 1, size(bridge%arguments)
+         if (bridge%arguments(i)%active) uses_bridge = .true.
+      end do
+      if (uses_bridge) then
+         call set_bridge_scalar_keys(bridge, expected_interface_id, iface, _RC)
+      else
+         deallocate(bridge)
+         nullify(bridge)
+      end if
 
       methods = iface%get_methods()
       method_iter = methods%ftn_begin()
@@ -818,6 +1048,7 @@ contains
          allocate(method_name, source=method_iter%first())
 
          method_binding = build_callback_method_binding(this, iface, method_name, state_binding, _RC)
+         if (associated(bridge)) call add_bridge_steps(iface, method_name, bridge, method_binding, _RC)
          call collection_node%add_callback_method_binding( &
               callback_method_binding_key(callback_member_key(this, src_component_name, entry), method_name), &
               method_binding, _RC)

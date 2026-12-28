@@ -1,0 +1,22 @@
+# A Handler of bridge_probe whose put adds 100 to the owner and whose get sets mix_like.
+mapl:
+  states:
+    internal:
+      BP001: {units: 'g kg-1', typekind: R8, vertical_dim_spec: NONE}
+    export:
+      BP_CB:
+        callback_interface: bridge_probe
+        members:
+          quantity: {alias: BP001}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesbridgeprobehandler_
+
+bridge_probe_handler:
+  field: BP001
+  initial: 5.0
+  interface: bridge_probe
+  mix_like: robin
+  put_adds: 100.0
+  get_sets_mix_like: true

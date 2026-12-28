@@ -115,6 +115,8 @@ module mapl_StateItemCharacteristic_mod
       procedure(I_get_signature), deferred :: get_signature
       procedure :: covered_kinds => char_covered_kinds
       procedure :: build_transform_for_item => char_build_transform_for_item
+      procedure :: bridges_callback_copy => char_bridges_callback_copy
+      procedure :: callback_copy_problem => char_callback_copy_problem
       procedure :: get_status => char_get_status
       procedure :: set_status => char_set_status
       procedure :: is_unresolved => char_is_unresolved
@@ -274,6 +276,29 @@ contains
 
       _UNUSED_DUMMY(tip)
    end subroutine char_build_transform_for_item
+
+   ! Whether a callback Invoker may hold a converted copy of a member that
+   ! differs in this characteristic (the characteristic's own Transforms move
+   ! data between the owner and the copy). False until a kind opts in.
+   logical function char_bridges_callback_copy(this) result(bridges)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      bridges = .false.
+      _UNUSED_DUMMY(this)
+   end function char_bridges_callback_copy
+
+   ! Why a callback copy cannot be built between this characteristic and
+   ! goal, checked at connect so nothing fails later at run time; empty when
+   ! it can. Only meaningful where bridges_callback_copy is true.
+   function char_callback_copy_problem(this, goal) result(problem)
+      class(StateItemCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      character(:), allocatable :: problem
+
+      problem = ''
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
+   end function char_callback_copy_problem
 
    function char_get_status(this) result(status)
       class(StateItemCharacteristic), intent(in) :: this

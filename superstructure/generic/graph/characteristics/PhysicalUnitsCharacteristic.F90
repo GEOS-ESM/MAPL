@@ -23,6 +23,8 @@ module mapl_PhysicalUnitsCharacteristic_mod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, PHYSICAL_UNITS_CHARACTERISTIC_KIND
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_UnitsConverterTransform_mod, only: UnitsConverterTransform
+   use udunits2f, only: UDUNITS_Converter => Converter
+   use udunits2f, only: UDUNITS_GetConverter => get_converter
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -41,6 +43,8 @@ module mapl_PhysicalUnitsCharacteristic_mod
       procedure, nopass :: get_kind => units_get_kind
       procedure :: needs_extension_for => units_needs_extension_for
       procedure :: build_transform => units_build_transform
+      procedure :: bridges_callback_copy => units_bridges_callback_copy
+      procedure :: callback_copy_problem => units_callback_copy_problem
       procedure :: get_signature => units_get_signature
       procedure :: write_info => units_write_info
       procedure :: get_units
@@ -95,6 +99,35 @@ contains
       units = ''
       if (allocated(this%units)) units = this%units
    end function get_units
+
+   logical function units_bridges_callback_copy(this) result(bridges)
+      class(PhysicalUnitsCharacteristic), intent(in) :: this
+
+      bridges = .true.
+      _UNUSED_DUMMY(this)
+   end function units_bridges_callback_copy
+
+   ! Both directions must convert: the copy goes to the Invoker and back.
+   function units_callback_copy_problem(this, goal) result(problem)
+      class(PhysicalUnitsCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      character(:), allocatable :: problem
+
+      type(UDUNITS_Converter) :: forward, back
+      integer :: status_forward, status_back
+
+      problem = ''
+      select type (goal)
+      class is (PhysicalUnitsCharacteristic)
+         call UDUNITS_GetConverter(forward, from=this%get_units(), to=goal%get_units(), rc=status_forward)
+         call UDUNITS_GetConverter(back, from=goal%get_units(), to=this%get_units(), rc=status_back)
+         if (status_forward /= 0 .or. status_back /= 0) then
+            problem = "the units '" // this%get_units() // "' and '" // goal%get_units() // "' cannot be converted"
+         end if
+      class default
+         problem = 'the goal is not a units characteristic'
+      end select
+   end function units_callback_copy_problem
 
    ! Read through accessor for symmetry with get_signature.
    subroutine units_build_transform(this, goal, transformer, rc)

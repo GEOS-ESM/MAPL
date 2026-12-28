@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a callback member whose units differ from the unit the
+  contract states is now converted instead of failing at connect. The Invoker
+  gets a per-Invoker copy of the member in the contract's unit; MAPL converts
+  from the owner after the Handler's `get` and back to the owner before the
+  Handler's `put`. Without a stated unit, or with matching units, the Invoker
+  still works in place with no copy. Members on another grid, FieldBundle
+  members and other differences stay fatal at connect.
 - MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
   default for every new hierarchy, a root component's own `graph_mode` key in
   its hconfig overrides it for that hierarchy, and a child that asks for a

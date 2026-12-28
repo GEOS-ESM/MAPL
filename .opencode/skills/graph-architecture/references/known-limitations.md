@@ -130,3 +130,4 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 - Legacy retirement (`registry/`, `specs/*Aspect`, legacy `transforms/`)
   is not started. Its graph-side prerequisites in roadmap §20.4.11 (3b2,
   7a, 7b, 7c, 12, 13) have all landed.
+- Callbacks: only a units difference is converted (a per-Invoker copy, Field members only, one conversion step covering all differing kinds). A geometry difference, a vertical grid or level-count difference, a differing FieldBundle member and a non-R4/R8 backing Field are not converted; the bridge objects are not freed at teardown. See `docs/graph/callbacks.md`.

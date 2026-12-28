@@ -49,9 +49,9 @@ Every rule was checked against the source when the page was written; the rules a
    - *Follow-up:* an issue to make connect and freeze failures fatal in `graph` mode (to be written after #5594 merges).
 
 6. **Callbacks work on one grid today; the target is different grids.**
-   *Today:* a callback works in place on the Handler's Fields.
+   *Today:* a callback works in place on the Handler's Fields, or, when the Handler's units differ from a unit the contract states, on a converted copy that MAPL keeps in step with the owner around each method (Handler's `get` first, then owner to copy; copy to owner first, then the Handler's `put`).
    A geometry difference between the Invoker and the Handler's Fields is a named, fatal error, never a silent wrong answer.
-   So is a unit difference, when the contract states a concrete unit (an undeclared or `$` placeholder unit is not compared).
+   So is a unit difference that cannot be converted, or a differing member that is not a Field (an undeclared or `$` placeholder unit is not compared).
    *Target (owner, 2026-12-10):* callbacks work across grids; this limit is a gap, not a rule.
    The design for cross-grid callbacks (does the Handler receive the converted value, or hand back a difference) is still to be written.
    - *Kept when cross-grid arrives:* a mismatch the framework cannot convert stays a named error.

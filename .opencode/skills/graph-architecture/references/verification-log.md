@@ -52,3 +52,4 @@ paragraphs" or "the bundle-geom ownership paragraph" (status file; the member co
 `graphbuilder-integration.md`, and only the `BundleMemberSupport.F90` text is in `transforms-implementation.md`. The coverage table in
 `build-transform-coverage.md` condenses the former table's third column; the full cells are in
 `characteristic-details.md`.
+- 2026-12-28: callback copy path (`CallbackMemberBridge`, `check_callback_members_compatible`, `GraphBuilder_CallbackExecution_smod.F90`) written against the working tree of branch `wt/5653-slice1-units`; module-table, graphbuilder-integration and known-limitations updated.

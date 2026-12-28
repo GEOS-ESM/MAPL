@@ -20,7 +20,8 @@ its error messages mean, see the
 A callback is used in one of two ways, and a contract belongs to one of
 them.
 
-- **Offer data.** The Invoker works on the Handler's Fields in place. The
+- **Offer data.** The Invoker works on the Handler's Fields in place (or on a
+  converted copy, when the contract states another unit). The
   Handler's `get` and `put` are hooks: they make the Fields current before
   the Invoker reads them and take the result afterwards. The example is
   `turbulent_mixing` below.
@@ -106,8 +107,11 @@ iterator over its import (`begin_callback_collection`), optionally asks that
 every Handler be checked (`check_all`), then loops: `advance`, `current`
 (a handle on one Handler), `execute('get')`, read the attributes and Fields
 from the handle's State and mix the tracer **in place**, `execute('put')`.
-`execute` only runs the procedure the Handler attached. It moves no data,
-because the Invoker and the Handler share the same Field storage.
+`execute` runs the procedure the Handler attached. When the Invoker and the
+Handler share the same Field storage nothing else happens. When a member's
+units differ from the unit the contract states, `execute` also moves data
+between the owner's Field and the Invoker's copy (see
+[Execution](#execution-the-invoker-side)).
 
 **What MAPL checks, and when.**
 
@@ -116,7 +120,8 @@ because the Invoker and the Handler share the same Field storage.
    are checked against the contract (are the required members there, is each
    the right kind and dims). Then each member's grid is compared with the
    Invoker's, and, where the contract states a concrete unit for the argument,
-   the member's units with that unit.
+   the member's units with that unit. A difference MAPL can convert (units)
+   gives the Invoker a converted copy; any other difference is fatal.
 3. Before the first `execute` on a Handler's State (or at `check_all`), the
    *realized* State is checked: attribute values, allowed values, unknown
    keys, rules, weights, Field rank. This is lazy because a Handler sets its
@@ -129,7 +134,7 @@ runs on a coarser grid than the mixer, `INVOKER`. At step 2, the connect phase f
 log has one line:
 
 ```
-callback argument 'air_mass' of Handler 'OWNER_X/MIXING_CB' differs from Invoker 'INVOKER' in GEOMETRY; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)
+callback argument 'air_mass' of Handler 'OWNER_X/MIXING_CB' differs from Invoker 'INVOKER' in GEOMETRY; MAPL cannot convert that characteristic for a callback argument yet, so it must match the Invoker's (cross-grid callbacks are not supported yet)
 ```
 
 and the phase fails with one message per failed import:
@@ -141,7 +146,7 @@ GraphBuilder: callback import INVOKER:MIXING_CB: could not bind callback member 
 (The check walks arguments in name order and stops at the first difference,
 which is why `air_mass` is named and not `mixed_quantity`.) Nothing runs.
 Regridding between the two grids is not built; see
-[the same-grid limit](#the-same-grid-limit).
+[the grid limit](#the-grid-limit).
 
 The tests that run this whole example from YAML are in
 `gridcomps/callback_test/tests/Test_TurbulentMixingLifecycle.pf`, with the
@@ -257,13 +262,14 @@ compares versions.
 **Methods.** Each method maps argument names to an access (`in`, `out` or
 `inout`) and, optionally, options. The only option is `put_flavour` (`value`
 or `delta`). It is stored and returned, but nothing reads it yet: in the
-same-grid model the Invoker writes the member in place. Method names are the
+in-place model the Invoker writes the member directly. Method names are the
 interface's own (`get` and `put` are the convention, not built in). The
 registration file requires at least one method per contract. The access
-modes `in`, `out` and `inout` are informational today: nothing enforces them,
-and nothing stops a Handler's procedure from writing an `in` argument. They
-are what the later cross-grid wiring uses to decide which copies to make and
-which deltas to apply back to the owner.
+modes `in`, `out` and `inout` are not enforced: nothing stops a Handler's
+procedure from writing an `in` argument. When the Invoker works on a converted
+copy they decide which way data moves around the method (see Execution); in
+place they decide nothing. They will also decide which deltas go back to the
+owner for cross-grid callbacks.
 
 **Attributes.** Named values stored in Info under the shared namespace key
 `/MAPL/shared` (`INFO_SHARED_NAMESPACE` in `utils/MAPL_ESMF_InfoKeys.F90`)
@@ -591,9 +597,16 @@ declares a concrete unit (not a `$` placeholder), that unit
 `resolve_characteristics` against the member's descriptor. A kind present on
 one side only is not compared, so an interface that declares no unit compares
 only geometry, and the code names no characteristic kind itself. A
-difference fails connect with a message naming the argument, the Handler, the
-Invoker and the differing kinds (`GEOMETRY`, `PHYSICAL_UNITS`), ending
-"cross-grid/units callbacks are not supported yet". A member characteristic
+difference in a characteristic that can bridge a callback copy (units today:
+`StateItemCharacteristic%bridges_callback_copy`) is bound with a copy (see
+Execution); a difference in any other characteristic fails connect with a
+message naming the argument, the Handler, the Invoker and the differing kinds
+(`GEOMETRY`), ending "cross-grid callbacks are not supported yet". A member
+that is not a Field is fatal when it differs, with the differing kinds in the
+message; a matching FieldBundle member is used in place like any other. The code never names a kind: each
+differing characteristic builds its own Transforms
+(`build_transform_for_item`, owner to copy and copy to owner), and one
+conversion step must cover all differing kinds. A member characteristic
 still `DEFERRED` that the Invoker side also carries is fatal and the message
 names the kind (`still unresolved (DEFERRED) in GEOMETRY; the member must be
 resolved before callbacks bind`), and so is a conflict. Units compare as
@@ -657,7 +670,8 @@ name>`, unprefixed for `<self>`.
 
 ## Execution: the Invoker side
 
-The Invoker works **in place** on the server's own State.
+With nothing differing, the Invoker works **in place** on the server's own
+State.
 
 - It gets the server's composite `ESMF_State` (an `ESMF_NamedAlias` of it)
   from `%current()%get_state()` and reads and writes the members directly.
@@ -666,7 +680,60 @@ The Invoker works **in place** on the server's own State.
   edge whose target is a member, and there is no per-method put network.
 - `%execute(method)` runs only the procedure the server attached to its
   State. Data moves because the Invoker and the server touch the same
-  storage, not because anything is pulled or copied.
+  storage, not because anything is pulled or copied. No copy Field, copy
+  State or Transform is allocated.
+
+**When a member's units differ from the contract's stated unit** (the Invoker
+works in the contract's unit), the Invoker is given its own copy State
+instead, built once on first use (`CallbackMemberBridge`):
+
+- `%get_state()` returns a per-Invoker State whose differing argument is a
+  converted copy Field (a clone of the owner's, carrying the Invoker's
+  units) and whose other members are aliases of the Handler's. The State's
+  Info is copied, so `MAPL_CallbackGetAttribute` still reads the contract
+  attributes and Field attributes carry over.
+- The Handler's attached procedure still runs on the Handler's own State, so
+  it sees the owner's Fields, never the copy.
+- Order per method, by the argument's access mode: an `in` or `inout`
+  argument is sent back first (copy to owner, by the Transform the differing
+  characteristic built), then the Handler's procedure runs, then an `out` or
+  `inout` argument is refreshed (owner to copy). So `get` (`out`) runs the
+  Handler's procedure and then converts into the copy; `put` (`in`) converts
+  the Invoker's values into the owner and then runs the Handler's procedure,
+  which sees them. A method that only reads an argument does not copy back,
+  and one that only writes it does not copy to the owner.
+- **First use.** The copy is filled from the owner once, when the copy State
+  is built (the first `%get_state()` or `%execute()`), before the Invoker can
+  see or write it. So a `put` or `inout` call with no earlier `get` sends the
+  owner's own values back (a round trip, equal to round-off), and an Invoker
+  that writes the copy it got from `%get_state()` and calls `put` without a
+  `get` has its data reach the owner: nothing refills the copy over it.
+  `MAPL_NOOP_METHOD` still has the transforms run around it.
+- **Metadata.** After each method the declared State-scoped scalar attributes
+  and call scalars are copied from the Handler's State to the copy State, and
+  each copy Field's Info is refreshed from its owner Field (the copy's own
+  units are written again on top). Before each method the declared call
+  scalars are copied from the copy State to the Handler's State, so
+  `MAPL_CallbackSetScalar` on the copy reaches the Handler's procedure. The
+  copies use the `MAPL_InfoGet/SetShared` facade; the Field Info refresh uses
+  ESMF's Info update (no facade copies a Field's whole Info). List-valued
+  attributes and member-scoped attributes on a State member are not carried
+  after the copy State is built.
+- **Missing values.** The unit conversion keeps an undefined cell undefined
+  (`MAPL_UNDEFINED_REAL`/`_REAL64`) in both directions. This applies to every
+  use of that Transform, including ordinary connections.
+- **Checked at connect.** Units that cannot be converted in both directions
+  (a length and a time) fail at connect, naming the argument, the Handler, the
+  Invoker, the kind and the reason, through the characteristic's own
+  `callback_copy_problem`. A backing Field that is not R4 or R8 is not known at
+  connect; it fails when the copy is built (first `%get_state()` or
+  `%execute()`), before the Handler's procedure runs, with a named error.
+- Each Invoker has its own copy (its own collection, bindings and bridge),
+  so two Invokers (or two get/put cycles) compose one after another.
+- The Transforms are driven directly (`Transform%compute` on the two Fields),
+  not through the forward network; the bridge is not a graph edge.
+- Only Field members are bridged. The copy is a Field of the owner's shape on
+  the owner's grid with the Invoker's units.
 
 `begin_callback_collection(this, import_short_name, rc)`
 (`GraphBuilder_CallbackExecution_smod.F90`) is the entry point: given the
@@ -722,8 +789,7 @@ attached methods: get, putt. If the Handler has no work to do in 'put', attach
 MAPL_NOOP_METHOD.` A Handler with no work to do in a method explicitly
 attaches `MAPL_NOOP_METHOD` (exported by `StateAddMethod.F90` and available
 through `use MAPL`); the Invoker still calls the method. Attached names the
-contract does not declare are not rejected. MAPL transforms around the call
-are not built yet, so today the call runs only what the Handler attached.
+contract does not declare are not rejected.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so
@@ -735,27 +801,27 @@ in an error default. The framework cannot enforce it, but a typo or a new
 allowed value must never fall through silently. The test Invoker follows it
 (`TurbulentMixingStep.F90`).
 
-## The same-grid limit
+## The grid limit
 
-This version supports one case, the known GEOS use: every member is on the
-Invoker's grid and, where the contract states a concrete unit for the
-argument, in exactly that unit (the Invoker contributes only its geometry to
-the comparison). The compatibility check above makes that a rule, not an assumption: a
-member on another grid or in other units is a fatal error at connect, with
-the message quoted in the overview. Nothing regrids or converts silently: the
-known use needs neither, and a silent conversion hides a configuration
-error. `provides:`/`receives:` are rejected at parse time.
+Members must be on the Invoker's grid. The compatibility check above makes
+that a rule, not an assumption: a member on another grid is a fatal error at
+connect, with the message quoted in the overview. Units differences are
+converted (see Execution), but nothing regrids: a geometry difference stays
+fatal, because `GEOMETRY` does not opt in to `bridges_callback_copy`. Vertical
+regridding is unavailable, and the level count is not compared at all (a
+vertical grid is not in the compatibility probe), so a member with another
+level count is not caught by this check. `provides:`/`receives:` are rejected at parse time.
 
-The later design for cross-grid and cross-units callbacks is to give the
-Invoker its own copy on its own grid, filled and drained by per-method
-networks whose last transform writes into the owner's Field. The data model
-leaves room for it (members own their storage, no edge goes into a member),
-and the same `resolve_characteristics` call would decide whether a copy is
-needed. The transforms for it exist and are tested stand-alone, but nothing
-wires them: `SnapshotTransform`, `WeightedDeltaBackTransform` (a mass-weighted
-delta applied to the owner's Field) and `ConservativeColumnFillTransform`
-(refills negative columns from `max(c, 0)` with a fill diagnostic, enabled by
-the `non_negative: {fill: column}` item key).
+The later design for cross-grid callbacks reuses the same copy and the same
+`resolve_characteristics` decision, with the owner-to-copy step a snapshot
+after regrid and the copy-to-owner step a mass-weighted delta applied to the
+owner's Field. The transforms exist and are tested stand-alone but nothing
+wires them: `SnapshotTransform`, `WeightedDeltaBackTransform` and
+`ConservativeColumnFillTransform` (refills negative columns from `max(c, 0)`
+with a fill diagnostic, enabled by the `non_negative: {fill: column}` item
+key). Two Invokers composing sequentially needs no fence today; concurrent
+components would need one (an open `get` between two Invokers on a delta
+path would see a stale snapshot).
 
 ## Handler / Invoker as terms
 
@@ -895,10 +961,11 @@ tests in `gridcomps/callback_test/tests/`.
 
 ## What is not built yet
 
-- **Cross-grid and cross-units callbacks** (an Invoker-side copy with
-  regrid, delta-back and column fill wired in; `put_flavour` consumed). The
-  budget closure and column fill on other grids wait with it. See the
-  same-grid limit.
+- **Cross-grid callbacks** (the copy path exists for units; regrid,
+  delta-back and column fill are not wired, and `put_flavour` is not
+  consumed). The budget closure and column fill on other grids wait with it.
+  See the grid limit. A member that is a FieldBundle, or a difference needing
+  more than one conversion step, is still fatal.
 - **A match-count option on a callback import** (`>= 0` default, `>= 1`,
   `== 1`), for an empty template or plain-name match.
 - **A dedicated high-level Fortran API for declaring a Handler's callback-State members**
@@ -910,7 +977,8 @@ tests in `gridcomps/callback_test/tests/`.
   counts, bounds, budget identity).
 - **Pairings across two grids and failing setups end to end** (the rest of
   the `toy_scaling` first slice). `scale_field` covers the same-grid case
-  with real Handler and Invoker components; `toy_scaling` itself exists as a
+  with real Handler and Invoker components (`bridge_probe`, test-only, covers
+  a units difference); `toy_scaling` itself exists as a
   registered contract and in unit tests only.
 - **An argument's `typekind` cannot be declared or checked.** An R4 member
   passes where the Invoker expects R8 and fails only at pointer access; a

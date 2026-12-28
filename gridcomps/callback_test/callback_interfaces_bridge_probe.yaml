@@ -1,0 +1,56 @@
+# Test-only contracts for converted callback copies (BridgeProbeHandler.F90,
+# BridgeProbeInvoker.F90). bridge_probe states a concrete unit for its one
+# argument, so a Handler whose field is in another unit gets a converted copy
+# on the Invoker side. bridge_probe_plain states none, so the Invoker works in
+# place. get refreshes the Invoker's view, put hands the Invoker's values back.
+#
+# Keep unique keys within an entry: a duplicate scalar key is not
+# detected by the loader.
+bridge_probe:
+  version: 1
+  summary: get and put one field in a stated unit
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+      units: kg kg-1
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout
+  attributes:
+    mix_like:
+      type: string
+      scope: state
+      default: heat
+  call_scalars:
+    request:
+      type: integer
+      written_by: invoker
+
+bridge_probe_plain:
+  version: 1
+  summary: get and put one field in the owner's unit
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout
+  attributes:
+    mix_like:
+      type: string
+      scope: state
+      default: heat
+  call_scalars:
+    request:
+      type: integer
+      written_by: invoker

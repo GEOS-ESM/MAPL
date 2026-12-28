@@ -8,6 +8,9 @@
 ! Invoker's interface (once per State).
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackExecution_smod
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_CallbackMemberBridge_mod, only: CallbackMemberBridge
+   use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
+   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, CallbackMethodSpecMapIterator, operator(/=)
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
    use mapl_InfoUtilities_mod, only: MAPL_InfoGetCallbackHandler, MAPL_InfoIsCallbackChecked, &
         MAPL_InfoSetCallbackChecked
@@ -160,9 +163,44 @@ contains
       handle%member_qualified_name = name
       handle%member_state = member_payload%get_state(_RC)
       handle%interface_id = this%interface_id
+      handle%bridge => find_member_bridge(this%collection_node, name, this%interface_id, _RC)
 
       _RETURN(_SUCCESS)
    end function member_handle_at
+
+   ! The copy bridge of one matched member: every method binding of a member
+   ! shares it, so the first declared method's binding finds it. Null when the
+   ! member is used in place.
+   function find_member_bridge(collection_node, member_name, interface_id, rc) result(bridge)
+      class(StateItemNode), intent(in) :: collection_node
+      character(*), intent(in) :: member_name
+      type(CallbackInterfaceId), intent(in) :: interface_id
+      integer, optional, intent(out) :: rc
+      type(CallbackMemberBridge), pointer :: bridge
+
+      integer :: status
+      type(CallbackInterface) :: iface
+      type(CallbackMethodSpecMap), target :: methods
+      type(CallbackMethodSpecMapIterator) :: method_iter
+      type(CallbackMethodBinding), pointer :: binding
+
+      bridge => null()
+      if (.not. interface_id%is_valid()) then
+         _RETURN(_SUCCESS)
+      end if
+
+      iface = get_callback_interface(interface_id, _RC)
+      methods = iface%get_methods()
+      method_iter = methods%ftn_begin()
+      if (method_iter /= methods%ftn_end()) then
+         call method_iter%next()
+         binding => collection_node%get_callback_method_binding( &
+              callback_method_binding_key(member_name, method_iter%first()))
+         if (associated(binding)) bridge => binding%bridge
+      end if
+
+      _RETURN(_SUCCESS)
+   end function find_member_bridge
 
    ! Checks every member of the collection that has not been checked yet,
    ! whatever the iterator's position, and fails once with the reports of
@@ -265,9 +303,10 @@ contains
       character(*), intent(in) :: method
       integer, optional, intent(out) :: rc
 
-      integer :: status
+      integer :: status, i
       character(:), allocatable :: key, msg
       type(CallbackMethodBinding), pointer :: binding
+      type(ESMF_State) :: owner_state
 
       _ASSERT(associated(this%collection_node), 'CallbackMemberHandle: execute() called on an invalid handle')
 
@@ -279,7 +318,21 @@ contains
 
       call this%check_conformance(_RC)
 
-      call invoke_callback_method(this%graph, binding, _RC)
+      if (associated(this%bridge)) then
+         owner_state = this%member_state
+         call this%bridge%realize(owner_state, _RC)
+         call this%bridge%before_method(owner_state, _RC)
+         do i = 1, size(binding%step_index)
+            if (binding%step_back(i)) call this%bridge%run_back(binding%step_index(i), _RC)
+         end do
+         call invoke_callback_method(this%graph, binding, _RC)
+         do i = 1, size(binding%step_index)
+            if (binding%step_forward(i)) call this%bridge%run_forward(binding%step_index(i), _RC)
+         end do
+         call this%bridge%after_method(owner_state, _RC)
+      else
+         call invoke_callback_method(this%graph, binding, _RC)
+      end if
 
       _RETURN(_SUCCESS)
    end subroutine callback_member_handle_execute
@@ -289,9 +342,18 @@ contains
       integer, optional, intent(out) :: rc
       type(ESMF_State) :: state
 
+      integer :: status
+      type(ESMF_State) :: owner_state
+
       _ASSERT(associated(this%collection_node), 'CallbackMemberHandle: get_state() called on an invalid handle')
 
-      state = this%member_state
+      if (associated(this%bridge)) then
+         owner_state = this%member_state
+         call this%bridge%realize(owner_state, _RC)
+         state = this%bridge%get_state()
+      else
+         state = this%member_state
+      end if
 
       _RETURN(_SUCCESS)
    end function callback_member_handle_get_state

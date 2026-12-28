@@ -132,6 +132,7 @@ target_sources(MAPL.generic PRIVATE
   callback/CallbackRegistrationLoader.F90
   containers/CallbackMethodAttachmentMap.F90
   callback/CallbackStateBinding.F90
+  callback/CallbackMemberBridge.F90
   callback/CallbackMethodBinding.F90
   containers/CallbackMethodBindingMap.F90
   callback/CallbackContractViolation.F90

@@ -62,6 +62,7 @@ module mapl_GraphBuilder_mod
    use mapl_CallbackInterface_mod, only: CallbackInterface
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId, operator(==)
    use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface, get_callback_interface_name
+   use mapl_CallbackMemberBridge_mod, only: CallbackMemberBridge
    use mapl_CallbackMethodBinding_mod, only: CallbackMethodBinding
    use mapl_CallbackStateBinding_mod, only: CallbackStateBinding
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap
@@ -348,6 +349,9 @@ module mapl_GraphBuilder_mod
       class(StateItemNode), pointer :: collection_node => null()
       character(:), allocatable :: member_qualified_name
       type(ESMF_State) :: member_state
+      ! Set when the member differs in a convertible characteristic: get_state
+      ! then returns the per-Invoker copy State instead of member_state.
+      type(CallbackMemberBridge), pointer :: bridge => null()
       ! The interface the Invoker's import declares: what a later
       ! conformance check compares the handed State against.
       type(CallbackInterfaceId) :: interface_id
