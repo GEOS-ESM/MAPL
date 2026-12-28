@@ -31,7 +31,7 @@ edge that carries data toward a consumer before the consumer runs
 collection edges, geometry edges) goes into it, whichever component's declaration produced the
 edge. A `ComponentGraph` has no default network of its own; it owns only
 the *write-back* networks it creates (the return edge of an inout
-borrower). A pull never follows a write-back network.
+borrower). An ordinary pull never follows a write-back network. A callback's *put network* (one per Invoker import and matched Handler State) is the one write-back network MAPL pulls, inside `execute` (`15-callbacks.md` §15.10, INVARIANTS rule 15). Each pull walks exactly one network. The put network is the design (owner, 2026-12-28) and is not built yet.
 
 **REQ-DEP-004.** Each individual `DependencyNetwork` MUST be acyclic. The
 forward network is acyclic across the whole hierarchy. The union of the
@@ -40,8 +40,7 @@ forward network and a write-back network MAY be cyclic.
 **Rationale (inout, re-evaluated):** the forward edge into an inout
 borrower lives in the forward network; the return edge back to the lender
 lives in a write-back network. Their union is cyclic; each is individually
-acyclic. A callback has no write-back network: the Invoker works on the
-Handler's State in place. Per-component forward networks were dropped
+acyclic. A callback's put network is another such return path: its edge into the owner's item is legal although that item also has a forward producer, because the one-producer rule is per network. (Today a callback has no put network: the Invoker works on the Handler's State in place.) Per-component forward networks were dropped
 because they split one data path across networks (an edge declared by a
 grandparent was invisible to a pull through the parent's network) and
 duplicated reusable chains per declaring component — see `15-callbacks.md` §15.10.
