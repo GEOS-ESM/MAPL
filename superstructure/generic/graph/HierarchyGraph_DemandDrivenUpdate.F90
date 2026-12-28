@@ -7,7 +7,7 @@
 ! components. mapl_GraphExport_mod, by contrast, is a separate module so it
 ! sees only the public query API.
 !
-! update(this, node_id, rc, network_id): ensure this node's value is current,
+! update(this, node_id, unusable, network_id, rc): ensure the value is current,
 ! following exactly one network: the hierarchy's forward network unless the
 ! caller names another (a callback's put network). The result does not depend
 ! on which graph asks. Dispatches on the node's dynamic kind:
@@ -67,11 +67,13 @@ contains
    ! a post-order DFS over the predecessor DAG (make_update_frame() discovers
    ! predecessors) and each node's own non-recursive work
    ! (finish_update_frame()/finish_transform()).
-   module subroutine hgraph_update_item(this, node_id, rc, network_id)
+   module subroutine hgraph_update_item(this, node_id, unusable, &
+        network_id, rc)
       class(HierarchyGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: node_id
-      integer, optional, intent(out) :: rc
+      class(KeywordEnforcer), optional, intent(in) :: unusable
       type(DependencyNetworkId), optional, intent(in) :: network_id
+      integer, optional, intent(out) :: rc
 
       type(DependencyNetworkId) :: pulled_id
       type(DependencyNetwork), pointer :: network
@@ -81,6 +83,7 @@ contains
       integer :: top
       integer :: status
 
+      _UNUSED_DUMMY(unusable)
       pulled_id = this%get_forward_network_id()
       if (present(network_id)) pulled_id = network_id
       network => this%get_network(pulled_id)

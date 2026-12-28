@@ -83,7 +83,7 @@ owned and keyed by `DependencyNetworkId` inside the shared `HierarchyGraph`
 A put network is an ordinary network made with
 `ComponentGraph%create_network`, and only that graph may add edges and port
 bindings to it. It is pulled by name:
-`graph%update(item, rc, network_id=put_id)`. Its last step may write an item
+`graph%update(item, network_id=put_id, rc=status)`. Its last step may write an item
 that has a forward producer, and several put networks may write one item,
 because producer uniqueness is per network. A pull skips a transform whose
 inputs have not changed, so code that writes an item through a pointer must
@@ -98,7 +98,7 @@ input port with no edge unless its item is downstream of the transform.
 
 ### Target chains
 
-`find_or_build_extension_chain(..., target_node_id=)` builds a private chain
+`find_or_build_extension_chain(..., target_node_id=, rc=)` builds a private chain
 from the source item that ends on an existing `StateItemNode` instead of a new
 extension item. The target must exist, be a `StateItemNode`, and differ from
 the source; any of these failing returns an error before nodes or edges are

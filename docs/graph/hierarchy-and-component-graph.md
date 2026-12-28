@@ -134,7 +134,7 @@ re-add is a no-op.
 Implemented on `HierarchyGraph` in the submodule
 `HierarchyGraph_DemandDrivenUpdate.F90` (split out purely for file
 size); `ComponentGraph%update` forwards to it.
-`update(node_id, rc, network_id)`: "ensure this node's value is current."
+`update(node_id, unusable, network_id, rc)`: "ensure this node's value is current."
 It walks exactly one network: the hierarchy's forward network, unless
 `network_id` names another (see "Put networks and in-place inputs" in
 `dependency-network.md`). Dispatches on dynamic node kind:
