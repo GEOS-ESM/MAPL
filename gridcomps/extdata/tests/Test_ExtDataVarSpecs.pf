@@ -8,6 +8,7 @@ module Test_ExtDataVarSpecs
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_DeferredCharacteristics_mod
    use esmf
    implicit none
 
@@ -80,7 +81,7 @@ contains
          var_spec => spec%var_specs%of(i)
          if (var_spec%short_name /= name) cycle
          marker = 0
-         if (var_spec%ungridded_dims_deferred) marker = 1
+         if (var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS)) marker = 1
       end do
    end function marker_of
 

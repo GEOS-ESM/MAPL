@@ -3,6 +3,7 @@
 module mapl_StatisticsGridComp_mod
 
    use MAPL
+   use mapl_StatisticsDeferred_mod
    use ESMF
    ! local modules
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_MIRROR
@@ -95,23 +96,23 @@ contains
       select case (action)
       case ('average')
          call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, name, itemtype=item_type, &
-              typekind_deferred=.true., _RC)
+              deferred=typekind_deferred_set(), _RC)
          call advertise_time_average_internal_fields(gridcomp, name, item_type, _RC)
       case ('min')
          call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, name, itemtype=item_type, &
-              typekind_deferred=.true., _RC)
+              deferred=typekind_deferred_set(), _RC)
          call advertise_time_min_internal_fields(gridcomp, name, item_type, _RC)
       case ('max')
          call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, name, itemtype=item_type, &
-              typekind_deferred=.true., _RC)
+              deferred=typekind_deferred_set(), _RC)
          call advertise_time_max_internal_fields(gridcomp, name, item_type, _RC)
       case ('accumulate')
          call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, name, itemtype=item_type, &
-              typekind_deferred=.true., _RC)
+              deferred=typekind_deferred_set(), _RC)
          call advertise_time_accumulate_internal_fields(gridcomp, name, item_type, _RC)
       case ('variance')
          call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, name, itemtype=item_type, &
-              typekind_deferred=.true., _RC)
+              deferred=typekind_deferred_set(), _RC)
          call get_variance_algorithm(hconfig, algorithm, _RC)
          call advertise_time_variance_internal_fields(gridcomp, name, item_type, algorithm, _RC)
       case default

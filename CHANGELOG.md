@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `get_fortran_comm` (`MAPLPy_Get_Comm`) to `MAPL_PythonBridge` to retrieve the ESMF VM MPI communicator (#5642, ported from #5447).
 - Added CF `time_bnds` (and fixed `hour`/`minute` swap and integer day division) in `apps/forcing_converter/` (#5642, ported from #5643).
 - MAPL3G graph mode: a typekind can be marked deferred
-  (`typekind_deferred=.true.` on `MAPL_GridCompAddSpec`) on a plain export or
+  (`deferred=MAPL_DeferredCharacteristics([MAPL_DEFERRED_TYPEKIND])`
+  on `MAPL_GridCompAddSpec`) on a plain export or
   an internal, so the graph takes the typekind the component records on the
   item in its own phase. The statistics components use it for their
   internals and exports, which fixes the typekind mismatch of
@@ -198,6 +199,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MAPL3G: the explicit deferred markers on `MAPL_GridCompAddSpec` are now one
+  optional `deferred=` argument holding a `MAPL_DeferredCharacteristics` set
+  (kinds `MAPL_DEFERRED_UNGRIDDED_DIMS`, `_TYPEKIND`, `_VERTICAL_GRID`,
+  `_VERTICAL_STAGGER`, `_VERTICAL_ALIGNMENT`). The five separate `*_deferred`
+  logical arguments and the matching `VariableSpec` fields are removed. The
+  YAML keys are unchanged.
 - Modified  GEMV_r4 in FieldBLAS.F90 to do the matmul multiplication in R8. This achieves zero-diff with MAPL2	
 - Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,
