@@ -11,6 +11,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
+   use mapl_ExtensionMaterialization_mod, only: is_passthrough_node
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
@@ -20,7 +21,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator, operator(/=)
    use mapl_ExpressionTransform_mod, only: ExpressionTransform
    use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain
-   use mapl_StateItemDescriptor_mod, only: resolve_descriptors, &
+   use mapl_StateItemDescriptor_mod, only: StateItemDescriptor, &
+        resolve_descriptors, &
         resolve_characteristics
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
         CHARACTERISTIC_STATUS_DEFERRED, CHARACTERISTIC_STATUS_SPECIFIED, &
@@ -198,6 +200,24 @@ contains
       _RETURN(_SUCCESS)
    end subroutine activate_item
 
+   ! True when both nodes are STATE items and exactly one is plain: wiring a
+   ! plain STATE to a composite STATE would replace the composite's payload.
+   logical function plain_composite_state_mismatch(export_node, import_node) &
+        result(mismatch)
+      class(StateItemNode), target, intent(in) :: export_node
+      class(StateItemNode), target, intent(in) :: import_node
+
+      type(StateItemDescriptor), pointer :: export_item, import_item
+
+      export_item => export_node%get_descriptor()
+      import_item => import_node%get_descriptor()
+      mismatch = .false.
+      if (export_item%get_declared_item_type() /= ESMF_STATEITEM_STATE) return
+      if (import_item%get_declared_item_type() /= ESMF_STATEITEM_STATE) return
+      mismatch = is_passthrough_node(export_node) .neqv. &
+           is_passthrough_node(import_node)
+   end function plain_composite_state_mismatch
+
    ! Mirrors MatchConnection%activate() (connection/MatchConnection.F90):
    ! filter the destination's imports against the declared pattern, then for
    ! each match require an EXACT-name export on the source side (both
@@ -372,6 +392,12 @@ contains
          import_item => mutable_descriptor(dst_graph, import_node_id, _RC)
          ! Wired by service_port_connect instead, with no edge.
          if (service_port_owns_pair(export_item, import_item)) then
+            _RETURN(_SUCCESS)
+         end if
+         if (plain_composite_state_mismatch(export_node, dst_node)) then
+            call push_entry(conflicts, dst_pt, dst_node, &
+                 'incompatible ITEM_SHAPE: export and import are not both ' // &
+                 'plain STATE items')
             _RETURN(_SUCCESS)
          end if
          ! An EXPRESSION export is a placeholder: the consumer is connected to

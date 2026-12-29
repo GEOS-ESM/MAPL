@@ -3,6 +3,7 @@ set(MODULE_DIRECTORY "${esma_include}/callback_test_gridcomp.tests")
 set (test_srcs
   Test_ConfigurableCallbackHandler.pf
   Test_MockTracerOwners.pf
+  Test_BridgeProbeLifecycle.pf
   Test_ScaleFieldLifecycle.pf
   Test_TurbulentMixingLifecycle.pf
   Test_TurbulentMixingRegistration.pf
@@ -18,6 +19,11 @@ configure_file(
   callback_interfaces_geos.yaml COPYONLY
 )
 
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../callback_interfaces_bridge_probe.yaml
+  callback_interfaces_bridge_probe.yaml COPYONLY
+)
+
 # The scale_field example contract is test-only and is not part of the
 # GEOS test copy above.
 configure_file(
@@ -29,6 +35,23 @@ configure_file(
 # relative path (MockTracerOwner and TurbulentMixingTestInvoker in the
 # callback_test_gridcomp library, found through the library path below).
 set(lifecycle_files
+  bridge_owner.yaml
+  bridge_owner_any.yaml
+  bridge_owner_kgkg.yaml
+  bridge_owner_bad.yaml
+  bridge_owner_plain.yaml
+  bridge_owner_undef.yaml
+  bridge_invoker_bad.yaml
+  bridge_invoker_milli.yaml
+  bridge_invoker_plain.yaml
+  bridge_invoker_units.yaml
+  cap_bridge_bad.yaml
+  cap_bridge_kgkg.yaml
+  cap_bridge_plain.yaml
+  cap_bridge_same2.yaml
+  cap_bridge_two.yaml
+  cap_bridge_undef.yaml
+  cap_bridge_units.yaml
   cap_one_owner.yaml
   cap_one_owner_two_invokers.yaml
   cap_one_owner_unattached.yaml

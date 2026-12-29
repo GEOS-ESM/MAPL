@@ -8,7 +8,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
    use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_comms_mod, only: am_i_root
    use mapl_ExtensionMaterialization_mod, only: create_field_extension, &
-        create_bundle_extension
+        create_bundle_extension, create_passthrough_extension
+   use mapl_ItemClassPredicates_mod, only: is_graph_passthrough_class
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
    use pflogger, only: Logger
@@ -41,7 +42,8 @@ contains
             var_spec => iter%of()
             call warn_if_callback_unwired(this, graph, var_spec)
             call advertise_one(graph, var_spec, &
-                 this%graph_mode() /= GRAPH_MODE_REGISTRY, _RC)
+                 this%graph_mode() /= GRAPH_MODE_REGISTRY, &
+                 this%graph_populates_user_states(), _RC)
          end do
       end associate
 
@@ -95,10 +97,12 @@ contains
    ! no error is raised. Not declared `recursive`: advertise_single never
    ! calls back into advertise_one, so each expansion's own advertise
    ! work runs in this same stack frame, one call at a time.
-   module subroutine advertise_one(graph, var_spec, create_fields, rc)
+   module subroutine advertise_one(graph, var_spec, create_fields, &
+        create_passthrough, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       logical, intent(in) :: create_fields
+      logical, intent(in) :: create_passthrough
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -120,21 +124,25 @@ contains
          do i = 1, n
             clone = var_spec%expand_template_member(template_member_name, &
                  trim(matched_names(i)), _RC)
-            call advertise_single(graph, clone, create_fields, _RC)
+            call advertise_single(graph, clone, create_fields, &
+                 create_passthrough, _RC)
          end do
          _RETURN(_SUCCESS)
       end if
 
-      call advertise_single(graph, var_spec, create_fields, _RC)
+      call advertise_single(graph, var_spec, create_fields, &
+           create_passthrough, _RC)
       _RETURN(_SUCCESS)
    end subroutine advertise_one
 
    ! One StateItemNode for one already-concrete item (a plain declaration,
    ! or one template expansion built by advertise_one above).
-   subroutine advertise_single(graph, var_spec, create_fields, rc)
+   subroutine advertise_single(graph, var_spec, create_fields, &
+        create_passthrough, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       logical, intent(in) :: create_fields
+      logical, intent(in) :: create_passthrough
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -223,6 +231,13 @@ contains
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
                     back=.true.)+1:)
                call service_port_create_bundle(graph, id, leaf, _RC)
+            else if (create_passthrough .and. is_graph_passthrough_class( &
+                 descriptor%get_declared_item_type())) then
+               ! Only where the graph fills the user states: elsewhere
+               ! nothing would free the placeholder.
+               leaf = var_spec%short_name(index(var_spec%short_name, '/', &
+                    back=.true.)+1:)
+               call create_passthrough_extension(graph, id, leaf, _RC)
             end if
          end if
       class default

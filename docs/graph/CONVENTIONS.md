@@ -197,6 +197,18 @@ read-only through a helper with exported key constants.
   report. Do not invent workarounds.
 - If the plan and the source disagree: stop and report.
 
+## 7a. CHANGELOG.md entries
+
+- End every entry with its PR number in the form `(#N)`, before the final
+  period. Add it in a follow-up commit once the PR is open, or before the
+  merge; an entry without it is incomplete.
+- Keep the entry to one or two plain sentences by default; longer is fine
+  when search keywords warrant it. Name the user-visible keys, options,
+  procedures and error behaviors a reader would search for. The full detail
+  belongs in the PR description, not in `CHANGELOG.md`.
+- Do not put design rationale, test lists or file-by-file accounting in an
+  entry.
+
 ## 8. Documentation upkeep
 
 - The skill `graph-architecture` (`.opencode/skills/graph-architecture/`)

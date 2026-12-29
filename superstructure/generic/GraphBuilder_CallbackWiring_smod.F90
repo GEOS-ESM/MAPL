@@ -4,13 +4,19 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use esmf, only: ESMF_StateCreate
-   use mapl_AccessSpec_mod, only: AccessSpec
+   use mapl_AccessSpec_mod, only: AccessSpec, MAPL_ACCESS_IN, MAPL_ACCESS_OUT, &
+        MAPL_ACCESS_INOUT, operator(==)
    use mapl_AccessSpecMap_mod, only: AccessSpecMap, AccessSpecMapIterator, operator(/=)
    use mapl_CallbackArgumentSpec_mod, only: CallbackArgumentSpec
    use mapl_CallbackArgumentSpecMap_mod, only: CallbackArgumentSpecMap, CallbackArgumentSpecMapIterator, operator(/=)
    use mapl_CallbackMethodSpec_mod, only: CallbackMethodSpec
    use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, CallbackMethodSpecMapIterator, operator(/=)
    use mapl_EsmfStateMethodInvoker_mod, only: EsmfStateMethodInvoker
+   use mapl_CallbackMethodBinding_mod, only: CallbackConvertedArgument
+   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain
+   use mapl_StateItemCharacteristic_mod, only: BUILD_TRANSFORM_UNSUPPORTED, &
+        BUILD_TRANSFORM_INCOMPATIBLE
+   use mapl_TransformBase_mod, only: TransformBase
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
@@ -649,20 +655,26 @@ contains
       _RETURN(_SUCCESS)
    end function build_callback_method_binding
 
-   ! Every bound member must share the Invoker's grid and, where the
-   ! interface declares a concrete unit, its units: the Invoker works on the
-   ! member in place, so nothing converts between them. Runs once per
-   ! matched member, before any method binding. The Invoker side is a probe
-   ! spec carrying only its geometry and that one unit, so the comparison
-   ! names no characteristic and an undeclared unit compares nothing.
+   ! Compares every bound member with the Invoker's side, once per matched
+   ! member, before any method binding. The Invoker side is a probe spec
+   ! carrying only its geometry and, where the interface declares a concrete
+   ! unit, that unit, so an undeclared unit compares nothing. A member that
+   ! agrees is used in place. A member that differs only in characteristics
+   ! that convert for callbacks gets a private forward chain to a new
+   ! Invoker item and, when some method hands it to the Handler, a put chain
+   ! back into the member (convert_callback_argument); it is appended to
+   ! `converted`. Any other difference is fatal, naming the characteristic.
    subroutine check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
-        state_binding, rc)
+        state_binding, converted, put_network_id, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       character(*), intent(in) :: src_component_name
       character(*), intent(in) :: caller_component_name
       type(QualifiedExportEntry), intent(in) :: entry
       type(CallbackInterface), intent(in) :: iface
       type(CallbackStateBinding), target, intent(in) :: state_binding
+      type(CallbackConvertedArgument), allocatable, &
+           intent(inout) :: converted(:)
+      type(DependencyNetworkId), intent(inout) :: put_network_id
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -676,7 +688,7 @@ contains
       type(NodeId), pointer :: member_id
       class(GraphNode), pointer :: member_node
       type(StateItemDescriptor), pointer :: member_descriptor
-      type(StateItemCharacteristicMap) :: member_map, caller_map
+      type(StateItemCharacteristicMap), pointer :: member_map, caller_map
       type(StateItemCharacteristicKind), allocatable :: mismatched(:), adopted(:), unresolved(:)
       character(:), allocatable :: conflict
       character(:), allocatable :: prefix, kinds, handler_name
@@ -724,11 +736,13 @@ contains
          ! Per-argument state: nothing carries over from the previous argument.
          block
             type(VariableSpec) :: probe
-            type(StateItemDescriptor) :: caller_descriptor
+            type(StateItemDescriptor), target :: caller_descriptor
 
             probe%state_intent = ESMF_STATEINTENT_IMPORT
             probe%short_name = argument_name
             probe%itemType = member_descriptor%get_declared_item_type()
+            ! A callback argument bundle is compared on units and geometry.
+            probe%is_declared_member = .true.
             if (caller_has_geom) then
                probe%geom = caller_geom
                if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id
@@ -744,8 +758,8 @@ contains
             end if
 
             call probe%make_compatibility_characteristics(caller_descriptor, _RC)
-            member_map = member_descriptor%get_characteristics()
-            caller_map = caller_descriptor%get_characteristics()
+            member_map => member_descriptor%get_characteristics_ptr()
+            caller_map => caller_descriptor%get_characteristics_ptr()
 
             waiting = .false.
             call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
@@ -755,12 +769,9 @@ contains
             prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
                  "' differs from Invoker '" // caller_component_name // "'"
             if (size(mismatched) > 0) then
-               kinds = ''
-               do i = 1, size(mismatched)
-                  if (i > 1) kinds = kinds // ', '
-                  kinds = kinds // mismatched(i)%to_string()
-               end do
-               _FAIL(prefix // ' in ' // kinds // "; a callback argument must share the Invoker's grid and units in this version (cross-grid/units callbacks are not supported yet)")
+               call check_callback_argument_convertible(iface, &
+                    member_descriptor, member_map, caller_map, &
+                    mismatched, prefix, _RC)
             end if
             _ASSERT(conflict == '', prefix // ': ' // conflict)
             if (waiting) then
@@ -773,11 +784,263 @@ contains
                end do
                _FAIL(prefix // ': still unresolved (DEFERRED) in ' // kinds // '; the member must be resolved before callbacks bind')
             end if
+            if (size(mismatched) > 0) then
+               call convert_callback_argument(graph, iface, argument_name, &
+                    member_id, member_map, caller_map, &
+                    mismatched, prefix, converted, put_network_id, _RC)
+            end if
          end block
       end do
 
       _RETURN(_SUCCESS)
    end subroutine check_callback_members_compatible
+
+   ! Fails, naming the reason, unless MAPL can convert this argument for the
+   ! Invoker. Every differing kind must opt in to callback conversion
+   ! (build_return_transform): today only units do. A pair that can never
+   ! convert, a member that is not a Field, and a contract with call scalars
+   ! (they are not copied between the two States) are errors too.
+   subroutine check_callback_argument_convertible(iface, member_descriptor, &
+        member_map, caller_map, mismatched, prefix, rc)
+      type(CallbackInterface), intent(in) :: iface
+      type(StateItemDescriptor), intent(in) :: member_descriptor
+      type(StateItemCharacteristicMap), target, intent(in) :: member_map, &
+           caller_map
+      type(StateItemCharacteristicKind), intent(in) :: mismatched(:)
+      character(*), intent(in) :: prefix
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      character(:), allocatable :: kinds, msg
+      class(StateItemCharacteristic), pointer :: member_char, caller_char
+      class(TransformBase), allocatable :: probe
+      logical :: is_field
+
+      kinds = ''
+      do i = 1, size(mismatched)
+         member_char => member_map%at(mismatched(i))
+         caller_char => caller_map%at(mismatched(i))
+         call caller_char%build_return_transform(member_char, caller_map, &
+              probe, status)
+         if (status == BUILD_TRANSFORM_UNSUPPORTED) then
+            if (len(kinds) > 0) kinds = kinds // ', '
+            kinds = kinds // mismatched(i)%to_string()
+         else if (status /= BUILD_TRANSFORM_INCOMPATIBLE) then
+            _VERIFY(status)
+         end if
+      end do
+      msg = prefix // ' in ' // kinds // &
+           '; MAPL cannot convert that characteristic for a callback ' // &
+           "argument yet, so it must match the Invoker's " // &
+           '(cross-grid callbacks are not supported yet)'
+      _ASSERT(len(kinds) == 0, msg)
+
+      do i = 1, size(mismatched)
+         member_char => member_map%at(mismatched(i))
+         caller_char => caller_map%at(mismatched(i))
+         call member_char%build_transform_for_item(caller_char, member_map, &
+              probe, status)
+         if (status == 0) then
+            call caller_char%build_return_transform(member_char, &
+                 caller_map, probe, status)
+         end if
+         msg = prefix // ' in ' // mismatched(i)%to_string() // &
+              ": the owner's " // member_char%get_signature() // &
+              " cannot be converted to the Invoker's " // &
+              caller_char%get_signature()
+         _ASSERT(status /= BUILD_TRANSFORM_INCOMPATIBLE, msg)
+         _VERIFY(status)
+      end do
+
+      msg = prefix // &
+           '; only a Field member can be converted for a callback argument'
+      is_field = member_descriptor%get_declared_item_type() == &
+           MAPL_STATEITEM_FIELD
+      _ASSERT(is_field, msg)
+
+      msg = prefix // &
+           '; the contract declares call scalars, and MAPL does not ' // &
+           "carry them between the Handler's State and the Invoker's " // &
+           'converted State'
+      _ASSERT(iface%num_call_scalars() == 0, msg)
+
+      _RETURN(_SUCCESS)
+   end subroutine check_callback_argument_convertible
+
+   ! Builds the conversion of one argument for the Invoker: a private
+   ! forward chain from the member to a new Invoker item and, when some method
+   ! hands the argument to the Handler, a put chain from that item back into
+   ! the member, in the member's put network (created by the first argument
+   ! that needs one). Both legs are one step: two chained return transforms
+   ! are not supported.
+   subroutine convert_callback_argument(graph, iface, argument_name, &
+        member_id, member_map, caller_map, mismatched, prefix, converted, &
+        put_network_id, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(CallbackInterface), intent(in) :: iface
+      character(*), intent(in) :: argument_name
+      type(NodeId), intent(in) :: member_id
+      type(StateItemCharacteristicMap), target, intent(in) :: member_map, &
+           caller_map
+      type(StateItemCharacteristicKind), intent(in) :: mismatched(:)
+      character(*), intent(in) :: prefix
+      type(CallbackConvertedArgument), allocatable, &
+           intent(inout) :: converted(:)
+      type(DependencyNetworkId), intent(inout) :: put_network_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(DependencyNetworkId) :: forward_id
+      type(NodeId) :: invoker_id, final_id
+      type(NodeId), allocatable :: steps(:)
+      character(:), allocatable :: unsupported, conflict, msg, one_step
+      class(GraphNode), pointer :: invoker_node
+      type(StateItemCharacteristicMap), pointer :: invoker_map
+      type(StateItemCharacteristicKind), allocatable :: back_mismatched(:), &
+           adopted(:)
+      type(CallbackConvertedArgument) :: argument
+
+      one_step = prefix // '; a callback argument that needs more than ' // &
+           'one conversion step is not supported yet'
+
+      forward_id = graph%get_forward_network_id(_RC)
+      call find_or_build_extension_chain(graph, forward_id, member_id, &
+           member_map, caller_map, mismatched, invoker_id, steps, &
+           unsupported, conflict=conflict, private_chain=.true., _RC)
+      msg = prefix // ': no conversion for ' // unsupported
+      _ASSERT(unsupported == '', msg)
+      _ASSERT(conflict == '', prefix // ': ' // conflict)
+      _ASSERT(size(steps) == 1, one_step)
+
+      if (iface%is_argument_returned(argument_name)) then
+         call check_one_return_per_item(graph, iface, member_id, converted, &
+              prefix, _RC)
+         if (.not. put_network_id%is_valid()) then
+            put_network_id = graph%create_network(_RC)
+         end if
+         invoker_node => graph%get_node(invoker_id)
+         msg = 'GraphBuilder: callback conversion - Invoker item not found'
+         _ASSERT(associated(invoker_node), msg)
+         select type (invoker_node)
+         class is (StateItemNode)
+            block
+               type(StateItemDescriptor), pointer :: invoker_descriptor
+               invoker_descriptor => invoker_node%get_descriptor()
+               invoker_map => invoker_descriptor%get_characteristics_ptr()
+            end block
+         class default
+            msg = 'GraphBuilder: callback conversion - ' // &
+                 'Invoker item is not a StateItemNode'
+            _FAIL(msg)
+         end select
+         ! The return compares the Invoker item's full description with the
+         ! owner's, not the probe's.
+         call resolve_characteristics(invoker_map, member_map, &
+              MAPL_STATEITEM_FIELD, back_mismatched, adopted, &
+              conflict, _RC)
+         _ASSERT(conflict == '', prefix // ': ' // conflict)
+         call find_or_build_extension_chain(graph, put_network_id, &
+              invoker_id, invoker_map, member_map, back_mismatched, &
+              final_id, steps, unsupported, conflict=conflict, &
+              target_node_id=member_id, put_leg=.true., _RC)
+         msg = prefix // ': no return conversion for ' // unsupported
+         _ASSERT(unsupported == '', msg)
+         _ASSERT(conflict == '', prefix // ': ' // conflict)
+         _ASSERT(size(steps) == 0 .and. final_id == member_id, one_step)
+      end if
+
+      argument%name = argument_name
+      argument%owner_item_id = member_id
+      argument%invoker_item_id = invoker_id
+      call append_converted(converted, argument)
+
+      _RETURN(_SUCCESS)
+   end subroutine convert_callback_argument
+
+   ! Two arguments that alias one owner item and are both sent back would
+   ! give that item two producers in one put network.
+   subroutine check_one_return_per_item(graph, iface, member_id, converted, &
+        prefix, rc)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(CallbackInterface), intent(in) :: iface
+      type(NodeId), intent(in) :: member_id
+      type(CallbackConvertedArgument), intent(in) :: converted(:)
+      character(*), intent(in) :: prefix
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: k
+      class(GraphNode), pointer :: node
+      character(:), allocatable :: item_name, msg
+
+      item_name = member_id%to_string()
+      node => graph%get_node(member_id)
+      if (associated(node)) then
+         select type (node)
+         class is (StateItemNode)
+            if (node%has_short_name()) item_name = node%get_short_name()
+         end select
+      end if
+      do k = 1, size(converted)
+         if (.not. (converted(k)%owner_item_id == member_id)) cycle
+         if (.not. iface%is_argument_returned(converted(k)%name)) cycle
+         msg = prefix // "; it and argument '" // converted(k)%name // &
+              "' alias the same owner item '" // item_name // &
+              "', and only one converted argument can be sent back to an item"
+         _FAIL(msg)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine check_one_return_per_item
+
+   subroutine append_converted(converted, argument)
+      type(CallbackConvertedArgument), allocatable, &
+           intent(inout) :: converted(:)
+      type(CallbackConvertedArgument), intent(in) :: argument
+
+      type(CallbackConvertedArgument), allocatable :: grown(:)
+      integer :: k, n
+
+      n = size(converted)
+      allocate(grown(n + 1))
+      do k = 1, n
+         grown(k) = converted(k)
+      end do
+      grown(n + 1) = argument
+      call move_alloc(grown, converted)
+   end subroutine append_converted
+
+   ! The Invoker's own State for one member with converted arguments: a
+   ! STATE node whose members are the Invoker items, by argument name. It is
+   ! filled at the first get_state; the other members are added there as
+   ! aliases of the Handler's.
+   function make_callback_view(graph, state_name, converted, rc) result(view_id)
+      type(ComponentGraph), target, intent(inout) :: graph
+      character(*), intent(in) :: state_name
+      type(CallbackConvertedArgument), intent(in) :: converted(:)
+      integer, optional, intent(out) :: rc
+      type(NodeId) :: view_id
+
+      integer :: status
+      integer :: i
+      type(ESMF_State) :: state
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(StateItemNode) :: node
+
+      state = ESMF_StateCreate(name=state_name, _RC)
+      call payload%set(state, _RC)
+      do i = 1, size(converted)
+         call payload%add_state_member(converted(i)%name, &
+              converted(i)%invoker_item_id, _RC)
+      end do
+      view_id = graph%next_node_id(_RC)
+      node = StateItemNode(view_id, payload, revision)
+      call graph%register_node(node, _RC)
+
+      _RETURN(_SUCCESS)
+   end function make_callback_view
 
    ! Builds and stores every (matched member, declared method) binding for
    ! one callback collection: a CallbackStateBinding (shared by every
@@ -785,7 +1048,10 @@ contains
    ! vary by method), then one CallbackMethodBinding per method the
    ! interface declares, stored on collection_node under
    ! callback_method_binding_key(callback_member_key(...), method_name), for an
-   ! Invoker to look up a matched member's bound methods later.
+   ! Invoker to look up a matched member's bound methods later. A member with
+   ! converted arguments also gets the Invoker's own State, found through
+   ! callback_view_key, and each method binding lists the converted
+   ! arguments it sends back (in, inout) and pulls (out, inout).
    module subroutine build_callback_bindings_for_match(this, src_component_name, caller_component_name, entry, &
         expected_interface_id, iface, collection_node, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -801,14 +1067,31 @@ contains
       type(CallbackStateBinding) :: state_binding
       type(CallbackMethodSpecMap), target :: methods
       type(CallbackMethodSpecMapIterator) :: method_iter
-      character(:), allocatable :: method_name
+      character(:), allocatable :: method_name, member_key, view_key
       type(CallbackMethodBinding) :: method_binding
+      type(CallbackConvertedArgument), allocatable :: converted(:)
+      type(DependencyNetworkId) :: put_network_id
+      type(ComponentGraph), pointer :: graph
+      type(NodeId) :: view_id
+      type(AccessSpec) :: access
+      integer :: i
 
+      member_key = callback_member_key(this, src_component_name, entry)
       state_binding = build_callback_state_binding(this, src_component_name, entry, &
            expected_interface_id, iface, _RC)
 
+      allocate(converted(0))
       call check_callback_members_compatible(this, src_component_name, caller_component_name, entry, iface, &
-           state_binding, _RC)
+           state_binding, converted, put_network_id, _RC)
+
+      if (size(converted) > 0) then
+         graph => this%get_component_graph()
+         view_id = make_callback_view(graph, entry%var_spec%short_name, &
+              converted, _RC)
+         view_key = callback_view_key(collection_node%get_node_id(), &
+              member_key)
+         call graph%add_reuse_entry(view_key, view_id, _RC)
+      end if
 
       methods = iface%get_methods()
       method_iter = methods%ftn_begin()
@@ -818,8 +1101,19 @@ contains
          allocate(method_name, source=method_iter%first())
 
          method_binding = build_callback_method_binding(this, iface, method_name, state_binding, _RC)
+         call method_binding%set_put_network_id(put_network_id)
+         do i = 1, size(converted)
+            if (.not. iface%find_method_access(method_name, &
+                 converted(i)%name, access)) cycle
+            if (access == MAPL_ACCESS_IN .or. access == MAPL_ACCESS_INOUT) then
+               call method_binding%add_put(converted(i))
+            end if
+            if (access == MAPL_ACCESS_OUT .or. access == MAPL_ACCESS_INOUT) then
+               call method_binding%add_get(converted(i))
+            end if
+         end do
          call collection_node%add_callback_method_binding( &
-              callback_method_binding_key(callback_member_key(this, src_component_name, entry), method_name), &
+              callback_method_binding_key(member_key, method_name), &
               method_binding, _RC)
       end do
 

@@ -32,6 +32,7 @@ module mapl_InfoUtilities_mod
    use esmf, only: operator(==), operator(/=)
    use esmf, only: ESMF_Info, ESMF_InfoPrint
    use esmf, only: ESMF_InfoCreate
+   use esmf, only: ESMF_InfoDestroy
    use esmf, only: ESMF_InfoIsPresent
    use esmf, only: ESMF_InfoGetFromHost
    use esmf, only: ESMF_InfoGet
@@ -58,6 +59,7 @@ module mapl_InfoUtilities_mod
    public :: MAPL_InfoSet
 
    public :: MAPL_InfoCreateFromShared
+   public :: MAPL_InfoCopyShared
 
    public :: MAPL_InfoGetShared
    public :: MAPL_InfoSetShared
@@ -141,6 +143,14 @@ module mapl_InfoUtilities_mod
    interface MAPL_InfoCreateFromShared
       procedure :: info_field_create_from_shared
    end interface MAPL_InfoCreateFromShared
+
+   ! Replaces the shared namespace of destination's Info by a copy of
+   ! source's; nothing else changes. A source with none leaves destination
+   ! alone.
+   interface MAPL_InfoCopyShared
+      procedure :: info_state_copy_shared
+      procedure :: info_field_copy_shared
+   end interface MAPL_InfoCopyShared
 
    ! State's own Info, callback namespace: the interface name a callback
    ! State's attribute and call scalar lookups resolve against.
@@ -777,6 +787,57 @@ contains
 
       _RETURN(_SUCCESS)
    end function info_field_create_from_shared
+
+   subroutine info_state_copy_shared(source, destination, rc)
+      type(ESMF_State), intent(in) :: source
+      type(ESMF_State), intent(in) :: destination
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Info) :: source_info, destination_info
+
+      call ESMF_InfoGetFromHost(source, source_info, _RC)
+      call ESMF_InfoGetFromHost(destination, destination_info, _RC)
+      call copy_shared_namespace(source_info, destination_info, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine info_state_copy_shared
+
+   subroutine info_field_copy_shared(source, destination, rc)
+      type(ESMF_Field), intent(in) :: source
+      type(ESMF_Field), intent(in) :: destination
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Info) :: source_info, destination_info
+
+      call ESMF_InfoGetFromHost(source, source_info, _RC)
+      call ESMF_InfoGetFromHost(destination, destination_info, _RC)
+      call copy_shared_namespace(source_info, destination_info, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine info_field_copy_shared
+
+   subroutine copy_shared_namespace(source_info, destination_info, rc)
+      type(ESMF_Info), intent(in) :: source_info
+      type(ESMF_Info), intent(inout) :: destination_info
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ESMF_Info) :: shared
+      logical :: has_shared
+
+      has_shared = ESMF_InfoIsPresent(source_info, &
+           key=INFO_SHARED_NAMESPACE, _RC)
+      if (.not. has_shared) then
+         _RETURN(_SUCCESS)
+      end if
+      shared = ESMF_InfoCreate(source_info, key=INFO_SHARED_NAMESPACE, _RC)
+      call MAPL_InfoSet(destination_info, INFO_SHARED_NAMESPACE, shared, _RC)
+      call ESMF_InfoDestroy(shared, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine copy_shared_namespace
 
    ! MAPL_InfoGetShared
    subroutine info_state_get_shared_string(state, key, value, unusable, rc)

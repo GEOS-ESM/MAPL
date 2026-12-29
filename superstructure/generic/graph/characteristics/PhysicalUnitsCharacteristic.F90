@@ -10,7 +10,8 @@
 ! mapl_UnitsCharacteristic_mod type.
 !------------------------------------------------------------------------------
 module mapl_PhysicalUnitsCharacteristic_mod
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
+        ValueCharacteristic, StateItemCharacteristicMap
    use mapl_StateItemCharacteristic_mod, only: &
          report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
@@ -45,6 +46,7 @@ module mapl_PhysicalUnitsCharacteristic_mod
       procedure, nopass :: get_kind => units_get_kind
       procedure :: needs_extension_for => units_needs_extension_for
       procedure :: build_transform => units_build_transform
+      procedure :: build_return_transform => units_build_return_transform
       procedure :: get_signature => units_get_signature
       procedure :: write_info => units_write_info
       procedure :: get_units
@@ -135,6 +137,20 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine units_build_transform
+
+   ! A units copy holds the whole value, so the return is the plain
+   ! conversion back into the owner's units.
+   subroutine units_build_return_transform(this, goal, tip, transformer, rc)
+      class(PhysicalUnitsCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      class(TransformBase), allocatable, intent(out) :: transformer
+      integer, optional, intent(out) :: rc
+
+      call this%build_transform(goal, transformer, rc)
+
+      _UNUSED_DUMMY(tip)
+   end subroutine units_build_return_transform
 
    logical function is_comparable(units) result(comparable)
       character(*), intent(in) :: units

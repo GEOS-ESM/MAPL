@@ -145,6 +145,7 @@ module mapl_ComponentGraph_mod
       procedure :: get_node_ids => graph_get_node_ids
       procedure :: get_node_count => graph_get_node_count
       procedure :: get_network_ids => graph_get_network_ids
+      procedure :: get_network_count => graph_get_network_count
       ! -- demand-driven update (implemented by HierarchyGraph) --
       procedure :: update => graph_update_item
       ! -- validation / lifecycle -------------------------------------------
@@ -745,7 +746,8 @@ contains
    ! Validates each write-back network this instance owns, on its
    ! own. The forward network spans the hierarchy and is validated once, by
    ! freeze_forward_network. A write-back target may also have a forward
-   ! producer: the write-back fires only after the method runs.
+   ! producer: the one-producer rule is per network and each pull walks one
+   ! network.
    subroutine graph_validate(this, rc)
       class(ComponentGraph), target, intent(in) :: this
       integer, optional, intent(out) :: rc
@@ -875,6 +877,16 @@ contains
       ids = this%own_network_ids
       call ids%insert(this%get_forward_network_id())
    end function graph_get_network_ids
+
+   ! Size of get_network_ids (the forward network plus the write-back
+   ! networks this instance created), without copying the id set.
+   integer function graph_get_network_count(this) result(n)
+      class(ComponentGraph), intent(in) :: this
+
+      n = 0
+      if (this%is_finalized()) return
+      n = 1 + int(this%own_network_ids%size())
+   end function graph_get_network_count
 
    ! -- demand-driven update ------------------------------------------------
 

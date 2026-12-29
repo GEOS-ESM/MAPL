@@ -18,6 +18,9 @@
 ! OuterMetaComponent; it needs only ComponentGraph/MethodGraphNode/
 ! NodeRevision, so it is testable on a synthetic graph.
 !
+! It is not the callback execute order: pulling an in argument through the
+! forward network would overwrite an Invoker's copy before its put.
+!
 ! Collect-then-process, not one combined loop (same gfortran-safety posture
 ! as HierarchyGraph_DemandDrivenUpdate.F90 and DependencyNetwork.F90, where
 ! recursive procedures corrupted locals under gfortran).

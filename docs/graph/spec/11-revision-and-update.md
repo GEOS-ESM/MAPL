@@ -131,15 +131,15 @@ consumes it actually runs.
   exports is what lets a transform re-execute on a later step. This
   matches legacy order (import couplers update before the user run). A
   parent no longer pulls its children's imports after its own run.
-- **Callback methods** (`15-callbacks.md` §15.10), design (owner,
-  2026-12-28; not built yet). `get` (arguments `out` or `inout`): the
-  Handler's procedure runs first, then the owner item's revision is
-  advanced and the Invoker's item is pulled through the forward network.
-  `put` (arguments `in` or `inout`): the Invoker item's revision is
-  advanced, the owner's item is pulled through the callback's private put
-  network, then the Handler's procedure runs. Each pull walks one
-  network. An ordinary write-back network is never pulled. Today the
-  Invoker works in place and nothing is pulled at `execute`.
+- **Callback methods** (`15-callbacks.md` §15.10), built for units
+  conversion only. Per converted argument: for each `in`/`inout`
+  argument the Invoker item's revision is advanced and the owner's item
+  is pulled through the callback's put network; then the Handler's
+  procedure runs once; then for each `out`/`inout` argument the owner
+  item's revision is advanced and the Invoker's item is pulled through
+  the forward network. Each pull walks one network. An ordinary
+  write-back network is never pulled. A member used in place (no
+  conversion) has nothing pulled at `execute`.
 
 **REQ-REV-011a.** This trigger/advance logic is controlled by the
 `OuterMetaComponent` layer (the private-state derived type inside an

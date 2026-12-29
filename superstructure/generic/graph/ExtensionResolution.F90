@@ -119,11 +119,13 @@ contains
    ! not an entry of intermediate_node_ids. An invalid target fails before
    ! the graph changes.
    ! Each call builds a new private chain, so the caller must not repeat it on
-   ! a second connect pass.
+   ! a second connect pass. `put_leg` (default .false.) builds each step with
+   ! build_return_transform, for a callback put chain, and implies a private
+   ! chain.
    subroutine find_or_build_extension_chain(graph, network_id, export_node_id, &
         export_map, import_map, mismatched_kinds, &
         final_node_id, intermediate_node_ids, unsupported_characteristic, &
-        conflict, private_chain, target_node_id, rc)
+        conflict, private_chain, target_node_id, put_leg, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -136,6 +138,7 @@ contains
       character(:), allocatable, optional, intent(out) :: conflict
       logical, optional, intent(in) :: private_chain
       type(NodeId), optional, intent(in) :: target_node_id
+      logical, optional, intent(in) :: put_leg
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -148,11 +151,13 @@ contains
 
       is_private = present(target_node_id)
       if (present(private_chain)) is_private = is_private .or. private_chain
+      if (present(put_leg)) is_private = is_private .or. put_leg
       if (is_private) then
          call build_chain(graph, network_id, export_node_id, export_map, &
               import_map, mismatched_kinds, final_node_id, &
               intermediate_node_ids, unsupported_characteristic, &
-              conflict=conflict, target_node_id=target_node_id, _RC)
+              conflict=conflict, target_node_id=target_node_id, &
+              put_leg=put_leg, _RC)
          _RETURN(_SUCCESS)
       end if
 
@@ -204,7 +209,7 @@ contains
 
    subroutine build_chain(graph, network_id, export_node_id, export_map, import_map, &
         mismatched_kinds, final_node_id, intermediate_node_ids, &
-        unsupported_characteristic, conflict, target_node_id, rc)
+        unsupported_characteristic, conflict, target_node_id, put_leg, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -216,6 +221,7 @@ contains
       character(:), allocatable, intent(out) :: unsupported_characteristic
       character(:), allocatable, optional, intent(out) :: conflict
       type(NodeId), optional, intent(in) :: target_node_id
+      logical, optional, intent(in) :: put_leg
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -237,7 +243,7 @@ contains
       type(StateItemCharacteristicMap), target :: tip, step_tip
       type(StateItemCharacteristicKind), allocatable :: covered(:), done(:)
       logical :: covers_own_kind
-      logical :: ends_on_target
+      logical :: ends_on_target, is_put_leg
       character(:), allocatable :: assertion_message
       type(GraphStateItem) :: empty_payload
       type(NodeRevision) :: empty_revision
@@ -248,6 +254,8 @@ contains
       logical :: has_fill_value
 
       unsupported_characteristic = ''
+      is_put_leg = .false.
+      if (present(put_leg)) is_put_leg = put_leg
       if (present(target_node_id)) then
          _ASSERT(size(mismatched_kinds) > 0, 'ExtensionResolution: a chain with a target needs at least one step')
          ! Checked before any node or edge is added, so a bad target leaves
@@ -321,8 +329,13 @@ contains
             call graph%register_node(extension_node, _RC)
          end if
 
-         call export_characteristic%build_transform_for_item( &
-              import_characteristic, step_tip, transformer, status)
+         if (is_put_leg) then
+            call export_characteristic%build_return_transform( &
+                 import_characteristic, step_tip, transformer, status)
+         else
+            call export_characteristic%build_transform_for_item( &
+                 import_characteristic, step_tip, transformer, status)
+         end if
          if (status /= 0) then
             if (status == BUILD_TRANSFORM_INCOMPATIBLE .and. present(conflict)) then
                conflict = 'incompatible ' // mismatched_kinds(i)%to_string() // ': export ' // &

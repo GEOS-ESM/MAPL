@@ -1,0 +1,784 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! Callback members that differ from the Invoker's contract in units, through
+! the real lifecycle. The Handler (BridgeProbeHandler) owns a field of 5 g kg-1;
+! its get adds 1 and its put records the field it sees. The Invoker
+! (BridgeProbeInvoker) runs get, reads its view of the field, adds 0.001 to it,
+! and runs put. Where the contract states kg kg-1 the Invoker works on a
+! converted copy; where it states no unit it works on the owner's field.
+!   get adds 1:                   owner 6 g kg-1, Invoker sees 0.006 kg kg-1
+!   Invoker adds 0.001 kg kg-1:   owner 7 g kg-1 before put's procedure runs
+module Test_BridgeProbeLifecycle
+   use mapl_Generic_api, only: mapl_GenericSetServices
+   use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE, &
+        GENERIC_RUN_USER, GENERIC_RUN_CLOCK_ADVANCE
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
+   use mapl_CallbackRegistrationLoader_mod, &
+        only: load_callback_registration_file
+   use mapl_CallbackInterfaceRegistry_mod, &
+        only: reset_callback_registry_for_testing
+   use mapl_BridgeProbeHandler_mod, only: reset_handler_log, owner_data, &
+        get_calls, put_calls, apply_calls, put_seen
+   use mapl_BridgeProbeInvoker_mod, only: reset_invoker_log, invoker_data, &
+        num_runs, seen_after_get, seen_after_reget, seen_after_put, &
+        seen_after_apply, undefined_after_get, mix_like_seen, units_seen, &
+        set_invoker_mode, run_data_ptr
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL64
+   use mapl_OuterMetaComponent_mod, only: OuterMetaComponent, get_outer_meta
+   use mapl_GraphBuilder_mod, only: begin_callback_collection, &
+        CallbackCollectionIterator, CallbackMemberHandle
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
+        StateItemMemberMapIterator, operator(/=)
+   use ESMF_TestMethod_mod
+   use esmf
+   use funit
+   implicit none(type, external)
+
+   real(ESMF_KIND_R8), parameter :: TOL = 1.0e-12_ESMF_KIND_R8
+   real(ESMF_KIND_R8), parameter :: TOL_MILLI = 1.0e-9_ESMF_KIND_R8
+   character(*), parameter :: BRIDGE_INTERFACES_FILE = &
+        'callback_interfaces_bridge_probe.yaml'
+
+   type :: Gcm
+      type(ESMF_GridComp) :: outer_gc
+      type(ESMF_Clock) :: clock
+      type(ESMF_State) :: import_state
+      type(ESMF_State) :: export_state
+   end type Gcm
+
+contains
+
+   ! Registers the bridge_probe contracts, turns graph mode on (registry
+   ! mode with `registry`), and takes the GCM from cap_file through the
+   ! whole initialize sequence. No assertions: a test calls stop_gcm before
+   ! asserting, so a failure cannot leave the process-wide settings changed
+   ! for later suites.
+   subroutine start_gcm(cap_file, g, status, registry)
+      character(*), intent(in) :: cap_file
+      type(Gcm), intent(out) :: g
+      integer, intent(out) :: status
+      logical, optional, intent(in) :: registry
+
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Config) :: config
+      type(ESMF_Time) :: start_time, stop_time
+      type(ESMF_TimeInterval) :: time_step
+      logical :: found
+      integer :: i, user_status
+
+      call reset_callback_registry_for_testing()
+      call load_callback_registration_file(BRIDGE_INTERFACES_FILE, found, &
+           rc=status)
+      if (status /= 0) return
+      if (.not. found) then
+         status = -1
+         return
+      end if
+      call reset_handler_log()
+      call reset_invoker_log()
+
+      if (present(registry)) then
+         if (registry) then
+            call configure_graph_mode(GRAPH_MODE_REGISTRY, rc=status)
+         else
+            call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+         end if
+      else
+         call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+      end if
+      if (status /= 0) return
+
+      hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
+      if (status /= 0) return
+      config = ESMF_ConfigCreate(hconfig=hconfig, rc=status)
+      if (status /= 0) return
+
+      call ESMF_TimeSet(start_time, timeString='2000-04-03T21:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeSet(stop_time, timeString='2000-04-03T22:00:00', rc=status)
+      if (status /= 0) return
+      call ESMF_TimeIntervalSet(time_step, s=1, rc=status)
+      if (status /= 0) return
+      g%clock = ESMF_ClockCreate(timeStep=time_step, startTime=start_time, &
+           stopTime=stop_time, refTime=start_time, rc=status)
+      if (status /= 0) return
+
+      g%outer_gc = ESMF_GridCompCreate(name='GCM', config=config, &
+           contextFlag=ESMF_CONTEXT_PARENT_VM, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompSetServices(g%outer_gc, mapl_GenericSetServices, &
+           userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      g%import_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+      g%export_state = ESMF_StateCreate(rc=status)
+      if (status /= 0) return
+
+      do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
+         call ESMF_GridCompInitialize(g%outer_gc, importState=g%import_state, &
+              exportState=g%export_state, &
+              clock=g%clock, phase=GENERIC_INIT_PHASE_SEQUENCE(i), &
+              userRC=user_status, rc=status)
+         if (status /= 0) return
+         status = user_status
+         if (status /= 0) return
+      end do
+   end subroutine start_gcm
+
+   ! Releases what start_gcm made (whatever it got as far as making) and
+   ! restores the framework default.
+   subroutine stop_gcm(g)
+      type(Gcm), intent(inout) :: g
+
+      integer :: ignored
+
+      call ESMF_StateDestroy(g%import_state, noGarbage=.true., rc=ignored)
+      call ESMF_StateDestroy(g%export_state, noGarbage=.true., rc=ignored)
+      call ESMF_ClockDestroy(g%clock, rc=ignored)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
+      call reset_callback_registry_for_testing()
+   end subroutine stop_gcm
+
+   subroutine run_one_step(g, status)
+      type(Gcm), intent(inout) :: g
+      integer, intent(out) :: status
+
+      integer :: user_status
+
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, &
+           exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_USER, userRC=user_status, rc=status)
+      if (status /= 0) return
+      status = user_status
+      if (status /= 0) return
+
+      call ESMF_ClockAdvance(g%clock, rc=status)
+      if (status /= 0) return
+      call ESMF_GridCompRun(g%outer_gc, importState=g%import_state, &
+           exportState=g%export_state, &
+           clock=g%clock, phase=GENERIC_RUN_CLOCK_ADVANCE, userRC=user_status, &
+           rc=status)
+      if (status /= 0) return
+      status = user_status
+   end subroutine run_one_step
+
+   ! Drops every queued exception whose text matches pattern; found says
+   ! whether there was one. A failure is reported once per frame it passed.
+   subroutine drop_all_matching(pattern, found)
+      character(*), intent(in) :: pattern
+      logical, optional, intent(out) :: found
+
+      logical :: any_found
+
+      any_found = .false.
+      do while (catchMatch(pattern))
+         any_found = .true.
+      end do
+      if (present(found)) found = any_found
+   end subroutine drop_all_matching
+
+   ! Owner 5 g kg-1; the contract states kg kg-1. get runs first (owner 6), then
+   ! the owner reaches the copy (0.006); the Invoker's 0.001 goes back before
+   ! put's procedure runs (owner 7). Asking for the State again keeps the
+   ! Invoker's edit, and put does not refresh the copy.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_invoker_works_in_the_contract_unit(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+      logical :: shares_storage
+
+      step_status = -1
+      owner_after = 0
+      shares_storage = .true.
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+         shares_storage = associated(invoker_data, owner_data)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(1, get_calls())
+      @assertEqual(1, put_calls())
+      @assertEqual(0.006_ESMF_KIND_R8, seen_after_get(1), tolerance=TOL)
+      @assertEqual(0.007_ESMF_KIND_R8, seen_after_reget(1), tolerance=TOL)
+      @assertEqual(7.0_ESMF_KIND_R8, put_seen(1), tolerance=TOL)
+      @assertEqual(7.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+      @assertEqual(0.007_ESMF_KIND_R8, seen_after_put(1), tolerance=TOL)
+      @assertFalse(shares_storage, 'the Invoker must work on a copy')
+      @assertEqual('kg kg-1', units_seen(1))
+      ! The contract attribute on the Handler's State is readable on the copy.
+      @assertEqual('robin', mix_like_seen())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_invoker_works_in_the_contract_unit
+
+   ! The contract states no unit: nothing is copied, the Invoker's field is
+   ! the owner's own storage, and the values are exact.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_no_stated_unit_works_in_place(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+      logical :: shares_storage
+
+      step_status = -1
+      owner_after = 0
+      shares_storage = .false.
+      call start_gcm('lifecycle/cap_bridge_plain.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+         shares_storage = associated(invoker_data, owner_data)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertTrue(shares_storage, 'the Invoker must work in place')
+      @assertEqual(6.0_ESMF_KIND_R8, seen_after_get(1))
+      @assertEqual(6.0_ESMF_KIND_R8 + 0.001_ESMF_KIND_R8, put_seen(1))
+      @assertEqual(6.0_ESMF_KIND_R8 + 0.001_ESMF_KIND_R8, owner_after)
+      @assertEqual('g kg-1', units_seen(1))
+      @assertEqual('robin', mix_like_seen())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_no_stated_unit_works_in_place
+
+   ! Two Invokers of one Handler, one in kg kg-1 and one in mg kg-1, each with
+   ! its own copy and put network. The second sees what the first put back,
+   ! and the first's copy is not touched by the second.
+   !   INVOKER_1: get -> owner 6, copy 0.006; +0.001; put -> owner 7
+   !   INVOKER_2: get -> owner 8, copy 8000;  +0.001; put -> owner 8.000001
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_with_different_units(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after, first_after
+      logical :: copies_share
+      real(ESMF_KIND_R8), pointer :: first_copy(:,:), second_copy(:,:)
+
+      step_status = -1
+      owner_after = 0
+      first_after = 0
+      copies_share = .true.
+      call start_gcm('lifecycle/cap_bridge_two.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+         first_copy => run_data_ptr(1)
+         second_copy => run_data_ptr(2)
+         copies_share = associated(first_copy, second_copy)
+         if (associated(first_copy)) first_after = first_copy(1,1)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(2, num_runs())
+      @assertEqual('kg kg-1', units_seen(1))
+      @assertEqual('mg kg-1', units_seen(2))
+      @assertEqual(0.006_ESMF_KIND_R8, seen_after_get(1), tolerance=TOL)
+      @assertEqual(8000.0_ESMF_KIND_R8, seen_after_get(2), tolerance=TOL_MILLI)
+      @assertEqual(7.0_ESMF_KIND_R8, put_seen(1), tolerance=TOL)
+      @assertEqual(8.000001_ESMF_KIND_R8, put_seen(2), tolerance=TOL_MILLI)
+      @assertEqual(8.000001_ESMF_KIND_R8, owner_after, tolerance=TOL_MILLI)
+      @assertFalse(copies_share, 'the two Invokers must not share a copy')
+      @assertEqual(0.007_ESMF_KIND_R8, first_after, tolerance=TOL)
+      ! No contract on the Handler: the copy records the Invoker's, so the
+      ! attribute default is readable.
+      @assertEqual('heat', mix_like_seen())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_invokers_with_different_units
+
+   ! Two get/put cycles on one Invoker: the copy follows the owner each time.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_cycles_on_one_invoker(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status, step_status_2
+      real(ESMF_KIND_R8) :: owner_after
+
+      step_status = -1
+      step_status_2 = -1
+      owner_after = 0
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         if (step_status == 0) call run_one_step(g, step_status_2)
+         owner_after = owner_data(1,1)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the first run step failed')
+      @assertEqual(0, step_status_2, 'the second run step failed')
+      @assertEqual(0.006_ESMF_KIND_R8, seen_after_get(1), tolerance=TOL)
+      @assertEqual(0.008_ESMF_KIND_R8, seen_after_get(2), tolerance=TOL)
+      @assertEqual(9.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_cycles_on_one_invoker
+
+   ! put with no get before it would send a copy that was never filled: a
+   ! named error, and the Handler's put does not run.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_put_without_get_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+      logical :: reported
+
+      step_status = 0
+      owner_after = 0
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('put_only')
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+      end if
+      call drop_all_matching("execute\('put'\) would send argument " // &
+           "'quantity' of Handler " // &
+           "'OWNER_B/BP_CB' back to the owner, but no earlier method " // &
+           "returned it to the Invoker", reported)
+      call drop_all_matching('.')
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(step_status /= 0, 'put with no get must fail')
+      @assertTrue(reported, 'the failure text was not raised')
+      @assertEqual(0, put_calls())
+      @assertEqual(5.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_put_without_get_fails
+
+   ! An inout method after a get: the copy goes back before the Handler's
+   ! procedure (owner 7), the Handler adds 10 (17), and the copy follows
+   ! (0.017). The procedure runs once.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_inout_sends_then_runs_once_then_pulls(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+
+      step_status = -1
+      owner_after = 0
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('get_apply')
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(1, apply_calls())
+      @assertEqual(0.006_ESMF_KIND_R8, seen_after_get(1), tolerance=TOL)
+      @assertEqual(17.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+      @assertEqual(0.017_ESMF_KIND_R8, seen_after_apply(1), tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_inout_sends_then_runs_once_then_pulls
+
+   ! An undefined owner cell stays undefined in the copy after get and in
+   ! the owner after put; the defined cells convert.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_undefined_cell_survives_both_legs(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_defined, owner_undefined
+
+      step_status = -1
+      owner_defined = 0
+      owner_undefined = 0
+      call start_gcm('lifecycle/cap_bridge_undef.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_defined = owner_data(1,1)
+         owner_undefined = owner_data(2,1)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(MAPL_UNDEFINED_REAL64, undefined_after_get(1))
+      @assertEqual(MAPL_UNDEFINED_REAL64, owner_undefined)
+      @assertEqual(7.0_ESMF_KIND_R8, owner_defined, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_undefined_cell_survives_both_legs
+
+   ! The contract's unit cannot be converted from the Handler's: connect
+   ! fails, naming both units.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_unconvertible_units_fail_at_connect(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status
+      logical :: reported
+
+      call start_gcm('lifecycle/cap_bridge_bad.yaml', g, status)
+      call drop_all_matching("callback argument 'quantity' of Handler " // &
+           "'OWNER_B/BP_CB' differs from Invoker " // &
+           "'INVOKER_1' in PHYSICAL_UNITS: the owner's units=g kg-1 " // &
+           "cannot be converted to the Invoker's units=m s-1", reported)
+      call drop_all_matching('.')
+      call stop_gcm(g)
+
+      @assertTrue(status /= 0, 'connect must fail')
+      @assertTrue(reported, 'the failure text was not raised')
+      @assertEqual(0, get_calls())
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_unconvertible_units_fail_at_connect
+
+   ! Two Invokers of one Handler in the SAME converted units still get
+   ! separate copies (the forward chains are private), and each result is
+   ! right: INVOKER_1 0.006 -> owner 7, INVOKER_2 0.008 -> owner 9.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_in_one_unit_get_separate_copies(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after, first_after
+      logical :: copies_share
+      real(ESMF_KIND_R8), pointer :: first_copy(:,:), second_copy(:,:)
+
+      step_status = -1
+      owner_after = 0
+      first_after = 0
+      copies_share = .true.
+      call start_gcm('lifecycle/cap_bridge_same2.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+         first_copy => run_data_ptr(1)
+         second_copy => run_data_ptr(2)
+         copies_share = associated(first_copy, second_copy)
+         if (associated(first_copy)) first_after = first_copy(1,1)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(2, num_runs())
+      @assertFalse(copies_share, 'the two Invokers must not share a copy')
+      @assertEqual(0.006_ESMF_KIND_R8, seen_after_get(1), tolerance=TOL)
+      @assertEqual(0.008_ESMF_KIND_R8, seen_after_get(2), tolerance=TOL)
+      @assertEqual(7.0_ESMF_KIND_R8, put_seen(1), tolerance=TOL)
+      @assertEqual(9.0_ESMF_KIND_R8, put_seen(2), tolerance=TOL)
+      @assertEqual(9.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+      @assertEqual(0.007_ESMF_KIND_R8, first_after, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_invokers_in_one_unit_get_separate_copies
+
+   ! The first handle of an Invoker child's import BP_CB.
+   subroutine first_handle(g, invoker_name, handle, rc)
+      type(Gcm), intent(inout) :: g
+      character(*), intent(in) :: invoker_name
+      type(CallbackMemberHandle), intent(out) :: handle
+      integer, intent(out) :: rc
+
+      type(OuterMetaComponent), pointer :: outer_meta, invoker_meta
+      type(CallbackCollectionIterator) :: iter
+      integer :: status
+
+      outer_meta => get_outer_meta(g%outer_gc, rc=status)
+      rc = status
+      if (status /= 0) return
+      invoker_meta => outer_meta%get_child_outer_meta(invoker_name, rc=status)
+      rc = status
+      if (status /= 0) return
+      iter = begin_callback_collection(invoker_meta, 'BP_CB', rc=status)
+      rc = status
+      if (status /= 0) return
+      call iter%advance()
+      if (iter%done()) then
+         rc = -1
+         return
+      end if
+      handle = iter%current(rc=rc)
+   end subroutine first_handle
+
+   function view_value(handle, rc) result(value)
+      type(CallbackMemberHandle), intent(in) :: handle
+      integer, intent(out) :: rc
+      real(ESMF_KIND_R8), pointer :: value(:,:)
+
+      type(ESMF_State) :: state
+      type(ESMF_Field) :: field
+
+      value => null()
+      state = handle%get_state(rc=rc)
+      if (rc /= 0) return
+      call ESMF_StateGet(state, 'quantity', field, rc=rc)
+      if (rc /= 0) return
+      call ESMF_FieldGet(field, farrayPtr=value, rc=rc)
+   end function view_value
+
+   ! B gets and edits its copy; A gets, edits and puts, which moves the
+   ! owner; B asks for its State again: its unsent edit is still there, and
+   ! B's put sends it. (Components run one after another in production; the
+   ! test drives the handles by hand to interleave them.)
+   !   B get: owner 6, B 0.006 -> 0.007   A get: owner 7, A 0.007 -> 0.008
+   !   A put: owner 8                      B put: owner 7
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_get_state_keeps_unsent_edits(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(CallbackMemberHandle) :: handle_a, handle_b
+      real(ESMF_KIND_R8), pointer :: a(:,:), b(:,:)
+      real(ESMF_KIND_R8) :: b_after_a_put, owner_after_a, owner_after_b
+      integer :: status, drive_status
+
+      drive_status = -1
+      b_after_a_put = 0
+      owner_after_a = 0
+      owner_after_b = 0
+      call start_gcm('lifecycle/cap_bridge_same2.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('idle')
+         drive_status = drive()
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, drive_status, 'driving the handles failed')
+      @assertEqual(8.0_ESMF_KIND_R8, owner_after_a, tolerance=TOL)
+      @assertEqual(0.007_ESMF_KIND_R8, b_after_a_put, tolerance=TOL)
+      @assertEqual(7.0_ESMF_KIND_R8, owner_after_b, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   contains
+
+      integer function drive() result(rc)
+         call first_handle(g, 'INVOKER_1', handle_a, rc)
+         if (rc /= 0) return
+         call first_handle(g, 'INVOKER_2', handle_b, rc)
+         if (rc /= 0) return
+         call handle_b%execute('get', rc=rc)
+         if (rc /= 0) return
+         b => view_value(handle_b, rc)
+         if (rc /= 0) return
+         b = b + 0.001_ESMF_KIND_R8
+         call handle_a%execute('get', rc=rc)
+         if (rc /= 0) return
+         a => view_value(handle_a, rc)
+         if (rc /= 0) return
+         a = a + 0.001_ESMF_KIND_R8
+         call handle_a%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_after_a = owner_data(1,1)
+         b => view_value(handle_b, rc)
+         if (rc /= 0) return
+         b_after_a_put = b(1,1)
+         call handle_b%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_after_b = owner_data(1,1)
+      end function drive
+
+   end subroutine test_get_state_keeps_unsent_edits
+
+   ! The Handler is already in the contract's unit: nothing is converted,
+   ! the Invoker works on the owner's own storage, and the values are exact.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_same_concrete_units_work_in_place(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+      logical :: shares_storage
+
+      step_status = -1
+      owner_after = 0
+      shares_storage = .false.
+      call start_gcm('lifecycle/cap_bridge_kgkg.yaml', g, status)
+      if (status == 0) then
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+         shares_storage = associated(invoker_data, owner_data)
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertTrue(shares_storage, 'the Invoker must work in place')
+      @assertEqual(6.0_ESMF_KIND_R8, seen_after_get(1))
+      @assertEqual(6.0_ESMF_KIND_R8 + 0.001_ESMF_KIND_R8, put_seen(1))
+      @assertEqual(6.0_ESMF_KIND_R8 + 0.001_ESMF_KIND_R8, owner_after)
+      @assertEqual('kg kg-1', units_seen(1))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_same_concrete_units_work_in_place
+
+   ! The Invoker's own State of a converted member: its item count, and how
+   ! many of its copies have a Field. -1 when the member has none.
+   subroutine inspect_view(handle, view_items, materialized, rc)
+      type(CallbackMemberHandle), intent(in) :: handle
+      integer, intent(out) :: view_items
+      integer, intent(out) :: materialized
+      integer, intent(out) :: rc
+
+      class(GraphNode), pointer :: node, copy
+      type(GraphStateItem), pointer :: payload, copy_payload
+      type(StateItemMemberMap), pointer :: copies
+      type(StateItemMemberMapIterator) :: iter
+      type(ESMF_State) :: view_state
+      type(ESMF_StateItem_Flag) :: kind_flag
+
+      view_items = -1
+      materialized = -1
+      rc = 0
+      if (.not. handle%view_node_id%is_valid()) return
+      node => handle%graph%get_node(handle%view_node_id)
+      rc = -1
+      if (.not. associated(node)) return
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+      class default
+         return
+      end select
+      view_state = payload%get_state(rc=rc)
+      if (rc /= 0) return
+      call ESMF_StateGet(view_state, itemCount=view_items, rc=rc)
+      if (rc /= 0) return
+      materialized = 0
+      copies => payload%state_members_ptr()
+      iter = copies%ftn_begin()
+      do while (iter /= copies%ftn_end())
+         call iter%next()
+         copy => handle%graph%get_node(iter%second())
+         if (.not. associated(copy)) cycle
+         select type (copy)
+         class is (StateItemNode)
+            copy_payload => copy%get_payload_ptr()
+            kind_flag = copy_payload%itemType(rc=rc)
+            if (rc /= 0) return
+            if (kind_flag == ESMF_STATEITEM_FIELD) then
+               materialized = materialized + 1
+            end if
+         end select
+      end do
+   end subroutine inspect_view
+
+   ! Registry mode: the graph still resolves connections as structure (as
+   ! for ordinary extension chains), so the converted member has an
+   ! Invoker's State node, but nothing is realized for callbacks: the
+   ! Handler's callback State and the Invoker's State hold no item, no
+   ! Invoker copy has a Field, no Handler method runs, and the owner is
+   ! untouched. The Invoker stays idle: in registry mode execute would fail
+   ! the contract check on the empty Handler State.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_registry_mode_realizes_no_callback_state(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(CallbackMemberHandle) :: handle
+      integer :: status, step_status, handle_status, item_count
+      integer :: view_items, materialized
+      real(ESMF_KIND_R8) :: owner_after
+
+      step_status = -1
+      handle_status = -1
+      item_count = -1
+      view_items = -2
+      materialized = -2
+      owner_after = 0
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status, &
+           registry=.true.)
+      if (status == 0) then
+         call set_invoker_mode('idle')
+         call run_one_step(g, step_status)
+         if (associated(owner_data)) owner_after = owner_data(1,1)
+         call first_handle(g, 'INVOKER_1', handle, handle_status)
+         if (handle_status == 0) then
+            call ESMF_StateGet(handle%member_state, itemCount=item_count, &
+                 rc=handle_status)
+         end if
+         if (handle_status == 0) then
+            call inspect_view(handle, view_items, materialized, handle_status)
+         end if
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, step_status, 'the run step failed')
+      @assertEqual(0, handle_status, 'no handle')
+      @assertEqual(0, item_count, "the Handler's callback State was filled")
+      @assertEqual(0, view_items, "the Invoker's State was filled")
+      @assertEqual(0, materialized, 'an Invoker copy has a Field')
+      @assertEqual(0, get_calls())
+      @assertEqual(0, put_calls())
+      @assertEqual(5.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_registry_mode_realizes_no_callback_state
+
+   ! A first call that is inout on a converted argument would send a copy
+   ! that was never filled: the same named error as put, and apply does not
+   ! run.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_inout_first_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      integer :: status, step_status
+      real(ESMF_KIND_R8) :: owner_after
+      logical :: reported
+
+      step_status = 0
+      owner_after = 0
+      call start_gcm('lifecycle/cap_bridge_units.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('apply_first')
+         call run_one_step(g, step_status)
+         owner_after = owner_data(1,1)
+      end if
+      call drop_all_matching("execute\('apply'\) would send argument " // &
+           "'quantity' of Handler 'OWNER_B/BP_CB' back to the owner", reported)
+      call drop_all_matching('.')
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertTrue(step_status /= 0, 'inout with no get must fail')
+      @assertTrue(reported, 'the failure text was not raised')
+      @assertEqual(0, apply_calls())
+      @assertEqual(5.0_ESMF_KIND_R8, owner_after, tolerance=TOL)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_inout_first_fails
+
+end module Test_BridgeProbeLifecycle
