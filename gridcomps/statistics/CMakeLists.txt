@@ -1,6 +1,7 @@
 esma_set_this (OVERRIDE MAPL.statistics)
 
 set(srcs
+  StatisticsDeferred.F90
   AbstractTimeStatistic.F90
   StatisticsVector.F90
   NullStatistic.F90

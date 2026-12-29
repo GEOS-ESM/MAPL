@@ -6,6 +6,7 @@
 module Test_VariableSpecDeferredMarker
    use pfunit
    use mapl_VariableSpec_mod, only: VariableSpec, make_VariableSpec
+   use mapl_DeferredCharacteristics_mod
    use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_UngriddedDims_mod, only: UngriddedDims, operator(==)
@@ -32,7 +33,7 @@ module Test_VariableSpecDeferredMarker
    use esmf, only: ESMF_STATEINTENT_EXPORT, ESMF_STATEINTENT_IMPORT, &
         ESMF_STATEINTENT_INTERNAL
    use esmf, only: ESMF_GridComp, ESMF_Info, ESMF_InfoGetFromHost, &
-        ESMF_InfoSet
+        ESMF_InfoSet, ESMF_TYPEKIND_R8
    implicit none(type, external)
 
    character(*), parameter :: PLAIN_EXPORT = &
@@ -51,11 +52,11 @@ contains
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            rc=status)
       @assertEqual(0, status)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%typekind_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_TYPEKIND))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
    end subroutine test_markers_default_false
 
    @test
@@ -64,36 +65,36 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertEqual(0, status)
-      @assertTrue(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_grid_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertEqual(0, status)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertTrue(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertEqual(0, status)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertTrue(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertEqual(0, status)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
    end subroutine test_each_keyword_sets_only_its_field
 
    ! The marker is not stored in UngriddedDims, which is compared and written
@@ -104,7 +105,7 @@ contains
       integer :: status
 
       marked = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertEqual(0, status)
       plain = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            rc=status)
@@ -118,15 +119,16 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           ungridded_dims_deferred=.true., vertical_grid_deferred=.true., &
-           vertical_stagger_deferred=.true., &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred= &
+           DeferredCharacteristics([ &
+                DEFERRED_UNGRIDDED_DIMS, DEFERRED_VERTICAL_GRID, &
+                DEFERRED_VERTICAL_STAGGER, DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertEqual(0, status)
       copy = var_spec
-      @assertTrue(copy%ungridded_dims_deferred)
-      @assertTrue(copy%vertical_grid_deferred)
-      @assertTrue(copy%vertical_stagger_deferred)
-      @assertTrue(copy%vertical_alignment_deferred)
+      @assertTrue(copy%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(copy%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(copy%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(copy%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
    end subroutine test_markers_survive_assignment
 
    ! The stagger marker makes the entry DELEGATED and keeps it so when the
@@ -142,7 +144,7 @@ contains
       integer :: status
 
       marked = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertEqual(0, status)
       plain = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            rc=status)
@@ -183,8 +185,8 @@ contains
       integer :: status
 
       marked = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_grid_deferred=.true., &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID, DEFERRED_VERTICAL_ALIGNMENT]), &
+           rc=status)
       @assertEqual(0, status)
       plain = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            rc=status)
@@ -248,9 +250,10 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           ungridded_dims_deferred=.true., vertical_grid_deferred=.true., &
-           vertical_stagger_deferred=.true., &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred= &
+           DeferredCharacteristics([ &
+                DEFERRED_UNGRIDDED_DIMS, DEFERRED_VERTICAL_GRID, &
+                DEFERRED_VERTICAL_STAGGER, DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertEqual(0, status)
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertEqual(0, status)
@@ -262,7 +265,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertExceptionRaised('ungridded_dims' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_ungridded_marker_rejected_on_import
@@ -273,13 +276,13 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           typekind_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_TYPEKIND]), rc=status)
       @assertEqual(0, status)
-      @assertTrue(var_spec%typekind_deferred)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_TYPEKIND))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
    end subroutine test_typekind_marker_sets_only_its_field
 
    @test
@@ -288,7 +291,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
-           typekind_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_TYPEKIND]), rc=status)
       @assertExceptionRaised('typekind' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_typekind_marker_rejected_on_import
@@ -303,7 +306,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', typekind_deferred=.true., rc=status)
+           short_name='X', deferred=DeferredCharacteristics([DEFERRED_TYPEKIND]), rc=status)
       @assertEqual(0, status)
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertEqual(0, status)
@@ -331,10 +334,23 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
            short_name='X', typekind=MAPL_TYPEKIND_MIRROR, &
-           typekind_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_TYPEKIND]), rc=status)
       @assertExceptionRaised('typekind' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_typekind_marker_with_mirror_rejected
+
+   ! An explicit non-mirror typekind is accepted alongside DEFERRED_TYPEKIND.
+   @test
+   subroutine test_typekind_marker_with_r8_accepted()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
+           short_name='X', typekind=ESMF_TYPEKIND_R8, &
+           deferred=DeferredCharacteristics([DEFERRED_TYPEKIND]), rc=status)
+      @assertEqual(0, status)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_TYPEKIND))
+   end subroutine test_typekind_marker_with_r8_accepted
 
    @test
    subroutine test_vertical_grid_marker_rejected_on_import()
@@ -342,7 +358,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
-           vertical_grid_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertExceptionRaised('vertical_grid' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_vertical_grid_marker_rejected_on_import
@@ -353,7 +369,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertExceptionRaised('vertical_dim_spec' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_stagger_marker_rejected_on_import
@@ -364,7 +380,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_IMPORT, short_name='X', &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertExceptionRaised('vertical_alignment' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_alignment_marker_rejected_on_import
@@ -378,15 +394,16 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', ungridded_dims_deferred=.true., &
-           vertical_grid_deferred=.true., &
-           vertical_stagger_deferred=.true., &
-           vertical_alignment_deferred=.true., rc=status)
+           short_name='X', deferred= &
+           DeferredCharacteristics([ &
+                DEFERRED_UNGRIDDED_DIMS, DEFERRED_VERTICAL_GRID, &
+                DEFERRED_VERTICAL_STAGGER, DEFERRED_VERTICAL_ALIGNMENT]), &
+           rc=status)
       @assertEqual(0, status)
-      @assertTrue(var_spec%ungridded_dims_deferred)
-      @assertTrue(var_spec%vertical_grid_deferred)
-      @assertTrue(var_spec%vertical_stagger_deferred)
-      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertEqual(0, status)
    end subroutine test_all_markers_accepted_on_internal
@@ -397,16 +414,16 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', ungridded_dims_deferred=.true., rc=status)
+           short_name='X', deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertEqual(0, status)
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', vertical_grid_deferred=.true., rc=status)
+           short_name='X', deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertEqual(0, status)
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', vertical_stagger_deferred=.true., rc=status)
+           short_name='X', deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertEqual(0, status)
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
-           short_name='X', vertical_alignment_deferred=.true., rc=status)
+           short_name='X', deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertEqual(0, status)
    end subroutine test_each_marker_accepted_on_internal
 
@@ -419,7 +436,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_INTERNAL, &
            short_name='X', ungridded_dims=UngriddedDims([3]), &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_marker_with_concrete_dims_rejected_on_internal
@@ -431,7 +448,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            itemtype=MAPL_STATEITEM_EXPRESSION, &
-           vertical_grid_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertExceptionRaised('vertical_grid' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_marker_rejected_on_expression_export
@@ -443,7 +460,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            ungridded_dims=UngriddedDims([3]), &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_ungridded_marker_with_concrete_dims_rejected
@@ -456,7 +473,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            ungridded_dims=UngriddedDims(is_mirror=.true.), &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_ungridded_marker_with_ungridded_mirror_rejected
@@ -467,7 +484,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           mirror_vgrid=.true., vertical_grid_deferred=.true., rc=status)
+           mirror_vgrid=.true., deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertExceptionRaised('vertical_grid' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_vertical_grid_marker_with_mirror_rejected
@@ -481,7 +498,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            vertical_stagger=VERTICAL_STAGGER_MIRROR, &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertExceptionRaised('vertical_dim_spec' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_stagger_marker_with_mirror_stagger_rejected
@@ -493,7 +510,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_grid=vgrid, vertical_grid_deferred=.true., rc=status)
+           vertical_grid=vgrid, deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertExceptionRaised('vertical_grid' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_vertical_grid_marker_with_concrete_grid_rejected
@@ -507,7 +524,7 @@ contains
 
       var_spec%state_intent = ESMF_STATEINTENT_EXPORT
       var_spec%short_name = 'X'
-      var_spec%vertical_grid_deferred = .true.
+      call var_spec%deferred%mark(DEFERRED_VERTICAL_GRID)
       var_spec%mirror_vgrid = .true.
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('vertical_grid' // CONFLICT // 'X')
@@ -521,7 +538,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            vertical_stagger=VERTICAL_STAGGER_CENTER, &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertExceptionRaised('vertical_dim_spec' // CONFLICT // 'X')
       @assertTrue(status /= 0)
    end subroutine test_stagger_marker_with_concrete_stagger_rejected
@@ -535,7 +552,7 @@ contains
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
            vertical_stagger=VERTICAL_STAGGER_INVALID, &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertEqual(0, status)
    end subroutine test_stagger_marker_with_invalid_stagger_accepted
 
@@ -545,7 +562,7 @@ contains
       integer :: status
 
       var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
-           vertical_alignment='up', vertical_alignment_deferred=.true., &
+           vertical_alignment='up', deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT]), &
            rc=status)
       @assertExceptionRaised('vertical_alignment' // CONFLICT // 'X')
       @assertTrue(status /= 0)
@@ -561,7 +578,7 @@ contains
 
       var_spec%state_intent = ESMF_STATEINTENT_IMPORT
       var_spec%short_name = 'X'
-      var_spec%vertical_alignment_deferred = .true.
+      call var_spec%deferred%mark(DEFERRED_VERTICAL_ALIGNMENT)
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('vertical_alignment' // PLAIN_EXPORT // 'X')
       @assertTrue(status /= 0)
@@ -576,7 +593,7 @@ contains
       var_spec%state_intent = ESMF_STATEINTENT_EXPORT
       var_spec%short_name = 'X'
       var_spec%ungridded_dims = UngriddedDims([2])
-      var_spec%ungridded_dims_deferred = .true.
+      call var_spec%deferred%mark(DEFERRED_UNGRIDDED_DIMS)
       call var_spec%make_characteristics(descriptor, rc=status)
       @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
       @assertTrue(status /= 0)
@@ -607,45 +624,86 @@ contains
       comp_spec => outer_meta%get_component_spec()
 
       call mapl_GridCompAddSpec(user_gc, ESMF_STATEINTENT_EXPORT, 'U', &
-           ungridded_dims_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS]), rc=status)
       @assertEqual(0, status)
       call mapl_GridCompAddSpec(user_gc, ESMF_STATEINTENT_EXPORT, 'G', &
-           vertical_grid_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertEqual(0, status)
       call mapl_GridCompAddSpec(user_gc, ESMF_STATEINTENT_EXPORT, 'S', &
-           vertical_stagger_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_STAGGER]), rc=status)
       @assertEqual(0, status)
       call mapl_GridCompAddSpec(user_gc, ESMF_STATEINTENT_EXPORT, 'A', &
-           vertical_alignment_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT]), rc=status)
       @assertEqual(0, status)
       @assertEqual(4, comp_spec%var_specs%size())
 
       var_spec => comp_spec%var_specs%of(1)
-      @assertTrue(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       var_spec => comp_spec%var_specs%of(2)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertTrue(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       var_spec => comp_spec%var_specs%of(3)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertTrue(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       var_spec => comp_spec%var_specs%of(4)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       call mapl_GridCompAddSpec(user_gc, ESMF_STATEINTENT_IMPORT, 'I', &
-           vertical_grid_deferred=.true., rc=status)
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_GRID]), rc=status)
       @assertExceptionRaised('vertical_grid' // PLAIN_EXPORT // 'I')
       @assertTrue(status /= 0)
       @assertEqual(4, comp_spec%var_specs%size())
    end subroutine test_gridcomp_add_spec_carries_markers
+
+   ! Several markers in one set: only the one with a concrete value conflicts.
+   @test
+   subroutine test_multi_marker_set_reports_the_conflicting_kind()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           vertical_alignment='up', &
+           deferred=DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS, DEFERRED_VERTICAL_ALIGNMENT]), &
+           rc=status)
+      @assertExceptionRaised('vertical_alignment' // CONFLICT // 'X')
+      @assertTrue(status /= 0)
+   end subroutine test_multi_marker_set_reports_the_conflicting_kind
+
+   ! When several markers conflict, the first kind in enumeration order wins.
+   @test
+   subroutine test_multi_marker_conflicts_report_first_kind()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           ungridded_dims=UngriddedDims([3]), vertical_alignment='up', &
+           deferred=DeferredCharacteristics([DEFERRED_VERTICAL_ALIGNMENT, DEFERRED_UNGRIDDED_DIMS]), &
+           rc=status)
+      @assertExceptionRaised('ungridded_dims' // CONFLICT // 'X')
+      @assertTrue(status /= 0)
+   end subroutine test_multi_marker_conflicts_report_first_kind
+
+   ! A spec with no marker has no violation, whatever values it holds.
+   @test
+   subroutine test_no_markers_means_no_violation()
+      type(VariableSpec) :: var_spec
+      integer :: status
+
+      var_spec = make_VariableSpec(ESMF_STATEINTENT_EXPORT, short_name='X', &
+           ungridded_dims=UngriddedDims([3]), vertical_alignment='up', rc=status)
+      @assertEqual(0, status)
+      @assertTrue(var_spec%deferred%is_empty())
+      @assertEqual('', var_spec%deferred_violation())
+   end subroutine test_no_markers_means_no_violation
 
 end module Test_VariableSpecDeferredMarker

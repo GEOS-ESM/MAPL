@@ -23,7 +23,9 @@ module ProtoExtDataBracketGridComp
    use mapl_Generic_mod
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER
    use mapl_ErrorHandling_mod
-   use mapl_Generic_api, only: mapl_GridCompAddSpec, mapl_GridCompSetEntryPoint
+   use mapl_Generic_api, only: mapl_GridCompAddSpec, mapl_GridCompSetEntryPoint, &
+        mapl_DeferredCharacteristics, mapl_DEFERRED_UNGRIDDED_DIMS, mapl_DEFERRED_VERTICAL_GRID, &
+        mapl_DEFERRED_VERTICAL_STAGGER, mapl_DEFERRED_VERTICAL_ALIGNMENT
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET, MAPL_STATEITEM_EXPRESSION
    use mapl_field_bundle_api, only: MAPL_FieldBundleGet, MAPL_FieldBundleSet
    use mapl_geom_api, only: mapl_get_geom_manager, mapl_GeomManager, mapl_MaplGeom
@@ -80,8 +82,8 @@ contains
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., &
-           vertical_stagger_deferred=.true., _RC)
+           deferred=MAPL_DeferredCharacteristics([MAPL_DEFERRED_UNGRIDDED_DIMS, MAPL_DEFERRED_VERTICAL_STAGGER]), &
+           _RC)
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices
@@ -104,10 +106,11 @@ contains
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., &
-           vertical_stagger_deferred=.true., &
-           vertical_grid_deferred=.true., &
-           vertical_alignment_deferred=.true., _RC)
+           deferred= &
+           MAPL_DeferredCharacteristics([ &
+                MAPL_DEFERRED_UNGRIDDED_DIMS, MAPL_DEFERRED_VERTICAL_STAGGER, &
+                MAPL_DEFERRED_VERTICAL_GRID, MAPL_DEFERRED_VERTICAL_ALIGNMENT]), &
+           _RC)
 
       _RETURN(ESMF_SUCCESS)
    end subroutine setservices_3d
@@ -140,14 +143,14 @@ contains
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., &
-           vertical_stagger_deferred=.true., _RC)
+           deferred=MAPL_DeferredCharacteristics([MAPL_DEFERRED_UNGRIDDED_DIMS, MAPL_DEFERRED_VERTICAL_STAGGER]), &
+           _RC)
       call mapl_GridCompAddSpec(gc, short_name='E2_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_BRACKET, &
            bracket_size=2, fill_value=0.0, &
-           ungridded_dims_deferred=.true., &
-           vertical_stagger_deferred=.true., _RC)
+           deferred=MAPL_DeferredCharacteristics([MAPL_DEFERRED_UNGRIDDED_DIMS, MAPL_DEFERRED_VERTICAL_STAGGER]), &
+           _RC)
       call mapl_GridCompAddSpec(gc, short_name='E3_ED', &
            state_intent=ESMF_STATEINTENT_EXPORT, &
            itemtype=MAPL_STATEITEM_EXPRESSION, &

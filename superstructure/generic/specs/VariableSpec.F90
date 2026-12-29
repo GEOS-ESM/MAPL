@@ -65,6 +65,7 @@ module mapl_VariableSpec_mod
    use nuopc
    use mapl_VariableSpec_private_mod
    use mapl_VariableSpecTag_mod, only: VariableSpecTag
+   use mapl_DeferredCharacteristics_mod
    use mapl_VariableSpecMemberMap_mod
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterfaceRegistry_mod, only: lookup_callback_interface_id
@@ -150,18 +151,21 @@ module mapl_VariableSpec_mod
       type(ESMF_RegridMethod_Flag), allocatable :: regrid_method
 
       !=====================
+      ! deferred markers
+      !=====================
+      ! Exports and internals only: the owning component records the value
+      ! at realize time. Each marker excludes a concrete value of the same
+      ! characteristic; see deferred_violation. Kept outside the aspects
+      ! (UngriddedDims is serialized into Info and compared).
+      type(DeferredCharacteristics) :: deferred
+
+      !=====================
       ! vertical aspect
       !=====================
       class(VerticalGrid), allocatable :: vertical_grid
       logical :: mirror_vgrid = .false.
       type(VerticalStaggerLoc), allocatable :: vertical_stagger
       character(:), allocatable :: vertical_alignment  ! "upward" | "downward" | "with_grid" (default)
-      ! Explicit deferred markers (exports and internals): the owning
-      ! component records the value at realize time. Each excludes a
-      ! concrete value of the same characteristic; see deferred_violation.
-      logical :: vertical_grid_deferred = .false.
-      logical :: vertical_stagger_deferred = .false.
-      logical :: vertical_alignment_deferred = .false.
 
       !=====================
       ! units aspect
@@ -172,9 +176,6 @@ module mapl_VariableSpec_mod
       ! ungridded_dims aspect
       !=====================
       type(UngriddedDims) :: ungridded_dims ! default no ungridded
-      ! Kept outside UngriddedDims, which is serialized into Info and compared.
-      logical :: ungridded_dims_deferred = .false.
-      logical :: typekind_deferred = .false.
       !=====================
       ! attributes aspect
       !=====================
@@ -383,11 +384,7 @@ contains
         horizontal_dims_spec, &
         mirror_geom, &
         mirror_vgrid, &
-        ungridded_dims_deferred, &
-        typekind_deferred, &
-        vertical_grid_deferred, &
-        vertical_stagger_deferred, &
-        vertical_alignment_deferred, &
+        deferred, &
         vector_basis_kind, &
         restart_mode, &
         quantity_type, &
@@ -421,11 +418,7 @@ contains
       type(HorizontalDimsSpec), optional, intent(in) :: horizontal_dims_spec
       logical, optional, intent(in) :: mirror_geom
       logical, optional, intent(in) :: mirror_vgrid
-      logical, optional, intent(in) :: ungridded_dims_deferred
-      logical, optional, intent(in) :: typekind_deferred
-      logical, optional, intent(in) :: vertical_grid_deferred
-      logical, optional, intent(in) :: vertical_stagger_deferred
-      logical, optional, intent(in) :: vertical_alignment_deferred
+      type(DeferredCharacteristics), optional, intent(in) :: deferred
       character(*), optional, intent(in) :: vector_basis_kind
       type(RestartMode), optional, intent(in) :: restart_mode
       type(MAPL_QuantityType), optional, intent(in) :: quantity_type
@@ -482,11 +475,7 @@ contains
       _SET_OPTIONAL(horizontal_dims_spec)
       _SET_OPTIONAL(mirror_geom)
       _SET_OPTIONAL(mirror_vgrid)
-      _SET_OPTIONAL(ungridded_dims_deferred)
-      _SET_OPTIONAL(typekind_deferred)
-      _SET_OPTIONAL(vertical_grid_deferred)
-      _SET_OPTIONAL(vertical_stagger_deferred)
-      _SET_OPTIONAL(vertical_alignment_deferred)
+      _SET_OPTIONAL(deferred)
       _SET_OPTIONAL(restart_mode)
       _SET_OPTIONAL(quantity_type)
       _SET_OPTIONAL(non_negative)
@@ -569,47 +558,46 @@ contains
       class(VariableSpec), intent(in) :: this
 
       character(:), allocatable :: why, name
-      logical :: concrete
+      integer :: kind
 
       reason = ''
+      if (this%deferred%is_empty()) return
       why = deferred_intent_violation(this%state_intent, this%itemType)
       name = this%short_name
 
-      if (this%ungridded_dims_deferred) then
+      do kind = 1, NUM_DEFERRED_KINDS
+         if (.not. this%deferred%is_deferred(kind)) cycle
+         reason = deferred_reason(deferred_key(kind), why, holds_concrete_value(this, kind), name)
+         if (len(reason) > 0) return
+      end do
+   end function deferred_violation
+
+   ! Whether the spec holds a concrete value (or mirror request) of the
+   ! characteristic a marker stands for.
+   logical function holds_concrete_value(this, kind) result(concrete)
+      class(VariableSpec), intent(in) :: this
+      integer, intent(in) :: kind
+
+      concrete = .false.
+      select case (kind)
+      case (DEFERRED_UNGRIDDED_DIMS)
          concrete = this%ungridded_dims%get_num_ungridded() > 0
          concrete = concrete .or. this%ungridded_dims%is_mirror()
-         reason = deferred_reason('ungridded_dims', why, concrete, name)
-      end if
-      if (len(reason) > 0) return
-
-      if (this%typekind_deferred) then
+      case (DEFERRED_TYPEKIND)
          ! The R4 default cannot be told from a declared R4.
          concrete = this%typekind == MAPL_TYPEKIND_MIRROR
-         reason = deferred_reason('typekind', why, concrete, name)
-      end if
-      if (len(reason) > 0) return
-
-      if (this%vertical_grid_deferred) then
+      case (DEFERRED_VERTICAL_GRID)
          concrete = allocated(this%vertical_grid) .or. this%mirror_vgrid
-         reason = deferred_reason('vertical_grid', why, concrete, name)
-      end if
-      if (len(reason) > 0) return
-
-      if (this%vertical_stagger_deferred) then
+      case (DEFERRED_VERTICAL_STAGGER)
          concrete = allocated(this%vertical_stagger)
          ! Compare names: operator(/=) treats a mirror stagger as equal to
          ! any other.
          if (concrete) concrete = this%vertical_stagger%to_string() /= &
               VERTICAL_STAGGER_INVALID%to_string()
-         reason = deferred_reason('vertical_dim_spec', why, concrete, name)
-      end if
-      if (len(reason) > 0) return
-
-      if (this%vertical_alignment_deferred) then
+      case (DEFERRED_VERTICAL_ALIGNMENT)
          concrete = allocated(this%vertical_alignment)
-         reason = deferred_reason('vertical_alignment', why, concrete, name)
-      end if
-   end function deferred_violation
+      end select
+   end function holds_concrete_value
 
    ! One marker's rule: the intent reason first, else a conflict.
    function deferred_reason(key, why, concrete, name) result(reason)

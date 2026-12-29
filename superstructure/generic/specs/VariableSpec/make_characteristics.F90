@@ -298,7 +298,7 @@ contains
 
       _RETURN_UNLESS(carries_field_description(spec%itemType))
 
-      if (spec%typekind_deferred) then
+      if (spec%deferred%is_deferred(DEFERRED_TYPEKIND)) then
          call type_kind%set_status(CHARACTERISTIC_STATUS_DEFERRED)
       else if (spec%typekind == MAPL_TYPEKIND_MIRROR) then
          call type_kind%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -327,7 +327,7 @@ contains
 
       _RETURN_UNLESS(has_field_metadata(spec%itemType))
 
-      if (spec%ungridded_dims_deferred) then
+      if (spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS)) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       else if (spec%ungridded_dims%is_mirror()) then
          call ungridded_dims%set_status(CHARACTERISTIC_STATUS_MIRRORED)
@@ -443,7 +443,7 @@ contains
          _RETURN_IF(spec%vertical_stagger%is_none())
       end if
 
-      if (spec%vertical_grid_deferred) then
+      if (spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID)) then
          call vertical_grid_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       else if (allocated(spec%vertical_grid)) then
          vertical_grid_char = VerticalGridCharacteristic(vgrid=spec%vertical_grid)
@@ -541,7 +541,7 @@ contains
          real_stagger = declared .and. .not. spec%vertical_stagger%is_mirror()
       end if
 
-      if (spec%vertical_stagger_deferred) then
+      if (spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER)) then
          call stagger_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       else if (real_stagger) then
          stagger_char = VerticalStaggerCharacteristic(spec%vertical_stagger)
@@ -602,7 +602,7 @@ contains
          directionless = .not. spec%vertical_grid%carries_direction()
       end if
 
-      if (spec%vertical_alignment_deferred) then
+      if (spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT)) then
          call orientation_char%set_status(CHARACTERISTIC_STATUS_DELEGATED)
       else if (is_mirror) then
          call orientation_char%set_status(CHARACTERISTIC_STATUS_MIRRORED)

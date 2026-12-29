@@ -28,6 +28,7 @@ target_sources(MAPL.generic PRIVATE
   ConservationAspect.F90
   NormalizationAspect.F90
 
+  DeferredCharacteristics.F90
   VariableSpecTag.F90
   VariableSpecMemberMap.F90
   VariableSpec.F90
