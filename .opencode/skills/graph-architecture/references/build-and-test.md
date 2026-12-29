@@ -46,7 +46,8 @@ names, not the `generic3g`/`MAPL.generic3g.*` names in the generic
 |---|---|
 | `MAPL.generic.graph` | `graph/tests/` (core, characteristics, transforms, callbacks, forward network). The executable initializes through `GraphCoreTestInit.F90`: ESMF, udunits and `pfl_initialize()`, because code under test may log warnings (the vertical regrid does) and pflogger aborts if never set up |
 | `MAPL.field_bundle.tests` | `infrastructure/field_bundle/tests/`, including `Test_FieldBundleSet.pf` (`vert_alignment` round trip on a memberless bundle; `with_grid` default). `MAPL_FieldBundleSet` stores `vert_alignment` on the bundle itself, so a bundle with no members records its alignment |
-| `MAPL.generic.components` | `Test_GraphBuilder*.pf`, propagation, mode tests, spec/parser tests |
+| `MAPL.generic.components` | `Test_GraphBuilder*.pf` except the callback ones, propagation, mode tests, spec/parser tests |
+| `MAPL.generic.callbacks` | The callback tests: `Test_GraphBuilder_Callback{Wiring,Realization,Execution}.pf`, `Test_Callback{StoragePinning,Compatibility,RegistrationLoader,...}.pf`. Split from `.components` because each `ESMF_TestMethod` case leaks MPI communicators and one executable with all of them hit the MPICH cap (2048) |
 | `MAPL.generic.components.quiet` | Two deliberate negative-path hook tests, run at `--level ERROR` |
 | `MAPL.generic.scenarios.shard0` .. `.shard5` | `Test_Scenarios.pf`, equivalence harness, graph-mode demonstration (strict field dictionary). One binary run in 6 processes via `MAPL_SCENARIO_SHARD=k/6`, because `ESMF_TestCase` leaks MPI communicators per test (MPICH limit). `-R MAPL.generic.scenarios.shard` runs all; the plain `MAPL.generic.scenarios` entry is disabled |
 | `MAPL.generic.scenarios.pending` (label `PENDING`, not ESSENTIAL) | Scenarios not yet `graph_ready`, under graph/both; expected to fail; see `docs/graph/scenario-parity.md` |
