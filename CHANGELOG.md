@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a plain `STATE` or `FIELDBUNDLE` item (no members, no
+  callback interface) is carried as an empty `ESMF_State` or
+  `ESMF_FieldBundle` that the component fills, and is aliased along
+  connections and re-exports as in legacy. Connecting two such items needs
+  no transform; mismatched item classes are still refused (#5613).
 - MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
   default for every new hierarchy, a root component's own `graph_mode` key in
   its hconfig overrides it for that hierarchy, and a child that asks for a

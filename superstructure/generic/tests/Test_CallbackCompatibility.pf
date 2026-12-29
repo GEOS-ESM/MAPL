@@ -20,8 +20,10 @@ module Test_CallbackCompatibility
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_NodeId_mod, only: NodeId
-   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD
-   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD, &
+        MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD, &
+        MAPL_VARIANT_FIELDBUNDLE => MAPL_STATEITEM_FIELDBUNDLE
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
    use mapl_CallbackInterface_mod, only: CallbackInterface
    use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, &
@@ -50,7 +52,8 @@ contains
    ! (after "quantity" in declaration order), an alias of tracer TR2 in those
    ! units and the Invoker's grid; second_interface_units is its declared unit.
    subroutine build_compat_fixture(label, interface_units, tracer_units, tracer_geom_id, &
-        parent_meta, rc, plain_member, deferred_geometry, second_tracer_units, second_interface_units)
+        parent_meta, rc, plain_member, deferred_geometry, second_tracer_units, second_interface_units, &
+        bundle_member)
       character(*), intent(in) :: label
       character(*), optional, intent(in) :: interface_units
       character(*), intent(in) :: tracer_units
@@ -59,6 +62,7 @@ contains
       integer, optional, intent(out) :: rc
       logical, optional, intent(in) :: plain_member
       logical, optional, intent(in) :: deferred_geometry
+      logical, optional, intent(in) :: bundle_member
       character(*), optional, intent(in) :: second_tracer_units
       character(*), optional, intent(in) :: second_interface_units
 
@@ -81,7 +85,16 @@ contains
       type(ESMF_Geom) :: geom
       type(GraphBuilder) :: gb
 
-      call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
+      if (present(bundle_member)) then
+         if (bundle_member) then
+            call iface%declare_argument('quantity', MAPL_VARIANT_FIELDBUNDLE, &
+                 units=interface_units, rc=status)
+         else
+            call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
+         end if
+      else
+         call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
+      end if
       @assertEqual(0, status)
       if (present(second_tracer_units)) then
          call iface%declare_argument('quantity2', MAPL_VARIANT_FIELD, dims='xy', units=second_interface_units, rc=status)
@@ -89,6 +102,7 @@ contains
       end if
       plain = .false.
       if (present(plain_member)) plain = plain_member
+      if (present(bundle_member)) plain = plain .or. bundle_member
       deferred = .false.
       if (present(deferred_geometry)) deferred = deferred_geometry
 
@@ -120,6 +134,9 @@ contains
       if (plain) then
          quantity_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity', units=tracer_units)
          quantity_member%itemType = MAPL_STATEITEM_FIELD
+         if (present(bundle_member)) then
+            if (bundle_member) quantity_member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+         end if
          if (deferred) then
             quantity_member%geom_id = no_geom_id
          else
@@ -270,6 +287,48 @@ contains
       @assertFalse(reuse_entry_registered(parent_meta), message='a mismatched member left a registered collection')
       _UNUSED_DUMMY(this)
    end subroutine test_member_in_other_units_fails_naming_units
+
+   ! A callback FIELDBUNDLE argument is compared like a Field: a member on
+   ! another grid still fails the connect. (Declared units are refused
+   ! earlier, at advertise.)
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_bundle_member_on_another_grid_fails_naming_geometry(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      call check_bundle_mismatch('bgrid', 'm', INVOKER_GEOM_ID + 1, 'GEOMETRY')
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_bundle_member_on_another_grid_fails_naming_geometry
+
+   subroutine check_bundle_mismatch(label, tracer_units, tracer_geom_id, kind_name)
+      character(*), intent(in) :: label, tracer_units, kind_name
+      integer, intent(in) :: tracer_geom_id
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      character(:), allocatable :: expected
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture(label, interface_units='m', tracer_units=tracer_units, &
+           tracer_geom_id=tracer_geom_id, parent_meta=parent_meta, rc=status, &
+           bundle_member=.true.)
+      @assertEqual(0, status)
+
+      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in " // &
+           kind_name // "; a callback argument must share the Invoker's grid and units in this version " // &
+           "(cross-grid/units callbacks are not supported yet)"
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch(expected)
+      bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the compatibility failure text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+   end subroutine check_bundle_mismatch
 
    ! Same grid and same units: binds, nothing reported, collection registered.
    @Test(type=ESMF_TestMethod, npes=[1])

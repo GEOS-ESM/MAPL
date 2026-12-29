@@ -729,6 +729,8 @@ contains
             probe%state_intent = ESMF_STATEINTENT_IMPORT
             probe%short_name = argument_name
             probe%itemType = member_descriptor%get_declared_item_type()
+            ! A callback argument bundle is compared on units and geometry.
+            probe%is_declared_member = .true.
             if (caller_has_geom) then
                probe%geom = caller_geom
                if (caller_geom_id%is_assigned()) probe%geom_id = caller_geom_id

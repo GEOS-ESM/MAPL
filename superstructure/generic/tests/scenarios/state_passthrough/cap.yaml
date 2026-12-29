@@ -1,0 +1,24 @@
+mapl:
+  children:
+    src:
+      config_file: scenarios/state_passthrough/src.yaml
+    dst:
+      config_file: scenarios/state_passthrough/dst.yaml
+
+  states: {}
+
+  setServices:
+    sharedObj: libconfigurable_gridcomp
+
+  connections:
+    - src_name: ST
+      dst_name: ST
+      src_comp: src
+      dst_comp: dst
+
+    - src_name: ST
+      dst_name: ST_R
+      src_intent: export
+      src_comp: src
+      dst_comp: <self>
+      dst_intent: export
