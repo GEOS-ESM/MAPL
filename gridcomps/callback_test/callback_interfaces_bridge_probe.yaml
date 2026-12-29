@@ -1,0 +1,89 @@
+# Test-only contracts for callback arguments converted for the Invoker
+# (BridgeProbeHandler.F90, BridgeProbeInvoker.F90). bridge_probe and
+# bridge_probe_milli state a concrete unit for their one argument, so a
+# Handler whose field is in another unit gets a converted copy on the Invoker
+# side. bridge_probe_plain states none, so the Invoker works in place; it also
+# declares a call scalar, which is fine with no conversion. bridge_probe_bad
+# states a unit that cannot be converted from the Handler's.
+#
+# Keep unique keys within an entry: a duplicate scalar key is not
+# detected by the loader.
+bridge_probe:
+  version: 1
+  summary: get and put one field in kg kg-1
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+      units: kg kg-1
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout
+  attributes:
+    mix_like:
+      type: string
+      scope: state
+      default: heat
+
+bridge_probe_milli:
+  version: 1
+  summary: get and put one field in mg kg-1
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+      units: mg kg-1
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout
+  attributes:
+    mix_like:
+      type: string
+      scope: state
+      default: heat
+
+bridge_probe_plain:
+  version: 1
+  summary: get and put one field in the owner's unit
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout
+  attributes:
+    mix_like:
+      type: string
+      scope: state
+      default: heat
+  call_scalars:
+    request:
+      type: integer
+      written_by: invoker
+
+bridge_probe_bad:
+  version: 1
+  summary: get and put one field in a unit no mass ratio converts to
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+      units: m s-1
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in

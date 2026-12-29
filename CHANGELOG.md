@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a callback argument whose member is in other units than
+  the contract states now works. The Invoker gets its own converted copy,
+  filled through a private forward chain after the Handler's procedure and
+  sent back through a put network before it. Units only; a member on
+  another grid, units that cannot convert, a converted argument in a
+  contract with call scalars, and a converted argument put before any get
+  are named errors. Components are assumed to run sequentially, so
+  callers cannot interleave puts on one owner item.
 - MAPL3G graph mode: a plain `STATE` or `FIELDBUNDLE` item (no members, no
   callback interface) is carried as an empty `ESMF_State` or
   `ESMF_FieldBundle` that the component fills, and is aliased along

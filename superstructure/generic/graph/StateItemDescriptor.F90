@@ -103,6 +103,8 @@ module mapl_StateItemDescriptor_mod
       procedure :: get_characteristic => descriptor_get_characteristic
       procedure :: set_characteristic => descriptor_set_characteristic
       procedure :: get_characteristics => descriptor_get_characteristics
+      procedure :: get_characteristics_ptr => &
+           descriptor_get_characteristics_ptr
       procedure :: get_kinds => descriptor_get_kinds
       procedure :: get_unresolved_kinds => descriptor_get_unresolved_kinds
       procedure :: get_incomplete_kinds => descriptor_get_incomplete_kinds
@@ -255,6 +257,14 @@ contains
 
       characteristics = this%characteristics
    end function descriptor_get_characteristics
+
+   ! The map itself, read in place; valid while the descriptor lives.
+   function descriptor_get_characteristics_ptr(this) result(characteristics)
+      class(StateItemDescriptor), target, intent(in) :: this
+      type(StateItemCharacteristicMap), pointer :: characteristics
+
+      characteristics => this%characteristics
+   end function descriptor_get_characteristics_ptr
 
    ! The kinds established on this item, read in place (no map copy).
    subroutine descriptor_get_kinds(this, kinds)

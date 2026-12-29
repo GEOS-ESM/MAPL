@@ -3,15 +3,22 @@
 ! Invoker-side callback execution: CallbackCollectionIterator walks the
 ! Handler members the CallbackMethodBindingMap already bound at CONNECT
 ! (resolve_callback_destination), and CallbackMemberHandle%execute()
-! runs invoke_callback_method's existing three phases for one (member,
-! method) pair unchanged after checking the member's State against the
-! Invoker's interface (once per State).
+! runs one (member, method) pair after checking the member's State against
+! the Invoker's interface (once per State). For a member converted for the
+! Invoker it also moves each converted argument through the put network
+! before the Handler's procedure and through the forward network after it.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackExecution_smod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
    use mapl_InfoUtilities_mod, only: MAPL_InfoGetCallbackHandler, MAPL_InfoIsCallbackChecked, &
         MAPL_InfoSetCallbackChecked
    use mapl_CallbackStateConformance_mod, only: check_callback_state_conformance
+   use mapl_CallbackMethodBinding_mod, only: CallbackConvertedArgument
+   use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name, &
+        copy_callback_state_info, copy_callback_member_info
+   use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
+   use esmf, only: ESMF_StateGet, ESMF_StateAdd, ESMF_MAXSTR, &
+        ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -135,6 +142,8 @@ contains
       class(GraphNode), pointer :: member_node
       type(GraphStateItem), pointer :: member_payload
       type(GraphStateItem), pointer :: collection_payload
+      type(NodeId), pointer :: view_id
+      character(:), allocatable :: view_key
 
       name = this%member_names%of(index)
 
@@ -159,6 +168,9 @@ contains
       handle%member_qualified_name = name
       handle%member_state = member_payload%get_state(_RC)
       handle%interface_id = this%interface_id
+      view_key = callback_view_key(this%collection_node%get_node_id(), name)
+      view_id => this%graph%get_reuse_entry(view_key, _RC)
+      if (associated(view_id)) handle%view_node_id = view_id
 
       _RETURN(_SUCCESS)
    end function member_handle_at
@@ -255,17 +267,24 @@ contains
    end subroutine member_conformance_report
 
    ! Unknown method name fails before anything runs; the map lookup is the
-   ! check, and invoke_callback_method runs the method node. The first
-   ! execute on a State not yet checked runs the conformance check first,
-   ! so a non-conforming State never reaches its method.
+   ! check. The first execute on a State not yet checked runs the
+   ! conformance check first, so a non-conforming State never reaches its
+   ! method. For a member converted for this Invoker, per argument: each
+   ! argument the method hands to the Handler (in, inout) goes back to the
+   ! owner through the put network first; the Handler's procedure runs once;
+   ! then each argument it hands back (out, inout) is pulled into the
+   ! Invoker's copy through the forward network. The revisions are advanced
+   ! by hand because the Invoker and the Handler write through pointers.
    module subroutine callback_member_handle_execute(this, method, rc)
       class(CallbackMemberHandle), intent(in) :: this
       character(*), intent(in) :: method
       integer, optional, intent(out) :: rc
 
       integer :: status
+      integer :: i
       character(:), allocatable :: key, msg
       type(CallbackMethodBinding), pointer :: binding
+      type(CallbackConvertedArgument) :: argument
 
       _ASSERT(associated(this%collection_node), 'CallbackMemberHandle: execute() called on an invalid handle')
 
@@ -277,22 +296,218 @@ contains
 
       call this%check_conformance(_RC)
 
+      do i = 1, binding%num_puts()
+         argument = binding%get_put(i)
+         call check_put_allowed(this, method, argument, _RC)
+         call advance_item(this%graph, argument%invoker_item_id, _RC)
+         call this%graph%update(argument%owner_item_id, &
+              network_id=binding%get_put_network_id(), _RC)
+      end do
+
       call invoke_callback_method(this%graph, binding, _RC)
+
+      do i = 1, binding%num_gets()
+         argument = binding%get_get(i)
+         call advance_item(this%graph, argument%owner_item_id, _RC)
+         call this%graph%update(argument%invoker_item_id, _RC)
+      end do
 
       _RETURN(_SUCCESS)
    end subroutine callback_member_handle_execute
 
+   ! A put sends the Invoker's copy back, so the copy must have been filled
+   ! by an earlier method that returned the argument to the Invoker. The
+   ! copy's revision is still invalid until that first forward pull.
+   subroutine check_put_allowed(handle, method, argument, rc)
+      class(CallbackMemberHandle), intent(in) :: handle
+      character(*), intent(in) :: method
+      type(CallbackConvertedArgument), intent(in) :: argument
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(StateItemNode), pointer :: node
+      type(NodeRevision) :: revision
+      character(:), allocatable :: msg
+
+      node => state_item_node(handle%graph, argument%invoker_item_id, _RC)
+      revision = node%get_revision()
+      msg = "CallbackMemberHandle: execute('" // method // &
+           "') would send argument '" // argument%name // &
+           "' of Handler '" // handle%member_qualified_name // &
+           "' back to the owner, but no earlier method returned it " // &
+           'to the Invoker; execute a method in which it is out or ' // &
+           'inout first'
+      _ASSERT(revision%is_valid(), msg)
+
+      _RETURN(_SUCCESS)
+   end subroutine check_put_allowed
+
+   subroutine advance_item(graph, node_id, rc)
+      type(ComponentGraph), intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(StateItemNode), pointer :: node
+
+      node => state_item_node(graph, node_id, _RC)
+      call node%advance_revision(_RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine advance_item
+
+   ! A StateItemNode the callback wiring registered: an owner item, an
+   ! Invoker copy or the Invoker's State.
+   function state_item_node(graph, node_id, rc) result(item)
+      type(ComponentGraph), intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+      integer, optional, intent(out) :: rc
+      class(StateItemNode), pointer :: item
+
+      integer :: status
+      class(GraphNode), pointer :: node
+      character(:), allocatable :: msg
+
+      item => null()
+      node => graph%get_node(node_id)
+      msg = 'CallbackMemberHandle: a callback item is not ' // &
+           'a StateItemNode of the graph'
+      _ASSERT(associated(node), msg)
+      select type (node)
+      class is (StateItemNode)
+         item => node
+      class default
+         _FAIL(msg)
+      end select
+
+      _RETURN(_SUCCESS)
+   end function state_item_node
+
+   ! The Handler's own State, or, when some argument is converted for this
+   ! Invoker, the Invoker's own State, built at the first call.
    module function callback_member_handle_get_state(this, rc) result(state)
       class(CallbackMemberHandle), intent(in) :: this
       integer, optional, intent(out) :: rc
       type(ESMF_State) :: state
 
-      _ASSERT(associated(this%collection_node), 'CallbackMemberHandle: get_state() called on an invalid handle')
+      integer :: status
+      class(StateItemNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      character(:), allocatable :: msg
 
-      state = this%member_state
+      msg = 'CallbackMemberHandle: get_state() called on an invalid handle'
+      _ASSERT(associated(this%collection_node), msg)
+
+      if (.not. this%view_node_id%is_valid()) then
+         state = this%member_state
+         _RETURN(_SUCCESS)
+      end if
+
+      node => state_item_node(this%graph, this%view_node_id, _RC)
+      payload => node%get_payload_ptr()
+      state = payload%get_state(_RC)
+      call fill_callback_view(this, payload, state, _RC)
 
       _RETURN(_SUCCESS)
    end function callback_member_handle_get_state
+
+   ! Fills the Invoker's State once: its own copy for each converted
+   ! argument, an alias of the Handler's item for every other one, and the
+   ! shared (contract) Info and Handler name of the Handler's State as they
+   ! are now. Each copy also gets the shared Info of the owner's Field, so
+   ! member attributes stay readable; its own MAPL keys (units) are kept.
+   ! Nothing is synced later. The copies are not filled here: a get fills
+   ! them.
+   subroutine fill_callback_view(handle, view_payload, view_state, rc)
+      class(CallbackMemberHandle), intent(in) :: handle
+      type(GraphStateItem), target, intent(in) :: view_payload
+      type(ESMF_State), intent(inout) :: view_state
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i, count
+      type(ESMF_State) :: handler_state, sub_state, sub_alias
+      character(len=ESMF_MAXSTR), allocatable :: names(:)
+      type(ESMF_StateItem_Flag), allocatable :: item_types(:)
+      type(StateItemMemberMap), pointer :: members
+      type(NodeId), pointer :: invoker_id
+      type(ESMF_Field) :: field, copy, alias
+      type(ESMF_FieldBundle) :: bundle, bundle_alias
+      character(:), allocatable :: name, msg
+
+      call ESMF_StateGet(view_state, itemCount=count, _RC)
+      if (count > 0) then
+         _RETURN(_SUCCESS)
+      end if
+
+      handler_state = handle%member_state
+      call ESMF_StateGet(handler_state, itemCount=count, _RC)
+      allocate(names(count), item_types(count))
+      call ESMF_StateGet(handler_state, itemNameList=names, &
+           itemTypeList=item_types, _RC)
+      members => view_payload%state_members_ptr()
+
+      do i = 1, count
+         name = trim(names(i))
+         invoker_id => members%at(name)
+         if (associated(invoker_id)) then
+            msg = "CallbackMemberHandle: get_state() - converted " // &
+                 "argument '" // name // "' is not a Field in the " // &
+                 "Handler's State"
+            _ASSERT(item_types(i) == ESMF_STATEITEM_FIELD, msg)
+            call ESMF_StateGet(handler_state, name, field, _RC)
+            copy = materialized_copy(handle%graph, invoker_id, name, _RC)
+            call copy_callback_member_info(field, copy, _RC)
+            alias = MAPL_NamedAlias(copy, name=name, _RC)
+            call ESMF_StateAdd(view_state, [alias], _RC)
+         else if (item_types(i) == ESMF_STATEITEM_FIELD) then
+            call ESMF_StateGet(handler_state, name, field, _RC)
+            alias = MAPL_NamedAlias(field, name=name, _RC)
+            call ESMF_StateAdd(view_state, [alias], _RC)
+         else if (item_types(i) == ESMF_STATEITEM_FIELDBUNDLE) then
+            call ESMF_StateGet(handler_state, name, bundle, _RC)
+            bundle_alias = MAPL_NamedAlias(bundle, name=name, _RC)
+            call ESMF_StateAdd(view_state, [bundle_alias], _RC)
+         else if (item_types(i) == ESMF_STATEITEM_STATE) then
+            call ESMF_StateGet(handler_state, name, sub_state, _RC)
+            sub_alias = MAPL_NamedAlias(sub_state, name=name, _RC)
+            call ESMF_StateAdd(view_state, [sub_alias], _RC)
+         end if
+      end do
+
+      call copy_callback_state_info(handler_state, view_state, _RC)
+      ! The conversion follows this Invoker's contract.
+      if (handle%interface_id%is_valid()) then
+         name = get_callback_interface_name(handle%interface_id, _RC)
+         call record_callback_interface_name(view_state, name, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine fill_callback_view
+
+   function materialized_copy(graph, node_id, name, rc) result(field)
+      type(ComponentGraph), pointer, intent(in) :: graph
+      type(NodeId), intent(in) :: node_id
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+      type(ESMF_Field) :: field
+
+      integer :: status
+      class(StateItemNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag
+      character(:), allocatable :: msg
+
+      node => state_item_node(graph, node_id, _RC)
+      payload => node%get_payload_ptr()
+      kind_flag = payload%itemType(_RC)
+      msg = "CallbackMemberHandle: get_state() - the Invoker's copy of '" // &
+           name // "' was not materialized at realize"
+      _ASSERT(kind_flag == ESMF_STATEITEM_FIELD, msg)
+      field = payload%get_field(_RC)
+
+      _RETURN(_SUCCESS)
+   end function materialized_copy
 
    ! The interface the Invoker's import declares (invalid when it declares
    ! none), for the lazy conformance check.

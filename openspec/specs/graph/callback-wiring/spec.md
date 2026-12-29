@@ -114,52 +114,54 @@ requirement.
   export's own real `NodeId`, not the identity of any intermediate node
   created to stand in for it in the destination's own local storage
 
-### Requirement: A method-level binding identifies its network, its invoked method, and its argument endpoints
+### Requirement: A method-level binding identifies its invoked method and its converted arguments
 A callback method-level binding SHALL explicitly store: the identity of
-the method node it invokes; for each of that method's declared
-arguments, the source and target identities of that argument's data
-flow in each direction; and the identity of the binding's put
-(write-back) network, once put networks are built (design; not built
-yet). The get direction's edges are in the hierarchy's forward network.
+the method node it invokes; for each argument converted for the Invoker
+that the method declares `in` or `inout`, the owner's item and the
+Invoker's item it sends back before the Handler's procedure; for each
+one it declares `out` or `inout`, the pair it pulls after; and the
+identity of the put network of its (Invoker import, matched Handler
+State), which every method of that State shares. A member used in place
+records only the method node.
 
-#### Scenario: Method-level binding exposes network, method node, and argument endpoints
+#### Scenario: Method-level binding exposes method node, converted arguments and put network
 - **WHEN** a method-level binding is constructed for a bound callback
-  method
-- **THEN** its invoked method node identity, each declared argument's
-  source/target identities, and its put network's identity are
+  method on a member with a converted argument
+- **THEN** its invoked method node identity, each converted argument's
+  owner and Invoker item identities, and the put network's identity are
   retrievable afterward
 
-### Requirement: Each callback method may have its own get and put dependency networks
-For an input-and-output callback argument, the system SHALL wire the
-"get" direction (from the provider's representation, through any needed
-transform, to the callback's representation) into the hierarchy's
-forward network, and SHALL wire the "put" direction (the reverse) into
-a put network: one per (Invoker import, matched Handler State), private
-to that Invoker, created at connect, starting at the Invoker's own item
-and ending at the Handler's owned item. The same underlying data items
-MAY participate in both, and each network SHALL remain acyclic on its
-own even when their union would not be. The one-producer rule is per
-network, so a put-network edge into an item that also has a forward
-producer is legal.
+### Requirement: Each (Invoker import, matched Handler State) has one put network, shared by its methods
+For an argument converted for the Invoker, the system SHALL wire the
+"get" direction (from the owner's item, through the conversion, to the
+Invoker's own item) into the hierarchy's forward network as a private
+chain no other consumer shares, and, when some method declares the
+argument `in` or `inout`, SHALL wire the "put" direction (the reverse)
+into a put network: one per (Invoker import, matched Handler State),
+created at connect, starting at the Invoker's item and ending at the
+owner's item. An argument that is only `out` gets no put chain. Each
+network SHALL remain acyclic on its own even when their union would not
+be. The one-producer rule is per network, so a put-network edge into an
+item that also has a forward producer is legal.
 
-At `execute` of a `get` method (arguments `out` or `inout`), the Handler's
-procedure SHALL run first; then the owner item's revision SHALL be
-advanced and the Invoker's item pulled through the forward network. At
-`execute` of a `put` method (arguments `in` or `inout`), the Invoker
-item's revision SHALL be advanced and the owner's item pulled through the
-put network; then the Handler's procedure SHALL run. Each pull walks
-exactly one network. The Invoker still receives the whole callback State.
+At `execute`, per converted argument: for each `in`/`inout` argument the
+Invoker item's revision SHALL be advanced and the owner's item pulled
+through the put network; then the Handler's procedure SHALL run once;
+then for each `out`/`inout` argument the owner item's revision SHALL be
+advanced and the Invoker's item pulled through the forward network. Each
+pull walks exactly one network. The Invoker still receives the whole
+callback State, as its own State; its Info is copied once and never
+synced per call.
 
-Status: this is the design (owner, 2026-12-28). It is not built yet;
-today a callback works in place on the Handler's State and has no put
-network.
+Status: built for units only (characteristics opt in through
+`build_return_transform`). A member that needs no conversion is used in
+place on the Handler's State and has no put network.
 
 #### Scenario: Get and put networks are independently constructed
-- **WHEN** a callback method binding declares an input-and-output
-  argument
-- **THEN** the provider-to-member edge is in the forward network, the
-  member-to-provider edge is in the binding's put network, and the
-  forward network has no member-to-provider edge
+- **WHEN** a converted argument is `in` or `inout` in some method
+- **THEN** the owner-to-Invoker chain is in the forward network, the
+  Invoker-to-owner chain is in the put network of its (Invoker import,
+  Handler State), and the forward network has no Invoker-to-owner edge
 
 #### Scenario: Each network is acyclic on its own even if their union is not
 - **WHEN** the get and put edges for the same argument share data items
@@ -169,12 +171,14 @@ network.
 
 ### Requirement: A bound callback method is invoked exactly once, only after every required argument path is ready
 Invoking a callback method through its method-level binding SHALL first
-bring every input and input-output argument's callback-side item up to
-date through the forward network, following each provider back to its
-own producer wherever that edge was declared, and SHALL then invoke the
-bound method node exactly once. The method SHALL NOT be invoked before
-every required argument path is ready, and SHALL NOT be invoked more
-than once as a side effect of preparing multiple argument paths.
+send every converted `in` and `inout` argument back to its owner through
+the put network, SHALL then invoke the bound method node exactly once,
+and SHALL then pull every converted `out` and `inout` argument into the
+Invoker's item through the forward network. It SHALL NOT pull an `in`
+argument's Invoker item through the forward network before the call,
+which would overwrite the Invoker's unsent edits. The method SHALL NOT be
+invoked more than once as a side effect of preparing multiple argument
+paths.
 
 #### Scenario: Invocation waits until every required argument path is ready
 - **WHEN** a callback method's invocation is requested while at least
@@ -182,12 +186,11 @@ than once as a side effect of preparing multiple argument paths.
 - **THEN** the underlying method node is not invoked until every
   required argument path has been prepared
 
-#### Scenario: A provider's upstream producer is brought up to date
-- **WHEN** a callback argument's provider is itself fed by a transform
-  in the forward network, declared by a component other than the one
-  that wired the callback, and that transform's input has changed
-- **THEN** the transform executes before the callback method is invoked,
-  and the method sees the converted current value
+#### Scenario: An inout argument is sent, the method runs once, then it is pulled
+- **WHEN** a method declares a converted argument `inout`
+- **THEN** the owner's item is updated through the put network before
+  the method node is invoked once, and the Invoker's item is updated
+  through the forward network after it
 
 #### Scenario: A ready method is invoked exactly once per invocation request
 - **WHEN** a callback method's invocation is requested and every

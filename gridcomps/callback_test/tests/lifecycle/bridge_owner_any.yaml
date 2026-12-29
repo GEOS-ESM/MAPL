@@ -1,0 +1,15 @@
+# A Handler whose callback State BP_CB is declared in code with no contract,
+# so Invokers of bridge_probe and bridge_probe_milli both match it.
+mapl:
+  states:
+    internal:
+      BP001: {units: 'g kg-1', typekind: R8, vertical_dim_spec: NONE}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesbridgeprobehandlerany_
+
+bridge_probe_handler:
+  field: BP001
+  initial: 5.0
+

@@ -49,9 +49,9 @@ Every rule was checked against the source when the page was written; the rules a
    - *Follow-up:* an issue to make connect and freeze failures fatal in `graph` mode (to be written after #5594 merges).
 
 6. **Callbacks work on one grid today; the target is different grids.**
-   *Today:* a callback works in place on the Handler's Fields; the put network of rule 15 does not exist yet and will carry the cross-grid conversion for the `put` direction.
+   *Today:* a callback works in place on the Handler's Fields when the units agree; when the contract states a concrete unit and the member is in another unit that converts, the Invoker gets its own converted copy through the forward and put networks of rule 15 (units only).
    A geometry difference between the Invoker and the Handler's Fields is a named, fatal error, never a silent wrong answer.
-   So is a unit difference, when the contract states a concrete unit (an undeclared or `$` placeholder unit is not compared).
+   So is a unit difference that cannot be converted (an undeclared or `$` placeholder unit is not compared).
    *Target (owner, 2026-12-10):* callbacks work across grids; this limit is a gap, not a rule.
    The design for cross-grid callbacks (does the Handler receive the converted value, or hand back a difference) is still to be written.
    - *Kept when cross-grid arrives:* a mismatch the framework cannot convert stays a named error.
@@ -115,11 +115,10 @@ Every rule was checked against the source when the page was written; the rules a
     A write-back network is created for each inout pairing (a borrower that writes back into its owner); an ordinary pull never follows it.
     A callback may have a **put network**: one per (Invoker import, matched Handler State), created at connect and pulled by MAPL inside `execute`.
     The put network is a write-back network of its own; its chain is private to that Invoker and starts at the Invoker's own item.
-    At `execute` of a `get` method (arguments `out` or `inout`), the Handler's procedure runs first; then MAPL advances the owner item's revision and pulls the Invoker's item through the forward network.
-    At `execute` of a `put` method (arguments `in` or `inout`), MAPL advances the Invoker item's revision and pulls the owner's item through the put network; then the Handler's procedure runs.
+    At `execute`, per converted argument: for each `in`/`inout` argument MAPL advances the Invoker item's revision and pulls the owner's item through the put network; then the Handler's procedure runs once; then for each `out`/`inout` argument MAPL advances the owner item's revision and pulls the Invoker's item through the forward network.
     The one-producer rule is per network: a put-network edge into the owner's item is legal even when that item has a forward producer.
     Each pull walks exactly one network, so the two writes never fire in the same pull.
-    - *Today:* not built. A callback works in place on the Handler's State and creates no write-back network; the design above is the target.
+    - *Today:* built for units only. A put chain is built only for an argument some method declares `in` or `inout`. Without a conversion a callback works in place on the Handler's State and creates no write-back network.
 16. **Freeze is one hierarchy-wide call.**
     At the end of initialize the topology of the graph is "frozen"; attempts to alter it are flagged as errors.
     At that time checks are made that the graph is sufficient for the run methods.

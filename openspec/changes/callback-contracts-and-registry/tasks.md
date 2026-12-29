@@ -307,7 +307,8 @@
     the Invoker's grid, and against the interface's concrete unit when the
     interface declares one (a `$` placeholder or no unit compares nothing).
     A mismatch is a fatal error naming the argument, the Handler, the
-    Invoker and the differing kinds ("in this version"). The Invoker side
+    Invoker and the differing kinds ("in this version"); a units difference
+    that converts is no longer one (see 6.5). The Invoker side
     is a probe spec that carries only units and geometry
     (`VariableSpec%make_compatibility_characteristics`), so no other kind
     is compared. An Invoker component with no geometry yet compares no
@@ -388,6 +389,11 @@
   decision 24) for `put_flavour: value`
   arguments; same-grid case writes directly (no snapshot). Depends on
   5.x, 6.1-6.4.
+  - **Status:** units step done: a units difference that converts gives
+    the Invoker a copy, with a private forward chain and one put network
+    per (Invoker import, Handler State) instead of per-method networks; a
+    units difference that cannot convert is still fatal at connect (5.2f).
+    Wiring 6.2-6.4 for a grid difference remains.
 
 ## 7. Test tools
 

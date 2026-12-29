@@ -115,6 +115,7 @@ module mapl_StateItemCharacteristic_mod
       procedure(I_get_signature), deferred :: get_signature
       procedure :: covered_kinds => char_covered_kinds
       procedure :: build_transform_for_item => char_build_transform_for_item
+      procedure :: build_return_transform => char_build_return_transform
       procedure :: get_status => char_get_status
       procedure :: set_status => char_set_status
       procedure :: is_unresolved => char_is_unresolved
@@ -274,6 +275,24 @@ contains
 
       _UNUSED_DUMMY(tip)
    end subroutine char_build_transform_for_item
+
+   ! The Transform of a callback put chain: from the Invoker's copy (`this`)
+   ! back into the owner's existing item (`goal`). Default: unsupported, so
+   ! a kind converts for callbacks only when it opts in; a return may need
+   ! more than the inverse of the forward step (a regrid needs a delta).
+   subroutine char_build_return_transform(this, goal, tip, transformer, rc)
+      class(StateItemCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      class(TransformBase), allocatable, intent(out) :: transformer
+      integer, optional, intent(out) :: rc
+
+      call report_build_transform_unsupported(rc)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
+      _UNUSED_DUMMY(tip)
+   end subroutine char_build_return_transform
 
    function char_get_status(this) result(status)
       class(StateItemCharacteristic), intent(in) :: this
