@@ -11,7 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Changes to implement `activate_all_imports` so that syandalone test cases that rely on `activate_all_imports: true` can allocated fields for unconnected import.
 - MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
   default for every new hierarchy, a root component's own `graph_mode` key in
   its hconfig overrides it for that hierarchy, and a child that asks for a
@@ -38,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable could not connect to an import that declares a vertical
   dimension.
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
-  non-callback imports at realize-accepted time, matching legacy mode (#5670).
+  non-callback imports at realize-accepted time, matching legacy mode (#5671).
 - MAPL3G graph mode: `misc: activate_all_exports` now allocates the
   component's exports at realize-accepted time, as legacy does, whether or
   not anything consumes them. The component test `case18` (a vector
