@@ -156,9 +156,12 @@ Every rule was checked against the source when the page was written; the rules a
     That is why AERO cannot move to callbacks until legacy goes (and why rule 2 has this exception).
 22. **A method the contract declares must be attached, or the call fails.**
     The Invoker always calls `execute` for every method in the contract.
-    MAPL finds out at the call whether anything is attached; a declared method with nothing attached is an error naming the State and the method (target; today it only logs one warning and does nothing).
-    A method that is legitimately a no-op (for example a `get` or `put` hook when Invoker and Handler share storage) is declared so in the contract, and the framework supplies the no-op; the Handler writer attaches nothing.
-    - *Decision (owner, 2026-12-10):* fail on an unattached declared method; provide a default no-op through an easy mechanism where it is appropriate.
+    MAPL attaches `MAPL_NOT_IMPLEMENTED_METHOD` to every declared method before any Handler code runs, and a Handler's own attach replaces it.
+    A declared method with no implementation therefore fails at the call, with an error naming the State and the method.
+    Whether a Handler has work to do in a method is the Handler author's knowledge, not the contract's.
+    A Handler with no work in a method (for example a `get` or `put` hook when Invoker and Handler share storage) attaches the MAPL-supplied procedure `MAPL_NOOP_METHOD`.
+    The Invoker still calls the method; "no work" describes the Handler's share only.
+    - *Decision (owner, 2026-12-10; refined 2026-12-29):* fail at the call on a declared method nobody implemented; the framework supplies the failing default, and a Handler with no work attaches `MAPL_NOOP_METHOD`.
     - *Why:* a forgotten attach or a misspelled label must not pass silently.
 23. **A callback never ties the run to a component order the user does not control.**
     Components run in user-controlled order.
@@ -204,6 +207,5 @@ These were open or deliberately left to the implementer; do not treat them as de
 - Info call sites in graph code (rule 14).
 - A distinct status for "the component that creates the data fills this in" ([#5604](https://github.com/GEOS-ESM/MAPL/issues/5604), rule 13).
 - Rename of "item shape" ([#5605](https://github.com/GEOS-ESM/MAPL/issues/5605), rule 18).
-- Fail on an unattached callback method (rule 22).
 - Callbacks across grids (rule 6).
 - The overall list is tracked in [#5601](https://github.com/GEOS-ESM/MAPL/issues/5601).
