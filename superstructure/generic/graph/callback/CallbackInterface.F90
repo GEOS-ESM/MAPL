@@ -56,9 +56,11 @@ module mapl_CallbackInterface_mod
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_LOGICAL
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_STRING
    use mapl_CallbackMethodSpec_mod, only: CallbackMethodSpec
-   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap
+   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, &
+        CallbackMethodSpecMapIterator, operator(/=)
    use mapl_CallbackArgumentOptions_mod, only: CallbackArgumentOptions
-   use mapl_AccessSpec_mod, only: AccessSpec
+   use mapl_AccessSpec_mod, only: AccessSpec, MAPL_ACCESS_IN, &
+        MAPL_ACCESS_INOUT, operator(==)
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
    use gFTL2_StringVector, only: StringVector
    use, intrinsic :: iso_fortran_env, only: INT64, REAL64
@@ -93,6 +95,8 @@ module mapl_CallbackInterface_mod
       procedure :: get_method => interface_get_method
       procedure :: get_methods => interface_get_methods
       procedure :: get_methods_ptr => interface_get_methods_ptr
+      procedure :: find_method_access => interface_find_method_access
+      procedure :: is_argument_returned => interface_is_argument_returned
       procedure :: set_method_argument_access => &
            interface_set_method_argument_access
       procedure :: declare_attribute => interface_declare_attribute
@@ -103,6 +107,7 @@ module mapl_CallbackInterface_mod
       procedure :: is_call_scalar => interface_is_call_scalar
       procedure :: get_call_scalar => interface_get_call_scalar
       procedure :: get_call_scalars => interface_get_call_scalars
+      procedure :: num_call_scalars => interface_num_call_scalars
       procedure :: declare_rule => interface_declare_rule
       procedure :: get_rules => interface_get_rules
    end type CallbackInterface
@@ -401,6 +406,48 @@ contains
       methods => this%methods
    end function interface_get_methods_ptr
 
+   ! Whether method_name declares an access for argument_name; `access` is
+   ! that access when it does. Reads in place, copying no map.
+   logical function interface_find_method_access(this, method_name, &
+        argument_name, access) result(found)
+      class(CallbackInterface), target, intent(in) :: this
+      character(*), intent(in) :: method_name
+      character(*), intent(in) :: argument_name
+      type(AccessSpec), intent(out) :: access
+
+      type(CallbackMethodSpec), pointer :: spec
+      integer :: status
+
+      found = .false.
+      spec => this%methods%at(method_name)
+      if (.not. associated(spec)) return
+      if (.not. spec%is_argument_access(argument_name)) return
+      access = spec%get_argument_access(argument_name, rc=status)
+      found = status == 0
+   end function interface_find_method_access
+
+   ! Whether some method hands argument_name to the Handler (in or inout).
+   logical function interface_is_argument_returned(this, argument_name) &
+        result(returned)
+      class(CallbackInterface), target, intent(in) :: this
+      character(*), intent(in) :: argument_name
+
+      type(CallbackMethodSpecMapIterator) :: iter
+      type(AccessSpec) :: access
+
+      returned = .false.
+      iter = this%methods%ftn_begin()
+      do while (iter /= this%methods%ftn_end())
+         call iter%next()
+         if (.not. this%find_method_access(iter%first(), argument_name, &
+              access)) cycle
+         if (access == MAPL_ACCESS_IN .or. access == MAPL_ACCESS_INOUT) then
+            returned = .true.
+            return
+         end if
+      end do
+   end function interface_is_argument_returned
+
    ! Assigns method_name's access mode for argument_name, and optionally
    ! its per-argument options. Requires both names to already be declared
    ! on this interface before mutating the method's own CallbackMethodSpec
@@ -568,6 +615,12 @@ contains
 
       is_scalar = this%call_scalars%count(name) > 0
    end function interface_is_call_scalar
+
+   integer function interface_num_call_scalars(this) result(n)
+      class(CallbackInterface), intent(in) :: this
+
+      n = int(this%call_scalars%size())
+   end function interface_num_call_scalars
 
    function interface_get_call_scalar(this, name, rc) result(spec)
       class(CallbackInterface), target, intent(in) :: this

@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: a callback argument whose member is in other units than
+  the contract states now works. The Invoker gets its own converted copy,
+  filled through a private forward chain after the Handler's procedure and
+  sent back through a put network before it. Units only; a member on
+  another grid, units that cannot convert, a converted argument in a
+  contract with call scalars, and a converted argument put before any get
+  are named errors. Components are assumed to run sequentially, so
+  callers cannot interleave puts on one owner item.
 - MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
   default for every new hierarchy, a root component's own `graph_mode` key in
   its hconfig overrides it for that hierarchy, and a child that asks for a

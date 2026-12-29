@@ -179,8 +179,10 @@ contains
    ! materialization (materialize_callback_collection), wiring to the
    ! advertised destination import via an ordinary add_dependency edge, and
    ! per-match CallbackStateBinding/CallbackMethodBinding construction
-   ! (build_callback_bindings_for_match). Nothing of the Invoker's is wired
-   ! into a member: the Invoker works on the State it is handed.
+   ! (build_callback_bindings_for_match). A member the Invoker can use as
+   ! it is gets nothing else; a converted one gets the Invoker's copy and its
+   ! chains there. The reuse keys below keep a second pass from building
+   ! those private chains twice.
    ! This runs at CONNECT, not REALIZE_ACCEPTED: everything the binding
    ! builders need (each match's already-materialized state members, read
    ! from GraphStateItem%state_members(), never re-derived from a

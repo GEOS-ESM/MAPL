@@ -136,6 +136,7 @@ module mapl_GraphBuilder_mod
    public :: build_callback_bindings_for_match
    public :: callback_method_binding_key
    public :: callback_member_key
+   public :: callback_view_key
    public :: extend_callback_collection
    public :: invoke_callback_method
 
@@ -351,6 +352,9 @@ module mapl_GraphBuilder_mod
       ! The interface the Invoker's import declares: what a later
       ! conformance check compares the handed State against.
       type(CallbackInterfaceId) :: interface_id
+      ! Set when some argument is converted for this Invoker: the node of
+      ! the Invoker's own State, which get_state hands out instead.
+      type(NodeId) :: view_node_id
    contains
       procedure :: execute => callback_member_handle_execute
       procedure :: check_conformance => callback_member_handle_check_conformance
@@ -1188,6 +1192,17 @@ contains
 
       key = member_qualified_name // '::' // method_name
    end function callback_method_binding_key
+
+   ! Reuse-index key of the Invoker's own State for one matched member of a
+   ! collection; absent when the Invoker uses the member in place.
+   function callback_view_key(collection_id, member_qualified_name) result(key)
+      type(NodeId), intent(in) :: collection_id
+      character(*), intent(in) :: member_qualified_name
+      character(:), allocatable :: key
+
+      key = 'CALLBACK_VIEW:' // collection_id%to_string() // '|' // &
+           member_qualified_name
+   end function callback_view_key
 
    ! Name under which one matched Handler sits in its Invoker import's
    ! collection (and the name its method bindings are keyed by). A Handler

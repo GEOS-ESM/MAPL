@@ -34,12 +34,17 @@
 ! polymorphic actual argument to a new length. A buffer too short to
 ! hold the result is a reported error, not a silent truncation.
 !
-! No graph or component dependency, so both accessors are testable on
-! hand-built States.
+! copy_callback_state_info and copy_callback_member_info copy the shared
+! (contract) namespace, and for a State the Handler name, from a Handler's
+! State or member to an Invoker's own copy of it, so the graph layer never
+! touches Info.
+!
+! No graph or component dependency, so these are testable on hand-built
+! States.
 !------------------------------------------------------------------------------
 module mapl_CallbackAttributeAccess_mod
    use, intrinsic :: iso_fortran_env, only: INT64, REAL64
-   use esmf, only: ESMF_State, ESMF_StateGet
+   use esmf, only: ESMF_State, ESMF_StateGet, ESMF_Field
    use esmf, only: ESMF_MAXSTR
    use esmf, only: ESMF_KIND_R4, ESMF_KIND_R8
    use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
@@ -48,6 +53,9 @@ module mapl_CallbackAttributeAccess_mod
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetCallbackInterface
    use mapl_InfoUtilities_mod, only: MAPL_InfoGetShared, MAPL_InfoSetShared
    use mapl_InfoUtilities_mod, only: MAPL_InfoGetValueKind
+   use mapl_InfoUtilities_mod, only: MAPL_InfoCopyShared
+   use mapl_InfoUtilities_mod, only: MAPL_InfoGetCallbackHandler, &
+        MAPL_InfoSetCallbackHandler
    use mapl_InfoUtilities_mod, only: InfoValueKind, operator(==)
    use mapl_InfoUtilities_mod, only: INFO_VALUE_ABSENT, INFO_VALUE_INTEGER
    use mapl_InfoUtilities_mod, only: INFO_VALUE_REAL, INFO_VALUE_LOGICAL, INFO_VALUE_STRING
@@ -71,8 +79,41 @@ module mapl_CallbackAttributeAccess_mod
    public :: record_callback_interface_name
    public :: MAPL_CallbackGetAttribute
    public :: MAPL_CallbackSetScalar
+   public :: copy_callback_state_info
+   public :: copy_callback_member_info
 
 contains
+
+   ! Shared namespace and Handler name of a Handler's callback State onto
+   ! another State (an Invoker's own copy). Nothing else is copied.
+   subroutine copy_callback_state_info(source, destination, rc)
+      type(ESMF_State), intent(in) :: source
+      type(ESMF_State), intent(in) :: destination
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      character(:), allocatable :: handler_name
+
+      call MAPL_InfoCopyShared(source, destination, _RC)
+      handler_name = MAPL_InfoGetCallbackHandler(source, _RC)
+      call MAPL_InfoSetCallbackHandler(destination, handler_name, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine copy_callback_state_info
+
+   ! Shared namespace (member attributes) of a Handler's member onto the
+   ! Invoker's copy of it; the copy keeps its own MAPL keys.
+   subroutine copy_callback_member_info(source, destination, rc)
+      type(ESMF_Field), intent(in) :: source
+      type(ESMF_Field), intent(in) :: destination
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call MAPL_InfoCopyShared(source, destination, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine copy_callback_member_info
 
    ! Writes the interface name under which name/type/scope lookups in
    ! this module resolve, into the callback State's own Info.

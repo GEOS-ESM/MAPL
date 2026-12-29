@@ -60,9 +60,9 @@ the hierarchy's forward network, whichever component's declaration added
 each edge and whichever component makes the request, and never follows a
 write-back network. A pull that names a network (the core
 `HierarchyGraph%update` with a network id, implemented) follows exactly that
-one network. Each pull walks exactly one network. Callback wiring that
-makes MAPL pull a callback's put network inside `execute` is design only and
-is not built yet. A `TransformGraphNode` reached this way SHALL execute only
+one network. Each pull walks exactly one network. Callback wiring
+makes MAPL pull a callback's put network inside `execute` for an argument
+converted for the Invoker (units only). A `TransformGraphNode` reached this way SHALL execute only
 if it has never executed, or if the current revision of at least one
 edge-backed declared input differs from the revision recorded after its
 previous successful execution. An input port bound to an item downstream of

@@ -236,9 +236,9 @@ contains
    ! under member_name. A member always owns its storage: a new
    ! Field/FieldBundle is created here (deferred from ADVERTISE), or, for an
    ! alias member, reused from the already-materialized INTERNAL item it
-   ! aliases. Nothing of another component is ever wired into a member. A
-   ! nested composite member (payload kind STATE) recurses rather than
-   ! being treated as a leaf.
+   ! aliases. The only edge into a member is an Invoker's put chain, in a put
+   ! network of its own. A nested composite member (payload kind STATE)
+   ! recurses rather than being treated as a leaf.
    recursive subroutine realize_callback_member(graph, member_id, member_name, composite_state, handler_name, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(NodeId), intent(in) :: member_id
@@ -489,6 +489,8 @@ contains
          end select
          member_state = member_payload%get_state(_RC)
          call add_member_at_path(collection_state, member_names%of(i), member_state, _RC)
+         call realize_callback_copies(graph, collection_id, &
+              member_names%of(i), _RC)
       end do
 
       named_collection = MAPL_NamedAlias(collection_state, name=short_name, _RC)
@@ -497,5 +499,78 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine fill_callback_collection
+
+   ! Gives each Invoker copy of one matched member its Field, from the copy's
+   ! own description, so the Invoker's State can hold it. A member used in
+   ! place has no copies. The copy's description was taken from the owner's
+   ! member at connect, so it must be complete by now.
+   subroutine realize_callback_copies(graph, collection_id, member_name, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: collection_id
+      character(*), intent(in) :: member_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(NodeId), pointer :: view_id, copy_id
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(StateItemMemberMap), pointer :: copies
+      type(StateItemMemberMapIterator) :: iter
+      type(StringVector) :: names
+      type(StateItemCharacteristicKind), allocatable :: incomplete(:)
+      character(:), allocatable :: msg, view_key, prefix
+      integer :: i
+
+      view_key = callback_view_key(collection_id, member_name)
+      view_id => graph%get_reuse_entry(view_key, _RC)
+      if (.not. associated(view_id)) then
+         _RETURN(_SUCCESS)
+      end if
+      node => graph%get_node(view_id)
+      msg = "GraphBuilder: realize_callback_copies - the Invoker's " // &
+           'State is not a StateItemNode of the graph'
+      _ASSERT(associated(node), msg)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+      class default
+         _FAIL(msg)
+      end select
+      copies => payload%state_members_ptr()
+
+      ! Names first: no map iterator stays live across materialization.
+      iter = copies%ftn_begin()
+      do while (iter /= copies%ftn_end())
+         call iter%next()
+         call names%push_back(iter%first())
+      end do
+
+      do i = 1, names%size()
+         copy_id => copies%at(names%of(i))
+         node => graph%get_node(copy_id)
+         prefix = "GraphBuilder: realize_callback_copies - the " // &
+              "Invoker's copy of '" // names%of(i) // "' of Handler '" // &
+              member_name // "'"
+         msg = prefix // ' is not a StateItemNode of the graph'
+         _ASSERT(associated(node), msg)
+         select type (node)
+         class is (StateItemNode)
+            block
+               type(StateItemDescriptor), pointer :: descriptor
+               descriptor => node%get_descriptor()
+               incomplete = descriptor%get_incomplete_kinds()
+            end block
+         class default
+            _FAIL(msg)
+         end select
+         msg = prefix // ' has an incomplete characteristic at ' // &
+              'REALIZE_ACCEPTED'
+         _ASSERT(size(incomplete) == 0, msg)
+         call materialize_field_extension(graph, copy_id, &
+              name=names%of(i), _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine realize_callback_copies
 
 end submodule GraphBuilder_CallbackRealization_smod

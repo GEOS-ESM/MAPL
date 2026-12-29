@@ -214,39 +214,41 @@ See `17-open-questions.md` Q5.
 
 ## 15.10 Callback dependency networks `[RE-EVALUATED]`
 
-> **Superseded for the current implementation.** An Invoker works in place
-> on the server's own State: no get edge joins the forward network, no put
-> network exists, and a grid or units difference between a member and the
-> Invoker fails at connect (cross-grid/units callbacks are not supported
-> yet; see `../callbacks.md`). REQ-CB-018 and REQ-CB-019 below describe the
-> later cross-grid design (Invoker-side copies and per-method networks), not
-> the current code. In the current code a method-level binding holds only
-> the `MethodGraphNode` id, and REQ-CB-020 holds trivially because nothing
-> is prepared before the method runs.
+> **Current implementation.** A member that needs no conversion is used in
+> place on the server's own State: no edge joins it, and its method-level
+> binding holds only the `MethodGraphNode` id. A member whose units differ
+> from the contract's stated unit is converted for the Invoker as below
+> (units only; a grid difference still fails at connect; see
+> `../callbacks.md`).
 
-**REQ-CB-018 `[re-evaluated]`.** A callback method has its own put
-(write-back) `DependencyNetwork`; its get edges are in the hierarchy's
-forward network. For an `INOUT` callback argument:
+**REQ-CB-018 `[re-evaluated]`.** Each (Invoker import, matched Handler
+State) has one put (write-back) `DependencyNetwork`, shared by that
+State's methods; get edges are in the hierarchy's forward network, as a
+private chain no other consumer shares. For a converted argument:
 
 ```
-forward network:  provider representation -> transforms -> callback representation
-put network:      callback representation -> transforms -> provider representation
+forward network:  owner item -> transform -> Invoker item
+put network:      Invoker item -> transform -> owner item
 ```
 
-Design (owner, 2026-12-28; not built yet): this put network is back, one per (Invoker import, matched Handler State), pulled by MAPL inside `execute` (INVARIANTS rule 15). Today callbacks have no put network and the Invoker works in place (see `docs/graph/callbacks.md`).
-
-The same `StateItemNode`s MAY participate in both networks. Each network
-MUST remain acyclic individually (REQ-DEP-004), even though their union
-may be cyclic. Because the get side is in the forward network, pulling a
-get argument reaches the provider's own producer, wherever that edge was
-declared.
+The put chain is built only for an argument some method declares `in` or
+`inout`. The same `StateItemNode`s MAY participate in both networks. Each
+network MUST remain acyclic individually (REQ-DEP-004), even though their
+union may be cyclic.
 
 **REQ-CB-019.** A method-level binding MUST identify:
 
-- the `DependencyNetworkId` of its put network
 - the `MethodGraphNode` to invoke
-- argument source and target `NodeId`s
+- for each converted argument the method declares `in`/`inout`, and for
+  each it declares `out`/`inout`, the owner and Invoker item `NodeId`s
+- the `DependencyNetworkId` of the put network of its (Invoker import,
+  Handler State)
 
-**REQ-CB-020.** The callback method MUST be invoked exactly once, after
-*all* required argument paths across its relevant network(s) have been
-prepared. It MUST NOT be triggered independently, once per argument.
+**REQ-CB-020.** At `execute` MAPL MUST, in this order: for each converted
+`in`/`inout` argument, advance the Invoker item's revision and pull the
+owner's item through the put network; invoke the callback method exactly
+once; for each converted `out`/`inout` argument, advance the owner item's
+revision and pull the Invoker's item through the forward network. It MUST
+NOT pull an `in` argument through the forward network before the call,
+and MUST NOT invoke the method once per argument. There is no per-call
+metadata sync: the Invoker's State gets the Handler State's Info once.

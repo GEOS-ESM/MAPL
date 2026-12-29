@@ -724,6 +724,11 @@ Context and decision 12 that callback IN arguments' get edges join the
 forward network and each method attachment owns a put network; decision
 19's pull of get arguments and advance of put arguments; and decision 20
 (`wire_callback_argument` is removed). The rest of those decisions stands.
+*Amended (owner, 2026-12-28):* a units difference that converts is no
+longer fatal. The Invoker gets its own converted copy, filled through a
+private forward chain and sent back through one put network per (Invoker
+import, Handler State) (INVARIANTS rule 15); units only. A grid difference
+stays fatal, and a member with equal units is still used in place.
 The model, for the known GEOS use (every tracer on the physics grid, in
 the Invoker's units):
 - **Same grid, same units, in place.** The Invoker
