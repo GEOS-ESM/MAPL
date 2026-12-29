@@ -5,7 +5,8 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 
 ## 3. Known limitations (current)
 
-- Callbacks work in place on one grid. The design (owner, 2026-12-28) is a per-Invoker put network, pulled by MAPL inside `execute`: `get` runs the Handler first, then advances the owner item and pulls the Invoker's item through the forward network; `put` advances the Invoker item, pulls the owner's item through the put network, then runs the Handler. It is not built yet (`docs/graph/callbacks.md`, INVARIANTS rule 15).
+- Callbacks work in place on one grid. The design (owner, 2026-12-28) is a per-Invoker put network, pulled by MAPL inside `execute`: `get` runs the Handler first, then advances the owner item and pulls the Invoker's item through the forward network; `put` advances the Invoker item, pulls the owner's item through the put network, then runs the Handler. The graph core supports it (pull by network id, private chain ending on an existing item, in-place inputs: `docs/graph/dependency-network.md`), but the callback layer does not use it yet (`docs/graph/callbacks.md`, INVARIANTS rule 15).
+- `WeightedDeltaBackTransform` and `ConservativeColumnFillTransform` cannot be two steps of one put network yet. Both produce the owner item, so an intermediate item is needed between them, but each uses the port name `owner` for its input and its output, and a port name has one binding per network. They need a different output port name first. The delta-back alone works in place.
 - A horizontal regrid is built only for a pair whose two sides hold an
   `ESMF_Geom` (`characteristic-details.md`, Geometry). An id-only geometry pair, and a geometry mismatch on a
   FIELDBUNDLE, VECTORBRACKET, SERVICE, STATE or WILDCARD item, are reported

@@ -372,7 +372,7 @@ contains
            target_id, rc=status)
       call graph%bind_port(writeback_id, writeback_transform_id, 'out', &
            target_id, rc=status)
-      call graph%update(target_id, pull_status)
+      call graph%update(target_id, rc=pull_status)
 
       @assertEqual(0, net_status)
       @assertEqual(0, status)
@@ -422,7 +422,7 @@ contains
            rc=status)
       call owner_graph%bind_port(network_id, transform_id, 'out', output_id, &
            rc=status)
-      call owner_graph%update(output_id, owner_status)
+      call owner_graph%update(output_id, rc=owner_status)
       @assertEqual(0, owner_status)
       @assertEqual(1, count)
       generic_node => owner_graph%get_node(output_id)
@@ -434,7 +434,7 @@ contains
       end select
       @assertTrue(output_revision%is_valid())
 
-      call declaring_graph%update(output_id, declaring_status)
+      call declaring_graph%update(output_id, rc=declaring_status)
 
       @assertEqual(0, net_status)
       @assertEqual(0, status)
