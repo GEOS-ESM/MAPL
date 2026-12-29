@@ -1,0 +1,231 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! Two hierarchies in one process, one in graph mode (named by its root's
+! hconfig) and one in the framework default (registry), each driven through
+! the init and run phases with no global setter. The graph hierarchy's
+! States are populated by the graph, the registry hierarchy's by legacy.
+module Test_PerHierarchyGraphModeLifecycle
+   use mapl_Generic_mod
+   use mapl_GenericPhases_mod
+   use mapl_MultiState_mod
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_GraphBuilder_mod, only: item_key
+   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
+   use mapl_NodeId_mod, only: NodeId
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_StateRegistry_mod, only: StateRegistry
+   use mapl_Generic_api, only: mapl_GenericSetServices
+   use esmf
+   use nuopc
+   use pfunit
+   implicit none(type, external)
+
+   character(*), parameter :: CAP_FILE = &
+        './graph-scenarios/units_mismatch_run_phase/cap.yaml'
+
+contains
+
+   ! Creates the cap gridcomp from the scenario file, with a top-level
+   ! graph_mode key added when one is given.
+   subroutine make_cap(name, graph_mode, cap_gc, rc)
+      character(*), intent(in) :: name, graph_mode
+      type(ESMF_GridComp), intent(out) :: cap_gc
+      integer, optional, intent(out) :: rc
+
+      integer :: status, user_status
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Config) :: config_cf
+
+      hconfig = ESMF_HConfigCreate(filename=CAP_FILE, _RC)
+      if (len(graph_mode) > 0) then
+         call ESMF_HConfigAdd(hconfig, graph_mode, addKeyString='graph_mode', &
+              _RC)
+      end if
+      config_cf = ESMF_ConfigCreate(hconfig=hconfig, _RC)
+      cap_gc = ESMF_GridCompCreate(name=name, config=config_cf, _RC)
+      call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, &
+           _USERRC)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_cap
+
+   subroutine run_lifecycle(cap_gc, rc)
+      type(ESMF_GridComp), intent(inout) :: cap_gc
+      integer, optional, intent(out) :: rc
+
+      integer :: status, user_status, i
+      type(ESMF_State) :: importState, exportState
+      type(ESMF_Clock) :: clock
+      type(ESMF_Time) :: t0, t1
+      type(ESMF_TimeInterval) :: dt
+
+      call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
+      call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
+      call ESMF_TimeIntervalSet(dt, h=1)
+      clock = ESMF_ClockCreate(timestep=dt, startTime=t0, stoptime=t1, &
+           refTime=t0, _RC)
+      importState = ESMF_StateCreate(_RC)
+      exportState = ESMF_StateCreate(_RC)
+
+      do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
+         call ESMF_GridCompInitialize(cap_gc, importState=importState, &
+              exportState=exportState, clock=clock, &
+              phase=GENERIC_INIT_PHASE_SEQUENCE(i), _USERRC)
+      end do
+      call ESMF_GridCompRun(cap_gc, importState=importState, &
+           exportState=exportState, clock=clock, phase=GENERIC_RUN_USER, &
+           _USERRC)
+
+      _RETURN(_SUCCESS)
+   end subroutine run_lifecycle
+
+   ! What comp_dst of a finished cap shows: its own import State's entry
+   ! count, whether the graph holds a created Field for import T, the
+   ! registry's flag and the hierarchy's mode. When the graph holds the
+   ! Field, also whether the user State's Field shares its data and the
+   ! value each of the two reads.
+   subroutine inspect_dst(cap_gc, item_count, graph_has_field, &
+        registry_flag, mode, aliased, state_value, payload_value, rc)
+      type(ESMF_GridComp), intent(inout) :: cap_gc
+      integer, intent(out) :: item_count
+      logical, intent(out) :: graph_has_field, registry_flag, aliased
+      character(:), allocatable, intent(out) :: mode
+      real(ESMF_KIND_R4), intent(out) :: state_value, payload_value
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(OuterMetaComponent), pointer :: cap_meta, dst_meta
+      type(GriddedComponentDriver) :: dst_driver
+      type(GriddedComponentDriver), pointer :: dst_own_driver
+      type(ESMF_GridComp) :: dst_gc
+      type(MultiState) :: dst_states
+      type(ComponentGraph), pointer :: dst_graph
+      type(NodeId), pointer :: id_ptr
+      type(StateRegistry), pointer :: registry
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_Field) :: state_field, payload_field
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
+      type(NodeId) :: tip_id
+      real(ESMF_KIND_R4), pointer :: state_ptr(:,:), payload_ptr(:,:)
+
+      ! An early return from a failed check must not look like success.
+      if (present(rc)) rc = 1
+      aliased = .false.
+      state_value = -1.0
+      payload_value = -1.0
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      dst_driver = cap_meta%get_child('comp_dst', _RC)
+      dst_gc = dst_driver%get_gridcomp()
+      dst_meta => get_outer_meta(dst_gc, _RC)
+      dst_own_driver => dst_meta%get_user_gc_driver()
+      dst_states = dst_own_driver%get_states()
+      call ESMF_StateGet(dst_states%importState, itemCount=item_count, _RC)
+
+      dst_graph => dst_meta%get_component_graph()
+      id_ptr => dst_graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, 'T'))
+      graph_has_field = .false.
+      if (associated(id_ptr)) then
+         graph_has_field = field_extension_is_created(dst_graph, id_ptr)
+      end if
+      if (graph_has_field) then
+         call ESMF_StateGet(dst_states%importState, 'T', state_field, _RC)
+         call ESMF_FieldGet(state_field, farrayPtr=state_ptr, _RC)
+         ! The import is fed by the chain's last node; its Field is the
+         ! resolved payload the user State must alias.
+         net => dst_graph%get_network(dst_graph%get_forward_network_id())
+         preds = net%get_predecessors(id_ptr)
+         status = preds%size()
+         if (status /= 1) then
+            call assert_that(status, is(1))
+            return
+         end if
+         iter = preds%ftn_begin()
+         call iter%next()
+         tip_id = iter%of()
+         node => dst_graph%get_node(tip_id)
+         select type (node)
+         class is (StateItemNode)
+            payload => node%get_payload_ptr()
+            payload_field = payload%get_field(_RC)
+         class default
+            status = 1
+            _VERIFY(status)
+         end select
+         call ESMF_FieldGet(payload_field, farrayPtr=payload_ptr, _RC)
+         aliased = associated(state_ptr, payload_ptr)
+         state_value = state_ptr(lbound(state_ptr, 1), lbound(state_ptr, 2))
+         payload_value = &
+              payload_ptr(lbound(payload_ptr, 1), lbound(payload_ptr, 2))
+      end if
+      registry => dst_meta%get_registry()
+      registry_flag = registry%get_graph_populates_states()
+      mode = dst_meta%graph_mode()
+
+      _RETURN(_SUCCESS)
+   end subroutine inspect_dst
+
+   @test(npes=[0])
+   subroutine test_two_hierarchies_each_run_in_their_own_mode(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: graph_cap, registry_cap
+      integer :: status
+      integer :: graph_count, registry_count
+      logical :: graph_field, registry_field, graph_flag, registry_flag
+      logical :: graph_aliased, registry_aliased
+      real(ESMF_KIND_R4) :: graph_state_value, graph_payload_value
+      real(ESMF_KIND_R4) :: registry_state_value, registry_payload_value
+      character(:), allocatable :: graph_mode_name, registry_mode_name
+
+      call NUOPC_FieldDictionarySetup( &
+           filename='./scenarios/FieldDictionary.yml', _RC)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY, _RC)
+
+      call make_cap('CAP_PER_HIER_GRAPH', 'graph', &
+           graph_cap, _RC)
+      call make_cap('CAP_PER_HIER_REGISTRY', '', registry_cap, _RC)
+      call run_lifecycle(graph_cap, _RC)
+      call run_lifecycle(registry_cap, _RC)
+
+      call inspect_dst(graph_cap, graph_count, graph_field, graph_flag, &
+           graph_mode_name, graph_aliased, graph_state_value, &
+           graph_payload_value, _RC)
+      call inspect_dst(registry_cap, registry_count, registry_field, &
+           registry_flag, registry_mode_name, registry_aliased, &
+           registry_state_value, registry_payload_value, _RC)
+
+      @assertEqual('graph', graph_mode_name)
+      @assertEqual('registry', registry_mode_name)
+      ! Both hierarchies put the item in comp_dst's import State: the graph
+      ! hierarchy through the graph, the registry one through legacy.
+      @assertEqual(1, graph_count)
+      @assertEqual(1, registry_count)
+      @assertTrue(graph_field)
+      @assertFalse(registry_field)
+      @assertTrue(graph_flag)
+      @assertFalse(registry_flag)
+      ! The graph hierarchy's user State holds the resolved graph payload
+      ! itself, so the graph was the producer, and both read the converted
+      ! value (10 hPa is 1000 Pa).
+      @assertTrue(graph_aliased)
+      @assertEqual(1000.0, graph_state_value, tolerance=1.0e-3)
+      @assertEqual(1000.0, graph_payload_value, tolerance=1.0e-3)
+      @assertFalse(registry_aliased)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_two_hierarchies_each_run_in_their_own_mode
+
+end module Test_PerHierarchyGraphModeLifecycle

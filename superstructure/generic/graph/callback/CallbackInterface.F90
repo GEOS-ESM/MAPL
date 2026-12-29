@@ -92,6 +92,7 @@ module mapl_CallbackInterface_mod
       procedure :: is_method => interface_is_method
       procedure :: get_method => interface_get_method
       procedure :: get_methods => interface_get_methods
+      procedure :: get_methods_ptr => interface_get_methods_ptr
       procedure :: set_method_argument_access => &
            interface_set_method_argument_access
       procedure :: declare_attribute => interface_declare_attribute
@@ -391,6 +392,14 @@ contains
 
       methods = this%methods
    end function interface_get_methods
+
+   ! Pointer access for a walk that must not copy the populated map.
+   function interface_get_methods_ptr(this) result(methods)
+      class(CallbackInterface), target, intent(inout) :: this
+      type(CallbackMethodSpecMap), pointer :: methods
+
+      methods => this%methods
+   end function interface_get_methods_ptr
 
    ! Assigns method_name's access mode for argument_name, and optionally
    ! its per-argument options. Requires both names to already be declared

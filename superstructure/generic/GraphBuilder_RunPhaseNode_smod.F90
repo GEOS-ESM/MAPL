@@ -7,7 +7,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_RunPhaseNode_smod
    use esmf, only: operator(==)
    use ESMF, only: ESMF_METHOD_RUN
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_GridCompDriverPhaseInvoker_mod, only: GridCompDriverPhaseInvoker
    use mapl_GridCompMethodInvocation_mod, only: GridCompMethodInvocation
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
@@ -47,7 +47,7 @@ contains
       type(NodeId), pointer :: member_id
       character(:), allocatable :: msg
 
-      _RETURN_IF(graph_mode() == GRAPH_MODE_REGISTRY)
+      _RETURN_IF(this%graph_mode() == GRAPH_MODE_REGISTRY)
 
       ! get_run_phase_method_node_id returns a NodeId by value, so test
       ! is_valid(), not association.

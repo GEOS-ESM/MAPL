@@ -71,6 +71,7 @@ set(scenarios_test_srcs
   Test_GraphBuilderEquivalence.pf
   Test_GraphEquivalenceHarness.pf
   Test_GraphModeDemonstration.pf
+  Test_PerHierarchyGraphModeLifecycle.pf
 )
 
 add_pfunit_ctest(
@@ -180,6 +181,7 @@ set(components_test_srcs
   Test_VariableSpecCallback.pf
   Test_VariableSpecInout.pf
   Test_VariableSpecCharacteristics.pf
+  Test_DeferredCharacteristics.pf
   Test_VariableSpecDeferredMarker.pf
   Test_ComponentSpecParser.pf
   Test_WriteYaml.pf
@@ -189,21 +191,12 @@ set(components_test_srcs
   Test_GraphBuilder_Advertising.pf
   Test_GraphBuilder_Freeze.pf
   Test_GraphBuilder_ConnectionResolution.pf
-  Test_GraphBuilder_CallbackWiring.pf
-  Test_GraphBuilder_CallbackRealization.pf
-  Test_GraphBuilder_CallbackExecution.pf
-  Test_CallbackStoragePinning.pf
-  Test_CallbackCompatibility.pf
-  Test_CallbackInterfaceMessages.pf
-  Test_CallbackInterfaceRegistryMessages.pf
-  Test_CallbackAttributeAccessMessages.pf
-  Test_CallbackRegistrationLoader.pf
-  Test_CallbackConstants.pf
   Test_GraphBuilder_RunPhaseNode.pf
   Test_ForwardNetworkErrors.pf
   Test_GraphBuilderMaterializeGate.pf
   Test_GraphMode.pf
   Test_GraphModeConfig.pf
+  Test_PerHierarchyGraphMode.pf
   Test_OuterMetaComponentDriverResolver.pf
   Test_GraphBuilderPropagation.pf
   Test_GridCompDriverPhaseInvoker.pf
@@ -223,6 +216,37 @@ add_pfunit_ctest(
 set_target_properties(MAPL.generic.components PROPERTIES Fortran_MODULE_DIRECTORY "${MODULE_DIRECTORY}/components")
 set_tests_properties(MAPL.generic.components PROPERTIES LABELS "ESSENTIAL")
 add_dependencies(MAPL.generic.components proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
+
+# 5a. MAPL.generic.callbacks - the callback tests, split from
+# MAPL.generic.components. Each ESMF_TestMethod case leaks MPI communicators
+# and MPICH allows ~2048 per process, so one executable holding all of them
+# aborts with "Too many communicators". Keep the ESMF_TestMethod cases
+# divided between the two executables.
+set(callbacks_test_srcs
+  Test_GraphBuilder_CallbackWiring.pf
+  Test_GraphBuilder_CallbackRealization.pf
+  Test_GraphBuilder_CallbackExecution.pf
+  Test_CallbackStoragePinning.pf
+  Test_CallbackCompatibility.pf
+  Test_CallbackInterfaceMessages.pf
+  Test_CallbackInterfaceRegistryMessages.pf
+  Test_CallbackAttributeAccessMessages.pf
+  Test_CallbackRegistrationLoader.pf
+  Test_CallbackConstants.pf
+)
+
+add_pfunit_ctest(
+  MAPL.generic.callbacks
+  TEST_SOURCES ${callbacks_test_srcs}
+  LINK_LIBRARIES ${COMMON_LINK_LIBRARIES}
+  EXTRA_INITIALIZE Initialize
+  EXTRA_USE mapl_pFUnit_Initialize_mod
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  MAX_PES 4
+)
+set_target_properties(MAPL.generic.callbacks PROPERTIES Fortran_MODULE_DIRECTORY "${MODULE_DIRECTORY}/callbacks")
+set_tests_properties(MAPL.generic.callbacks PROPERTIES LABELS "ESSENTIAL")
+add_dependencies(MAPL.generic.callbacks proto_extdata_gc proto_stat_gc proto_bracket_gc proto_extdata_bracket_gc copy_scenarios copy_graph_scenarios)
 
 # 5b. MAPL.generic.components.quiet - same as MAPL.generic.components above,
 # but holds the two .pf files whose tests deliberately drive a GraphBuilder
@@ -270,6 +294,7 @@ add_dependencies(MAPL.generic.components.quiet proto_extdata_gc proto_stat_gc)
 set(core_test_srcs
   Test_VirtualConnectionPt.pf
   Test_ConnectionPt.pf
+  Test_ConnectionPredicates.pf
   Test_FieldDictionary.pf
   Test_FieldDictIntegration.pf
   Test_StateRegistry.pf
@@ -349,6 +374,7 @@ set_tests_properties(MAPL.generic.transforms PROPERTIES ENVIRONMENT "${TEST_ENV}
 set_tests_properties(MAPL.generic.vertical PROPERTIES ENVIRONMENT "${TEST_ENV}")
 set_tests_properties(MAPL.generic.aspects PROPERTIES ENVIRONMENT "${TEST_ENV}")
 set_tests_properties(MAPL.generic.components PROPERTIES ENVIRONMENT "${TEST_ENV}")
+set_tests_properties(MAPL.generic.callbacks PROPERTIES ENVIRONMENT "${TEST_ENV}")
 set_tests_properties(MAPL.generic.components.quiet PROPERTIES ENVIRONMENT "${TEST_ENV}")
 set_tests_properties(MAPL.generic.core PROPERTIES ENVIRONMENT "${TEST_ENV}")
 
@@ -375,6 +401,7 @@ add_dependencies(build-tests
   MAPL.generic.vertical
   MAPL.generic.aspects
   MAPL.generic.components
+  MAPL.generic.callbacks
   MAPL.generic.components.quiet
   MAPL.generic.core
 )

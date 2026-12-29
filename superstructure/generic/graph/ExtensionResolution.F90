@@ -44,7 +44,7 @@ module mapl_ExtensionResolution_mod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
-   use mapl_NodeId_mod, only: NodeId
+   use mapl_NodeId_mod, only: NodeId, operator(/=)
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_NodeRevision_mod, only: NodeRevision
@@ -57,30 +57,11 @@ module mapl_ExtensionResolution_mod
 
    public :: find_mismatched_characteristics
    public :: find_or_build_extension_chain
-   public :: set_materialize_extensions
-   public :: materialize_extensions_enabled
 
    character(*), parameter :: INPUT_PORT_NAME = 'source_field'
    character(*), parameter :: OUTPUT_PORT_NAME = 'destination_field'
 
-   ! Gates only whether GraphBuilder.F90 performs the real FieldCreate-based
-   ! materialization (mapl_ExtensionMaterialization_mod) for a resolved chain;
-   ! chain structure built here (NodeIds, edges, resource-index entries) is
-   ! unaffected. Off by default; set it only together with the graph mode
-   ! (configure_graph_mode), never alone.
-   logical, save :: materialize_extensions = .false.
-
 contains
-
-   subroutine set_materialize_extensions(enabled)
-      logical, intent(in) :: enabled
-
-      materialize_extensions = enabled
-   end subroutine set_materialize_extensions
-
-   logical function materialize_extensions_enabled() result(enabled)
-      enabled = materialize_extensions
-   end function materialize_extensions_enabled
 
    ! Which characteristic kinds does the export
    ! declare that the import also declares, needing a Transform? Status is
@@ -124,14 +105,25 @@ contains
    !
    ! intermediate_node_ids(:) has one entry per build step: entry i is the
    ! NodeId holding the tip after step i, and the last entry equals
-   ! final_node_id. A step may cover several kinds (covered_kinds), so there
-   ! can be fewer entries than mismatched_kinds. It is zero-size on the reuse
+   ! final_node_id unless target_node_id is given (see below). A step may
+   ! cover several kinds (covered_kinds), so there can be fewer entries than
+   ! mismatched_kinds. It is zero-size on the reuse
    ! path (the first call already materialized the links) and truncated to the
    ! links actually built on an early unsupported exit (the failed step's
    ! orphaned extension node is excluded).
+   !
+   ! `private_chain` (default .false.) builds a chain no other consumer can
+   ! find, for a consumer that writes into the final item. `target_node_id`
+   ! ends the chain on that existing StateItemNode (not the source) instead of
+   ! a new one, and implies a private chain. The target is final_node_id but
+   ! not an entry of intermediate_node_ids. An invalid target fails before
+   ! the graph changes.
+   ! Each call builds a new private chain, so the caller must not repeat it on
+   ! a second connect pass.
    subroutine find_or_build_extension_chain(graph, network_id, export_node_id, &
         export_map, import_map, mismatched_kinds, &
-        final_node_id, intermediate_node_ids, unsupported_characteristic, rc, conflict)
+        final_node_id, intermediate_node_ids, unsupported_characteristic, &
+        conflict, private_chain, target_node_id, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -141,16 +133,32 @@ contains
       type(NodeId), intent(out) :: final_node_id
       type(NodeId), allocatable, intent(out) :: intermediate_node_ids(:)
       character(:), allocatable, intent(out) :: unsupported_characteristic
-      integer, optional, intent(out) :: rc
       character(:), allocatable, optional, intent(out) :: conflict
+      logical, optional, intent(in) :: private_chain
+      type(NodeId), optional, intent(in) :: target_node_id
+      integer, optional, intent(out) :: rc
 
       integer :: status
-      character(:), allocatable :: reuse_key
+      character(:), allocatable :: reuse_key, message
       type(NodeId), pointer :: existing
+      logical :: is_private
 
       unsupported_characteristic = ''
       if (present(conflict)) conflict = ''
 
+      is_private = present(target_node_id)
+      if (present(private_chain)) is_private = is_private .or. private_chain
+      if (is_private) then
+         call build_chain(graph, network_id, export_node_id, export_map, &
+              import_map, mismatched_kinds, final_node_id, &
+              intermediate_node_ids, unsupported_characteristic, &
+              conflict=conflict, target_node_id=target_node_id, _RC)
+         _RETURN(_SUCCESS)
+      end if
+
+      ! The reuse key does not name the network.
+      message = 'ExtensionResolution: a shared chain must be in the forward network'
+      _ASSERT(graph%is_forward_network(network_id), message)
       reuse_key = chain_key(export_node_id, mismatched_kinds, import_map)
       existing => graph%get_reuse_entry(reuse_key, _RC)
       if (associated(existing)) then
@@ -159,8 +167,9 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      call build_chain(graph, network_id, export_node_id, export_map, import_map, &
-           mismatched_kinds, final_node_id, intermediate_node_ids, unsupported_characteristic, &
+      call build_chain(graph, network_id, export_node_id, export_map, &
+           import_map, mismatched_kinds, final_node_id, &
+           intermediate_node_ids, unsupported_characteristic, &
            conflict=conflict, _RC)
 
       if (unsupported_characteristic /= '') then
@@ -194,7 +203,8 @@ contains
    end function chain_key
 
    subroutine build_chain(graph, network_id, export_node_id, export_map, import_map, &
-        mismatched_kinds, final_node_id, intermediate_node_ids, unsupported_characteristic, rc, conflict)
+        mismatched_kinds, final_node_id, intermediate_node_ids, &
+        unsupported_characteristic, conflict, target_node_id, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -204,8 +214,9 @@ contains
       type(NodeId), intent(out) :: final_node_id
       type(NodeId), allocatable, intent(out) :: intermediate_node_ids(:)
       character(:), allocatable, intent(out) :: unsupported_characteristic
-      integer, optional, intent(out) :: rc
       character(:), allocatable, optional, intent(out) :: conflict
+      type(NodeId), optional, intent(in) :: target_node_id
+      integer, optional, intent(out) :: rc
 
       integer :: status
       integer :: i
@@ -226,16 +237,30 @@ contains
       type(StateItemCharacteristicMap), target :: tip, step_tip
       type(StateItemCharacteristicKind), allocatable :: covered(:), done(:)
       logical :: covers_own_kind
+      logical :: ends_on_target
       character(:), allocatable :: assertion_message
       type(GraphStateItem) :: empty_payload
       type(NodeRevision) :: empty_revision
       type(TransformGraphNode) :: transform_node
-      class(GraphNode), pointer :: export_node
+      class(GraphNode), pointer :: export_node, target_node
       type(StateItemDescriptor), pointer :: export_descriptor
       real(ESMF_KIND_R4) :: export_fill_value
       logical :: has_fill_value
 
       unsupported_characteristic = ''
+      if (present(target_node_id)) then
+         _ASSERT(size(mismatched_kinds) > 0, 'ExtensionResolution: a chain with a target needs at least one step')
+         ! Checked before any node or edge is added, so a bad target leaves
+         ! the topology unchanged.
+         _ASSERT(target_node_id /= export_node_id, 'ExtensionResolution: the target of a chain cannot be its source')
+         target_node => graph%get_node(target_node_id)
+         _ASSERT(associated(target_node), 'ExtensionResolution: the chain target is not registered')
+         select type (target_node)
+         class is (StateItemNode)
+         class default
+            _FAIL('ExtensionResolution: the chain target is not a StateItemNode')
+         end select
+      end if
       ! Extension items carry the export's fill_value (never the goal's) so
       ! materialization can fill them.
       has_fill_value = .false.
@@ -271,21 +296,30 @@ contains
          _ASSERT(covers_own_kind, assertion_message)
          done = [done, covered]
 
-         ! Extension StateItemNode: payload left unallocated ("not yet realized"),
-         ! as advertise_one does.
-         extension_node_id = graph%next_node_id(_RC)
-         extension_node = StateItemNode(extension_node_id, empty_payload, empty_revision)
-         ! The link describes the item after this step: the next tip.
-         call make_tip(export_map, import_map, done, tip, _RC)
-         link => extension_node%get_descriptor()
-         iter = tip%ftn_begin()
-         do while (iter /= tip%ftn_end())
-            call iter%next()
-            call link%set_characteristic(iter%first(), iter%second(), _RC)
-         end do
-         call link%take_declared_item_type_from_shape(_RC)
-         if (has_fill_value) call link%set_fill_value(export_fill_value)
-         call graph%register_node(extension_node, _RC)
+         ends_on_target = .false.
+         if (present(target_node_id)) then
+            ends_on_target = all_done(mismatched_kinds, done)
+         end if
+         if (ends_on_target) then
+            extension_node_id = target_node_id
+         else
+            ! Extension StateItemNode: payload left unallocated ("not yet
+            ! realized"), as advertise_one does.
+            extension_node_id = graph%next_node_id(_RC)
+            extension_node = StateItemNode(extension_node_id, empty_payload, &
+                 empty_revision)
+            ! The link describes the item after this step: the next tip.
+            call make_tip(export_map, import_map, done, tip, _RC)
+            link => extension_node%get_descriptor()
+            iter = tip%ftn_begin()
+            do while (iter /= tip%ftn_end())
+               call iter%next()
+               call link%set_characteristic(iter%first(), iter%second(), _RC)
+            end do
+            call link%take_declared_item_type_from_shape(_RC)
+            if (has_fill_value) call link%set_fill_value(export_fill_value)
+            call graph%register_node(extension_node, _RC)
+         end if
 
          call export_characteristic%build_transform_for_item( &
               import_characteristic, step_tip, transformer, status)
@@ -320,8 +354,10 @@ contains
          call graph%add_dependency(network_id, current_node_id, transform_node_id, _RC)
          call graph%add_dependency(network_id, transform_node_id, extension_node_id, _RC)
 
-         num_built = num_built + 1
-         intermediate_node_ids(num_built) = extension_node_id
+         if (.not. ends_on_target) then
+            num_built = num_built + 1
+            intermediate_node_ids(num_built) = extension_node_id
+         end if
 
          current_node_id = extension_node_id
       end do
@@ -343,6 +379,18 @@ contains
          if (kinds(i) == kind) has_kind = .true.
       end do
    end function has_kind
+
+   logical function all_done(kinds, done)
+      type(StateItemCharacteristicKind), intent(in) :: kinds(:)
+      type(StateItemCharacteristicKind), intent(in) :: done(:)
+
+      integer :: i
+
+      all_done = .true.
+      do i = 1, size(kinds)
+         if (.not. has_kind(done, kinds(i))) all_done = .false.
+      end do
+   end function all_done
 
    ! tip := export_map with the goal's value for every kind in `done`.
    ! Entries are inserted one at a time (no whole-map assignment).

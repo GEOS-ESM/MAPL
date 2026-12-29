@@ -2,6 +2,7 @@
 
 submodule (mapl_ComponentSpecParser_mod) parse_var_specs_smod
    use mapl_VerticalGrid_mod
+   use mapl_DeferredCharacteristics_mod
    use mapl_HorizontalDimsSpec_mod
    use mapl_QuantityType_mod, only: QuantityType, QUANTITY_UNKNOWN, operator(/=)
    use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface
@@ -76,8 +77,8 @@ contains
          character(:), allocatable :: vertical_alignment
          logical :: has_vertical_alignment
          type(UngriddedDims) :: ungridded_dims
-         logical :: ungridded_dims_deferred, vertical_grid_deferred
-         logical :: vertical_stagger_deferred, vertical_alignment_deferred
+         type(DeferredCharacteristics) :: deferred
+         logical :: marked
          character(:), allocatable :: standard_name
          character(:), allocatable :: long_name
          character(:), allocatable :: units
@@ -139,15 +140,17 @@ contains
             typekind = to_typekind(attributes, _RC)
             call val_to_float(fill_value, attributes, KEY_FILL_VALUE, _RC)
             vertical_stagger = to_VerticalStaggerLoc(attributes, short_name, &
-                 vertical_stagger_deferred, _RC)
-            ungridded_dims_deferred = &
-                 is_deferred_ungridded_dims(attributes, short_name, _RC)
+                 marked, _RC)
+            deferred = DeferredCharacteristics()
+            if (marked) call deferred%mark(DEFERRED_VERTICAL_STAGGER)
+            marked = is_deferred_ungridded_dims(attributes, short_name, _RC)
+            if (marked) call deferred%mark(DEFERRED_UNGRIDDED_DIMS)
             ungridded_dims = UngriddedDims()
-            if (.not. ungridded_dims_deferred) then
+            if (.not. deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS)) then
                ungridded_dims = to_UngriddedDims(attributes, _RC)
             end if
-            vertical_grid_deferred = &
-                 is_deferred_vertical_grid(attributes, short_name, _RC)
+            marked = is_deferred_vertical_grid(attributes, short_name, _RC)
+            if (marked) call deferred%mark(DEFERRED_VERTICAL_GRID)
 
             horizontal_dims_spec = HORIZONTAL_DIMS_GEOM
             has_dims = ESMF_HConfigIsDefined(attributes, keyString=KEY_DIMS, _RC)
@@ -170,12 +173,11 @@ contains
             end if
 
             if (allocated(vertical_alignment)) deallocate(vertical_alignment)
-            vertical_alignment_deferred = .false.
             has_vertical_alignment = ESMF_HConfigIsDefined(attributes, keyString=KEY_VERTICAL_ALIGNMENT, _RC)
             if (has_vertical_alignment) then
                vertical_alignment = ESMF_HConfigAsString(attributes, keyString=KEY_VERTICAL_ALIGNMENT, _RC)
                if (is_deferred_value(vertical_alignment)) then
-                  vertical_alignment_deferred = .true.
+                  call deferred%mark(DEFERRED_VERTICAL_ALIGNMENT)
                   deallocate(vertical_alignment)
                end if
             end if
@@ -271,10 +273,7 @@ contains
                  quantity_type=quantity_type, &
                  mirror_geom=mirror_geom, &
                  mirror_vgrid=mirror_vgrid, &
-                 ungridded_dims_deferred=ungridded_dims_deferred, &
-                 vertical_grid_deferred=vertical_grid_deferred, &
-                 vertical_stagger_deferred=vertical_stagger_deferred, &
-                 vertical_alignment_deferred=vertical_alignment_deferred, &
+                 deferred=deferred, &
                  non_negative=non_negative, &
                  callback_interface=callback_interface, _RC)
 

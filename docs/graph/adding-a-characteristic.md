@@ -155,12 +155,12 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%typekind`) | Shape | Entry |
 |---|---|---|
-| `typekind_deferred` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
+| `DEFERRED_TYPEKIND` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
 | `MAPL_TYPEKIND_MIRROR` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | any other flag, including the R4 default | same | SPECIFIED with the label (`'R4'`, `'R8'`, `'I4'`, `'I8'`, `'LOGICAL'`) |
 | any | every other flag | none |
 
-- DEFERRED only with the explicit marker (`typekind_deferred=` on
+- DEFERRED only with the explicit marker (`DEFERRED_TYPEKIND` in `deferred=` on
   `make_VariableSpec` and `MAPL_GridCompAddSpec`; no YAML key): the
   component that owns the item records the typekind in its own phase and
   `TypeKindCharacteristic%harvest` reads it back. Otherwise
@@ -178,7 +178,7 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
 
 | Input (`VariableSpec%ungridded_dims`) | Shape | Entry |
 |---|---|---|
-| `ungridded_dims_deferred` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DEFERRED, no value |
+| `DEFERRED_UNGRIDDED_DIMS` (explicit marker, plain exports and internals) | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | DELEGATED, no value |
 | `is_mirror()` | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE, EXPRESSION | MIRRORED, no value |
 | anything else, including the empty default | same | SPECIFIED with the dims |
 | any | every other flag (STATE, SERVICE, WILDCARD, ...) | none |
@@ -190,10 +190,17 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
   (task 3.12) widened `has_field_metadata` to include EXPRESSION, closing
   a gap where an EXPRESSION export had no UNGRIDDED_DIMS entry and so
   silently matched an import that declared ungridded dims.
-- DEFERRED only with the explicit marker (`ungridded_dims: deferred` in
-  YAML, `ungridded_dims_deferred=` on `make_VariableSpec` and
-  `MAPL_GridCompAddSpec`); otherwise the value is as declared (empty by
+- DELEGATED only with the explicit marker (`ungridded_dims: deferred` in
+  YAML, `DEFERRED_UNGRIDDED_DIMS` in `deferred=` on `make_VariableSpec`
+  and `MAPL_GridCompAddSpec`); otherwise the value is as declared (empty by
   default, and an empty declaration is a concrete "none").
+- Adding a new deferred marker takes a `DEFERRED_*` kind (and updated
+  `NUM_DEFERRED_KINDS`) in `specs/DeferredCharacteristics.F90`, the kind's
+  diagnostic key and "holds a concrete value" test in `deferred_key` and
+  `holds_concrete_value` of `specs/VariableSpec.F90`, a
+  `spec%deferred%is_deferred(...)` check in its `make_*_characteristic`, an
+  export from `API.F90` for callers that `use MAPL`, and a `deferred%mark(...)`
+  mapping in `parse_var_specs.F90` when the marker has a YAML key.
 - Legacy absent-means-mirror: `UngriddedDimsAspect()` with no argument is
   mirror, but `make_UngriddedDimsAspect` always passes
   `this%ungridded_dims` (non-mirror default), so only an explicit
@@ -379,7 +386,7 @@ A structural kind with a DEFERRED value and no built-in default.
 |---|---|---|
 | CENTER, EDGE or an explicit NONE | FIELD, BRACKET, VECTOR, VECTORBRACKET, FIELDBUNDLE | SPECIFIED |
 | `VERTICAL_STAGGER_MIRROR` | same | MIRRORED (mirror only on an import or expression export: generic rule, A21) |
-| `vertical_stagger_deferred` (explicit marker, `vertical_dim_spec: deferred`; plain exports and internals) | same | DEFERRED, no value, never takes the component's NONE |
+| `DEFERRED_VERTICAL_STAGGER` (explicit marker, `vertical_dim_spec: deferred`; plain exports and internals) | same | DELEGATED, no value, never takes the component's NONE |
 | unallocated or `VERTICAL_STAGGER_INVALID`, with `mirror_vgrid` | same | MIRRORED |
 | unallocated or `VERTICAL_STAGGER_INVALID`, otherwise | same | DEFERRED |
 | nothing declared | EXPRESSION | MIRRORED (the §2.4 allowlist case) |

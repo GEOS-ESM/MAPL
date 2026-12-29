@@ -5,8 +5,7 @@
 submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
    use esmf, only: operator(==), operator(/=)
    use mapl_CompositeStateMaterialization_mod, only: materialize_composite
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_comms_mod, only: am_i_root
    use mapl_ExtensionMaterialization_mod, only: create_field_extension, &
         create_bundle_extension
@@ -41,7 +40,8 @@ contains
             call iter%next()
             var_spec => iter%of()
             call warn_if_callback_unwired(this, graph, var_spec)
-            call advertise_one(graph, var_spec, _RC)
+            call advertise_one(graph, var_spec, &
+                 this%graph_mode() /= GRAPH_MODE_REGISTRY, _RC)
          end do
       end associate
 
@@ -65,7 +65,7 @@ contains
       type(StringVector) :: matched_items
 
       if (.not. var_spec%callback_interface_id%is_valid()) return
-      if (graph_populates_user_states()) return
+      if (this%graph_populates_user_states()) return
       key = item_key(var_spec%state_intent, var_spec%short_name)
       if (var_spec%get_template_member(template_member_name, template_pattern)) then
          matched_items = matching_internal_item_names(graph, template_pattern)
@@ -95,9 +95,10 @@ contains
    ! no error is raised. Not declared `recursive`: advertise_single never
    ! calls back into advertise_one, so each expansion's own advertise
    ! work runs in this same stack frame, one call at a time.
-   module subroutine advertise_one(graph, var_spec, rc)
+   module subroutine advertise_one(graph, var_spec, create_fields, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
+      logical, intent(in) :: create_fields
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -119,20 +120,21 @@ contains
          do i = 1, n
             clone = var_spec%expand_template_member(template_member_name, &
                  trim(matched_names(i)), _RC)
-            call advertise_single(graph, clone, _RC)
+            call advertise_single(graph, clone, create_fields, _RC)
          end do
          _RETURN(_SUCCESS)
       end if
 
-      call advertise_single(graph, var_spec, _RC)
+      call advertise_single(graph, var_spec, create_fields, _RC)
       _RETURN(_SUCCESS)
    end subroutine advertise_one
 
    ! One StateItemNode for one already-concrete item (a plain declaration,
    ! or one template expansion built by advertise_one above).
-   subroutine advertise_single(graph, var_spec, rc)
+   subroutine advertise_single(graph, var_spec, create_fields, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
+      logical, intent(in) :: create_fields
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -199,7 +201,7 @@ contains
          ! allocated) at advertise. A name with a slash (a propagated
          ! name) gets a Field named by the part after the last slash,
          ! as legacy names the Field it puts in a substate.
-         if (graph_mode() /= GRAPH_MODE_REGISTRY .and. &
+         if (create_fields .and. &
               member_names%size() == 0) then
             if (descriptor%get_declared_item_type() == &
                  MAPL_STATEITEM_FIELD) then

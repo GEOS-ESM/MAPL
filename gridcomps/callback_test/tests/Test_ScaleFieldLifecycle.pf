@@ -18,10 +18,8 @@ module Test_ScaleFieldLifecycle
    use mapl_GenericPhases_mod, only: GENERIC_INIT_PHASE_SEQUENCE, &
         GENERIC_RUN_USER, GENERIC_RUN_CLOCK_ADVANCE
    use mapl_Generic_api, only: mapl_GenericSetServices
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, &
-        GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
+   use mapl_GraphModeConfig_mod, only: configure_graph_mode
    use mapl_CallbackRegistrationLoader_mod, &
         only: load_callback_registration_file
    use mapl_CallbackInterfaceRegistry_mod, &
@@ -72,9 +70,8 @@ contains
       end if
       call reset_apply_requests()
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
-      call set_graph_owns_user_states(.true.)
+      call configure_graph_mode(GRAPH_MODE_GRAPH, rc=status)
+      if (status /= 0) return
 
       hconfig = ESMF_HConfigCreate(filename=cap_file, rc=status)
       if (status /= 0) return
@@ -117,9 +114,7 @@ contains
    end subroutine start_gcm
 
    subroutine stop_gcm()
-      call set_graph_owns_user_states(.false.)
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call configure_graph_mode(GRAPH_MODE_REGISTRY)
       call reset_callback_registry_for_testing()
    end subroutine stop_gcm
 
@@ -239,11 +234,16 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_apply_scales_by_factor
 
-   ! A Handler that never attached apply: the Invoker still executes it
-   ! (and gets a warning, not an error), and the field is unchanged.
+   ! A Handler that never attached apply keeps the framework default: the
+   ! Invoker's execute of apply fails, so the run step fails.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_unattached_apply_leaves_field_unchanged(this)
+   subroutine test_unattached_apply_fails_the_run(this)
       class(ESMF_TestMethod), intent(inout) :: this
+
+      character(*), parameter :: EXPECTED = &
+           "callback State 'SCALE_CB': method 'apply' is not implemented; " // &
+           "the Handler did not attach an implementation. If there is no " // &
+           "work to do in the method, attach MAPL_NOOP_METHOD."
 
       real(ESMF_KIND_R8) :: value
       logical :: same
@@ -252,13 +252,12 @@ contains
       call run_and_read('lifecycle/cap_scale_unattached.yaml', value, same, &
            num_requests, status)
 
-      @assertEqual([0, 0, 0], status, 'start, run or read failed')
-      @assertTrue(same, 'the cells differ')
-      @assertEqual(3.0_ESMF_KIND_R8, value, tolerance=TOL)
-      @assertEqual(1, num_requests, &
-           'the Invoker asks once per Handler per step')
+      @assertExceptionRaised(EXPECTED)
+
+      @assertEqual(0, status(1), 'start failed')
+      @assertTrue(status(2) /= 0, 'the run step should fail')
 
       _UNUSED_DUMMY(this)
-   end subroutine test_unattached_apply_leaves_field_unchanged
+   end subroutine test_unattached_apply_fails_the_run
 
 end module Test_ScaleFieldLifecycle

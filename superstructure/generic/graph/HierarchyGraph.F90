@@ -35,20 +35,24 @@ module mapl_HierarchyGraph_mod
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, DependencyNetworkIdGenerator, operator(==)
    use mapl_GraphNode_mod, only: GraphNode
-   use mapl_OperationGraphNode_mod, only: OperationGraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_PortSpecMap_mod, only: PortSpecMap, PortSpecMapIterator, &
+        operator(/=)
    use mapl_PortSpec_mod, only: PortSpec
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, operator(==)
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
-   use mapl_NodeIdGraphNodeMap_mod
-   use mapl_DependencyNetworkIdNetworkMap_mod
+   use mapl_NodeIdGraphNodeMap_mod, only: NodeIdGraphNodeMap
+   use mapl_DependencyNetworkIdNetworkMap_mod, only: &
+        DependencyNetworkIdNetworkMap
    use mapl_PortBindingTable_mod, only: PortBindingTable
-   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
+        StateItemMemberMapIterator, operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -101,9 +105,10 @@ module mapl_HierarchyGraph_mod
    end type UpdateFrame
 
    interface
-      module subroutine hgraph_update_item(this, node_id, rc)
+      module subroutine hgraph_update_item(this, node_id, network_id, rc)
          class(HierarchyGraph), target, intent(in) :: this
          type(NodeId), intent(in) :: node_id
+         type(DependencyNetworkId), optional, intent(in) :: network_id
          integer, optional, intent(out) :: rc
       end subroutine hgraph_update_item
    end interface
@@ -422,6 +427,7 @@ contains
       type(MAPL_StateItem_Flag) :: expected_kind, actual_kind
       type(GraphStateItem) :: target_payload
       type(DependencyNetwork), pointer :: network
+      character(:), allocatable :: message
       integer :: status
 
       network => this%get_network(network_id)
@@ -429,6 +435,9 @@ contains
       _ASSERT(.not. network%is_frozen(), 'HierarchyGraph: bind_port called on a frozen network')
       _ASSERT(this%has_node(node_id), 'HierarchyGraph: bind_port - transform NodeId is not registered anywhere in this hierarchy')
       _ASSERT(this%has_node(target_id), 'HierarchyGraph: bind_port - target NodeId is not registered anywhere in this hierarchy')
+      ! A transform keeps one execution baseline, so it serves one network.
+      message = 'HierarchyGraph: bind_port - transform is already bound in another network'
+      _ASSERT(.not. this%port_bindings%is_bound_in_other_network(network_id, node_id), message)
 
       node => this%get_node(node_id)
       select type (node)
@@ -470,15 +479,19 @@ contains
    ! Every referenced id must be registered in this hierarchy; producer
    ! counts use the referenced nodes' own kinds, whichever component
    ! registered them.
-   subroutine hgraph_validate_network(this, network, rc)
+   subroutine hgraph_validate_network(this, network_id, rc)
       class(HierarchyGraph), target, intent(in) :: this
-      type(DependencyNetwork), intent(in) :: network
+      type(DependencyNetworkId), intent(in) :: network_id
       integer, optional, intent(out) :: rc
 
-      type(NodeIdSet), target :: referenced_ids, producer_ids, state_item_ids
+      type(DependencyNetwork), pointer :: network
+      type(NodeIdSet), target :: referenced_ids, state_item_ids
       type(NodeIdSetIterator) :: ref_iter
       type(NodeId) :: ref_id
       integer :: status
+
+      network => this%get_network(network_id)
+      _ASSERT(associated(network), 'HierarchyGraph: validate - unknown DependencyNetworkId')
 
       referenced_ids = network%get_referenced_ids()
       ref_iter = referenced_ids%ftn_begin()
@@ -488,12 +501,72 @@ contains
          _ASSERT(this%has_node(ref_id), 'HierarchyGraph: validate - referenced NodeId is not registered anywhere in this hierarchy')
       end do
 
-      call this%classify_nodes(referenced_ids, producer_ids, state_item_ids)
-      call network%validate(valid_ids=referenced_ids, producer_ids=producer_ids, &
-                              state_item_ids=state_item_ids, _RC)
+      call this%classify_nodes(referenced_ids, state_item_ids)
+      call network%validate(valid_ids=referenced_ids, &
+           state_item_ids=state_item_ids, _RC)
+      call check_input_edges(this, network_id, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_validate_network
+
+   ! An input port bound with no edge is read as it is: never pulled and never
+   ! a reason to re-run. That is legal only for an in-place input, whose edge
+   ! would close a cycle; anywhere else it is a forgotten edge. Checks every
+   ! transform with bindings, including one that has no edge at all.
+   subroutine check_input_edges(this, network_id, rc)
+      class(HierarchyGraph), target, intent(in) :: this
+      type(DependencyNetworkId), intent(in) :: network_id
+      integer, optional, intent(out) :: rc
+
+      type(DependencyNetwork), pointer :: network
+      type(NodeIdSet), pointer :: bound_ids
+      type(NodeIdSetIterator) :: iter
+      type(StateItemMemberMap), pointer :: bindings
+      type(StateItemMemberMapIterator) :: port_iter
+      type(NodeId) :: transform_id
+      type(NodeId), pointer :: bound_id
+      class(GraphNode), pointer :: node
+      character(:), pointer :: port_name
+      character(:), allocatable :: message
+      logical :: ok
+
+      network => this%get_network(network_id)
+      bound_ids => this%port_bindings%get_bound_node_ids_ptr(network_id)
+      if (.not. associated(bound_ids)) then
+         _RETURN(_SUCCESS)
+      end if
+      iter = bound_ids%ftn_begin()
+      do while (iter /= bound_ids%ftn_end())
+         call iter%next()
+         transform_id = iter%of()
+         node => this%get_node(transform_id)
+         if (.not. associated(node)) cycle
+         select type (node)
+         class is (TransformGraphNode)
+            bindings => this%port_bindings%get_bindings_ptr(network_id, &
+                 transform_id)
+            if (.not. associated(bindings)) cycle
+            port_iter = bindings%ftn_begin()
+            do while (port_iter /= bindings%ftn_end())
+               call port_iter%next()
+               port_name => port_iter%first()
+               if (.not. node%is_input_port(port_name)) cycle
+               bound_id => port_iter%second()
+               ok = network%contains_dependency(bound_id, transform_id)
+               if (.not. ok) then
+                  ok = network%would_create_cycle(bound_id, transform_id)
+               end if
+               message = 'HierarchyGraph: validate - input port "' // &
+                    port_name // '" is bound but has no dependency edge'
+               _ASSERT(ok, message)
+            end do
+         class default
+            cycle
+         end select
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine check_input_edges
 
    ! Validates and freezes the one forward network. Idempotent.
    subroutine hgraph_freeze_forward_network(this, rc)
@@ -509,19 +582,17 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      call this%validate_network(network, _RC)
+      call this%validate_network(this%forward_network_id, _RC)
       call network%freeze()
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_freeze_forward_network
 
-   ! Classifies ids: an OperationGraphNode descendant is
-   ! producer-capable; a StateItemNode is subject to the one-producer-per-
-   ! state-item check.
-   subroutine hgraph_classify_nodes(this, ids, producer_ids, state_item_ids)
+   ! Collects the StateItemNodes among ids: they are subject to the
+   ! one-producer-per-state-item check.
+   subroutine hgraph_classify_nodes(this, ids, state_item_ids)
       class(HierarchyGraph), target, intent(in) :: this
       type(NodeIdSet), target, intent(in) :: ids
-      type(NodeIdSet), intent(out) :: producer_ids
       type(NodeIdSet), intent(out) :: state_item_ids
 
       type(NodeIdSetIterator) :: iter
@@ -535,14 +606,10 @@ contains
          node => this%get_node(id)
          if (.not. associated(node)) cycle
          select type (node)
-         class is (OperationGraphNode)
-            call producer_ids%insert(id)
          class is (StateItemNode)
             call state_item_ids%insert(id)
          class default
-            ! Any other GraphNode kind (e.g. a bare BaseGraphNode with no
-            ! more specific role) is neither producer-capable nor subject
-            ! to the one-producer-per-state-item constraint.
+            ! Other node kinds are not subject to the check.
          end select
       end do
    end subroutine hgraph_classify_nodes

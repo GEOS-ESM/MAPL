@@ -22,6 +22,8 @@ contains
       call recurse(this, phase_idx=MAPL_GENERIC_INIT_REALIZE_PROVIDED, _RC)
       call this%run_custom(ESMF_METHOD_INITIALIZE, PHASE_NAME, _RC)
 
+      call this%registry%set_graph_populates_states( &
+           this%graph_populates_user_states())
       call this%registry%allocate(_RC)
 
       _RETURN(ESMF_SUCCESS)

@@ -21,8 +21,10 @@
 !------------------------------------------------------------------------------
 module mapl_DependencyNetwork_mod
    use mapl_NodeId_mod
-   use mapl_NodeIdSet_mod
-   use mapl_NodeId_NodeIdSet_Map_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
+   use mapl_NodeId_NodeIdSet_Map_mod, only: NodeId_NodeIdSet_Map, &
+        NodeId_NodeIdSet_MapIterator, operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -40,6 +42,8 @@ module mapl_DependencyNetwork_mod
       procedure :: get_predecessors => network_get_predecessors
       procedure :: get_successors => network_get_successors
       procedure :: has_predecessors => network_has_predecessors
+      procedure :: predecessor_count => network_predecessor_count
+      procedure :: get_sole_predecessor => network_get_sole_predecessor
       procedure :: has_successors => network_has_successors
       procedure :: would_create_cycle => network_would_create_cycle
       procedure :: validate => network_validate
@@ -182,6 +186,35 @@ contains
       if (has) has = .not. found%empty()
    end function network_has_predecessors
 
+   integer function network_predecessor_count(this, node) result(n)
+      class(DependencyNetwork), intent(in) :: this
+      type(NodeId), intent(in) :: node
+
+      type(NodeIdSet), pointer :: found
+
+      n = 0
+      found => this%predecessors_map%at(node)
+      if (associated(found)) n = int(found%size())
+   end function network_predecessor_count
+
+   ! Pointer to the only predecessor of node; null if it has none or several.
+   function network_get_sole_predecessor(this, node) result(predecessor)
+      class(DependencyNetwork), target, intent(in) :: this
+      type(NodeId), intent(in) :: node
+      type(NodeId), pointer :: predecessor
+
+      type(NodeIdSet), pointer :: found
+      type(NodeIdSetIterator) :: iter
+
+      predecessor => null()
+      found => this%predecessors_map%at(node)
+      if (.not. associated(found)) return
+      if (found%size() /= 1) return
+      iter = found%ftn_begin()
+      call iter%next()
+      predecessor => iter%of()
+   end function network_get_sole_predecessor
+
    logical function network_has_successors(this, node) result(has)
       class(DependencyNetwork), intent(in) :: this
       type(NodeId), intent(in) :: node
@@ -208,19 +241,18 @@ contains
 
    ! -- validation ---------------------------------------------------------
 
-   ! Full structural validation. `valid_ids`, `producer_ids`,
-   ! and `state_item_ids` are optional NodeId classification sets, normally
+   ! Full structural validation. `valid_ids` and `state_item_ids` are
+   ! optional NodeId classification sets, normally
    ! supplied by the owning ComponentGraph (this type
    ! itself stays graph-neutral - it does not know about GraphNode subclasses).
    ! Omitting them skips only the checks that need that classification
    ! (ownership, one-producer-per-state-item); symmetry, self-dependency,
    ! and acyclicity are always checked.
-   subroutine network_validate(this, rc, valid_ids, producer_ids, state_item_ids)
+   subroutine network_validate(this, valid_ids, state_item_ids, rc)
       class(DependencyNetwork), target, intent(in) :: this
-      integer, optional, intent(out) :: rc
       type(NodeIdSet), optional, target, intent(in) :: valid_ids
-      type(NodeIdSet), optional, target, intent(in) :: producer_ids
       type(NodeIdSet), optional, target, intent(in) :: state_item_ids
+      integer, optional, intent(out) :: rc
 
       type(NodeIdSet), target :: all_ids
       type(NodeIdSet), target :: visiting, visited
@@ -307,8 +339,8 @@ contains
       end do
 
       ! At most one producer per state item.
-      if (present(producer_ids) .and. present(state_item_ids)) then
-         call validate_producer_counts(this, producer_ids, state_item_ids, rc=rc)
+      if (present(state_item_ids)) then
+         call validate_producer_counts(this, state_item_ids, rc=rc)
          if (present(rc)) then
             if (rc /= _SUCCESS) return
          end if
@@ -317,14 +349,15 @@ contains
       _RETURN(_SUCCESS)
    end subroutine network_validate
 
-   subroutine validate_producer_counts(this, producer_ids, state_item_ids, rc)
+   ! Every predecessor of a state item is a producer (an operation or another
+   ! item), matching the pull, which refuses more than one.
+   subroutine validate_producer_counts(this, state_item_ids, rc)
       class(DependencyNetwork), target, intent(in) :: this
-      type(NodeIdSet), target, intent(in) :: producer_ids
       type(NodeIdSet), target, intent(in) :: state_item_ids
       integer, optional, intent(out) :: rc
 
-      type(NodeIdSetIterator) :: item_iter, pred_iter
-      type(NodeId), pointer :: item, pred
+      type(NodeIdSetIterator) :: item_iter
+      type(NodeId), pointer :: item
       type(NodeIdSet), pointer :: predecessors
       integer :: producer_count
 
@@ -335,14 +368,7 @@ contains
          _ASSERT(associated(item), 'DependencyNetwork: validate_producer_counts - iterator%of() unassociated')
          predecessors => this%predecessors_map%at(item)
          if (associated(predecessors)) then
-            producer_count = 0
-            pred_iter = predecessors%ftn_begin()
-            do while (pred_iter /= predecessors%ftn_end())
-               call pred_iter%next()
-               pred => pred_iter%of()
-               _ASSERT(associated(pred), 'DependencyNetwork: validate_producer_counts - iterator%of() unassociated')
-               if (producer_ids%count(pred) > 0) producer_count = producer_count + 1
-            end do
+            producer_count = int(predecessors%size())
             _ASSERT(producer_count <= 1, 'DependencyNetwork: validate found more than one producer for a state item')
          end if
       end do

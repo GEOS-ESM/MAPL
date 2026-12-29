@@ -15,7 +15,6 @@ submodule (mapl_OuterMetaComponent_mod) initialize_advertise_smod
    use mapl_MultiState_mod
    use mapl_MpiTimerGauge_mod, only: MpiTimerGauge
    use mapl_GraphBuilder_mod, only: GraphBuilder
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ErrorHandling_mod
    implicit none (type, external)
 
@@ -98,7 +97,7 @@ contains
       ! Graph-owned user states: the graph inserts each item's created Field
       ! now, legacy otherwise.
       user_states = this%user_gc_driver%get_states()
-      if (graph_populates_user_states()) then
+      if (this%graph_populates_user_states()) then
          ! A user component reads its own states in INIT_MODIFY_ADVERTISED.
          ! A failure is reported and not fatal, like the other graph hooks.
          call gb%run_populate_state_hook(this, user_states, own_only=.true.)
@@ -141,6 +140,8 @@ contains
       type(ConnectionVectorIterator) :: iter
       class(Connection), pointer :: c
 
+      call this%registry%set_graph_populates_states( &
+           this%graph_populates_user_states())
       associate (e => this%component_spec%connections%end())
         iter = this%component_spec%connections%begin()
         do while (iter /= e)

@@ -79,15 +79,13 @@ module Test_GraphBuilder_ConnectionResolution
    use mapl_QuantityType_mod, only: QuantityType, MixingRatioBasis, &
         QUANTITY_MIXING_RATIO, BASIS_WET_MASS, BASIS_DRY_MASS
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
    use mapl_field_api, only: MAPL_FieldGet
    use mapl_enums_api, only: MAPL_StateItemAllocation, &
         MAPL_STATEITEM_ALLOCATION_ACTIVE, MAPL_STATEITEM_ALLOCATION_CREATED, &
         operator(==)
    use ESMF, only: ESMF_STATEITEM_NOTFOUND
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE
    use mapl_StateItem_mod, only: MAPL_STATEITEM_BRACKET
    ! -- callback wiring ---------------------------------------------------
@@ -106,6 +104,9 @@ module Test_GraphBuilder_ConnectionResolution
    use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states, &
+             set_test_materialize_extensions
    use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_NONE, VERTICAL_STAGGER_CENTER
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_NONE
    use mapl_UngriddedDims_mod, only: UngriddedDims
@@ -335,7 +336,6 @@ contains
    subroutine reset_materialize_extensions_gate(this)
       class(MpiTestMethod), intent(inout) :: this
 
-      call set_materialize_extensions(.false.)
       saved_fd_config = get_field_dictionary_config()
       _UNUSED_DUMMY(this)
    end subroutine reset_materialize_extensions_gate
@@ -344,7 +344,6 @@ contains
    subroutine restore_materialize_extensions_gate(this)
       class(MpiTestMethod), intent(inout) :: this
 
-      call set_materialize_extensions(.false.)
       call set_field_dictionary_config(saved_fd_config)
       _UNUSED_DUMMY(this)
    end subroutine restore_materialize_extensions_gate
@@ -2733,10 +2732,9 @@ contains
       type(MatchConnection) :: conn
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(owns_states)
-
       call make_outer_meta(parent_name, parent_gc, parent_meta, _RC)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(parent_meta, owns_states)
       child_spec = ChildSpec()
       call parent_meta%add_child('child_src', child_spec, _RC)
       child_spec = ChildSpec()
@@ -2770,8 +2768,12 @@ contains
       src_u = item_allocation_status(src_meta, ESMF_STATEINTENT_EXPORT, 'U', _RC)
       dst_t = item_allocation_status(dst_meta, ESMF_STATEINTENT_IMPORT, 'T', _RC)
 
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
 
       _RETURN(_SUCCESS)
    end subroutine run_activation_fixture
@@ -3395,9 +3397,8 @@ contains
       integer :: status
       type(GraphBuilder) :: gb
 
-      call set_materialize_extensions(.false.)
-
       call make_outer_meta('comp_parent_gate_off', parent_gc, parent_meta, _RC)
+      call set_test_materialize_extensions(parent_meta, .false.)
       child_spec = ChildSpec()
       call parent_meta%add_child('child_src', child_spec, _RC)
       child_spec = ChildSpec()
@@ -3543,10 +3544,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       @assertEqual(0, unsupported%size())
@@ -3623,10 +3628,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       @assert_that(status, is(0))
       @assertEqual(0, unresolved%size())
       @assertEqual(1, unsupported%size())
@@ -3702,10 +3711,14 @@ contains
       parent_spec => parent_meta%get_component_spec()
       call parent_spec%add_connection(conn)
 
-      call set_materialize_extensions(.true.)
+      call set_test_materialize_extensions(parent_meta, .true.)
+      call set_test_materialize_extensions(src_meta, .true.)
+      call set_test_materialize_extensions(dst_meta, .true.)
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, &
            unsupported_characteristics=unsupported, rc=status)
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(parent_meta, .false.)
+      call set_test_materialize_extensions(src_meta, .false.)
+      call set_test_materialize_extensions(dst_meta, .false.)
       ! Both grids report the one dimension "pressure": a single overlap,
       ! reported as unsupported (status stays 0, nothing raised).
       @assert_that(status, is(0))

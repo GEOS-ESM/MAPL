@@ -26,7 +26,9 @@ relevant `design.md` before changing the area.
   `HierarchyGraph`, not by each component. A pull through it reaches a
   producer whichever component declared the edge; per-component networks
   split one data path across networks. Write-back networks stay per
-  component and are never pulled. Wording reference:
+  component and an ordinary pull never follows them; a callback's put
+  network is pulled by MAPL inside `execute` (design 2026-12-28, not
+  built yet). Each pull walks one network. Wording reference:
   `docs/graph/spec/06-dependency-network.md` §6.2 and
   `spec/07-component-graph.md` REQ-CG-004.
 - **Geometry is a graph node** (incomplete `ESMF_Field` tagged

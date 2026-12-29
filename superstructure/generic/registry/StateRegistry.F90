@@ -34,6 +34,10 @@ module mapl_StateRegistry_mod
       type(RegistryPtrMap) :: subregistries
 
       type(VirtualPtFamilyMap) :: family_map
+      ! Whether the owning component's hierarchy lets the graph populate
+      ! the user States; set by the component before connection phases
+      ! so registry code needs no graph-mode lookup of its own.
+      logical :: graph_populates_states = .false.
 
    contains
 
@@ -60,6 +64,8 @@ module mapl_StateRegistry_mod
       generic :: propagate_exports => propagate_exports_virtual_pt
 
       procedure :: get_name
+      procedure :: set_graph_populates_states
+      procedure :: get_graph_populates_states
       procedure :: has_virtual_pt
       procedure :: num_owned_items
       procedure :: get_extension_family
@@ -102,6 +108,16 @@ module mapl_StateRegistry_mod
 
    interface
       ! Lifecycle procedures
+      module subroutine set_graph_populates_states(this, populates)
+         class(StateRegistry), intent(inout) :: this
+         logical, intent(in) :: populates
+      end subroutine set_graph_populates_states
+
+      module function get_graph_populates_states(this) result(populates)
+         logical :: populates
+         class(StateRegistry), intent(in) :: this
+      end function get_graph_populates_states
+
       module function get_name(this) result(name)
          character(:), allocatable :: name
          class(StateRegistry), intent(in) :: this

@@ -17,11 +17,12 @@ module Test_GraphBuilder_RunPhaseNode
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_GraphNode_mod, only: GraphNode
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
    use mapl_AccessSpec_mod, only: AccessSpec, operator(==), MAPL_ACCESS_IN, MAPL_ACCESS_OUT
    use mapl_ArgumentSpec_mod, only: ArgumentSpec
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: set_test_graph_mode
    use esmf
    use pfunit
    implicit none(type, external)
@@ -57,9 +58,9 @@ contains
       call gb%advertise(outer_meta, status)
       @assert_that(status, is(0))
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_GRAPH)
       call gb%build_run_phase_node(outer_meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       method_node_id = outer_meta%get_run_phase_method_node_id()
@@ -113,9 +114,8 @@ contains
       call gb%advertise(outer_meta, status)
       @assert_that(status, is(0))
 
-      ! Default graph mode is already GRAPH_MODE_REGISTRY - no
-      ! set_graph_mode call needed (and none left behind for later
-      ! tests to trip over).
+      ! The default graph mode is already GRAPH_MODE_REGISTRY, so no
+      ! mode is set for this hierarchy.
       call gb%build_run_phase_node(outer_meta, status)
       @assert_that(status, is(0))
 
@@ -145,14 +145,14 @@ contains
       call gb%advertise(outer_meta, status)
       @assert_that(status, is(0))
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_GRAPH)
       call gb%build_run_phase_node(outer_meta, status)
       @assert_that(status, is(0))
       first_node_id = outer_meta%get_run_phase_method_node_id()
       @assert_that(first_node_id%is_valid(), is(true()))
 
       call gb%build_run_phase_node(outer_meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
       second_node_id = outer_meta%get_run_phase_method_node_id()
       @assert_that(second_node_id == first_node_id, is(true()))
@@ -180,9 +180,9 @@ contains
       call gb%advertise(outer_meta, status)
       @assert_that(status, is(0))
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_GRAPH)
       call gb%run_connect_hook(outer_meta)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_REGISTRY)
 
       method_node_id = outer_meta%get_run_phase_method_node_id()
       @assert_that(method_node_id%is_valid(), is(false()))

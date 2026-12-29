@@ -6,6 +6,8 @@ module Test_DescriptorMaterialize
    use pfunit
    use ESMF_TestMethod_mod
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_materialize_extensions
    use mapl_OuterMetaComponent_mod
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_VariableSpec_mod, only: VariableSpec
@@ -20,10 +22,8 @@ module Test_DescriptorMaterialize
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_GraphStateItem_mod, only: GraphStateItem
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
    use mapl_ExtensionMaterialization_mod, only: materialize_field_extension
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_GRAPH, &
-        GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH, GRAPH_MODE_REGISTRY
    use mapl_MultiState_mod, only: MultiState
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_ConnectionPt_mod, only: ConnectionPt
@@ -80,16 +80,12 @@ contains
    @before
    subroutine reset_modes(this)
       class(ESMF_TestMethod), intent(inout) :: this
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
       _UNUSED_DUMMY(this)
    end subroutine reset_modes
 
    @after
    subroutine restore_modes(this)
       class(ESMF_TestMethod), intent(inout) :: this
-      call set_materialize_extensions(.false.)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
       _UNUSED_DUMMY(this)
    end subroutine restore_modes
 
@@ -187,12 +183,12 @@ contains
             end select
          end if
       end if
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
+      call set_test_graph_mode(f%parent, GRAPH_MODE_GRAPH)
+      call set_test_materialize_extensions(f%parent, .true.)
       if (present(materialize)) then
          if (.not. materialize) then
-            call set_graph_mode(GRAPH_MODE_REGISTRY)
-            call set_materialize_extensions(.false.)
+            call set_test_graph_mode(f%parent, GRAPH_MODE_REGISTRY)
+            call set_test_materialize_extensions(f%parent, .false.)
          end if
       end if
       call gb%resolve_connections(f%parent, _RC)
@@ -255,8 +251,8 @@ contains
       integer, optional, intent(out) :: rc
       type(GraphBuilder) :: gb
       integer :: status
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_materialize_extensions(.true.)
+      call set_test_graph_mode(f%parent, GRAPH_MODE_GRAPH)
+      call set_test_materialize_extensions(f%parent, .true.)
       call gb%resolve_connections(f%parent, _RC)
       _RETURN(_SUCCESS)
    end subroutine resolve_fields

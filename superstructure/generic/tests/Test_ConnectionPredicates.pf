@@ -1,0 +1,60 @@
+module Test_ConnectionPredicates
+   use funit
+   use mapl_Connection_mod
+   use mapl_ConnectionPt_mod
+   use mapl_SimpleConnection_mod
+   use mapl_MatchConnection_mod
+   use mapl_ReexportConnection_mod
+   implicit none(type,external)
+
+contains
+
+   subroutine check(c, pairwise, reexport, src_name)
+      class(Connection), intent(in) :: c
+      logical, intent(in) :: pairwise, reexport
+      character(*), intent(in) :: src_name
+
+      @assertEqual(pairwise, c%is_pairwise())
+      @assertEqual(reexport, c%is_reexport())
+      @assertEqual(src_name, c%effective_source_name('d'))
+   end subroutine check
+
+   function make_pts(src, dst) result(pts)
+      type(ConnectionPt) :: pts(2)
+      character(*), intent(in) :: src, dst
+
+      pts(1) = ConnectionPt('A', state_intent='export', short_name=src)
+      pts(2) = ConnectionPt('B', state_intent='import', short_name=dst)
+   end function make_pts
+
+   @test
+   subroutine test_simple()
+      type(SimpleConnection) :: c
+      type(ConnectionPt) :: p(2)
+
+      p = make_pts('s', 'd')
+      c = SimpleConnection(p(1), p(2))
+      call check(c, .true., .false., 's')
+   end subroutine test_simple
+
+   @test
+   subroutine test_match()
+      type(MatchConnection) :: c
+      type(ConnectionPt) :: p(2)
+
+      p = make_pts('s', 'd')
+      c = MatchConnection(p(1), p(2))
+      call check(c, .true., .false., 'd')
+   end subroutine test_match
+
+   @test
+   subroutine test_reexport()
+      type(ReexportConnection) :: c
+      type(ConnectionPt) :: p(2)
+
+      p = make_pts('s', 'd')
+      c = ReexportConnection(p(1), p(2))
+      call check(c, .false., .true., 'd')
+   end subroutine test_reexport
+
+end module Test_ConnectionPredicates

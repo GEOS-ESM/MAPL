@@ -49,7 +49,7 @@ Every rule was checked against the source when the page was written; the rules a
    - *Follow-up:* an issue to make connect and freeze failures fatal in `graph` mode (to be written after #5594 merges).
 
 6. **Callbacks work on one grid today; the target is different grids.**
-   *Today:* a callback works in place on the Handler's Fields.
+   *Today:* a callback works in place on the Handler's Fields; the put network of rule 15 does not exist yet and will carry the cross-grid conversion for the `put` direction.
    A geometry difference between the Invoker and the Handler's Fields is a named, fatal error, never a silent wrong answer.
    So is a unit difference, when the contract states a concrete unit (an undeclared or `$` placeholder unit is not compared).
    *Target (owner, 2026-12-10):* callbacks work across grids; this limit is a gap, not a rule.
@@ -112,9 +112,14 @@ Every rule was checked against the source when the page was written; the rules a
     - *Test code may violate this rule* (owner decision, 2026-12-10); only production code is in scope. `CONVENTIONS.md` section 5a, which says `graph/tests/` stays facade-only, needs that change.
 15. **One forward network per hierarchy**, owned by `HierarchyGraph`; every data-carrying edge goes into it.
     A `StateItemNode` has at most one producer in the forward network, enforced when the edge is added.
-    A write-back network is created for each inout pairing (a borrower that writes back into its owner) and is never pulled.
-    A write-back into an item and that item's forward producer must not both fire within one pull.
-    Callbacks create no write-back networks.
+    A write-back network is created for each inout pairing (a borrower that writes back into its owner); an ordinary pull never follows it.
+    A callback may have a **put network**: one per (Invoker import, matched Handler State), created at connect and pulled by MAPL inside `execute`.
+    The put network is a write-back network of its own; its chain is private to that Invoker and starts at the Invoker's own item.
+    At `execute` of a `get` method (arguments `out` or `inout`), the Handler's procedure runs first; then MAPL advances the owner item's revision and pulls the Invoker's item through the forward network.
+    At `execute` of a `put` method (arguments `in` or `inout`), MAPL advances the Invoker item's revision and pulls the owner's item through the put network; then the Handler's procedure runs.
+    The one-producer rule is per network: a put-network edge into the owner's item is legal even when that item has a forward producer.
+    Each pull walks exactly one network, so the two writes never fire in the same pull.
+    - *Today:* not built. A callback works in place on the Handler's State and creates no write-back network; the design above is the target.
 16. **Freeze is one hierarchy-wide call.**
     At the end of initialize the topology of the graph is "frozen"; attempts to alter it are flagged as errors.
     At that time checks are made that the graph is sufficient for the run methods.
@@ -151,9 +156,12 @@ Every rule was checked against the source when the page was written; the rules a
     That is why AERO cannot move to callbacks until legacy goes (and why rule 2 has this exception).
 22. **A method the contract declares must be attached, or the call fails.**
     The Invoker always calls `execute` for every method in the contract.
-    MAPL finds out at the call whether anything is attached; a declared method with nothing attached is an error naming the State and the method (target; today it only logs one warning and does nothing).
-    A method that is legitimately a no-op (for example a `get` or `put` hook when Invoker and Handler share storage) is declared so in the contract, and the framework supplies the no-op; the Handler writer attaches nothing.
-    - *Decision (owner, 2026-12-10):* fail on an unattached declared method; provide a default no-op through an easy mechanism where it is appropriate.
+    MAPL attaches `MAPL_NOT_IMPLEMENTED_METHOD` to every declared method before any Handler code runs, and a Handler's own attach replaces it.
+    A declared method with no implementation therefore fails at the call, with an error naming the State and the method.
+    Whether a Handler has work to do in a method is the Handler author's knowledge, not the contract's.
+    A Handler with no work in a method (for example a `get` or `put` hook when Invoker and Handler share storage) attaches the MAPL-supplied procedure `MAPL_NOOP_METHOD`.
+    The Invoker still calls the method; "no work" describes the Handler's share only.
+    - *Decision (owner, 2026-12-10; refined 2026-12-29):* fail at the call on a declared method nobody implemented; the framework supplies the failing default, and a Handler with no work attaches `MAPL_NOOP_METHOD`.
     - *Why:* a forgotten attach or a misspelled label must not pass silently.
 23. **A callback never ties the run to a component order the user does not control.**
     Components run in user-controlled order.
@@ -180,18 +188,18 @@ Every rule was checked against the source when the page was written; the rules a
 28. **One validation-mode surface.**
     The `field_dictionary:` keys `validation_mode`, `require_standard_name`, `require_quantity_type` and `suppress_field_name_warnings` are read only through `graph/ValidationPolicy.F90` (A25).
     - *Why:* different parts of the graph must not apply different strictness to the same mismatch.
-29. **The three graph-mode settings are set together, once, from one key, before any hierarchy exists.**
-    They are the mode, whether the graph owns the user States, and whether extensions are materialized (`mapl_GraphModeConfig_mod`).
+29. **The three graph-mode settings are set together, from one value, when a hierarchy is created, and each hierarchy keeps its own.**
+    They are the mode, whether the graph owns the user States, and whether extensions are materialized. `mapl: graph_mode:` gives the default for new hierarchies; a root component's own `graph_mode` hconfig key overrides it for its hierarchy; a child may not name a different mode (`mapl_GraphModeConfig_mod`, `HierarchyResources`). Only tests change one setting alone, through process-wide overrides that win over every hierarchy.
     - *Why:* a half-set combination is a state nobody tests; the scenario tests set them one at a time on purpose, and production never should.
 
-Already in rule 15: a write-back into an item and that item's forward producer must not both fire within one pull (inout items: the borrower's data returns to its owner after a method has modified it).
+Already in rule 15: a write-back (or put-network) edge into an item and that item's forward producer are in different networks, and each pull walks exactly one network (inout items: the borrower's data returns to its owner after a method has modified it).
 
 Not a rule but a goal that the design must keep open (A10): the geometry of an item may change at run time, for example a History sampler whose geometry follows a satellite trajectory.
 A design that assumes geometry is fixed after initialization would close that off.
 
 ## 7. What is not a rule
 
-These were open or deliberately left to the implementer; do not treat them as decided: how SERVICE is implemented (only that it is limited, isolated and retirable, with no transforms); the name of the callback-file configuration key; whether graph mode eventually becomes per hierarchy (the global switch is a deliberate first step); ungridded split for bins (DU/SS); `FIELDBUNDLE` handling beyond opaque pass-through; the physical-constants profile design (#5593).
+These were open or deliberately left to the implementer; do not treat them as decided: how SERVICE is implemented (only that it is limited, isolated and retirable, with no transforms); the name of the callback-file configuration key; ungridded split for bins (DU/SS); `FIELDBUNDLE` handling beyond opaque pass-through; the physical-constants profile design (#5593).
 
 ## Work this page implies
 
@@ -199,6 +207,5 @@ These were open or deliberately left to the implementer; do not treat them as de
 - Info call sites in graph code (rule 14).
 - A distinct status for "the component that creates the data fills this in" ([#5604](https://github.com/GEOS-ESM/MAPL/issues/5604), rule 13).
 - Rename of "item shape" ([#5605](https://github.com/GEOS-ESM/MAPL/issues/5605), rule 18).
-- Fail on an unattached callback method (rule 22).
 - Callbacks across grids (rule 6).
 - The overall list is tracked in [#5601](https://github.com/GEOS-ESM/MAPL/issues/5601).

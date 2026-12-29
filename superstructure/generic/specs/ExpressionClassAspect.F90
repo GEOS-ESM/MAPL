@@ -39,7 +39,6 @@ module mapl_ExpressionClassAspect_mod
    use mapl_StateArithmeticParser_mod
    use gftl2_StringVector
 
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ErrorHandling_mod
    use mapl_KeywordEnforcer_mod
    use esmf
@@ -372,7 +371,7 @@ contains
             class default
                ! Graph-owned states: the graph evaluates this expression
                ! (bracket inputs interpolated first); legacy only connects.
-               if (.not. graph_populates_user_states()) then
+               if (.not. src%registry%get_graph_populates_states()) then
                   _FAIL("unsupported aspect type; must be FieldClassAspect")
                end if
             end select

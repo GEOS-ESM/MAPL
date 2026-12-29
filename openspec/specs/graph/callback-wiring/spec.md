@@ -119,8 +119,8 @@ A callback method-level binding SHALL explicitly store: the identity of
 the method node it invokes; for each of that method's declared
 arguments, the source and target identities of that argument's data
 flow in each direction; and the identity of the binding's put
-(write-back) network. The get direction's edges are in the hierarchy's
-forward network.
+(write-back) network, once put networks are built (design; not built
+yet). The get direction's edges are in the hierarchy's forward network.
 
 #### Scenario: Method-level binding exposes network, method node, and argument endpoints
 - **WHEN** a method-level binding is constructed for a bound callback
@@ -134,9 +134,25 @@ For an input-and-output callback argument, the system SHALL wire the
 "get" direction (from the provider's representation, through any needed
 transform, to the callback's representation) into the hierarchy's
 forward network, and SHALL wire the "put" direction (the reverse) into
-a write-back network of the callback method's own. The same underlying
-data items MAY participate in both, and each network SHALL remain
-acyclic on its own even when their union would not be.
+a put network: one per (Invoker import, matched Handler State), private
+to that Invoker, created at connect, starting at the Invoker's own item
+and ending at the Handler's owned item. The same underlying data items
+MAY participate in both, and each network SHALL remain acyclic on its
+own even when their union would not be. The one-producer rule is per
+network, so a put-network edge into an item that also has a forward
+producer is legal.
+
+At `execute` of a `get` method (arguments `out` or `inout`), the Handler's
+procedure SHALL run first; then the owner item's revision SHALL be
+advanced and the Invoker's item pulled through the forward network. At
+`execute` of a `put` method (arguments `in` or `inout`), the Invoker
+item's revision SHALL be advanced and the owner's item pulled through the
+put network; then the Handler's procedure SHALL run. Each pull walks
+exactly one network. The Invoker still receives the whole callback State.
+
+Status: this is the design (owner, 2026-12-28). It is not built yet;
+today a callback works in place on the Handler's State and has no put
+network.
 
 #### Scenario: Get and put networks are independently constructed
 - **WHEN** a callback method binding declares an input-and-output

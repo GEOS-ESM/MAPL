@@ -28,6 +28,8 @@ module Test_GraphBuilder_Advertising
    use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_VERTICALGRID, operator(==)
    use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_owns_user_states
    use mapl_RestartModes_mod, only: RestartMode, RESTART_REQUIRED, RESTART_SKIP, operator(==)
    use mapl_RestartModeCharacteristic_mod, only: RestartModeCharacteristic
    ! Direct coverage of make_characteristics's six wired axes.
@@ -51,10 +53,8 @@ module Test_GraphBuilder_Advertising
    use mapl_ConservationType_mod, only: CONSERVE_MASS
    use mapl_NormalizationType_mod, only: NORMALIZE_DELP
    use gFTL2_StringVector, only: StringVector
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_REGISTRY, &
-        GRAPH_MODE_GRAPH
+   use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY, GRAPH_MODE_GRAPH
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
-   use mapl_GraphOwnsUserStates_mod, only: set_graph_owns_user_states
    use mapl_StateItem_mod, only: MAPL_STATEITEM_VECTOR, MAPL_STATEITEM_BRACKET
    use mapl_StateItem_mod, only: MAPL_STATEITEM_SERVICE
    use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_SERVICE, &
@@ -137,13 +137,13 @@ contains
       integer :: status, status_name
       type(GraphBuilder) :: gb
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
       call make_outer_meta('comp_advertise_slash', outer_gc, outer_meta, _RC)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_GRAPH)
       comp_spec => outer_meta%get_component_spec()
       call comp_spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'A/X'))
 
       call gb%advertise(outer_meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(outer_meta, GRAPH_MODE_REGISTRY)
       @assert_that(status, is(0))
 
       graph => outer_meta%get_component_graph()
@@ -813,9 +813,9 @@ contains
 
       intent_used = ESMF_STATEINTENT_EXPORT
       if (present(state_intent)) intent_used = state_intent
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(switch_on)
       call make_outer_meta(name, outer_gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, switch_on)
       comp_spec => meta%get_component_spec()
       var_spec = make_var(intent_used, 'UV', units='m s-1')
       var_spec%itemType = item_class
@@ -828,8 +828,8 @@ contains
       call comp_spec%add_var_spec(var_spec)
       call gb%advertise(meta, status)
       ! Reset here so a failing assert in the caller cannot leak the globals.
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       rc = status
       graph => meta%get_component_graph()
       id_ptr => graph%get_resource_index(item_key(intent_used, 'UV'))
@@ -1143,9 +1143,9 @@ contains
       type(GraphBuilder) :: gb
       integer :: status
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
       call make_outer_meta('comp_adv_service_items', outer_gc, meta, &
            rc=status)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
       @assertEqual(0, status)
       comp_spec => meta%get_component_spec()
       var_spec = make_var(ESMF_STATEINTENT_IMPORT, 'S')
@@ -1155,7 +1155,7 @@ contains
       var_spec%service_items = items
       call comp_spec%add_var_spec(var_spec)
       call gb%advertise(meta, status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
@@ -1192,9 +1192,9 @@ contains
       call advertise_bundle_export('comp_adv_harvest_bundle', MAPL_STATEITEM_VECTOR, &
            .true., meta, graph, id_ptr, status)
       @assertEqual(0, status)
-      call set_graph_mode(GRAPH_MODE_GRAPH)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
       call gb%harvest_deferred(meta, rc=status_harvest)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       @assertEqual(0, status_harvest)
 
       _UNUSED_DUMMY(this)

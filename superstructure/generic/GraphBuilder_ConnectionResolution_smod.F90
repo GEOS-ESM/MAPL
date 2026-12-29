@@ -29,7 +29,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ConnectionVector_mod, only: ConnectionVectorIterator, operator(/=)
    use mapl_ExpressionTransform_mod, only: ExpressionTransform
-   use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain, materialize_extensions_enabled
    use mapl_StateItemDescriptor_mod, only: resolve_descriptors, &
         resolve_characteristics
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_MIRRORED, &
@@ -38,8 +37,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
    use mapl_StateItemCharacteristic_mod, only: &
         StateItemCharacteristicMapIterator, operator(/=)
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
-   use mapl_GraphMode_mod, only: graph_mode, GRAPH_MODE_REGISTRY
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy
@@ -51,7 +48,6 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use gFTL2_StringVector, only: StringVectorIterator, operator(/=)
    use pflogger, only: Logger
-   use mapl_ReexportConnection_mod, only: ReexportConnection
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -101,26 +97,14 @@ contains
       end if
    end function record_second_producer
 
-   ! The one place a Connection's concrete subtype matters for resolution.
-   ! SimpleConnection: its declared source name, which may differ from the
-   ! destination's name. MatchConnection (class default): the destination's own
-   ! name (the same-name wildcard semantic of connection/MatchConnection.F90).
-   ! Callers stay subtype-agnostic by going through this function.
+   ! The source name to look up for conn: the declared source name for a
+   ! SimpleConnection, else the destination's own name (same-name semantic).
    module function effective_source_name(conn, dst_node) result(name)
       class(Connection), intent(in) :: conn
       class(StateItemNode), intent(in) :: dst_node
       character(:), allocatable :: name
 
-      type(ConnectionPt) :: source_pt
-
-      select type (conn)
-      class is (SimpleConnection)
-         ! NAG rejects `f()%method()` on a function result; use a local temporary.
-         source_pt = conn%get_source()
-         name = source_pt%get_esmf_name()
-      class default
-         name = dst_node%get_short_name()
-      end select
+      name = conn%effective_source_name(dst_node%get_short_name())
    end function effective_source_name
 
    ! Whether a name-matching export may be a member of a Wildcard import.
@@ -213,14 +197,7 @@ contains
          do while (iter /= e)
             call iter%next()
             c => iter%of()
-            select type (c)
-            class is (MatchConnection)
-               is_pair = .true.
-            class is (SimpleConnection)
-               is_pair = .true.
-            class default
-               is_pair = .false.
-            end select
+            is_pair = c%is_pairwise()
             if (.not. is_pair) cycle
             call op(c, done, _RC)
             if (done) exit

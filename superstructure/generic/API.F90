@@ -48,6 +48,13 @@ module mapl_generic_api
        mapl_GenericSetServices => GenericSetServices
 
     use mapl_VariableSpec_mod
+    use mapl_DeferredCharacteristics_mod, only: &
+         mapl_DeferredCharacteristics => DeferredCharacteristics, &
+         mapl_DEFERRED_UNGRIDDED_DIMS => DEFERRED_UNGRIDDED_DIMS, &
+         mapl_DEFERRED_TYPEKIND => DEFERRED_TYPEKIND, &
+         mapl_DEFERRED_VERTICAL_GRID => DEFERRED_VERTICAL_GRID, &
+         mapl_DEFERRED_VERTICAL_STAGGER => DEFERRED_VERTICAL_STAGGER, &
+         mapl_DEFERRED_VERTICAL_ALIGNMENT => DEFERRED_VERTICAL_ALIGNMENT
     use mapl_ComponentSpec_mod
     use mapl_CheckpointControls_mod, only: mapl_CheckpointControls => CheckpointControls
     use mapl_ChildSpec_mod
@@ -59,6 +66,10 @@ module mapl_generic_api
    ! These should be available to users
    public :: mapl_GridCompAddVarSpec
    public :: mapl_GridCompAddSpec
+   public :: mapl_DeferredCharacteristics
+   public :: mapl_DEFERRED_UNGRIDDED_DIMS, mapl_DEFERRED_TYPEKIND
+   public :: mapl_DEFERRED_VERTICAL_GRID, mapl_DEFERRED_VERTICAL_STAGGER
+   public :: mapl_DEFERRED_VERTICAL_ALIGNMENT
    public :: mapl_GridCompAdvertiseVariable
 
    public :: mapl_GridCompGet

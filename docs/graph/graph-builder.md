@@ -102,9 +102,14 @@ hierarchy's single forward network, shared by every component
 
 ## GraphMode: the legacy/graph-native switch
 
-`GraphMode.F90:1`. Global 3-way selector, read via `graph_mode()`, set from the framework
-configuration key `mapl: graph_mode: registry|both|graph`
-(`graph/GraphModeConfig.F90`) or by tests:
+`GraphMode.F90:1`. 3-way selector, kept per hierarchy in `HierarchyResources` and read
+through `OuterMetaComponent%graph_mode()`. The framework key
+`mapl: graph_mode: registry|both|graph` (`graph/GraphModeConfig.F90`) is the
+default for new hierarchies; a root component's own `graph_mode` hconfig key
+overrides it for its hierarchy, and a child may not name a different mode.
+Tests change one live hierarchy with the setters of
+`mapl_HierarchyRegistry_mod` (`set_hierarchy_graph_mode`,
+`set_hierarchy_owns_user_states`, `set_hierarchy_materialize_extensions`):
 
 | Mode | Behavior |
 |---|---|
@@ -113,11 +118,10 @@ configuration key `mapl: graph_mode: registry|both|graph`
 | `GRAPH_MODE_GRAPH` | True-replacement mode — graph-native state population is the real producer. |
 
 Most of `GraphBuilder`'s hooks (`populate_state`, `run_geometry_hook`,
-`run_pull_hook`, ...) are explicit no-ops unless `graph_mode()` reports
-something other than `GRAPH_MODE_REGISTRY` — i.e. a no-op unless the
-configuration key `mapl: graph_mode:` (or a test) selects a non-registry
-mode. **Check `graph_mode()` gating before assuming a hook does
-anything in production.**
+`run_pull_hook`, ...) are explicit no-ops when `this%graph_mode()` reports
+`GRAPH_MODE_REGISTRY`. The mode comes from the framework key or the root
+hconfig key. Check the `this%graph_mode()` gating before assuming a hook does
+anything in production.
 
 ## Qualified-export resolution (shared primitive)
 

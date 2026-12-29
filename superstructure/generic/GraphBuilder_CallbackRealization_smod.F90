@@ -12,13 +12,18 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove, ESMF_StateGet, ESMF_StateCreate
+   use esmf, only: ESMF_MethodGet
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
         ESMF_STATEITEM_STATE, ESMF_STATEITEM_NOTFOUND
    use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name
    use mapl_InfoUtilities_mod, only: MAPL_InfoSetCallbackHandler
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
+   use mapl_CallbackInterfaceRegistry_mod, only: get_callback_interface_ptr
+   use mapl_StateAddMethod_mod, only: StateAddMethod, &
+        MAPL_NOT_IMPLEMENTED_METHOD
+   use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap, &
+        CallbackMethodSpecMapIterator, operator(/=)
    use mapl_GraphNode_mod, only: GraphNode
-   use mapl_GraphOwnsUserStates_mod, only: graph_populates_user_states
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMapIterator, operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -51,7 +56,7 @@ contains
       character(:), allocatable :: handler_name
       integer :: j, n_matched
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       handler_name = this%get_name(_RC)
       graph => this%get_component_graph()
@@ -151,6 +156,7 @@ contains
       type(CallbackInterfaceId) :: iface_id
       character(:), allocatable :: interface_name
       character(:), allocatable :: msg
+      type(CallbackInterface), pointer :: iface
 
       generic_node => graph%get_node(state_node_id)
       _ASSERT(associated(generic_node), 'GraphBuilder: realize_callback_state - NodeId not found: ' // short_name)
@@ -185,6 +191,8 @@ contains
       if (iface_id%is_valid()) then
          interface_name = get_callback_interface_name(iface_id, _RC)
          call record_callback_interface_name(composite_state, interface_name, _RC)
+         iface => get_callback_interface_ptr(iface_id, _RC)
+         call attach_default_methods(composite_state, iface, _RC)
       end if
       ! Also for a Handler that declares no interface: an Invoker may
       ! still match it by shape and check it, and the report names the
@@ -196,6 +204,33 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine realize_callback_state
+
+   ! A method already attached is left alone so a second pass keeps the
+   ! Handler's own attach.
+   subroutine attach_default_methods(state, iface, rc)
+      type(ESMF_State), intent(inout) :: state
+      type(CallbackInterface), target, intent(inout) :: iface
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      logical :: is_present
+      type(CallbackMethodSpecMap), pointer :: methods
+      type(CallbackMethodSpecMapIterator) :: iter
+      character(:), allocatable :: name
+
+      methods => iface%get_methods_ptr()
+      iter = methods%ftn_begin()
+      do while (iter /= methods%ftn_end())
+         call iter%next()
+         name = iter%first()
+         call ESMF_MethodGet(state, label=name, isPresent=is_present, _RC)
+         if (.not. is_present) then
+            call StateAddMethod(state, name, MAPL_NOT_IMPLEMENTED_METHOD, _RC)
+         end if
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine attach_default_methods
 
    ! Realizes one composite member and inserts it into composite_state
    ! under member_name. A member always owns its storage: a new
@@ -294,7 +329,7 @@ contains
       character(:), allocatable :: collection_key
       type(NodeId), pointer :: collection_id
 
-      _RETURN_UNLESS(graph_populates_user_states())
+      _RETURN_UNLESS(this%graph_populates_user_states())
 
       graph => this%get_component_graph()
       spec => this%get_component_spec()

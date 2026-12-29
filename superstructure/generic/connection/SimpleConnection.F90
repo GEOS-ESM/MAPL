@@ -35,6 +35,8 @@ module mapl_SimpleConnection_mod
       procedure :: get_destination
       procedure :: activate
       procedure :: connect
+      procedure :: effective_source_name
+      procedure :: is_pairwise
       procedure :: connect_sibling
    end type SimpleConnection
 
@@ -54,6 +56,23 @@ contains
       this%consumed = .false.
 
    end function new_SimpleConnection
+
+   ! The declared source name, which may differ from the destination's.
+   function effective_source_name(this, dst_short_name) result(name)
+      character(:), allocatable :: name
+      class(SimpleConnection), intent(in) :: this
+      character(*), intent(in) :: dst_short_name
+      type(ConnectionPt) :: source_pt
+
+      source_pt = this%get_source()
+      name = source_pt%get_esmf_name()
+      _UNUSED_DUMMY(dst_short_name)
+   end function effective_source_name
+
+   pure logical function is_pairwise(this)
+      class(SimpleConnection), intent(in) :: this
+      is_pairwise = .true.
+   end function is_pairwise
 
    function get_source(this) result(source)
       type(ConnectionPt) :: source

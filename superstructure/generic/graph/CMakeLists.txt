@@ -41,6 +41,8 @@ target_sources(MAPL.generic PRIVATE
 
   PortBindingKey.F90
   containers/PortBindingKeyPortMap.F90
+  containers/NodeIdNetworkIdMap.F90
+  containers/NetworkIdNodeIdSetMap.F90
   PortBindingTable.F90
 
   containers/NodeIdSet.F90
@@ -80,7 +82,6 @@ target_sources(MAPL.generic PRIVATE
   transforms/WeightedDeltaBackTransform.F90
   transforms/ConservativeColumnFillTransform.F90
   ExtensionResolution.F90
-  GraphOwnsUserStates.F90
   ItemClassPredicates.F90
   GraphModeConfig.F90
   ExtensionMaterialization.F90

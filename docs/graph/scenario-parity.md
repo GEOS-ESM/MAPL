@@ -3,7 +3,7 @@
 `superstructure/generic/tests/Test_Scenarios.pf` runs every legacy scenario
 under `GRAPH_MODE_REGISTRY`. A scenario whose `graph_ready` flag is `.true.`
 in `scenario_table()` is additionally run under `GRAPH_MODE_GRAPH` and
-`GRAPH_MODE_BOTH` (with `set_materialize_extensions(.true.)`), using the same
+`GRAPH_MODE_BOTH` (with extension materialization on), using the same
 `expectations.yaml` and checkers. Flipping a flag to `.true.` is how later
 tasks show progress. The ESSENTIAL `MAPL.generic.scenarios.shard<k>` tests
 stay green because only ready scenarios get graph/both parameters.

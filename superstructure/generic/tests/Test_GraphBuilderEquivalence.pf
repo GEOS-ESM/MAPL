@@ -33,8 +33,7 @@ module Test_GraphBuilderEquivalence
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem, operator(==)
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
-   use mapl_ExtensionResolution_mod, only: set_materialize_extensions
-   use mapl_GraphMode_mod, only: set_graph_mode, GRAPH_MODE_BOTH, GRAPH_MODE_REGISTRY
+   use mapl_GraphMode_mod, only: GRAPH_MODE_BOTH, GRAPH_MODE_REGISTRY
    use mapl_FieldGet_mod, only: FieldGet
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_Generic_api, only: mapl_GridCompCreate, mapl_GenericSetServices
@@ -42,6 +41,8 @@ module Test_GraphBuilderEquivalence
    use esmf
    use nuopc
    use pfunit
+   use GraphBuilderTestSupport_mod, only: &
+        set_test_graph_mode, set_test_materialize_extensions
    implicit none(type, external)
 
 contains
@@ -156,7 +157,6 @@ contains
       _UNUSED_DUMMY(src_meta)
    end subroutine test_ordinary_resolution_matches_legacy_coupler
 
-
    ! Side-by-side equivalence check on a real (DSO-backed) mismatched
    ! configuration - scenarios/graphbuilder_equivalence_units/ is identical to
    ! graphbuilder_equivalence/ except comp_src exports T in 'm' and comp_dst
@@ -206,6 +206,8 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       @assert_that(user_status, is(0))
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_materialize_extensions(cap_meta, .true., _RC)
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
       call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
@@ -223,7 +225,6 @@ contains
       ! section of cap, propagated down via propagate_geom_to_children, not an
       ! explicit per-VariableSpec override - the common-case path, exercised
       ! end-to-end by this fixture.
-      call set_materialize_extensions(.true.)
 
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
@@ -233,8 +234,7 @@ contains
             @assert_that(user_status, is(0))
          end associate
       end do
-
-      call set_materialize_extensions(.false.)
+      call set_test_materialize_extensions(cap_meta, .false., _RC)
 
       ! --- Legacy-coupler oracle: still resolves the mismatched
       ! connection to a real ESMF field on comp_dst's import, via the
@@ -348,6 +348,8 @@ contains
       cap_gc = ESMF_GridCompCreate(name='CAP_BOTH_MODE', config=config_cf, _RC)
       call ESMF_GridCompSetServices(cap_gc, mapl_GenericSetservices, userRC=user_status, _RC)
       @assert_that(user_status, is(0))
+      cap_meta => get_outer_meta(cap_gc, _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_BOTH, _RC)
 
       call ESMF_TimeSet(t0, timeString="2000-04-03T21:00:00", _RC)
       call ESMF_TimeSet(t1, timeString="2000-04-03T22:00:00", _RC)
@@ -357,7 +359,6 @@ contains
       importState = ESMF_StateCreate(_RC)
       exportState = ESMF_StateCreate(_RC)
 
-      call set_graph_mode(GRAPH_MODE_BOTH)
       do i = 1, size(GENERIC_INIT_PHASE_SEQUENCE)
          associate (phase => GENERIC_INIT_PHASE_SEQUENCE(i))
             call ESMF_GridCompInitialize(cap_gc, &
@@ -366,7 +367,7 @@ contains
             @assert_that(user_status, is(0))
          end associate
       end do
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       ! --- (a) Legacy-coupler oracle, unaffected: same single real
       ! entry on comp_dst's own import state as GRAPH_MODE_REGISTRY
@@ -556,9 +557,10 @@ contains
       ! the units-less-import crash in
       ! test_statistics_real_simple_connections_match_legacy_coupler; the
       ! WILDCARD resolution path never calls try_materialize_field_extension).
-      call set_graph_mode(GRAPH_MODE_BOTH)
-      call build_scenario_tree('./scenarios/history_wildcard/cap.yaml', cap_gc, cap_meta, _RC)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
+      call build_scenario_tree('./scenarios/history_wildcard/cap.yaml', &
+           cap_gc, cap_meta, graph_mode=GRAPH_MODE_BOTH, &
+           owns_user_states=.false., materialize_extensions=.false., _RC)
+      call set_test_graph_mode(cap_meta, GRAPH_MODE_REGISTRY, _RC)
 
       ! --- Legacy-coupler oracle: collection_1's own real ESMF import
       ! state actually contains fields "A/E_A1" and "A/E_A2" (the
