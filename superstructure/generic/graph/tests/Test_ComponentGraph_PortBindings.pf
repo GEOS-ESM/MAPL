@@ -37,10 +37,10 @@ contains
       rc = 0
    end subroutine noop_compute
 
-   ! The same TransformGraphNode may be bound differently
-   ! per network, with neither binding overwriting the other.
+   ! A TransformGraphNode keeps one execution baseline, so it is bound in one
+   ! network only; the refused second binding leaves the first untouched.
    @test
-   subroutine test_bind_port_independent_per_network()
+   subroutine test_bind_port_rejects_second_network()
       type(ComponentGraph) :: graph
       type(NodeId) :: transform_id, target1_id, target2_id
       type(TransformGraphNode) :: transform
@@ -78,16 +78,15 @@ contains
       call graph%bind_port(default_id, transform_id, 'x', target1_id, rc=status)
       @assertEqual(0, status)
       call graph%bind_port(second_network_id, transform_id, 'x', target2_id, rc=status)
-      @assertEqual(0, status)
+      @assertTrue(status /= 0)
 
       bound_id => graph%get_port_binding(default_id, transform_id, 'x')
       @assertTrue(associated(bound_id))
       @assertTrue(bound_id == target1_id)
 
       bound_id => graph%get_port_binding(second_network_id, transform_id, 'x')
-      @assertTrue(associated(bound_id))
-      @assertTrue(bound_id == target2_id)
-   end subroutine test_bind_port_independent_per_network
+      @assertFalse(associated(bound_id))
+   end subroutine test_bind_port_rejects_second_network
 
    ! Scenario "Binding requires a matching port declaration".
    @test

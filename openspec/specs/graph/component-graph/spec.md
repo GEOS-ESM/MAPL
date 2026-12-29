@@ -79,7 +79,9 @@ Graph validation MUST verify that every node referenced by a network is
 registered in the hierarchy and that each network is valid (acyclic, at
 most one producer per state item). Validation of the forward network
 covers the whole hierarchy. A write-back network is validated on its
-own. Validation SHALL NOT reject an edge because one of its endpoints
+own. An input port that is bound but has no edge from its bound item
+SHALL be rejected, unless that item is downstream of the transform in the
+same network (an in-place input). Validation SHALL NOT reject an edge because one of its endpoints
 was registered through a different component's graph; endpoint scope is
 enforced by connection-name resolution (see `graph/component-hierarchy`,
 "Connection endpoint resolution never resolves upward past its declaring

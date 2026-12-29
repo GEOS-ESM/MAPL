@@ -7,21 +7,23 @@
 ! components. mapl_GraphExport_mod, by contrast, is a separate module so it
 ! sees only the public query API.
 !
-! update(this, node_id, rc): ensure this node's value is current, following
-! the hierarchy's forward network only (write-back networks are never
-! pulled), so the result does not depend on which graph asks. Dispatches on
-! the node's dynamic kind:
+! update(this, node_id, network_id, rc): ensure the value is current,
+! following exactly one network: the hierarchy's forward network unless the
+! caller names another (a callback's put network). The result does not depend
+! on which graph asks. Dispatches on the node's dynamic kind:
 !
 !   - StateItemNode: find its sole producer (predecessor) in this network.
 !     Zero predecessors means externally supplied - nothing to do. More than
 !     one is a defensive assert (network validation already forbids it).
 !     If the sole predecessor is a TransformGraphNode, update it first.
-!   - TransformGraphNode: update every DependencyNetwork predecessor first
-!     (adjacency and the port-binding table describe the
-!     same edges, so these are exactly the declared inputs). Then assemble
-!     the current input-revision snapshot via get_port_binding(), ask the
-!     transform whether it needs to execute, execute if so, advance every
-!     declared output's revision together and record the new baseline.
+!   - TransformGraphNode: update every DependencyNetwork predecessor first.
+!     These are the declared inputs, except an in-place input: a port bound
+!     to an item downstream of the transform, which has no edge because the
+!     edge would close a cycle (network validation rejects any other missing
+!     edge). Then assemble the current input-revision snapshot of the inputs
+!     that have an edge, ask the transform whether it needs to execute,
+!     execute if so, advance every declared output's revision together and
+!     record the new baseline.
 !   - any other GraphNode kind (e.g. MethodGraphNode): not demand-driven,
 !     deliberately not scheduled here.
 !
@@ -46,7 +48,8 @@ submodule (mapl_HierarchyGraph_mod) mapl_HierarchyGraph_DemandDrivenUpdate_smod
    use mapl_PortNameRevisionMap_mod, only: PortNameRevisionMap
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
    use mapl_NodeRevision_mod, only: NodeRevision
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -56,7 +59,7 @@ submodule (mapl_HierarchyGraph_mod) mapl_HierarchyGraph_DemandDrivenUpdate_smod
 contains
 
    ! Public entry point (HierarchyGraph%update()): ensures node_id's value is
-   ! current within the forward network.
+   ! current within network_id (default: the forward network).
    !
    ! Explicit-stack (non-recursive) traversal: mutually recursive update
    ! procedures corrupted local variables on return from a deeper call under
@@ -65,23 +68,28 @@ contains
    ! a post-order DFS over the predecessor DAG (make_update_frame() discovers
    ! predecessors) and each node's own non-recursive work
    ! (finish_update_frame()/finish_transform()).
-   module subroutine hgraph_update_item(this, node_id, rc)
+   module subroutine hgraph_update_item(this, node_id, network_id, rc)
       class(HierarchyGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: node_id
+      type(DependencyNetworkId), optional, intent(in) :: network_id
       integer, optional, intent(out) :: rc
 
-      type(DependencyNetworkId) :: network_id
+      type(DependencyNetworkId) :: pulled_id
+      type(DependencyNetwork), pointer :: network
       type(UpdateFrame), allocatable :: stack(:)
       type(UpdateFrame) :: new_frame
       type(NodeId) :: next_id
       integer :: top
       integer :: status
 
-      network_id = this%get_forward_network_id()
+      pulled_id = this%get_forward_network_id()
+      if (present(network_id)) pulled_id = network_id
+      network => this%get_network(pulled_id)
+      _ASSERT(associated(network), 'HierarchyGraph: update - unknown DependencyNetworkId')
 
       ! The error-handling macro expands to more than one statement, so it
       ! cannot appear inside an array constructor; assign to a local first.
-      new_frame = make_update_frame(this, network_id, node_id, _RC)
+      new_frame = make_update_frame(this, pulled_id, node_id, _RC)
       stack = [new_frame]
 
       do while (size(stack) > 0)
@@ -89,10 +97,10 @@ contains
          if (stack(top)%next_index <= size(stack(top)%predecessor_ids)) then
             next_id = stack(top)%predecessor_ids(stack(top)%next_index)
             stack(top)%next_index = stack(top)%next_index + 1
-            new_frame = make_update_frame(this, network_id, next_id, _RC)
+            new_frame = make_update_frame(this, pulled_id, next_id, _RC)
             stack = [stack, new_frame]
          else
-            call finish_update_frame(this, network_id, stack(top), _RC)
+            call finish_update_frame(this, pulled_id, stack(top), _RC)
             stack = stack(1:top - 1)
          end if
       end do
@@ -203,7 +211,11 @@ contains
       type(NodeId), pointer :: bound_id
       class(GraphNode), pointer :: bound_node
       type(NodeRevision) :: bound_revision
+      type(DependencyNetwork), pointer :: network
+      character(:), allocatable :: message
       integer :: status
+
+      network => graph%get_network(network_id)
 
       ! Assemble the current declared-input revision snapshot via the
       ! external port-binding table and, in the same loop, each
@@ -229,7 +241,15 @@ contains
             _ASSERT(.false., 'HierarchyGraph: update - bound input NodeId is not a StateItemNode')
          end select
 
-         call current_input_revisions%insert(port_name, bound_revision)
+         ! An in-place input is written downstream of this transform, so its
+         ! revision always moves; counting it would apply the change twice.
+         if (network%contains_dependency(bound_id, transform_id)) then
+            call current_input_revisions%insert(port_name, bound_revision)
+         else
+            message = 'HierarchyGraph: update - input port "' // port_name // &
+                 '" is bound but has no dependency edge'
+            _ASSERT(network%would_create_cycle(bound_id, transform_id), message)
+         end if
       end do
 
       ! Execute only if never run, or if stale.

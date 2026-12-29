@@ -16,6 +16,8 @@ module Test_UnitsConverterTransform
    use ESMF, only: ESMF_FieldGet, ESMF_FieldBundleGet
    use ESMF, only: ESMF_KIND_R4, ESMF_KIND_R8, ESMF_MAXSTR
    use ESMF, only: ESMF_TypeKind_Flag, ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R8
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL, MAPL_UNDEFINED_REAL64
+   use MAPL_Constants, only: MAPL_UNDEF
    use funit
    implicit none
 
@@ -56,6 +58,171 @@ contains
       @assertEqual(0, status)
       @assertEqual(1.0, x_out(1), tolerance=1.0e-4)
    end subroutine test_units_converter_transform_computes_correct_value
+
+   @test
+   subroutine test_units_converter_transform_keeps_undefined_cells()
+      type(GraphStateItem) :: input_payload, output_payload
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      type(ESMF_Field) :: input_field, output_field
+      type(UnitsConverterTransform) :: transform
+      real(kind=ESMF_KIND_R4), pointer :: x_in(:), x_out(:)
+      integer :: status
+
+      input_field = make_test_field('input', rc=status)
+      @assertEqual(0, status)
+      output_field = make_test_field('output', rc=status)
+      @assertEqual(0, status)
+
+      call assign_fptr(input_field, x_in, rc=status)
+      @assertEqual(0, status)
+      x_in = 1000.0
+      x_in(1) = MAPL_UNDEFINED_REAL
+
+      call input_payload%set(input_field, rc=status)
+      @assertEqual(0, status)
+      call output_payload%set(output_field, rc=status)
+      @assertEqual(0, status)
+      call inputs%insert('source_field', input_payload)
+      call outputs%insert('destination_field', output_payload)
+
+      transform = UnitsConverterTransform('m', 'km')
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+
+      call assign_fptr(output_field, x_out, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(x_out(1) == MAPL_UNDEFINED_REAL, &
+           'the undefined cell must stay undefined')
+      @assertEqual(1.0, x_out(2), tolerance=1.0e-4)
+   end subroutine test_units_converter_transform_keeps_undefined_cells
+
+   ! Runs src->dst on a 1000-valued R8 field whose cell 1 holds `sentinel`
+   ! and cell 3 holds `value3`; returns the output cells.
+   subroutine run_r8(src, dst, sentinel, value3, x_out)
+      character(*), intent(in) :: src, dst
+      real(kind=ESMF_KIND_R8), intent(in) :: sentinel, value3
+      real(kind=ESMF_KIND_R8), intent(out) :: x_out(3)
+
+      type(GraphStateItem) :: input_payload, output_payload
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: input_field, output_field
+      type(UnitsConverterTransform) :: transform
+      real(kind=ESMF_KIND_R8), pointer :: x_in(:), p_out(:)
+      integer :: status
+
+      geom = make_latlon_geom(12, 13, status)
+      @assertEqual(0, status)
+      input_field = make_test_member(geom, 'i', 1000., status, &
+           typekind=ESMF_TYPEKIND_R8)
+      @assertEqual(0, status)
+      output_field = make_test_member(geom, 'o', 0., status, &
+           typekind=ESMF_TYPEKIND_R8)
+      @assertEqual(0, status)
+      call assign_fptr(input_field, x_in, rc=status)
+      @assertEqual(0, status)
+      x_in(1) = sentinel
+      x_in(3) = value3
+      call input_payload%set(input_field, rc=status)
+      @assertEqual(0, status)
+      call output_payload%set(output_field, rc=status)
+      @assertEqual(0, status)
+      call inputs%insert('source_field', input_payload)
+      call outputs%insert('destination_field', output_payload)
+
+      transform = UnitsConverterTransform(src, dst)
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      call assign_fptr(output_field, p_out, rc=status)
+      @assertEqual(0, status)
+      x_out = p_out(1:3)
+   end subroutine run_r8
+
+   @test
+   subroutine test_r8_undefined_real64_preserved()
+      real(kind=ESMF_KIND_R8) :: x(3)
+
+      call run_r8('m', 'km', MAPL_UNDEFINED_REAL64, 2000._ESMF_KIND_R8, x)
+      @assertTrue(x(1) == MAPL_UNDEFINED_REAL64)
+      @assertEqual(1.0_ESMF_KIND_R8, x(2), tolerance=1.0e-10_ESMF_KIND_R8)
+      @assertEqual(2.0_ESMF_KIND_R8, x(3), tolerance=1.0e-10_ESMF_KIND_R8)
+   end subroutine test_r8_undefined_real64_preserved
+
+   @test
+   subroutine test_r8_promoted_default_real_sentinel_preserved()
+      real(kind=ESMF_KIND_R8) :: x(3), s
+
+      s = real(MAPL_UNDEF, ESMF_KIND_R8)
+      call run_r8('m', 'km', s, 2000._ESMF_KIND_R8, x)
+      @assertTrue(x(1) == s)
+      @assertEqual(1.0_ESMF_KIND_R8, x(2), tolerance=1.0e-10_ESMF_KIND_R8)
+   end subroutine test_r8_promoted_default_real_sentinel_preserved
+
+   ! km -> m scales by 1000: converting the sentinel first would overflow.
+   @test
+   subroutine test_r8_upscale_does_not_overflow_on_undefined()
+      real(kind=ESMF_KIND_R8) :: x(3)
+
+      call run_r8('km', 'm', MAPL_UNDEFINED_REAL64, 2._ESMF_KIND_R8, x)
+      @assertTrue(x(1) == MAPL_UNDEFINED_REAL64)
+      @assertEqual(1.0e6_ESMF_KIND_R8, x(2), tolerance=1.0e-3_ESMF_KIND_R8)
+      @assertEqual(2000._ESMF_KIND_R8, x(3), tolerance=1.0e-6_ESMF_KIND_R8)
+   end subroutine test_r8_upscale_does_not_overflow_on_undefined
+
+   @test
+   subroutine test_r4_upscale_does_not_overflow_on_undefined()
+      type(GraphStateItem) :: input_payload, output_payload
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      type(ESMF_Field) :: input_field, output_field
+      type(UnitsConverterTransform) :: transform
+      real(kind=ESMF_KIND_R4), pointer :: x_in(:), x_out(:)
+      integer :: status
+
+      input_field = make_test_field('input', rc=status)
+      @assertEqual(0, status)
+      output_field = make_test_field('output', rc=status)
+      @assertEqual(0, status)
+      call assign_fptr(input_field, x_in, rc=status)
+      @assertEqual(0, status)
+      x_in = 2.0
+      x_in(1) = MAPL_UNDEFINED_REAL
+      call input_payload%set(input_field, rc=status)
+      @assertEqual(0, status)
+      call output_payload%set(output_field, rc=status)
+      @assertEqual(0, status)
+      call inputs%insert('source_field', input_payload)
+      call outputs%insert('destination_field', output_payload)
+
+      transform = UnitsConverterTransform('km', 'm')
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      call assign_fptr(output_field, x_out, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(x_out(1) == MAPL_UNDEFINED_REAL)
+      @assertEqual(2000.0, x_out(2), tolerance=1.0e-2)
+   end subroutine test_r4_upscale_does_not_overflow_on_undefined
+
+   @test
+   subroutine test_r8_offset_conversion_degC_to_K()
+      real(kind=ESMF_KIND_R8) :: x(3)
+
+      call run_r8('degC', 'K', MAPL_UNDEFINED_REAL64, 100._ESMF_KIND_R8, x)
+      @assertTrue(x(1) == MAPL_UNDEFINED_REAL64)
+      @assertEqual(1273.15_ESMF_KIND_R8, x(2), tolerance=1.0e-6_ESMF_KIND_R8)
+      @assertEqual(373.15_ESMF_KIND_R8, x(3), tolerance=1.0e-6_ESMF_KIND_R8)
+   end subroutine test_r8_offset_conversion_degC_to_K
+
+   ! degF -> degC: 1000 degF = 537.777.. degC, 212 degF = 100 degC.
+   @test
+   subroutine test_r8_scale_and_offset_degF_to_degC()
+      real(kind=ESMF_KIND_R8) :: x(3)
+
+      call run_r8('degF', 'degC', MAPL_UNDEFINED_REAL64, 212._ESMF_KIND_R8, x)
+      @assertTrue(x(1) == MAPL_UNDEFINED_REAL64)
+      @assertEqual((1000._ESMF_KIND_R8 - 32._ESMF_KIND_R8)*5._ESMF_KIND_R8/9._ESMF_KIND_R8, &
+           x(2), tolerance=1.0e-6_ESMF_KIND_R8)
+      @assertEqual(100._ESMF_KIND_R8, x(3), tolerance=1.0e-6_ESMF_KIND_R8)
+   end subroutine test_r8_scale_and_offset_degF_to_degC
 
    subroutine bind(ports, port, bundle)
       type(PortNameGraphStateItemMap), intent(inout) :: ports
