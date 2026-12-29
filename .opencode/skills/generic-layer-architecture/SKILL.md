@@ -84,7 +84,7 @@ library that implements:
 - and the **integration points** (`GraphBuilder*.F90`) that let a parallel,
   explicit-dependency-graph implementation (`superstructure/generic/
   graph/`) run alongside or in place of the legacy path, selected by
-  `mapl_GraphMode_mod`'s 3-way switch.
+  `mapl_GraphMode_mod`'s 3-way switch (per hierarchy).
 
 **Out of scope for this skill:** everything under
 `superstructure/generic/graph/` itself (graph-neutral core:

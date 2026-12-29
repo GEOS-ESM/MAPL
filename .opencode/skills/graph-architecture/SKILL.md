@@ -36,7 +36,7 @@ disagree about characteristics, the descriptor or status resolution,
 that `design.md` wins.
 
 
-Last verified: 2026-12-21 against `8deeb5bff`; earlier stamp 2026-12-02 against `40d3b86bf` (SERVICE sections 2026-12-15 against `998e7027d`); per-section stamps: `references/verification-log.md`.
+Last verified: 2026-12-29 against `07f47d2d9`; earlier stamps 2026-12-21 against `8deeb5bff` and 2026-12-02 against `40d3b86bf` (SERVICE sections 2026-12-15 against `998e7027d`); per-section stamps: `references/verification-log.md`.
 **[ASSUMPTION]** marks stay in the references. Section numbers in headings are the old
 `docs/graph/ARCHITECTURE.md` numbers (the stub there maps old sections to files).
 
@@ -104,10 +104,12 @@ Graph code also must not call into the legacy `specs/*Aspect`,
   the edge. Every `ComponentGraph` reports the same id from
   `get_forward_network_id`; there is no per-component default network and
   no `get_default_network_id`. A `ComponentGraph` owns only the
-  **write-back** networks it makes with `create_network` (today only the return
-  edge of an inout borrower; a callback has none yet, but the design adds a
-  per-Invoker callback put network that MAPL pulls inside `execute`), and an
-  ordinary pull never follows one. `ComponentGraph%update(node_id, network_id=, rc=)`
+  **write-back** networks it makes with `create_network` (the return edge of an
+  inout borrower, and a callback **put network**: one per Invoker import and
+  matched Handler State, shared by that State's methods, which exists only for
+  an argument converted for the Invoker). An ordinary pull never follows one;
+  MAPL pulls a put network by id inside `execute`, before the Handler's
+  procedure, and an inout return network is never pulled. `ComponentGraph%update(node_id, network_id=, rc=)`
   walks exactly one network: the forward network unless `network_id` names
   another.
   The transform `PortBindingTable` and the reuse index are shared the same

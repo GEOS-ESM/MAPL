@@ -11,8 +11,19 @@ Description axes of a state item, compared for mismatch detection and
 `ReferenceCharacteristic` subtypes) has deferred `get_kind`,
 `needs_extension_for`, `build_transform`, `get_signature`, and a
 `CharacteristicStatus` (`INVALID`, `SPECIFIED`, `MIRRORED`, `UNCHECKED`,
-`DEFERRED`). Value constructors set `SPECIFIED`; a default-initialized
-characteristic is `INVALID`.
+`DEFERRED`, `DELEGATED`). Value constructors set `SPECIFIED`; a
+default-initialized characteristic is `INVALID`.
+
+The status tests live on `CharacteristicStatus` and are forwarded by
+`StateItemCharacteristic`; callers use them instead of comparing against the
+constants: `is_valid` (anything but `INVALID`), `is_unresolved` (`DEFERRED` or
+`DELEGATED`: no value yet, one is expected) and `waits_for_provider`
+(`DELEGATED`: only the value harvested from the created item may fill it).
+`StateItemCharacteristic` also carries a `filled_in` flag (`is_filled_in`,
+`mark_filled_in`; `is_declared_unfilled` is `SPECIFIED` and not `filled_in`, a
+declared value a provider's record is still to be checked against). A fill
+from a default or a provider's record sets it where a later record must not
+be checked against it; not every fill path does (the vertical kinds do).
 
 Status is resolved generically in `StateItemDescriptor.F90`
 (`resolve_pair`, `resolve_characteristics`, `resolve_descriptors`) from
@@ -31,7 +42,7 @@ pass (`OuterMetaComponent` `begin/end_connection_pass`,
 `note_import_settled`; the once-only gate closes only when nothing waits). A kind on only one side
 is not compared. At freeze, `run_graph_freeze_hook` calls
 `StateItemDescriptor%check_resolved` on every owned `StateItemNode` and
-reports any `DEFERRED`/`INVALID` entry through `report_if_failed`.
+reports any `DEFERRED`, `DELEGATED` or `INVALID` entry through `report_if_failed`.
 An export is skipped unless `StateItemNode%has_subscribers()`: the flag is set
 when a connection, callback, wildcard import, inout borrower or expression
 first pairs an import with the export, before the pair's outcome is known, so
@@ -63,6 +74,14 @@ connect hook and `graphbuilder_resolve_connections` (own component and
 every descendant) both apply it, idempotently, before resolving; one
 summary `GraphResolutionEntry` per kind that fell back (count plus the
 first 5 item names) is logged by the hook.
+A `VariableSpec` marks a kind deferred, or delegated for the read-back kinds,
+with one `deferred=` argument on `MAPL_GridCompAddSpec`:
+`deferred=MAPL_DeferredCharacteristics([MAPL_DEFERRED_TYPEKIND, ...])`
+(`specs/DeferredCharacteristics.F90`; markers `DEFERRED_UNGRIDDED_DIMS`,
+`DEFERRED_TYPEKIND`, `DEFERRED_VERTICAL_GRID`, `DEFERRED_VERTICAL_STAGGER`,
+`DEFERRED_VERTICAL_ALIGNMENT`). The five `*_deferred` logical arguments no
+longer exist; the YAML keys are unchanged (`deferred_key`). A new marker is
+added as in `docs/graph/adding-a-characteristic.md`.
 `MAPL_TYPEKIND_MIRROR` advertises a valueless `MIRRORED` TYPE_KIND entry
 (set by the `VariableSpec` factory, not by the characteristic constructor).
 
