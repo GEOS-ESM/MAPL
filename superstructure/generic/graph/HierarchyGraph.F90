@@ -53,7 +53,6 @@ module mapl_HierarchyGraph_mod
    use mapl_PortBindingTable_mod, only: PortBindingTable
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
         StateItemMemberMapIterator, operator(/=)
-   use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -106,11 +105,9 @@ module mapl_HierarchyGraph_mod
    end type UpdateFrame
 
    interface
-      module subroutine hgraph_update_item(this, node_id, unusable, &
-           network_id, rc)
+      module subroutine hgraph_update_item(this, node_id, network_id, rc)
          class(HierarchyGraph), target, intent(in) :: this
          type(NodeId), intent(in) :: node_id
-         class(KeywordEnforcer), optional, intent(in) :: unusable
          type(DependencyNetworkId), optional, intent(in) :: network_id
          integer, optional, intent(out) :: rc
       end subroutine hgraph_update_item

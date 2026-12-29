@@ -25,7 +25,6 @@ module mapl_DependencyNetwork_mod
         operator(/=)
    use mapl_NodeId_NodeIdSet_Map_mod, only: NodeId_NodeIdSet_Map, &
         NodeId_NodeIdSet_MapIterator, operator(/=)
-   use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -249,9 +248,8 @@ contains
    ! Omitting them skips only the checks that need that classification
    ! (ownership, one-producer-per-state-item); symmetry, self-dependency,
    ! and acyclicity are always checked.
-   subroutine network_validate(this, unusable, valid_ids, state_item_ids, rc)
+   subroutine network_validate(this, valid_ids, state_item_ids, rc)
       class(DependencyNetwork), target, intent(in) :: this
-      class(KeywordEnforcer), optional, intent(in) :: unusable
       type(NodeIdSet), optional, target, intent(in) :: valid_ids
       type(NodeIdSet), optional, target, intent(in) :: state_item_ids
       integer, optional, intent(out) :: rc
@@ -263,7 +261,6 @@ contains
       type(NodeId), pointer :: node, other
       type(NodeIdSet), pointer :: neighbor_set, reverse_set
 
-      _UNUSED_DUMMY(unusable)
       all_ids = collect_referenced_ids(this)
       ! All referenced ids are owned by the graph.
       if (present(valid_ids)) then

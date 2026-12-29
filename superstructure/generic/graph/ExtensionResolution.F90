@@ -45,7 +45,6 @@ module mapl_ExtensionResolution_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
    use mapl_NodeId_mod, only: NodeId, operator(/=)
-   use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_NodeRevision_mod, only: NodeRevision
@@ -124,7 +123,7 @@ contains
    subroutine find_or_build_extension_chain(graph, network_id, export_node_id, &
         export_map, import_map, mismatched_kinds, &
         final_node_id, intermediate_node_ids, unsupported_characteristic, &
-        unusable, conflict, private_chain, target_node_id, rc)
+        conflict, private_chain, target_node_id, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -134,7 +133,6 @@ contains
       type(NodeId), intent(out) :: final_node_id
       type(NodeId), allocatable, intent(out) :: intermediate_node_ids(:)
       character(:), allocatable, intent(out) :: unsupported_characteristic
-      class(KeywordEnforcer), optional, intent(in) :: unusable
       character(:), allocatable, optional, intent(out) :: conflict
       logical, optional, intent(in) :: private_chain
       type(NodeId), optional, intent(in) :: target_node_id
@@ -145,7 +143,6 @@ contains
       type(NodeId), pointer :: existing
       logical :: is_private
 
-      _UNUSED_DUMMY(unusable)
       unsupported_characteristic = ''
       if (present(conflict)) conflict = ''
 
@@ -207,7 +204,7 @@ contains
 
    subroutine build_chain(graph, network_id, export_node_id, export_map, import_map, &
         mismatched_kinds, final_node_id, intermediate_node_ids, &
-        unsupported_characteristic, unusable, conflict, target_node_id, rc)
+        unsupported_characteristic, conflict, target_node_id, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -217,7 +214,6 @@ contains
       type(NodeId), intent(out) :: final_node_id
       type(NodeId), allocatable, intent(out) :: intermediate_node_ids(:)
       character(:), allocatable, intent(out) :: unsupported_characteristic
-      class(KeywordEnforcer), optional, intent(in) :: unusable
       character(:), allocatable, optional, intent(out) :: conflict
       type(NodeId), optional, intent(in) :: target_node_id
       integer, optional, intent(out) :: rc
@@ -251,7 +247,6 @@ contains
       real(ESMF_KIND_R4) :: export_fill_value
       logical :: has_fill_value
 
-      _UNUSED_DUMMY(unusable)
       unsupported_characteristic = ''
       if (present(target_node_id)) then
          _ASSERT(size(mismatched_kinds) > 0, 'ExtensionResolution: a chain with a target needs at least one step')

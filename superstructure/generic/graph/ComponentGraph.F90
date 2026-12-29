@@ -61,7 +61,6 @@ module mapl_ComponentGraph_mod
    use mapl_StateItemKeyPrefix_mod, only: INTERNAL_ITEM_KEY_PREFIX
    use mapl_PortBindingTable_mod, only: PortBindingTable
    use gFTL2_StringVector, only: StringVector
-   use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -881,16 +880,14 @@ contains
 
    ! Delegates to HierarchyGraph%update, which follows the forward network
    ! unless network_id names another; ownership is not checked.
-   subroutine graph_update_item(this, node_id, unusable, network_id, rc)
+   subroutine graph_update_item(this, node_id, network_id, rc)
       class(ComponentGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: node_id
-      class(KeywordEnforcer), optional, intent(in) :: unusable
       type(DependencyNetworkId), optional, intent(in) :: network_id
       integer, optional, intent(out) :: rc
 
       type(HierarchyResources), pointer :: resources
 
-      _UNUSED_DUMMY(unusable)
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: update called after finalize')
       resources => get_hierarchy_resources(this%hierarchy_id)
       ! rc passes straight through so a failure raises one exception, not two
