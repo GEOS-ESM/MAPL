@@ -35,9 +35,10 @@ contract defines.** The framework cannot tell the Invoker whether a Handler
 attached a method, and the Invoker cannot know that a Handler's
 characteristics match its own, so a Handler's hook may be doing conversion
 or other work. A contract therefore has no `required:` flag on a method
-(the framework could not detect a missing one, and the flag would not be
-right anyway). A Handler that did not attach a method gets one warning per
-State and method, and the call does nothing.
+(a Handler with no work to do in a method says so by attaching
+`MAPL_NOOP_METHOD`). MAPL attaches a failing default to every declared
+method, so a method no Handler attached makes the call fail, naming the
+State and the method.
 
 ### Words used here
 
@@ -51,7 +52,7 @@ State and method, and the call does nothing.
   Handler provides; an optional argument may be absent. (Handler declarations
   in YAML support Field members only today.) Its Info holds attribute
   values. The Handler attaches its procedures to it by name
-  (`ESMF_MethodAdd`, wrapped by `StateAddMethod`), for example `get` and
+  (`ESMF_MethodAddReplace`, wrapped by `StateAddMethod`), for example `get` and
   `put`.
 - **Contract** (also *callback interface*): the written description of what a
   callback State must hold and what the Invoker may call. A contract's
@@ -661,7 +662,7 @@ The Invoker works **in place** on the server's own State.
   from `%current()%get_state()` and reads and writes the members directly.
   Writing a member writes the owner's storage; the next Invoker sees it.
 - Nothing of the Invoker's is wired into a member. The forward network has no
-  edge whose target is a member, and there is no per-method put network.
+  edge whose target is a member, and today there is no per-method put network.
 - `%execute(method)` runs only the procedure the server attached to its
   State. Data moves because the Invoker and the server touch the same
   storage, not because anything is pulled or copied.
@@ -704,13 +705,23 @@ matching two children).
   node once;
 - `%check_conformance(rc)`.
 
-**Unattached methods.** A method the interface declares but the server did
-not attach is a no-op in `EsmfStateMethodInvoker` (a server with nothing to
-do in `get` attaches nothing). It logs one warning, naming the method and the
-State, once per State and method, because a typo in a method label is
-otherwise silent. The record of what has been warned about is a process-wide
-set with no reset, so which warnings a test sees depends on test order.
-The target rule is a failure (issue #5619); today it is a warning.
+**Unattached methods.** When MAPL realizes a Handler's callback State for a
+declared interface, it attaches `MAPL_NOT_IMPLEMENTED_METHOD` under every
+method the interface declares, before any Handler code runs. A Handler's
+attach through `StateAddMethod` replaces it (`StateAddMethod` uses
+`ESMF_MethodAddReplace`). A method the Handler never attaches therefore still
+holds the default, and `EsmfStateMethodInvoker` fails at the call with
+`callback State 'MIXING_CB': method 'put' is not implemented; the Handler did
+not attach an implementation. If there is no work to do in the method, attach
+MAPL_NOOP_METHOD.` Nothing is checked before the first `execute`, so a method
+that runs before the missing one has already run when the failure comes. A
+Handler with no work to do in a method attaches `MAPL_NOOP_METHOD`, and the
+Invoker still calls it. A method name that was never declared and never
+attached, for example one the Invoker's interface declares and a Handler that
+declares no interface lacks, fails at the call too, listing the attached
+methods. Both procedures are exported by `StateAddMethod.F90` and available
+through `use MAPL`. MAPL transforms around the call are not built yet, so
+today the call runs only what the Handler attached.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so
@@ -733,9 +744,22 @@ the message quoted in the overview. Nothing regrids or converts silently: the
 known use needs neither, and a silent conversion hides a configuration
 error. `provides:`/`receives:` are rejected at parse time.
 
-The later design for cross-grid and cross-units callbacks is to give the
-Invoker its own copy on its own grid, filled and drained by per-method
-networks whose last transform writes into the owner's Field. The data model
+The design for cross-grid and cross-units callbacks (owner decision,
+2026-12-28; not built yet) is a **put network** per (Invoker import,
+matched Handler State), created at connect and pulled by MAPL inside
+`execute`. Every graph edge is a pull from a source to a destination; the
+`put` is a pull whose destination is the Handler's owned item, fed from a
+private chain that starts at the Invoker's own item. For a `get` method
+(arguments `out` or `inout`) the Handler's procedure runs first; then MAPL
+advances the owner item's revision and pulls the Invoker's item through the
+forward network. For a `put` method (arguments `in` or `inout`) MAPL
+advances the Invoker item's revision and pulls the owner's item through the
+put network; then the Handler's procedure runs. The chain is private (not
+shared with other consumers of the same export), the Invoker still gets the
+whole callback State, and each pull walks exactly one network, so a put
+edge into an item that also has a forward producer is legal. Per-call
+metadata syncing is not part of this design. Last transforms write into the
+owner's Field. The data model
 leaves room for it (members own their storage, no edge goes into a member),
 and the same `resolve_characteristics` call would decide whether a copy is
 needed. The transforms for it exist and are tested stand-alone, but nothing
@@ -830,8 +854,9 @@ default to.
 `Test_ScaleFieldLifecycle.pf` builds a GCM from YAML (graph mode on, as in
 `Test_TurbulentMixingLifecycle.pf`), runs one step and reads the Handler's own
 Field. It asserts that the field started at 3 becomes 6 with the default
-`factor`, 15 when the Handler sets `factor` to 5, and stays 3, with no error,
-when the Handler never attached `apply`.
+`factor`, 15 when the Handler sets `factor` to 5, and that the run step
+fails, with the not-implemented message naming `apply`, when the Handler never
+attached `apply`.
 
 ## Test tools
 
@@ -959,5 +984,3 @@ semantics without overloading `StateIntent`). Smaller known gaps:
   can crash nondeterministically under gfortran. Several graph routines that
   hand back such a map (for example a descriptor's characteristics and the
   `StateItemNode` payload accessors) still do this.
-- The unattached-method warning is logged once per State and method from a
-  process-wide set that cannot be reset, so a test cannot reliably count it.

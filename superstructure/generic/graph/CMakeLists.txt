@@ -41,6 +41,8 @@ target_sources(MAPL.generic PRIVATE
 
   PortBindingKey.F90
   containers/PortBindingKeyPortMap.F90
+  containers/NodeIdNetworkIdMap.F90
+  containers/NetworkIdNodeIdSetMap.F90
   PortBindingTable.F90
 
   containers/NodeIdSet.F90

@@ -11,6 +11,8 @@
 !------------------------------------------------------------------------------
 module mapl_PhysicalUnitsCharacteristic_mod
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
+   use mapl_StateItemCharacteristic_mod, only: &
+         report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
         SYNC_PHASE_ADVERTISED
    use mapl_CharacteristicStatus_mod, only: operator(==), &
@@ -23,6 +25,8 @@ module mapl_PhysicalUnitsCharacteristic_mod
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, PHYSICAL_UNITS_CHARACTERISTIC_KIND
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_UnitsConverterTransform_mod, only: UnitsConverterTransform
+   use udunits2f, only: UDUNITS_Converter => Converter
+   use udunits2f, only: UDUNITS_GetConverter => get_converter
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -103,15 +107,41 @@ contains
       class(TransformBase), allocatable, intent(out) :: transformer
       integer, optional, intent(out) :: rc
 
+      type(UDUNITS_Converter) :: probe
+      integer :: status
+
       select type (goal)
       class is (PhysicalUnitsCharacteristic)
-         allocate(transformer, source=UnitsConverterTransform(this%get_units(), goal%get_units()))
+         ! A placeholder ('', '$...', unchecked) cannot be converted, so a
+         ! pair that includes one is incompatible rather than unchecked.
+         if (.not. (is_comparable(this%get_units()) .and. &
+              is_comparable(goal%get_units()))) then
+            call report_build_transform_incompatible(rc)
+            return
+         end if
+         call UDUNITS_GetConverter(probe, from=this%get_units(), &
+              to=goal%get_units(), rc=status)
+         if (status /= 0) then
+            call report_build_transform_incompatible(rc)
+            return
+         end if
+         ! CptrWrapper has no finalizer; release the C converter.
+         call probe%free()
+         allocate(transformer, source=UnitsConverterTransform( &
+              this%get_units(), goal%get_units()))
       class default
          _FAIL('PhysicalUnitsCharacteristic: build_transform called with a non-units goal')
       end select
 
       _RETURN(_SUCCESS)
    end subroutine units_build_transform
+
+   logical function is_comparable(units) result(comparable)
+      character(*), intent(in) :: units
+
+      comparable = len_trim(units) > 0 .and. units /= UNKNOWN_UNITS
+      if (comparable) comparable = units(1:1) /= '$'
+   end function is_comparable
 
    ! Written only in the STRUCTURAL and ADVERTISED phases: units= on a
    ! completed field enters FieldDelta.

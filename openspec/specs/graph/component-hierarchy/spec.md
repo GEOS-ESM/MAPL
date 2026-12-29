@@ -227,7 +227,7 @@ whole hierarchy.
 ### Requirement: Write-back edges live in separate networks that a pull never follows
 An edge that carries data back to an item after a method has modified
 it (the return edge of an inout borrower) SHALL be added to a write-back network of its own, never
-to the forward network. A pull SHALL NOT follow a write-back network. A
+to the forward network. An ordinary pull SHALL NOT follow a write-back network; the only exception is a callback's put network, which MAPL pulls inside `execute` (callback-wiring; design, not built yet). A
 write-back into an item and that item's forward producer SHALL NOT both
 fire within the same pull.
 

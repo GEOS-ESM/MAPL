@@ -68,7 +68,7 @@ configured toolchain — confirmed previously by reading
 `nag/CMakeCache.txt`'s `BASEDIR`; a bare `module load nag mpi
 baselibs` does not resolve on this host's Lmod setup.)
 
-### 4.2 The seven `superstructure/generic/tests/` ctest targets (verified by reading `tests/CMakeLists.txt` directly)
+### 4.2 The eight `superstructure/generic/tests/` ctest targets (verified by reading `tests/CMakeLists.txt` directly)
 
 All carry `LABELS "ESSENTIAL"` and (except `.components.quiet`)
 `MAX_PES 4`:
@@ -79,7 +79,8 @@ All carry `LABELS "ESSENTIAL"` and (except `.components.quiet`)
 | `MAPL.generic.transforms` | `Test_TimeInterpolateTransform.pf`, `Test_ConvertUnitsTransform.pf`, `Test_CopyTransform.pf`, `Test_ExtensionTransform.pf`, `Test_ExtensionTransformUtils.pf`, `Test_2DConservativeRegrid.pf`, `Test_NormalizationTransform.pf`, `Test_3DConservativeMixingRatio.pf`, `Test_IntegratedNormalization.pf`, `Test_RegridTransform.pf` | §1.7 in `module-map-specs-transforms-vertical.md` `transforms/`. |
 | `MAPL.generic.vertical` | `Test_VerticalRegridTransform.pf`, `Test_ModelVerticalGrid.pf`, `Test_VerticalLinearMap.pf`, `Test_VerticalConservativeMap.pf` | §1.8 in `module-map-specs-transforms-vertical.md` `vertical/` (plus `infrastructure/vertical/` numerics). |
 | `MAPL.generic.aspects` | `Test_BaseAspect.pf`, `Test_AspectMap.pf`, `Test_Aspects.pf`, `Test_TypekindAspect.pf`, `Test_UngriddedDimsAspect.pf`, `Test_BracketClassAspect.pf`, `Test_VectorBracketClassAspect.pf`, `Test_UnitsAspect.pf`, `Test_QuantityTypeAspect.pf`, `Test_GeomAspect.pf`, `Test_ConservationAspect.pf`, `Test_NormalizationAspect.pf`, `Test_ExpressionClassAspect.pf`, `Test_VerticalGridAspect_NoneMatch.pf` | §1.6 in `module-map-specs-transforms-vertical.md` `specs/` aspect family. |
-| `MAPL.generic.components` | `Test_GenericGridComp.pf`, `Test_ComponentSpec.pf`, `Test_VariableSpecMembers.pf`, `Test_VariableSpecCallback.pf`, `Test_VariableSpecInout.pf`, `Test_ComponentSpecParser.pf`, `Test_WriteYaml.pf`, `Test_ExtensionFamily.pf`, `Test_ComponentHierarchyGraph.pf`, `Test_GraphBuilder*.pf` (5 files), `Test_GraphBuilderMaterializeGate.pf`, `Test_GraphMode.pf`, `Test_OuterMetaComponentDriverResolver.pf`, `Test_GraphBuilderPropagation.pf`, `Test_GridCompDriverPhaseInvoker.pf` | §1.2 in `module-map-core.md` `OuterMetaComponent/`, §1.5 in `module-map-registry-connections-parser.md` `ComponentSpecParser/`, plus every `GraphBuilder*` unit suite (graph-integration-layer tests; detailed in `docs/graph/`). |
+| `MAPL.generic.components` | `Test_GenericGridComp.pf`, `Test_ComponentSpec.pf`, `Test_VariableSpecMembers.pf`, `Test_VariableSpecCallback.pf`, `Test_VariableSpecInout.pf`, `Test_ComponentSpecParser.pf`, `Test_WriteYaml.pf`, `Test_ExtensionFamily.pf`, `Test_ComponentHierarchyGraph.pf`, `Test_GraphBuilder*.pf` (the non-callback files), `Test_GraphBuilderMaterializeGate.pf`, `Test_GraphMode.pf`, `Test_OuterMetaComponentDriverResolver.pf`, `Test_GraphBuilderPropagation.pf`, `Test_GridCompDriverPhaseInvoker.pf` | §1.2 in `module-map-core.md` `OuterMetaComponent/`, §1.5 in `module-map-registry-connections-parser.md` `ComponentSpecParser/`, plus every `GraphBuilder*` unit suite (graph-integration-layer tests; detailed in `docs/graph/`). |
+| `MAPL.generic.callbacks` | `Test_GraphBuilder_CallbackWiring.pf`, `Test_GraphBuilder_CallbackRealization.pf`, `Test_GraphBuilder_CallbackExecution.pf`, `Test_CallbackStoragePinning.pf`, `Test_CallbackCompatibility.pf`, `Test_CallbackRegistrationLoader.pf`, `Test_CallbackInterfaceMessages.pf`, `Test_CallbackInterfaceRegistryMessages.pf`, `Test_CallbackAttributeAccessMessages.pf`, `Test_CallbackConstants.pf` | The callback tests, split from `.components` because each `ESMF_TestMethod` case leaks MPI communicators and one executable holding all of them hit the MPICH cap of about 2048. |
 | `MAPL.generic.components.quiet` | `Test_GraphGeometryHook.pf`, `Test_GraphBuilder_ConvergenceCheck.pf` | Same scope as `.components`, split out because both files deliberately drive a `GraphBuilder` hook down a negative path that logs a `report_if_failed` warning; run with `MAX_PES 1` and `COMMAND_LINE_ARGS --level ERROR` to suppress that expected noise without hiding real warnings elsewhere (pFUnit upstream PR #585 mechanism, manually backported into this tree's installed pFUnit). |
 | `MAPL.generic.core` | `Test_VirtualConnectionPt.pf`, `Test_ConnectionPt.pf`, `Test_FieldDictionary.pf`, `Test_FieldDictIntegration.pf`, `Test_StateRegistry.pf`, `Test_Couplers.pf`, `Test_CSR_SparseMatrix.pf`, `Test_timestep_propagation.pf`, `Test_propagate_time_varying.pf`, `Test_ClockGet.pf`, `Test_VariableSpec_private.pf`, `Test_VectorBasisKind.pf`, `Test_QuantityType.pf`, `Test_ConservationType.pf`, `Test_PolymorphicSetMirror.pf` | §1.3 in `module-map-registry-connections-parser.md` `registry/` (`StateRegistry`/`Couplers`), §1.4 in `module-map-registry-connections-parser.md` `connection/` (`ConnectionPt`/`VirtualConnectionPt`), field-dictionary integration. |
 
@@ -89,12 +90,12 @@ to `.shard5`: the same binary, each process taking every sixth
 each process under the MPI communicator limit, because `ESMF_TestCase` leaks
 one VM per test. The unsharded ctest entry is disabled.
 
-All seven depend on `proto_extdata_gc proto_stat_gc` (fixture gridcomps
+All eight depend on `proto_extdata_gc proto_stat_gc` (fixture gridcomps
 built from `superstructure/generic/tests/gridcomps/`:
 `ProtoExtDataGC.F90`, `ProtoStatGridComp.F90`) and link a shared
 `MAPL.generic.test_common` library (`MockUserGridComp.F90`,
 `MockAspect.F90`, `GraphBuilderTestSupport.F90`) built once to avoid
-parallel-build race conditions across the seven executables.
+parallel-build race conditions across the eight executables.
 
 ### 4.3 Correction to the generic `mapl-build`/`mapl-testing` skills
 
@@ -104,5 +105,5 @@ Those skills reference a `generic3g/tests` build subdirectory and
 confirmed by reading both `superstructure/generic/CMakeLists.txt` and
 `superstructure/generic/tests/CMakeLists.txt` directly, and already
 documented from the graph side in skill `graph-architecture`, `references/build-and-test.md`.
-Use the seven real target names in §4.2 above, not the skill's
+Use the eight real target names in §4.2 above, not the skill's
 `generic3g` examples, on this branch/repo state.

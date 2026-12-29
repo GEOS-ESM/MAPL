@@ -62,6 +62,7 @@ module mapl_CallbackInterfaceRegistry_mod
 
    public :: register_callback_interface
    public :: get_callback_interface
+   public :: get_callback_interface_ptr
    public :: get_callback_interface_by_name
    public :: get_callback_interface_name
    public :: lookup_callback_interface_id
@@ -273,6 +274,21 @@ contains
 
       _RETURN(_SUCCESS)
    end function get_callback_interface
+
+   ! Pointer to the registered interface, for callers that must not copy it.
+   function get_callback_interface_ptr(id, rc) result(iface)
+      type(CallbackInterfaceId), intent(in) :: id
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface), pointer :: iface
+
+      type(CallbackInterfaceRegistryType), pointer :: registry
+
+      registry => get_registry()
+      iface => registry%interfaces%at(id)
+      _ASSERT(associated(iface), 'get_callback_interface_ptr: unregistered id')
+
+      _RETURN(_SUCCESS)
+   end function get_callback_interface_ptr
 
    ! Spec scenario: "Lookup of an unregistered service name fails
    ! explicitly". When no interface at all is registered and the
