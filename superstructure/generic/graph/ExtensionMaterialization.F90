@@ -301,8 +301,7 @@ contains
 
    ! Gives a plain STATE or FIELDBUNDLE node an empty ESMF_State or
    ! ESMF_FieldBundle as its payload, as legacy StateClassAspect and
-   ! FieldBundleClassAspect create one. The bundle is marked ACTIVE, never
-   ! CREATED: nothing completes it. A no-op for any other node or if the
+   ! FieldBundleClassAspect create one. A no-op for any other node or if the
    ! node already has a payload.
    subroutine create_passthrough_extension(graph, node_id, name, rc)
       class(ComponentGraph), target, intent(inout) :: graph
@@ -312,11 +311,6 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(GraphStateItem), pointer :: payload
-      type(ESMF_StateItem_Flag) :: kind_flag, item_class
-      type(StateItemDescriptor), pointer :: descriptor
-      type(ESMF_State) :: state
-      type(ESMF_FieldBundle) :: bundle
       logical :: has_payload
 
       node => graph%get_node(node_id)
@@ -325,30 +319,61 @@ contains
       select type (node)
       class is (StateItemNode)
          _RETURN_UNLESS(is_passthrough_node(node))
-         payload => node%get_payload_ptr()
-         kind_flag = payload%itemType(_RC)
-         has_payload = (kind_flag == ESMF_STATEITEM_STATE) .or. &
-              (kind_flag == ESMF_STATEITEM_FIELDBUNDLE)
+         has_payload = has_state_or_bundle_payload(node, _RC)
          _RETURN_IF(has_payload)
-         descriptor => node%get_descriptor()
-         item_class = descriptor%get_declared_item_type()
-         if (item_class == MAPL_STATEITEM_STATE) then
-            state = ESMF_StateCreate(name=name, &
-                 stateIntent=node%get_state_intent(), _RC)
-            call payload%set(state, _RC)
-         else
-            bundle = MAPL_FieldBundleCreate(name=name, &
-                 fieldBundleType=MAPL_FIELDBUNDLETYPE_BASIC, _RC)
-            call MAPL_FieldBundleSet(bundle, &
-                 allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
-            call payload%set(bundle, _RC)
-         end if
+         call install_passthrough_payload(node, name, _RC)
       class default
          _FAIL('ExtensionMaterialization: NodeId is not a StateItemNode')
       end select
 
       _RETURN(_SUCCESS)
    end subroutine create_passthrough_extension
+
+   logical function has_state_or_bundle_payload(node, rc) result(has_it)
+      class(StateItemNode), target, intent(in) :: node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag
+
+      payload => node%get_payload_ptr()
+      kind_flag = payload%itemType(_RC)
+      has_it = (kind_flag == ESMF_STATEITEM_STATE) .or. &
+           (kind_flag == ESMF_STATEITEM_FIELDBUNDLE)
+
+      _RETURN(_SUCCESS)
+   end function has_state_or_bundle_payload
+
+   ! The bundle is left CREATED, as legacy FieldBundleClassAspect leaves it;
+   ! a connection activates it like any other bundle.
+   subroutine install_passthrough_payload(node, name, rc)
+      class(StateItemNode), target, intent(inout) :: node
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(GraphStateItem), pointer :: payload
+      type(StateItemDescriptor), pointer :: descriptor
+      type(ESMF_State) :: state
+      type(ESMF_FieldBundle) :: bundle
+
+      payload => node%get_payload_ptr()
+      descriptor => node%get_descriptor()
+      if (descriptor%get_declared_item_type() == MAPL_STATEITEM_STATE) then
+         state = ESMF_StateCreate(name=name, &
+              stateIntent=node%get_state_intent(), _RC)
+         call payload%set(state, _RC)
+      else
+         bundle = MAPL_FieldBundleCreate(name=name, &
+              fieldBundleType=MAPL_FIELDBUNDLETYPE_BASIC, _RC)
+         call MAPL_FieldBundleSet(bundle, &
+              allocation_status=MAPL_STATEITEM_ALLOCATION_CREATED, _RC)
+         call payload%set(bundle, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine install_passthrough_payload
 
    ! True when node_id's payload is a Field or FieldBundle that has only been
    ! created, not yet completed and allocated.

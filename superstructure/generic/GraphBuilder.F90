@@ -881,15 +881,15 @@ module mapl_GraphBuilder_mod
 
    end subroutine populate_one
    module subroutine get_item_if_materialized(graph, node_id, field, bundle, &
-        item_kind, found, rc, state)
+        state, item_kind, found, rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(NodeId), intent(in) :: node_id
       type(ESMF_Field), intent(out) :: field
       type(ESMF_FieldBundle), intent(out) :: bundle
+      type(ESMF_State), intent(out) :: state
       type(ESMF_StateItem_Flag), intent(out) :: item_kind
       logical, intent(out) :: found
       integer, optional, intent(out) :: rc
-      type(ESMF_State), optional, intent(out) :: state
 
    end subroutine get_item_if_materialized
    module function find_materialized_predecessor(graph, net, start_id, found) result(field_node_id)

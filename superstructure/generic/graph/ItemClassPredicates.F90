@@ -32,8 +32,7 @@ contains
    logical function is_graph_passthrough_class(item_class) result(ok)
       type(ESMF_StateItem_Flag), intent(in) :: item_class
 
-      ok = (item_class == MAPL_STATEITEM_STATE) .or. &
-           (item_class == MAPL_STATEITEM_FIELDBUNDLE)
+      ok = any(item_class == [MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE])
    end function is_graph_passthrough_class
 
 end module mapl_ItemClassPredicates_mod

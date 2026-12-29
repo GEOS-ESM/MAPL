@@ -5,7 +5,8 @@
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
    use esmf, only: ESMF_StateAddReplace, ESMF_STATEITEM_FIELD, &
-        ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, operator(==), &
+        ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
+        ESMF_STATEITEM_NOTFOUND, operator(==), &
         ESMF_STATEINTENT_INTERNAL
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_DESCRIPTIVE
@@ -280,7 +281,7 @@ contains
       if (service_port_in_both_states(graph, item_id)) then
          _RETURN_UNLESS(owns)
          call get_item_if_materialized(graph, item_id, field, bundle, &
-              item_kind, found, state=state, _RC)
+              state, item_kind, found, _RC)
          _RETURN_UNLESS(found)
          call get_target_substate(multi_state, ESMF_STATEINTENT_IMPORT, &
               short_name, substate, inner_name, _RC)
@@ -310,7 +311,7 @@ contains
       if (own_only .or. state_intent == ESMF_STATEINTENT_EXPORT .or. &
            state_intent == ESMF_STATEINTENT_INTERNAL) then
          call get_item_if_materialized(graph, item_id, field, bundle, &
-              item_kind, found, state=state, _RC)
+              state, item_kind, found, _RC)
       else
          field_node_id = find_materialized_predecessor(graph, net, item_id, found)
          ! Keep the if-then-end-if block: a one-line `if` guarding a call
@@ -318,13 +319,13 @@ contains
          ! unguarded and reads an uninitialized status.
          if (found) then
             call get_item_if_materialized(graph, field_node_id, field, &
-                 bundle, item_kind, found, state=state, _RC)
+                 bundle, state, item_kind, found, _RC)
          else if (owns .and. may_fallback) then
             ! No producer: the import's own created Field, as legacy leaves
             ! an unconnected import.
             call prepare_created_field(graph, item_id, .false., _RC)
             call get_item_if_materialized(graph, item_id, field, bundle, &
-                 item_kind, found, state=state, _RC)
+                 state, item_kind, found, _RC)
          end if
       end if
       if (.not. found) then
@@ -425,7 +426,7 @@ contains
       character(:), allocatable :: inner_name
 
       call get_item_if_materialized(graph, node_id, field, bundle, &
-           item_kind, found, state=state, _RC)
+           state, item_kind, found, _RC)
       if (.not. found) then
          _RETURN(_SUCCESS)
       end if
@@ -656,24 +657,26 @@ contains
    end subroutine write_keys_on_created_field
 
    ! No-op-if-not-materialized accessor shared by graphbuilder_populate_state's
-   ! export and (resolved) import cases. The payload is a Field or a
-   ! FieldBundle (item_kind says which; the unused output is reset to its default).
+   ! export and (resolved) import cases. item_kind says which of field,
+   ! bundle or state holds the payload; the other two are left at their
+   ! default-initialized (intent(out)) values.
    module subroutine get_item_if_materialized(graph, node_id, field, bundle, &
-        item_kind, found, rc, state)
+        state, item_kind, found, rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(NodeId), intent(in) :: node_id
       type(ESMF_Field), intent(out) :: field
       type(ESMF_FieldBundle), intent(out) :: bundle
+      type(ESMF_State), intent(out) :: state
       type(ESMF_StateItem_Flag), intent(out) :: item_kind
       logical, intent(out) :: found
       integer, optional, intent(out) :: rc
-      type(ESMF_State), optional, intent(out) :: state
 
       integer :: status
       class(GraphNode), pointer :: node
       type(GraphStateItem), pointer :: payload
 
       found = .false.
+      item_kind = ESMF_STATEITEM_NOTFOUND
       node => graph%get_node(node_id)
       if (.not. associated(node)) then
          _RETURN(_SUCCESS)
@@ -689,8 +692,7 @@ contains
          else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
             bundle = payload%get_field_bundle(_RC)
             found = .true.
-         else if (item_kind == ESMF_STATEITEM_STATE .and. &
-              present(state)) then
+         else if (item_kind == ESMF_STATEITEM_STATE) then
             ! Only a plain State is carried; a composite or callback State
             ! has its own population.
             if (is_passthrough_node(node)) then
