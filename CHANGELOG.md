@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the export once it has read the file. Before, a 3-D or staggered
   variable could not connect to an import that declares a vertical
   dimension.
+- MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
+  non-callback imports at realize-accepted time, matching legacy mode (#5670).
 - MAPL3G graph mode: `misc: activate_all_exports` now allocates the
   component's exports at realize-accepted time, as legacy does, whether or
   not anything consumes them. The component test `case18` (a vector

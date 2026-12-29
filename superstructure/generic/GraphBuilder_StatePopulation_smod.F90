@@ -554,10 +554,10 @@ contains
    end function node_is_internal
 
    ! Completes and allocates every INTERNAL Field of this component that is
-   ! still only created and whose descriptor is complete by now, and every
-   ! EXPORT too when activate_all_exports is set (legacy activates and
-   ! allocates it, with or without a consumer). One whose descriptor is still
-   ! incomplete stays created.
+   ! still only created and whose descriptor is complete by now, every EXPORT
+   ! when activate_all_exports is set, and every unconnected non-callback
+   ! IMPORT when activate_all_imports is set. Incomplete descriptors stay
+   ! created.
    module subroutine graphbuilder_allocate_internals(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
@@ -565,21 +565,39 @@ contains
       integer :: status
       type(ComponentSpec), pointer :: spec
       type(ComponentGraph), pointer :: graph
+      type(DependencyNetwork), pointer :: net
       type(SpecEntry), allocatable :: entries(:)
+      type(NodeId) :: item_id, pred_id
+      class(GraphNode), pointer :: node
+      type(CallbackInterfaceId) :: cb_id
+      logical :: found
       integer :: i
 
       _RETURN_UNLESS(graph_populates_user_states())
 
       graph => this%get_component_graph()
+      net => graph%get_network(graph%get_forward_network_id())
       spec => this%get_component_spec()
       call collect_spec_entries(graph, spec%var_specs, &
-           want_import=.false., &
+           want_import=spec%misc%activate_all_imports, &
            want_export=spec%misc%activate_all_exports, &
            want_internal=.true., entries=entries)
       do i = 1, size(entries)
-         ! prepare_created_field takes a non-pointer NodeId.
          if (.not. associated(entries(i)%id_ptr)) cycle
-         call prepare_created_field(graph, entries(i)%id_ptr, .true., _RC)
+         item_id = entries(i)%id_ptr
+         if (entries(i)%var_spec%state_intent == ESMF_STATEINTENT_IMPORT) then
+            node => graph%get_node(item_id)
+            if (associated(node)) then
+               select type (node)
+               class is (StateItemNode)
+                  cb_id = node%get_callback_interface_id()
+                  if (cb_id%is_valid()) cycle
+               end select
+            end if
+            pred_id = find_materialized_predecessor(graph, net, item_id, found)
+            if (found) cycle
+         end if
+         call prepare_created_field(graph, item_id, .true., _RC)
       end do
 
       _RETURN(_SUCCESS)
