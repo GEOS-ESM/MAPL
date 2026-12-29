@@ -400,6 +400,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MAPL3G graph mode: `attach_default_methods` (`GraphBuilder_CallbackRealization_smod.F90`)
+  declared its `CallbackInterface` dummy argument without `target`, so the
+  pointer returned by `get_methods_ptr()` dangled as soon as the call
+  returned. NAG's runtime checks caught it as a reference to a dangling
+  pointer, aborting any test that realized a callback Handler state
+  (#5619).
 - Ported fixes from `release/v2` (#5642):
   - ExtData (`AbstractDataSetFileSelector`): snap `find_any_file` onto `ref_time + n*file_frequency` and skip the trial loop for single-file datasets (from #5480).
   - ExtData (`ExtDataSample`): default-initialize `exact` to `.false.` and `time_interpolation` to `.true.` (from #5575).

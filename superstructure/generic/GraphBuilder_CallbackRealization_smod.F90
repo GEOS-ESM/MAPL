@@ -209,7 +209,7 @@ contains
    ! Handler's own attach.
    subroutine attach_default_methods(state, iface, rc)
       type(ESMF_State), intent(inout) :: state
-      type(CallbackInterface), intent(inout) :: iface
+      type(CallbackInterface), target, intent(inout) :: iface
       integer, optional, intent(out) :: rc
 
       integer :: status
