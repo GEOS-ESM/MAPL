@@ -29,7 +29,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_PayloadMaterialization_smod
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
    use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_ItemClassPredicates_mod, only: is_graph_creatable_class
-   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
+   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, &
+        node_id_is_passthrough
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy
    use mapl_GraphNode_mod, only: GraphNode
@@ -367,6 +368,11 @@ contains
          call try_alias_export_field(this, alias_comp, alias_name, graph, node_id, alias_found, _RC)
       end if
       _RETURN_IF(alias_found)
+
+      ! Advertise already made the empty payload the component fills.
+      if (this%graph_populates_user_states()) then
+         _RETURN_IF(node_id_is_passthrough(graph, node_id))
+      end if
 
       if (present(chain_input) .and. &
            .not. is_graph_creatable_class(export_item%get_declared_item_type())) then
