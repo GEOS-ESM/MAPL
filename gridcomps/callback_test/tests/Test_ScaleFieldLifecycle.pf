@@ -234,17 +234,16 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_apply_scales_by_factor
 
-   ! A Handler that never attached apply: the Invoker's execute of apply
-   ! fails, so the run step fails.
+   ! A Handler that never attached apply keeps the framework default: the
+   ! Invoker's execute of apply fails, so the run step fails.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_unattached_apply_fails_the_run(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       character(*), parameter :: EXPECTED = &
-           "callback contract violation: interface 'scale_field' (version 1), " // &
-           "Handler '[OWNER_S]', callback State 'SCALE_CB':" // NEW_LINE('a') // &
-           "  has no method 'apply' attached; no method is attached. " // &
-           "If the Handler has no work to do in 'apply', attach MAPL_NOOP_METHOD."
+           "callback State 'SCALE_CB': method 'apply' is not implemented; " // &
+           "the Handler did not attach an implementation. If there is no " // &
+           "work to do in the method, attach MAPL_NOOP_METHOD."
 
       real(ESMF_KIND_R8) :: value
       logical :: same

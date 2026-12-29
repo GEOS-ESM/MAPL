@@ -198,13 +198,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- MAPL3G graph mode: executing a callback method that no Handler attached now
-  fails with an error naming the callback State and the method, instead of
-  logging a warning and doing nothing (#5619). Every method the contract
-  declares is checked before the first `execute` on a Handler's State, so one
-  error names all missing methods before any method runs. A Handler that has no
-  work to do in a method attaches the new `MAPL_NOOP_METHOD`, available through
-  `use MAPL`.
+- MAPL3G graph mode: MAPL attaches `MAPL_NOT_IMPLEMENTED_METHOD` to every
+  method a callback interface declares, before any Handler code runs, and a
+  Handler's own attach replaces it. Calling a method the Handler did not attach
+  now fails with an error naming the callback State and the method, instead of
+  logging a warning and doing nothing (#5619). A Handler with no work to do in
+  a method attaches the new `MAPL_NOOP_METHOD`. Both are available through
+  `use MAPL`, and `StateAddMethod` now replaces a method already attached under
+  the same label.
 - Modified  GEMV_r4 in FieldBLAS.F90 to do the matmul multiplication in R8. This achieves zero-diff with MAPL2	
 - Enable GNU Fortran malloc profiling on Linux, using `mallinfo2` when available.
 - ExtData time interpolation now matches MAPL2 ExtData2G arithmetic,

@@ -276,13 +276,15 @@ until after every component's `SetServices`) it then:
   item name;
 - attaches its procedures by name:
   `call MAPL_StateAddMethod(cb_state, 'get', get_method, _RC)` and likewise `put`.
-  A procedure has the form `subroutine get_method(state, rc)`. A method the
-  interface declares but the Handler did not attach makes the run fail,
-  before any method runs, with an error that names every missing method.
-  A Handler with no work to do in a method explicitly attaches the procedure
-  MAPL supplies: `call MAPL_StateAddMethod(cb_state, 'put', MAPL_NOOP_METHOD, _RC)`
-  (both available through `use MAPL`). ESMF rejects attaching the same name
-  twice, so attach each method once.
+  A procedure has the form `subroutine get_method(state, rc)`. MAPL attaches
+  a failing default (`MAPL_NOT_IMPLEMENTED_METHOD`) to every method the
+  interface declares before your code runs, and your attach replaces it. A
+  method you do not attach therefore fails with an error that names the State
+  and the method, but only when an Invoker calls it. A Handler with no work
+  to do in a method attaches the procedure MAPL supplies for that:
+  `call MAPL_StateAddMethod(cb_state, 'put', MAPL_NOOP_METHOD, _RC)`
+  Both procedures are available through `use MAPL`. Attaching the same
+  method again replaces the earlier attach.
 
 `MockTracerOwner.F90` in `gridcomps/callback_test/` is a complete small
 example.
@@ -334,8 +336,9 @@ Rules to follow:
    cannot know that a Handler's characteristics match yours, so its method
    may be doing a conversion or other work. Call every method even when the
    Handler attached `MAPL_NOOP_METHOD`: that says only that the Handler has
-   no work of its own to do there. If a Handler attached nothing for a
-   method, the run fails, naming the State and the method.
+   no work of its own to do there. If a Handler did not attach an
+   implementation of a method, the run fails at your call, with an error
+   that names the State and the method.
 2. **Work in place.** The Fields in `cb_state` are the Handler's own storage.
    `execute` only runs the procedure the Handler attached; it does not copy
    anything, and what you write is what the Handler sees.
@@ -436,15 +439,14 @@ is checked (members, kinds, dims). Attribute values do not exist yet, so they
 are checked just before the first `execute` on that State, or at `check_all`,
 which the Invoker may call at the start of its first run to see every bad
 Handler together. A State that fails keeps failing on every later `execute`;
-a State that passes is checked once. The same check reports every method
-the interface declares that the Handler did not attach.
+a State that passes is checked once.
 
 ### Running
 
 | Message | Meaning and fix |
 |---|---|
 | `CallbackMemberHandle: execute() - unknown method "x" for member: OWNER_A/MIXING_CB` | the Invoker named a method the interface does not declare |
-| `has no method 'put' attached; attached methods: get, putt. If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD.` | the Handler never attached a method the interface declares (or misspelled the label). It appears in the conformance report, with every missing method. Attach it in the Handler's initialize, or attach `MAPL_NOOP_METHOD` if the Handler has no work to do |
+| `callback State 'MIXING_CB': method 'put' is not implemented; the Handler did not attach an implementation. If there is no work to do in the method, attach MAPL_NOOP_METHOD.` | the Handler never attached `put` (or misspelled the label), and the Invoker called it. Attach it in the Handler's initialize, or attach `MAPL_NOOP_METHOD` if the Handler has no work to do. Methods that ran before the missing one have already run |
 | `CallbackCollectionIterator: current() called before advance() or after done()` | call `advance()` once before `current()`; the iterator starts before the first Handler |
 | `MAPL_CallbackGetAttribute: 'bogus' is not a declared attribute of interface 'x'; legal attribute names: alpha, beta` | misspelled attribute name |
 | `callback declaration 'MIXING_CB' is not wired: the graph is not populating user States, and the legacy connections leave callbacks to the graph; set 'mapl: graph_mode: graph' in the framework configuration` (warning) | the run is not in graph mode, so the callback is declared but nothing connects it. Set `mapl: graph_mode: graph` in the framework configuration |

@@ -200,9 +200,13 @@ contains
          attach = ESMF_HConfigAsLogical(tracer_cfg, keyString='attach_methods', _RC)
          if (attach) then
             call StateAddMethod(cb_state, 'get', get_method, _RC)
-            is_present = ESMF_HConfigIsDefined(tracer_cfg, keyString='put_noop', _RC)
+            is_present = ESMF_HConfigIsDefined(tracer_cfg, &
+                 keyString='put_noop', _RC)
             put_noop = .false.
-            if (is_present) put_noop = ESMF_HConfigAsLogical(tracer_cfg, keyString='put_noop', _RC)
+            if (is_present) then
+               put_noop = ESMF_HConfigAsLogical(tracer_cfg, &
+                    keyString='put_noop', _RC)
+            end if
             if (put_noop) then
                call StateAddMethod(cb_state, 'put', MAPL_NOOP_METHOD, _RC)
             else

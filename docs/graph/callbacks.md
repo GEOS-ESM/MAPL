@@ -36,8 +36,9 @@ attached a method, and the Invoker cannot know that a Handler's
 characteristics match its own, so a Handler's hook may be doing conversion
 or other work. A contract therefore has no `required:` flag on a method
 (a Handler with no work to do in a method says so by attaching
-`MAPL_NOOP_METHOD`). A method that no Handler attached makes the call fail,
-naming the State and the method.
+`MAPL_NOOP_METHOD`). MAPL attaches a failing default to every declared
+method, so a method no Handler attached makes the call fail, naming the
+State and the method.
 
 ### Words used here
 
@@ -51,7 +52,7 @@ naming the State and the method.
   Handler provides; an optional argument may be absent. (Handler declarations
   in YAML support Field members only today.) Its Info holds attribute
   values. The Handler attaches its procedures to it by name
-  (`ESMF_MethodAdd`, wrapped by `StateAddMethod`), for example `get` and
+  (`ESMF_MethodAddReplace`, wrapped by `StateAddMethod`), for example `get` and
   `put`.
 - **Contract** (also *callback interface*): the written description of what a
   callback State must hold and what the Invoker may call. A contract's
@@ -120,9 +121,7 @@ because the Invoker and the Handler share the same Field storage.
 3. Before the first `execute` on a Handler's State (or at `check_all`), the
    *realized* State is checked: attribute values, allowed values, unknown
    keys, rules, weights, Field rank. This is lazy because a Handler sets its
-   attribute values in its own initialize, after the State exists. The
-   same check reports every contract method the State has no attachment for,
-   all in one error, before any method runs (see "Unattached methods").
+   attribute values in its own initialize, after the State exists.
 
 **What happens on a grid mismatch.** Suppose the Handler component `OWNER_X`
 runs on a coarser grid than the mixer, `INVOKER`. At step 2, the connect phase fails. The error
@@ -706,24 +705,23 @@ matching two children).
   node once;
 - `%check_conformance(rc)`.
 
-**Unattached methods.** A method the interface declares but the server did
-not attach fails the run. Before the first `execute` on a State (or at
-`check_all`), the conformance check inspects every method declared by the
-interface with `ESMF_MethodGet(state, label, isPresent=)` and reports all
-missing methods for that State together in one error, so nothing runs and a
-tracer is not changed before a missing `put` is found. Handlers attach in
-their initialize, which finishes before any Invoker's run phase, so the check
-sees the attachments; calling `check_all` from an Invoker's initialize is not
-supported for the same reason the attribute checks are not. As a fallback,
-`EsmfStateMethodInvoker` also fails at the call if an unattached method ever
-reaches dispatch. Both checks use the same diagnostic wording naming the
-missing method and listing the attached ones: `has no method 'put' attached;
-attached methods: get, putt. If the Handler has no work to do in 'put', attach
-MAPL_NOOP_METHOD.` A Handler with no work to do in a method explicitly
-attaches `MAPL_NOOP_METHOD` (exported by `StateAddMethod.F90` and available
-through `use MAPL`); the Invoker still calls the method. Attached names the
-contract does not declare are not rejected. MAPL transforms around the call
-are not built yet, so today the call runs only what the Handler attached.
+**Unattached methods.** When MAPL realizes a Handler's callback State for a
+declared interface, it attaches `MAPL_NOT_IMPLEMENTED_METHOD` under every
+method the interface declares, before any Handler code runs. A Handler's
+attach through `StateAddMethod` replaces it (`StateAddMethod` uses
+`ESMF_MethodAddReplace`). A method the Handler never attaches therefore still
+holds the default, and `EsmfStateMethodInvoker` fails at the call with
+`callback State 'MIXING_CB': method 'put' is not implemented; the Handler did
+not attach an implementation. If there is no work to do in the method, attach
+MAPL_NOOP_METHOD.` Nothing is checked before the first `execute`, so a method
+that runs before the missing one has already run when the failure comes. A
+Handler with no work to do in a method attaches `MAPL_NOOP_METHOD`, and the
+Invoker still calls it. A method name that was never declared and never
+attached, for example one the Invoker's interface declares and a Handler that
+declares no interface lacks, fails at the call too, listing the attached
+methods. Both procedures are exported by `StateAddMethod.F90` and available
+through `use MAPL`. MAPL transforms around the call are not built yet, so
+today the call runs only what the Handler attached.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so
@@ -843,8 +841,9 @@ default to.
 `Test_ScaleFieldLifecycle.pf` builds a GCM from YAML (graph mode on, as in
 `Test_TurbulentMixingLifecycle.pf`), runs one step and reads the Handler's own
 Field. It asserts that the field started at 3 becomes 6 with the default
-`factor`, 15 when the Handler sets `factor` to 5, and stays 3, with no error,
-when the Handler never attached `apply`.
+`factor`, 15 when the Handler sets `factor` to 5, and that the run step
+fails, with the not-implemented message naming `apply`, when the Handler never
+attached `apply`.
 
 ## Test tools
 

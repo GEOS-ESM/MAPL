@@ -575,19 +575,16 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_config_key_selects_graph_mode_for_callbacks
 
-   ! An owner that attached neither callback method fails the run step
-   ! before get runs, and the report names both methods.
+   ! An owner that attached neither callback method keeps the default for
+   ! both, so the run step fails at the call to get, which names the method.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_unattached_methods_fail_the_run(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       character(*), parameter :: EXPECTED = &
-           "callback contract violation: interface 'turbulent_mixing' (version 1), " // &
-           "Handler '[OWNER_A]', callback State 'MIXING_CB':" // NEW_LINE('a') // &
-           "  has no method 'get' attached; no method is attached. " // &
-           "If the Handler has no work to do in 'get', attach MAPL_NOOP_METHOD." // NEW_LINE('a') // &
-           "  has no method 'put' attached; no method is attached. " // &
-           "If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."
+           "callback State 'MIXING_CB': method 'get' is not implemented; " // &
+           "the Handler did not attach an implementation. If there is no " // &
+           "work to do in the method, attach MAPL_NOOP_METHOD."
 
       type(Gcm) :: g
       integer :: status, step_status

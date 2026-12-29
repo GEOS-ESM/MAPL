@@ -33,9 +33,9 @@ module mapl_CallbackMap_mod
 end module mapl_CallbackMap_mod
 
 module mapl_StateAddMethod_mod
-   use ESMF, only: ESMF_State, ESMF_MethodAdd
+   use ESMF, only: ESMF_State, ESMF_MethodAddReplace, ESMF_StateGet
    use ESMF, only: ESMF_Info, ESMF_InfoGetFromHost, ESMF_InfoIsPresent, ESMF_InfoSet, ESMF_InfoGet
-   use ESMF, only: ESMF_KIND_I4, ESMF_SUCCESS
+   use ESMF, only: ESMF_KIND_I4, ESMF_MAXSTR
    use mapl_CallbackMap_mod
    use mapl_ESMF_Interfaces_mod, only: I_CallBackMethod
    use mapl_CallbackMap_private_mod, only: CallbackMethodWrapper
@@ -45,6 +45,8 @@ module mapl_StateAddMethod_mod
 
    public :: StateAddMethod
    public :: MAPL_NOOP_METHOD
+   public :: MAPL_NOT_IMPLEMENTED_METHOD
+   public :: method_is_not_implemented
    public :: CallbackMap
    public :: CallbackMapIterator
    public :: CallbackMethodWrapper
@@ -69,8 +71,9 @@ contains
 
       call get_callbacks(state, callbacks, _RC)
       wrapper%userRoutine => userRoutine
-      call callbacks%insert(label, wrapper)
-      call ESMF_MethodAdd(state, label=label, userRoutine=userRoutine, _RC)
+      call callbacks%set(label, wrapper)
+      call ESMF_MethodAddReplace(state, label=label, &
+           userRoutine=userRoutine, _RC)
 
       _RETURN(_SUCCESS)
    end subroutine state_add_method
@@ -81,9 +84,48 @@ contains
       type(ESMF_State) :: state
       integer, intent(out) :: rc
 
-      rc = ESMF_SUCCESS
       _UNUSED_DUMMY(state)
+      _RETURN(_SUCCESS)
    end subroutine MAPL_NOOP_METHOD
+
+   ! Default for every declared callback method; a Handler's attach replaces
+   ! it, so it fails only when a method nobody implemented is called.
+   subroutine MAPL_NOT_IMPLEMENTED_METHOD(state, rc)
+      type(ESMF_State) :: state
+      integer, intent(out) :: rc
+
+      integer :: status
+      character(len=ESMF_MAXSTR) :: state_name
+      character(:), allocatable :: msg
+
+      call ESMF_StateGet(state, name=state_name, _RC)
+      msg = "callback State '" // trim(state_name) // &
+           "': the Handler did not attach an implementation of the method"
+      _FAIL(msg)
+   end subroutine MAPL_NOT_IMPLEMENTED_METHOD
+
+   ! The default cannot know the label it was called under, so the Invoker
+   ! identifies it before dispatch to name the method in its error.
+   function method_is_not_implemented(state, label, rc) result(not_implemented)
+      type(ESMF_State), intent(inout) :: state
+      character(*), intent(in) :: label
+      integer, optional, intent(out) :: rc
+      logical :: not_implemented
+
+      integer :: status
+      type(CallbackMap), pointer :: callbacks
+      type(CallbackMethodWrapper), pointer :: wrapper
+
+      not_implemented = .false.
+      call get_callbacks(state, callbacks, _RC)
+      wrapper => callbacks%at(label)
+      if (associated(wrapper)) then
+         not_implemented = associated(wrapper%userRoutine, &
+              MAPL_NOT_IMPLEMENTED_METHOD)
+      end if
+
+      _RETURN(_SUCCESS)
+   end function method_is_not_implemented
 
    subroutine get_callbacks(state, callbacks, rc)
       type(ESMF_State), intent(inout) :: state

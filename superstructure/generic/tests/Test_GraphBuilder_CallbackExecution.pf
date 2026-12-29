@@ -44,7 +44,8 @@ module Test_GraphBuilder_CallbackExecution
              set_test_materialize_extensions, test_settings, &
         TestHierarchySettings
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
-   use mapl_StateAddMethod_mod, only: StateAddMethod, MAPL_NOOP_METHOD
+   use mapl_StateAddMethod_mod, only: StateAddMethod, MAPL_NOOP_METHOD, &
+        MAPL_NOT_IMPLEMENTED_METHOD, method_is_not_implemented
    use mapl_FieldPointerUtilities_mod, only: assign_fptr
    use ESMF_TestMethod_mod
    use pflogger, only: logging, Logger, AbstractHandler, WARNING
@@ -246,7 +247,8 @@ contains
    ! attribute "mode" (fast or slow) that nothing sets until a test does.
    subroutine build_execution_fixture(service_name, geom, connect, &
         parent_meta, handler_meta, invoker_meta, interface_id, rc, with_optional_argument, &
-        with_mode_attribute, handler_declares, invoker_declares, settings)
+        with_mode_attribute, handler_declares, invoker_declares, settings, &
+        invoker2_meta)
       type(TestHierarchySettings), optional, intent(in) :: settings
       character(*), intent(in) :: service_name
       type(ESMF_Geom), intent(in) :: geom
@@ -254,6 +256,8 @@ contains
       type(OuterMetaComponent), pointer, intent(out) :: parent_meta
       type(OuterMetaComponent), pointer, intent(out) :: handler_meta
       type(OuterMetaComponent), pointer, intent(out) :: invoker_meta
+      ! present: a second Invoker, INVOKER2, imports the same Handler State
+      type(OuterMetaComponent), pointer, optional, intent(out) :: invoker2_meta
       type(CallbackInterfaceId), intent(out) :: interface_id
       integer, optional, intent(out) :: rc
       logical, optional, intent(in) :: with_optional_argument
@@ -267,11 +271,13 @@ contains
       type(ESMF_GridComp) :: parent_gc
       type(ChildSpec) :: child_spec
       type(GriddedComponentDriver) :: handler_driver, invoker_driver
-      type(ESMF_GridComp) :: handler_gc, invoker_gc
+      type(GriddedComponentDriver) :: invoker2_driver
+      type(ESMF_GridComp) :: handler_gc, invoker_gc, invoker2_gc
       type(ComponentSpec), pointer :: handler_spec, invoker_spec, parent_spec
+      type(ComponentSpec), pointer :: invoker2_spec
       type(CallbackInterface) :: iface
       type(VariableSpec) :: cb_export, quantity_member, cb_import
-      type(MatchConnection) :: conn
+      type(MatchConnection) :: conn, conn2
       type(GraphResolutionEntryVector) :: unresolved
 
       type(GraphBuilder) :: gb
@@ -306,6 +312,10 @@ contains
       call parent_meta%add_child('HANDLER', child_spec, _RC)
       child_spec = ChildSpec()
       call parent_meta%add_child('INVOKER', child_spec, _RC)
+      if (present(invoker2_meta)) then
+         child_spec = ChildSpec()
+         call parent_meta%add_child('INVOKER2', child_spec, _RC)
+      end if
 
       handler_driver = parent_meta%get_child('HANDLER', _RC)
       handler_gc = handler_driver%get_gridcomp()
@@ -314,6 +324,12 @@ contains
       invoker_driver = parent_meta%get_child('INVOKER', _RC)
       invoker_gc = invoker_driver%get_gridcomp()
       invoker_meta => get_outer_meta(invoker_gc, _RC)
+
+      if (present(invoker2_meta)) then
+         invoker2_driver = parent_meta%get_child('INVOKER2', _RC)
+         invoker2_gc = invoker2_driver%get_gridcomp()
+         invoker2_meta => get_outer_meta(invoker2_gc, _RC)
+      end if
 
       handler_spec => handler_meta%get_component_spec()
       cb_export = make_var(ESMF_STATEINTENT_EXPORT, 'cb')
@@ -336,11 +352,19 @@ contains
          if (.not. invoker_declares) cb_import%callback_interface_id = CallbackInterfaceId()
       end if
       call invoker_spec%add_var_spec(cb_import)
+      if (present(invoker2_meta)) then
+         invoker2_spec => invoker2_meta%get_component_spec()
+         call invoker2_spec%add_var_spec(cb_import)
+      end if
 
       call gb%advertise(handler_meta, status)
       @assertEqual(0, status)
       call gb%advertise(invoker_meta, status)
       @assertEqual(0, status)
+      if (present(invoker2_meta)) then
+         call gb%advertise(invoker2_meta, status)
+         @assertEqual(0, status)
+      end if
       call gb%advertise(parent_meta, status)
       @assertEqual(0, status)
 
@@ -350,15 +374,27 @@ contains
               ConnectionPt('INVOKER', VirtualConnectionPt(state_intent='import', short_name='cb')))
          parent_spec => parent_meta%get_component_spec()
          call parent_spec%add_connection(conn)
+         if (present(invoker2_meta)) then
+            conn2 = MatchConnection( &
+                 ConnectionPt('HANDLER', VirtualConnectionPt(state_intent='export', short_name='cb')), &
+                 ConnectionPt('INVOKER2', VirtualConnectionPt(state_intent='import', short_name='cb')))
+            call parent_spec%add_connection(conn2)
+         end if
       end if
 
       call set_test_materialize_extensions(parent_meta, .true.)
       call set_test_materialize_extensions(handler_meta, .true.)
       call set_test_materialize_extensions(invoker_meta, .true.)
+      if (present(invoker2_meta)) then
+         call set_test_materialize_extensions(invoker2_meta, .true.)
+      end if
       call gb%resolve_connections(parent_meta, unresolved_imports=unresolved, rc=status)
       call set_test_materialize_extensions(parent_meta, .false.)
       call set_test_materialize_extensions(handler_meta, .false.)
       call set_test_materialize_extensions(invoker_meta, .false.)
+      if (present(invoker2_meta)) then
+         call set_test_materialize_extensions(invoker2_meta, .false.)
+      end if
 
       _RETURN(status)
    end subroutine build_execution_fixture
@@ -370,7 +406,8 @@ contains
    ! `attach_methods` false leaves get/put unattached.
    subroutine prepare_execution_iterator(service_name, geom_id, connect, &
         parent_meta, invoker_meta, cb_state, iter, rc, with_optional_argument, attach_methods, &
-        with_mode_attribute, handler_declares, invoker_declares)
+        with_mode_attribute, handler_declares, invoker_declares, &
+        realize_again, second_iter)
       character(*), intent(in) :: service_name
       integer, intent(in) :: geom_id
       logical, intent(in) :: connect
@@ -384,13 +421,17 @@ contains
       logical, optional, intent(in) :: with_mode_attribute
       logical, optional, intent(in) :: handler_declares
       logical, optional, intent(in) :: invoker_declares
+      ! realize_again: realize the Handler's States a second time after the
+      ! attach. second_iter present: a second Invoker imports the State.
+      logical, optional, intent(in) :: realize_again
+      type(CallbackCollectionIterator), optional, intent(out) :: second_iter
 
       integer :: status
-      type(OuterMetaComponent), pointer :: handler_meta
+      type(OuterMetaComponent), pointer :: handler_meta, invoker2_meta
       type(CallbackInterfaceId) :: interface_id
       type(ESMF_Grid) :: grid
       type(ESMF_Geom) :: geom
-      type(ESMF_State) :: handler_export_state
+      type(ESMF_State) :: handler_export_state, second_export_state
       type(GraphBuilder) :: gb
       logical :: attach
 
@@ -401,18 +442,32 @@ contains
       call GeomSetId(geom, geom_id, rc=status)
       @assertEqual(0, status)
 
-      call build_execution_fixture(service_name, geom, connect, &
-           parent_meta, handler_meta, invoker_meta, interface_id, status, &
-           with_optional_argument=with_optional_argument, with_mode_attribute=with_mode_attribute, &
-           handler_declares=handler_declares, &
-                invoker_declares=invoker_declares, &
-           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
+      if (present(second_iter)) then
+         call build_execution_fixture(service_name, geom, connect, &
+              parent_meta, handler_meta, invoker_meta, interface_id, status, &
+              with_optional_argument=with_optional_argument, with_mode_attribute=with_mode_attribute, &
+              handler_declares=handler_declares, &
+                   invoker_declares=invoker_declares, &
+              settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), &
+              invoker2_meta=invoker2_meta)
+      else
+         call build_execution_fixture(service_name, geom, connect, &
+              parent_meta, handler_meta, invoker_meta, interface_id, status, &
+              with_optional_argument=with_optional_argument, with_mode_attribute=with_mode_attribute, &
+              handler_declares=handler_declares, &
+                   invoker_declares=invoker_declares, &
+              settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
+      end if
       @assertEqual(0, status)
 
       call gb%allocate_internals(handler_meta, status)
       @assertEqual(0, status)
       call gb%allocate_internals(invoker_meta, status)
       @assertEqual(0, status)
+      if (present(second_iter)) then
+         call gb%allocate_internals(invoker2_meta, status)
+         @assertEqual(0, status)
+      end if
 
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
       @assertEqual(0, status)
@@ -430,8 +485,23 @@ contains
          @assertEqual(0, status)
       end if
 
+      if (present(realize_again)) then
+         if (realize_again) then
+            second_export_state = ESMF_StateCreate(name='handler_export_2', &
+                 rc=status)
+            @assertEqual(0, status)
+            call gb%realize_callback_states(handler_meta, second_export_state, &
+                 status)
+            @assertEqual(0, status)
+         end if
+      end if
+
       iter = begin_callback_collection(invoker_meta, 'cb', status)
       @assertEqual(0, status)
+      if (present(second_iter)) then
+         second_iter = begin_callback_collection(invoker2_meta, 'cb', status)
+         @assertEqual(0, status)
+      end if
       g_interface_id = interface_id
 
       _RETURN(_SUCCESS)
@@ -873,33 +943,10 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_server_without_optional_argument_binds_and_executes_get
 
-   ! Executes method_name on the first member of the collection, which must
-   ! fail before any method runs with exactly this report: one line per
-   ! entry of lines(:), under the header for interface_name and 'cb'.
-   subroutine execute_expecting_report(handle, method_name, interface_name, &
-        lines, status)
-      type(CallbackMemberHandle), intent(inout) :: handle
-      character(*), intent(in) :: method_name
-      character(*), intent(in) :: interface_name
-      character(*), intent(in) :: lines(:)
-      integer, intent(out) :: status
-
-      character(:), allocatable :: report
-      integer :: i
-
-      report = "callback contract violation: interface '" // interface_name // &
-           "' (version 0), Handler '[HANDLER]', callback State 'cb':"
-      do i = 1, size(lines)
-         report = report // NEW_LINE('a') // '  ' // trim(lines(i))
-      end do
-
-      call handle%execute(method_name, status)
-      @assertExceptionRaised(report)
-   end subroutine execute_expecting_report
-
    ! Fixture shared by the unattached-method tests: builds the Handler and
    ! Invoker, sets the member to 7, attaches the methods named by attach
-   ! ('none', 'noop', 'typo', 'real'), and positions handle on the member.
+   ! ('none', 'noop', 'notimpl', 'typo', 'real'), and positions handle on
+   ! the member.
    ! 'typo' attaches cb_get_method as 'get' and the put procedure as 'putt'.
    subroutine prepare_unattached_case(service_name, geom_id, attach, &
         quantity_field, handle, status)
@@ -928,6 +975,12 @@ contains
          @assertEqual(0, status)
          call StateAddMethod(cb_state, 'extra', MAPL_NOOP_METHOD, rc=status)
          @assertEqual(0, status)
+      case ('notimpl')
+         call StateAddMethod(cb_state, 'get', MAPL_NOT_IMPLEMENTED_METHOD, &
+              rc=status)
+         @assertEqual(0, status)
+         call StateAddMethod(cb_state, 'put', cb_put_method, rc=status)
+         @assertEqual(0, status)
       case ('typo')
          call StateAddMethod(cb_state, 'get', cb_get_method, rc=status)
          @assertEqual(0, status)
@@ -952,6 +1005,17 @@ contains
       @assertEqual(0, status)
    end subroutine prepare_unattached_case
 
+   ! The text the Invoker fails with for a method that still has the default.
+   function not_implemented_message(method_name) result(message)
+      character(*), intent(in) :: method_name
+      character(:), allocatable :: message
+
+      message = "callback State 'cb': method '" // method_name // &
+           "' is not implemented; the Handler did not attach an " // &
+           "implementation. If there is no work to do in the method, " // &
+           "attach MAPL_NOOP_METHOD."
+   end function not_implemented_message
+
    subroutine assert_member_is_seven(quantity_field)
       type(ESMF_Field), intent(inout) :: quantity_field
 
@@ -964,10 +1028,40 @@ contains
            tolerance=1.0e-4_ESMF_KIND_R4)
    end subroutine assert_member_is_seven
 
-   ! With neither method attached, the first execute fails before anything
-   ! runs, and one report names both methods.
+   ! The framework attaches the default to every declared method before any
+   ! Handler code runs.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_execute_two_unattached_methods_are_both_reported(this)
+   subroutine test_default_is_attached_to_every_declared_method(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      character(*), parameter :: LABELS(2) = ['get', 'put']
+      logical :: is_present, not_implemented
+      integer :: status, i
+
+      call prepare_unattached_case('svc-exec-default', 615, 'none', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
+
+      do i = 1, size(LABELS)
+         call ESMF_MethodGet(handle%member_state, label=LABELS(i), &
+              isPresent=is_present, rc=status)
+         @assertEqual(0, status)
+         @assertTrue(is_present, LABELS(i) // ' has no default')
+         not_implemented = method_is_not_implemented(handle%member_state, &
+              LABELS(i), rc=status)
+         @assertEqual(0, status)
+         @assertTrue(not_implemented, LABELS(i) // ' is not the default')
+      end do
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_default_is_attached_to_every_declared_method
+
+   ! A method the Handler never attached fails when it is called, naming the
+   ! State and the method, and nothing else runs.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_unattached_method_fails_when_called(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(ESMF_Field) :: quantity_field
@@ -978,18 +1072,15 @@ contains
            quantity_field, handle, status)
       @assertEqual(0, status)
 
-      call execute_expecting_report(handle, 'get', 'svc-exec-unattached', &
-           ["has no method 'get' attached; no method is attached." // &
-            " If the Handler has no work to do in 'get', attach MAPL_NOOP_METHOD.", &
-            "has no method 'put' attached; no method is attached." // &
-            " If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."], status)
+      call handle%execute('get', status)
+      @assertExceptionRaised(not_implemented_message('get'))
       @assertTrue(status /= 0)
       @assertFalse(g_cb_get_called)
       @assertFalse(g_cb_put_called)
       call assert_member_is_seven(quantity_field)
 
       _UNUSED_DUMMY(this)
-   end subroutine test_execute_two_unattached_methods_are_both_reported
+   end subroutine test_execute_unattached_method_fails_when_called
 
    ! A Handler that attached MAPL_NOOP_METHOD for both methods succeeds,
    ! and no Handler procedure runs.
@@ -1016,11 +1107,37 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_execute_methods_attached_as_mapl_noop_succeed
 
-   ! A misspelled name ('putt') leaves 'put' missing. The failure comes at
-   ! the first execute, so 'get' has not run, and the report lists the
-   ! attached names.
+   ! A Handler that attaches MAPL_NOT_IMPLEMENTED_METHOD for 'get' gets the
+   ! same behavior as the default: 'put' runs, and 'get' fails with the named
+   ! message only when it is called.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_execute_misspelled_method_fails_before_get_runs(this)
+   subroutine test_execute_not_implemented_method_fails_only_when_called(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(ESMF_Field) :: quantity_field
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_unattached_case('svc-exec-notimpl', 614, 'notimpl', &
+           quantity_field, handle, status)
+      @assertEqual(0, status)
+
+      call handle%execute('put', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_put_called)
+
+      call handle%execute('get', status)
+      @assertExceptionRaised(not_implemented_message('get'))
+      @assertTrue(status /= 0)
+      @assertFalse(g_cb_get_called)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_execute_not_implemented_method_fails_only_when_called
+
+   ! A misspelled name ('putt') leaves 'put' with the default: 'get' runs,
+   ! and 'put' fails when it is called.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_execute_misspelled_method_fails_when_called(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(ESMF_Field) :: quantity_field
@@ -1031,16 +1148,137 @@ contains
            quantity_field, handle, status)
       @assertEqual(0, status)
 
-      call execute_expecting_report(handle, 'get', 'svc-exec-typo', &
-           ["has no method 'put' attached; attached methods: get, putt." // &
-            " If the Handler has no work to do in 'put', attach MAPL_NOOP_METHOD."], status)
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_get_called)
+
+      call handle%execute('put', status)
+      @assertExceptionRaised(not_implemented_message('put'))
       @assertTrue(status /= 0)
-      @assertFalse(g_cb_get_called)
       @assertFalse(g_cb_put_called)
-      call assert_member_is_seven(quantity_field)
 
       _UNUSED_DUMMY(this)
-   end subroutine test_execute_misspelled_method_fails_before_get_runs
+   end subroutine test_execute_misspelled_method_fails_when_called
+
+   ! Realizing the Handler's States again after the Handler attached its
+   ! methods must not put the default back over them.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_second_realization_keeps_attached_methods(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      integer :: status
+
+      call prepare_execution_iterator('svc-exec-rerealize', 616, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, &
+           realize_again=.true.)
+      @assertEqual(0, status)
+
+      call iter%advance()
+      @assertFalse(iter%done())
+      handle = iter%current(status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertEqual(0, status)
+      call handle%execute('put', status)
+      @assertEqual(0, status)
+      @assertTrue(g_cb_get_called)
+      @assertTrue(g_cb_put_called)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(parent_meta)
+   end subroutine test_second_realization_keeps_attached_methods
+
+   ! A Handler that declares no interface gets no default, so a method it
+   ! did not attach fails at the call and the error lists what is attached.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_undeclared_handler_unattached_method_fails_when_called(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter
+      type(CallbackMemberHandle) :: handle
+      logical :: is_present
+      integer :: status
+
+      call prepare_execution_iterator('svc-exec-undecl', 618, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, &
+           handler_declares=.false., attach_methods=.false.)
+      @assertEqual(0, status)
+      call StateAddMethod(cb_state, 'put', cb_put_method, rc=status)
+      @assertEqual(0, status)
+      call ESMF_MethodGet(cb_state, label='get', isPresent=is_present, &
+           rc=status)
+      @assertEqual(0, status)
+      @assertFalse(is_present)
+
+      call iter%advance()
+      @assertFalse(iter%done())
+      handle = iter%current(status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertExceptionRaised("callback State 'cb' has no method 'get' " // &
+           "attached; attached methods: put")
+      @assertTrue(status /= 0)
+      @assertFalse(g_cb_get_called)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(parent_meta)
+      _UNUSED_DUMMY(invoker_meta)
+   end subroutine test_undeclared_handler_unattached_method_fails_when_called
+
+   ! Two Invokers on one Handler that attached nothing: the call of each
+   ! fails with the named message, so the first call did not use up the
+   ! default.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_invokers_one_unattached_handler_both_fail(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, invoker_meta
+      type(ESMF_State) :: cb_state
+      type(CallbackCollectionIterator) :: iter, iter2
+      type(CallbackMemberHandle) :: handle, handle2
+      integer :: status
+
+      call prepare_execution_iterator('svc-exec-two-invokers', 619, .true., &
+           parent_meta, invoker_meta, cb_state, iter, status, &
+           attach_methods=.false., second_iter=iter2)
+      @assertEqual(0, status)
+
+      call iter%advance()
+      @assertFalse(iter%done())
+      handle = iter%current(status)
+      @assertEqual(0, status)
+      call iter2%advance()
+      @assertFalse(iter2%done())
+      handle2 = iter2%current(status)
+      @assertEqual(0, status)
+
+      call handle%execute('get', status)
+      @assertExceptionRaised(not_implemented_message('get'))
+      @assertTrue(status /= 0)
+
+      call handle2%execute('get', status)
+      @assertExceptionRaised(not_implemented_message('get'))
+      @assertTrue(status /= 0)
+
+      call handle2%execute('put', status)
+      @assertExceptionRaised(not_implemented_message('put'))
+      @assertTrue(status /= 0)
+
+      @assertFalse(g_cb_get_called)
+      @assertFalse(g_cb_put_called)
+
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(parent_meta)
+      _UNUSED_DUMMY(invoker_meta)
+   end subroutine test_two_invokers_one_unattached_handler_both_fail
 
    ! Methods the Handler attached itself run.
    @Test(type=ESMF_TestMethod, npes=[1])
