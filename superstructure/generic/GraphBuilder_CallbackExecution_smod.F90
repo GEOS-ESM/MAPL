@@ -420,7 +420,7 @@ contains
    ! them.
    subroutine fill_callback_view(handle, view_payload, view_state, rc)
       class(CallbackMemberHandle), intent(in) :: handle
-      type(GraphStateItem), intent(in) :: view_payload
+      type(GraphStateItem), target, intent(in) :: view_payload
       type(ESMF_State), intent(inout) :: view_state
       integer, optional, intent(out) :: rc
 
