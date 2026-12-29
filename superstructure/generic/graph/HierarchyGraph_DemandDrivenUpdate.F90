@@ -48,7 +48,8 @@ submodule (mapl_HierarchyGraph_mod) mapl_HierarchyGraph_DemandDrivenUpdate_smod
    use mapl_PortNameRevisionMap_mod, only: PortNameRevisionMap
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
    use mapl_NodeRevision_mod, only: NodeRevision
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 

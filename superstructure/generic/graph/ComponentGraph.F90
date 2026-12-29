@@ -51,7 +51,8 @@ module mapl_ComponentGraph_mod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet, DependencyNetworkIdSetIterator, operator(/=)
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_PortIdStringMap_mod, only: PortIdStringMap

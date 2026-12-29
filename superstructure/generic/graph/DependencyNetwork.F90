@@ -21,8 +21,10 @@
 !------------------------------------------------------------------------------
 module mapl_DependencyNetwork_mod
    use mapl_NodeId_mod
-   use mapl_NodeIdSet_mod
-   use mapl_NodeId_NodeIdSet_Map_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
+   use mapl_NodeId_NodeIdSet_Map_mod, only: NodeId_NodeIdSet_Map, &
+        NodeId_NodeIdSet_MapIterator, operator(/=)
    use mapl_KeywordEnforcer_mod, only: KeywordEnforcer
    use mapl_ErrorHandling_mod
    implicit none(type, external)

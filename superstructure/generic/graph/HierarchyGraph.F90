@@ -42,12 +42,14 @@ module mapl_HierarchyGraph_mod
         operator(/=)
    use mapl_PortSpec_mod, only: PortSpec
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, operator(==)
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
-   use mapl_NodeIdGraphNodeMap_mod
-   use mapl_DependencyNetworkIdNetworkMap_mod
+   use mapl_NodeIdGraphNodeMap_mod, only: NodeIdGraphNodeMap
+   use mapl_DependencyNetworkIdNetworkMap_mod, only: &
+        DependencyNetworkIdNetworkMap
    use mapl_PortBindingTable_mod, only: PortBindingTable
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
         StateItemMemberMapIterator, operator(/=)
