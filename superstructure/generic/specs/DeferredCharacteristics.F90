@@ -12,6 +12,7 @@ module mapl_DeferredCharacteristics_mod
    public :: DEFERRED_VERTICAL_STAGGER
    public :: DEFERRED_VERTICAL_ALIGNMENT
    public :: NUM_DEFERRED_KINDS
+   public :: deferred_key
 
    integer, parameter :: DEFERRED_UNGRIDDED_DIMS = 1
    integer, parameter :: DEFERRED_TYPEKIND = 2
@@ -68,5 +69,26 @@ contains
 
       is_empty = .not. any(this%marked)
    end function is_empty
+
+   ! The YAML key a marker is reported under.
+   function deferred_key(kind) result(key)
+      character(:), allocatable :: key
+      integer, intent(in) :: kind
+
+      select case (kind)
+      case (DEFERRED_UNGRIDDED_DIMS)
+         key = 'ungridded_dims'
+      case (DEFERRED_TYPEKIND)
+         key = 'typekind'
+      case (DEFERRED_VERTICAL_GRID)
+         key = 'vertical_grid'
+      case (DEFERRED_VERTICAL_STAGGER)
+         key = 'vertical_dim_spec'
+      case (DEFERRED_VERTICAL_ALIGNMENT)
+         key = 'vertical_alignment'
+      case default
+         key = 'unknown'
+      end select
+   end function deferred_key
 
 end module mapl_DeferredCharacteristics_mod

@@ -572,27 +572,6 @@ contains
       end do
    end function deferred_violation
 
-   ! The YAML key a marker is reported under.
-   function deferred_key(kind) result(key)
-      character(:), allocatable :: key
-      integer, intent(in) :: kind
-
-      select case (kind)
-      case (DEFERRED_UNGRIDDED_DIMS)
-         key = 'ungridded_dims'
-      case (DEFERRED_TYPEKIND)
-         key = 'typekind'
-      case (DEFERRED_VERTICAL_GRID)
-         key = 'vertical_grid'
-      case (DEFERRED_VERTICAL_STAGGER)
-         key = 'vertical_dim_spec'
-      case (DEFERRED_VERTICAL_ALIGNMENT)
-         key = 'vertical_alignment'
-      case default
-         key = 'unknown'
-      end select
-   end function deferred_key
-
    ! Whether the spec holds a concrete value (or mirror request) of the
    ! characteristic a marker stands for.
    logical function holds_concrete_value(this, kind) result(concrete)
