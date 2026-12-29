@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
+  non-callback imports at realize-accepted time, matching legacy mode (#5671).
 - MAPL3G graph mode: a callback argument whose member is in different units than
   the contract states is now converted, through a private forward chain after
   the Handler's procedure and a put network before it. A member on another grid,
