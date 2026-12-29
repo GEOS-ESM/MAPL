@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Changes to implement `activate_all_imports` so that syandalone test cases that rely on `activate_all_imports: true` can allocated fields for unconnected import.
 - MAPL3G graph mode is now chosen per hierarchy. `mapl: graph_mode:` sets the
   default for every new hierarchy, a root component's own `graph_mode` key in
   its hconfig overrides it for that hierarchy, and a child that asks for a
