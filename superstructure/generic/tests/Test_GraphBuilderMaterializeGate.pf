@@ -3745,7 +3745,7 @@ contains
    end subroutine test_import_stays_created_without_activate_all_imports
 
    ! A connected import already gets its provider's Field; activate_all_imports
-   ! must not allocate a duplicate Field on the import node itself.
+   ! skips the connected import node while still allocating an unconnected one.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_activate_all_imports_skips_connected_import(this)
       class(ESMF_TestMethod), intent(inout) :: this
@@ -3754,10 +3754,10 @@ contains
       type(ComponentSpec), pointer :: spec
       type(ComponentGraph), pointer :: graph
       type(ESMF_GridComp) :: gc
-      type(VariableSpec) :: exp_spec, imp_spec
+      type(VariableSpec) :: exp_spec, imp_spec, unconn_spec
       type(ESMF_Grid) :: grid
       type(ESMF_Geom) :: geom
-      type(NodeId), pointer :: imp_id
+      type(NodeId), pointer :: imp_id, unconn_id
       integer :: status
       type(GraphBuilder) :: gb
 
@@ -3790,6 +3790,14 @@ contains
       imp_spec%geom = geom
       call spec%add_var_spec(imp_spec)
 
+      unconn_spec%state_intent = ESMF_STATEINTENT_IMPORT
+      unconn_spec%short_name = 'I_UNCONN'
+      unconn_spec%units = 'm'
+      unconn_spec%vertical_stagger = VERTICAL_STAGGER_NONE
+      unconn_spec%itemType = MAPL_STATEITEM_FIELD
+      unconn_spec%geom = geom
+      call spec%add_var_spec(unconn_spec)
+
       call spec%add_connection(SimpleConnection( &
            src_comp='<self>', src_name='E', src_intent=ESMF_STATEINTENT_EXPORT, &
            dst_comp='<self>', dst_name='I', dst_intent=ESMF_STATEINTENT_IMPORT))
@@ -3805,6 +3813,11 @@ contains
       imp_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'I'))
       @assertTrue(associated(imp_id))
       @assertTrue(field_extension_is_created(graph, imp_id))
+
+      unconn_id => graph%get_resource_index( &
+           item_key(ESMF_STATEINTENT_IMPORT, 'I_UNCONN'))
+      @assertTrue(associated(unconn_id))
+      @assertFalse(field_extension_is_created(graph, unconn_id))
 
       _UNUSED_DUMMY(this)
    end subroutine test_activate_all_imports_skips_connected_import
