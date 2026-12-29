@@ -7,6 +7,7 @@ module mapl_TimeVariance_mod
    use mapl_ShiftedCovarianceKernel_mod
    use mapl_WelfordCovarianceKernel_mod
    use MAPL
+   use mapl_StatisticsDeferred_mod
    use ESMF
 
    implicit none(type, external)
@@ -541,8 +542,7 @@ contains
       call MAPL_GridCompAddSpec(gridcomp, &
            ESMF_STATEINTENT_INTERNAL, 'counts_'//just_name, &
            fill_value=0.0, itemtype=item_type, &
-           ungridded_dims_deferred=.true., &
-           typekind_deferred=.true., _RC)
+           deferred=internal_deferred_set(), _RC)
 
       select case (algorithm)
       case (WELFORD)

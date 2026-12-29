@@ -28,6 +28,7 @@ contains
       integer, optional, intent(out) :: rc
 
       logical :: is_seq, file_found, is_map
+      type(MAPL_DeferredCharacteristics) :: export_deferred
       integer :: status, i, bracket_size
       character(len=:), allocatable :: sub_configs(:)
       type(ESMF_HConfig) :: sub_config, export_config, temp_config
@@ -45,6 +46,10 @@ contains
             call add_var_specs(gridcomp, sub_config, _RC)
          enddo
       end if
+
+      export_deferred = MAPL_DeferredCharacteristics([ &
+           MAPL_DEFERRED_UNGRIDDED_DIMS, MAPL_DEFERRED_VERTICAL_GRID, &
+           MAPL_DEFERRED_VERTICAL_STAGGER, MAPL_DEFERRED_VERTICAL_ALIGNMENT])
 
       if (ESMF_HConfigIsDefined(hconfig, keyString='Exports')) then
          export_config = ESMF_HConfigCreateAt(hconfig, keyString='Exports', _RC)
@@ -67,10 +72,7 @@ contains
                   bracket_size = get_bracket_size(item_type)
                   call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, short_name, &
                   itemType=item_type, bracket_size = bracket_size, fill_value=0.0, &
-                  ungridded_dims_deferred=.true., &
-                  vertical_grid_deferred=.true., &
-                  vertical_stagger_deferred=.true., &
-                  vertical_alignment_deferred=.true., &
+                  deferred=export_deferred, &
                   _RC)
                end if
             else
@@ -78,10 +80,7 @@ contains
                bracket_size = get_bracket_size(item_type)
                call MAPL_GridCompAddSpec(gridcomp, ESMF_STATEINTENT_EXPORT, short_name, &
                itemType=item_type, bracket_size = bracket_size, fill_value=0.0, &
-               ungridded_dims_deferred=.true., &
-               vertical_grid_deferred=.true., &
-               vertical_stagger_deferred=.true., &
-               vertical_alignment_deferred=.true., &
+               deferred=export_deferred, &
                _RC)
             end if
          enddo

@@ -1,0 +1,90 @@
+#include "MAPL_TestErr.h"
+
+! The deferred-characteristics set: construction, marking, queries.
+module Test_DeferredCharacteristics
+   use pfunit
+   use mapl_DeferredCharacteristics_mod
+   implicit none(type, external)
+
+contains
+
+   @test
+   subroutine test_default_is_empty()
+      type(DeferredCharacteristics) :: set
+      integer :: kind
+
+      @assertTrue(set%is_empty())
+      do kind = 1, NUM_DEFERRED_KINDS
+         @assertFalse(set%is_deferred(kind))
+      end do
+   end subroutine test_default_is_empty
+
+   @test
+   subroutine test_mark_sets_only_that_kind()
+      type(DeferredCharacteristics) :: set
+
+      call set%mark(DEFERRED_VERTICAL_GRID)
+      @assertFalse(set%is_empty())
+      @assertTrue(set%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(set%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(set%is_deferred(DEFERRED_TYPEKIND))
+      @assertFalse(set%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(set%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
+   end subroutine test_mark_sets_only_that_kind
+
+   @test
+   subroutine test_mark_is_idempotent()
+      type(DeferredCharacteristics) :: set
+
+      call set%mark(DEFERRED_TYPEKIND)
+      call set%mark(DEFERRED_TYPEKIND)
+      @assertTrue(set%is_deferred(DEFERRED_TYPEKIND))
+      @assertFalse(set%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+   end subroutine test_mark_is_idempotent
+
+   @test
+   subroutine test_constructor_from_kinds()
+      type(DeferredCharacteristics) :: set
+
+      set = DeferredCharacteristics([DEFERRED_UNGRIDDED_DIMS, DEFERRED_TYPEKIND])
+      @assertTrue(set%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(set%is_deferred(DEFERRED_TYPEKIND))
+      @assertFalse(set%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(set%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(set%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
+   end subroutine test_constructor_from_kinds
+
+   @test
+   subroutine test_constructor_from_empty_array_is_empty()
+      type(DeferredCharacteristics) :: set
+      integer :: none(0)
+
+      set = DeferredCharacteristics(none)
+      @assertTrue(set%is_empty())
+   end subroutine test_constructor_from_empty_array_is_empty
+
+   @test
+   subroutine test_every_kind_is_distinct()
+      type(DeferredCharacteristics) :: set
+      integer :: kind, other
+
+      do kind = 1, NUM_DEFERRED_KINDS
+         set = DeferredCharacteristics([kind])
+         do other = 1, NUM_DEFERRED_KINDS
+            @assertEqual(kind == other, set%is_deferred(other))
+         end do
+      end do
+   end subroutine test_every_kind_is_distinct
+
+   @test
+   subroutine test_out_of_range_kind_is_ignored()
+      type(DeferredCharacteristics) :: set
+
+      call set%mark(0)
+      call set%mark(NUM_DEFERRED_KINDS + 1)
+      @assertTrue(set%is_empty())
+      @assertFalse(set%is_deferred(0))
+      @assertFalse(set%is_deferred(NUM_DEFERRED_KINDS + 1))
+   end subroutine test_out_of_range_kind_is_ignored
+
+end module Test_DeferredCharacteristics

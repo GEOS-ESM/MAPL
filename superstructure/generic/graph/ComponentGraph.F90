@@ -51,7 +51,8 @@ module mapl_ComponentGraph_mod
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
-   use mapl_NodeIdSet_mod
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
+        operator(/=)
    use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet, DependencyNetworkIdSetIterator, operator(/=)
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, PortIdNodeIdMapIterator, operator(/=)
    use mapl_PortIdStringMap_mod, only: PortIdStringMap
@@ -142,6 +143,7 @@ module mapl_ComponentGraph_mod
       procedure :: get_reuse_entry => graph_get_reuse_entry
       ! -- full-graph enumeration (for exporters / full-graph walks) --------
       procedure :: get_node_ids => graph_get_node_ids
+      procedure :: get_node_count => graph_get_node_count
       procedure :: get_network_ids => graph_get_network_ids
       ! -- demand-driven update (implemented by HierarchyGraph) --
       procedure :: update => graph_update_item
@@ -751,7 +753,6 @@ contains
       type(DependencyNetworkIdSetIterator) :: net_iter
       type(DependencyNetworkId) :: net_id
       type(HierarchyResources), pointer :: resources
-      type(DependencyNetwork), pointer :: network
       integer :: status
 
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: validate called after finalize')
@@ -761,9 +762,7 @@ contains
       do while (net_iter /= this%own_network_ids%ftn_end())
          call net_iter%next()
          net_id = net_iter%of()
-         network => this%get_network(net_id)
-         _ASSERT(associated(network), 'ComponentGraph: validate - owned DependencyNetworkId not found')
-         call resources%graph%validate_network(network, _RC)
+         call resources%graph%validate_network(net_id, _RC)
       end do
 
       _RETURN(_SUCCESS)
@@ -858,6 +857,15 @@ contains
       ids = this%own_node_ids
    end function graph_get_node_ids
 
+   ! Number of nodes this instance registered, without copying the id set.
+   integer function graph_get_node_count(this) result(n)
+      class(ComponentGraph), intent(in) :: this
+
+      n = 0
+      if (this%is_finalized()) return
+      n = int(this%own_node_ids%size())
+   end function graph_get_node_count
+
    ! The forward network plus the write-back networks this instance created.
    function graph_get_network_ids(this) result(ids)
       class(ComponentGraph), target, intent(in) :: this
@@ -870,11 +878,12 @@ contains
 
    ! -- demand-driven update ------------------------------------------------
 
-   ! The walk is HierarchyGraph%update; it follows the hierarchy's forward
-   ! network only, so the result does not depend on which graph asks.
-   subroutine graph_update_item(this, node_id, rc)
+   ! Delegates to HierarchyGraph%update, which follows the forward network
+   ! unless network_id names another; ownership is not checked.
+   subroutine graph_update_item(this, node_id, network_id, rc)
       class(ComponentGraph), target, intent(in) :: this
       type(NodeId), intent(in) :: node_id
+      type(DependencyNetworkId), optional, intent(in) :: network_id
       integer, optional, intent(out) :: rc
 
       type(HierarchyResources), pointer :: resources
@@ -882,7 +891,7 @@ contains
       _ASSERT(.not. this%is_finalized(), 'ComponentGraph: update called after finalize')
       resources => get_hierarchy_resources(this%hierarchy_id)
       ! rc passes straight through so a failure raises one exception, not two
-      call resources%graph%update(node_id, rc=rc)
+      call resources%graph%update(node_id, rc=rc, network_id=network_id)
    end subroutine graph_update_item
 
 end module mapl_ComponentGraph_mod

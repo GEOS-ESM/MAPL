@@ -36,6 +36,7 @@ module Test_GraphBuilderMaterializeGate
    use mapl_ChildSpec_mod, only: ChildSpec
    use mapl_ComponentSpec_mod, only: ComponentSpec
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_DeferredCharacteristics_mod
    use mapl_RestartModes_mod, only: RestartMode, RESTART_REQUIRED, RESTART_SKIP, operator(==)
    use mapl_field_api, only: MAPL_FieldGet, MAPL_FieldSet
    use mapl_enums_api, only: MAPL_StateItemAllocation, operator(==)
@@ -3433,7 +3434,7 @@ contains
       var_spec%units = 'm'
       var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
       var_spec%ungridded_dims = declared
-      var_spec%ungridded_dims_deferred = deferred
+      if (deferred) call var_spec%deferred%mark(DEFERRED_UNGRIDDED_DIMS)
       if (provider_kind == PROVIDER_BUNDLE) then
          var_spec%itemType = MAPL_STATEITEM_BRACKET
       else
@@ -3580,7 +3581,7 @@ contains
       var_spec%short_name = 'E'
       var_spec%units = 'm'
       var_spec%vertical_stagger = VERTICAL_STAGGER_NONE
-      var_spec%typekind_deferred = .true.
+      call var_spec%deferred%mark(DEFERRED_TYPEKIND)
       if (provider_kind == PROVIDER_BUNDLE) then
          var_spec%itemType = MAPL_STATEITEM_BRACKET
       else
@@ -3896,7 +3897,7 @@ contains
       var_spec%state_intent = item_intent
       var_spec%short_name = 'E'
       var_spec%units = 'm'
-      var_spec%vertical_stagger_deferred = marked
+      if (marked) call var_spec%deferred%mark(DEFERRED_VERTICAL_STAGGER)
       if (.not. marked) var_spec%vertical_stagger = declared
       if (provider_kind == PROVIDER_BUNDLE) then
          var_spec%itemType = MAPL_STATEITEM_BRACKET
@@ -4041,9 +4042,9 @@ contains
       var_spec%state_intent = item_intent
       var_spec%short_name = 'E'
       var_spec%units = 'm'
-      var_spec%vertical_stagger_deferred = .true.
-      var_spec%vertical_grid_deferred = .true.
-      var_spec%vertical_alignment_deferred = .true.
+      call var_spec%deferred%mark(DEFERRED_VERTICAL_STAGGER)
+      call var_spec%deferred%mark(DEFERRED_VERTICAL_GRID)
+      call var_spec%deferred%mark(DEFERRED_VERTICAL_ALIGNMENT)
       if (provider_kind == PROVIDER_BUNDLE) then
          var_spec%itemType = MAPL_STATEITEM_BRACKET
       else

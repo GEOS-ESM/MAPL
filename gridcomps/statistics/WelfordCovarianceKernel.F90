@@ -4,6 +4,7 @@ module mapl_WelfordCovarianceKernel_mod
 
    use mapl_AbstractCovarianceKernel_mod
    use MAPL
+   use mapl_StatisticsDeferred_mod
    use ESMF
 
    implicit none(type, external)
@@ -62,18 +63,15 @@ contains
       call MAPL_GridCompAddSpec(gridcomp, &
            ESMF_STATEINTENT_INTERNAL, 'mux_'//name, &
            fill_value=0.0, itemtype=item_type, &
-           ungridded_dims_deferred=.true., &
-           typekind_deferred=.true., _RC)
+           deferred=internal_deferred_set(), _RC)
       call MAPL_GridCompAddSpec(gridcomp, &
            ESMF_STATEINTENT_INTERNAL, 'muy_'//name, &
            fill_value=0.0, itemtype=item_type, &
-           ungridded_dims_deferred=.true., &
-           typekind_deferred=.true., _RC)
+           deferred=internal_deferred_set(), _RC)
       call MAPL_GridCompAddSpec(gridcomp, &
            ESMF_STATEINTENT_INTERNAL, 'c_'//name, &
            fill_value=0.0, itemtype=item_type, &
-           ungridded_dims_deferred=.true., &
-           typekind_deferred=.true., _RC)
+           deferred=internal_deferred_set(), _RC)
 
       _UNUSED_DUMMY(this)
       _RETURN(_SUCCESS)

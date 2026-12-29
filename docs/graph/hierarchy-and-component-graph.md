@@ -133,21 +133,20 @@ re-add is a no-op.
 
 Implemented on `HierarchyGraph` in the submodule
 `HierarchyGraph_DemandDrivenUpdate.F90` (split out purely for file
-size); `ComponentGraph%update` forwards to it. `update(node_id, rc)`:
-"ensure this node's value is current." It always walks the hierarchy's
-forward network (`hgraph_update_item` reads the forward network id);
-the internal helpers take
-the network id as an argument, the public call does not. Dispatches on
-dynamic node kind:
+size); `ComponentGraph%update` forwards to it.
+`update(node_id, network_id, rc)`: "ensure this node's value is current."
+It walks exactly one network: the hierarchy's forward network, unless
+`network_id` names another (see "Put networks and in-place inputs" in
+`dependency-network.md`). Dispatches on dynamic node kind:
 
 - **`StateItemNode`**: find its sole predecessor (producer) in the
-  forward network. Zero predecessors ⇒ externally supplied, nothing to do.
+  walked network. Zero predecessors ⇒ externally supplied, nothing to do.
   More than one is a defensive assert (validation should already
   forbid it). If the predecessor is a `TransformGraphNode`, recurse
   into it.
 - **`TransformGraphNode`**: recursively update every predecessor first,
-  then assemble the current declared-input revision snapshot via the
-  port-binding table, ask the transform whether it needs to execute,
+  then assemble the current revision snapshot of the declared inputs that
+  have an edge, via the port-binding table, ask the transform whether it needs to execute,
   execute if so, advance every declared output's revision together,
   record the new baseline.
 - **any other kind** (notably `MethodGraphNode`): explicit `class

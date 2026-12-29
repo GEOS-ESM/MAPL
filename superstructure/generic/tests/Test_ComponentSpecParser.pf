@@ -14,6 +14,7 @@ module Test_ComponentSpecParser
    use mapl_ChildSpec_mod
    use mapl_ChildSpecMap_mod
    use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_DeferredCharacteristics_mod
    use mapl_UngriddedDims_mod, only: operator(==)
    use mapl_QuantityType_mod, only: QUANTITY_UNKNOWN, QUANTITY_TEMPERATURE, &
         QUANTITY_MIXING_RATIO, operator(==)
@@ -340,40 +341,40 @@ contains
 
       var_spec => var_specs%of(1)
       @assertEqual('U', var_spec%short_name)
-      @assertTrue(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       @assertEqual(0, var_spec%ungridded_dims%get_num_ungridded())
 
       var_spec => var_specs%of(2)
       @assertEqual('G', var_spec%short_name)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertTrue(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       @assertFalse(allocated(var_spec%vertical_grid))
 
       var_spec => var_specs%of(3)
       @assertEqual('S', var_spec%short_name)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertTrue(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       var_spec => var_specs%of(4)
       @assertEqual('A', var_spec%short_name)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       @assertFalse(allocated(var_spec%vertical_alignment))
 
       var_spec => var_specs%of(5)
-      @assertFalse(var_spec%ungridded_dims_deferred)
-      @assertFalse(var_spec%vertical_grid_deferred)
-      @assertFalse(var_spec%vertical_stagger_deferred)
-      @assertFalse(var_spec%vertical_alignment_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
 
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_deferred_keys
@@ -398,10 +399,10 @@ contains
       marked => var_specs%of(1)
       plain => var_specs%of(2)
 
-      @assertTrue(marked%ungridded_dims_deferred)
-      @assertTrue(marked%vertical_stagger_deferred)
-      @assertTrue(marked%vertical_alignment_deferred)
-      @assertTrue(marked%vertical_grid_deferred)
+      @assertTrue(marked%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(marked%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(marked%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
+      @assertTrue(marked%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
 
       @assertTrue(marked%ungridded_dims == plain%ungridded_dims)
       @assertEqual(allocated(plain%vertical_stagger), &
@@ -430,7 +431,7 @@ contains
            'U: {typekind: R4, ungridded_dims: [{extent: 3}]}}}}', _RC)
       call parse_var_specs(config, registry, 'TEST', var_specs, _RC)
       var_spec => var_specs%of(1)
-      @assertFalse(var_spec%ungridded_dims_deferred)
+      @assertFalse(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
       @assertEqual(1, var_spec%ungridded_dims%get_num_ungridded())
 
       call ESMF_HConfigDestroy(config, _RC)
@@ -493,10 +494,10 @@ contains
       @assertEqual(0, status)
       @assertEqual(1, var_specs%size())
       var_spec => var_specs%of(1)
-      @assertTrue(var_spec%ungridded_dims_deferred)
-      @assertTrue(var_spec%vertical_grid_deferred)
-      @assertTrue(var_spec%vertical_stagger_deferred)
-      @assertTrue(var_spec%vertical_alignment_deferred)
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_UNGRIDDED_DIMS))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_GRID))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_STAGGER))
+      @assertTrue(var_spec%deferred%is_deferred(DEFERRED_VERTICAL_ALIGNMENT))
       call ESMF_HConfigDestroy(config, _RC)
    end subroutine test_parse_var_specs_accepts_deferred_on_internal
 

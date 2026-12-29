@@ -17,7 +17,7 @@ Kind constant: `TYPE_KIND_…`
 
 Real: `TypeKindConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization)
 
-Overrides `harvest`, `wants_harvest` and `resolve_deferred`. Only an entry marked `typekind_deferred` (a plain export or an internal) is `DEFERRED`; it takes the typekind its component recorded on its Field or FieldBundle Info (`CharacteristicDefaults` has/get/set `type_kind`; R4, R8, I4, I8 or LOGICAL), and an unrecorded typekind reads back as the mirror sentinel, so the entry stays `DEFERRED` for freeze to report. A declared typekind (the R4 default included) is never harvested. The statistics components mark their `sum_`, `counts_` and similar internals and their exports this way, because they set the typekind themselves from the input in their own realize phase.
+Overrides `harvest`, `wants_harvest` and `resolve_deferred`. Only an entry marked `DEFERRED_TYPEKIND` (a plain export or an internal) is `DEFERRED`; it takes the typekind its component recorded on its Field or FieldBundle Info (`CharacteristicDefaults` has/get/set `type_kind`; R4, R8, I4, I8 or LOGICAL), and an unrecorded typekind reads back as the mirror sentinel, so the entry stays `DEFERRED` for freeze to report. A declared typekind (the R4 default included) is never harvested. The statistics components mark their `sum_`, `counts_` and similar internals and their exports this way, because they set the typekind themselves from the input in their own realize phase.
 
 #### `ItemShape`
 
@@ -65,7 +65,7 @@ Incompatible — legacy rejects every mismatch of two non-mirror values, so a de
 
 Kind constant: `UNGRIDDED_DIMS_…`
 
-Overrides `harvest`, `wants_harvest` and `resolve_deferred`. A `SPECIFIED` entry that holds no dims takes the dims a provider recorded on its Field or FieldBundle Info (read as non-mirror, non-empty; `CharacteristicDefaults` has/get/set `ungridded_dims`). Declared dims are kept, and a `MIRRORED` entry takes nothing. Empty counts as undeclared, so legacy's `update_from_payload` conflict (declared one value, provider another; the payload wins) is not reproduced: the declared value wins. TypeKind has its own read-back, below.
+Overrides `harvest`, `wants_harvest` and `resolve_deferred`. Only a `DELEGATED` (provider-waiting) entry—created by the explicit `DEFERRED_UNGRIDDED_DIMS` marker—takes the dims a provider recorded on its Field or FieldBundle Info (including recorded empty dims; `CharacteristicDefaults` has/get/set `ungridded_dims`). A `SPECIFIED` entry keeps its declaration and records a mismatch if the provider disagrees, and a `MIRRORED` entry takes nothing. Legacy's `update_from_payload` conflict (declared one value, provider another; the payload wins) is therefore not reproduced: the declared value wins. TypeKind has its own read-back, above.
 
 #### `QuantityType`
 

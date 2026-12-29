@@ -17,7 +17,8 @@
 module Test_ExtensionResolution
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_HierarchyId_mod, only: HierarchyId
-   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy
+   use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, &
+        release_hierarchy
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -36,7 +37,8 @@ module Test_ExtensionResolution
    use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain
    ! ITEM_SHAPE_CHARACTERISTIC_KIND walked by this same, uniform
    ! find_mismatched_characteristics/build_chain machinery.
-   use mapl_StateItemCharacteristicKind_mod, only: ITEM_SHAPE_CHARACTERISTIC_KIND
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        ITEM_SHAPE_CHARACTERISTIC_KIND, LONG_NAME_CHARACTERISTIC_KIND
    use mapl_StateItemCharacteristicKind_mod, only: HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND
    use mapl_HorizontalDimsSpecCharacteristic_mod, only: HorizontalDimsSpecCharacteristic
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE
@@ -49,9 +51,11 @@ module Test_ExtensionResolution
    use mapl_HorizontalBundleRegridTransform_mod, only: HorizontalBundleRegridTransform
    use mapl_BracketTimeInterpolationTransform_mod, only: BracketTimeInterpolationTransform
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
-   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
-   use StateItemTestSupport_mod, only: make_latlon_geom
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
+   use StateItemTestSupport_mod, only: make_latlon_geom, make_test_field
    use ESMF, only: ESMF_Geom, ESMF_REGRIDMETHOD_CONSERVE
+   use ESMF, only: ESMF_Field, ESMF_FieldGet, ESMF_FieldDestroy, &
+        ESMF_KIND_R4, ESMF_STATEITEM_FIELD
    use ESMF, only: ESMF_REGRIDMETHOD_PATCH
    use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
@@ -62,7 +66,7 @@ module Test_ExtensionResolution
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET
    use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELDBUNDLE, MAPL_STATEITEM_VECTOR, &
         MAPL_STATEITEM_VECTORBRACKET, MAPL_STATEITEM_UNKNOWN
-   use ESMF, only: ESMF_StateItem_Flag, operator(==)
+   use ESMF, only: ESMF_StateItem_Flag, operator(==), operator(/=)
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED
    use ESMF, only: ESMF_HConfig, ESMF_HConfigCreate, ESMF_HConfigDestroy
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config, &
@@ -113,6 +117,20 @@ module Test_ExtensionResolution
       module procedure new_FakeCharacteristic
    end interface FakeCharacteristic
 
+   ! A kind no other test here uses, so a chain can have two ordinary steps.
+   type(StateItemCharacteristicKind), parameter :: OTHER_KIND = &
+        LONG_NAME_CHARACTERISTIC_KIND
+
+   type, extends(FakeCharacteristic) :: FakeCharacteristicB
+   contains
+      procedure, nopass :: get_kind => fake_b_get_kind
+      procedure :: covered_kinds => fake_b_covered_kinds
+   end type FakeCharacteristicB
+
+   interface FakeCharacteristicB
+      module procedure new_FakeCharacteristicB
+   end interface FakeCharacteristicB
+
 contains
 
    function new_FakeCharacteristic(value, covers_units, omits_own_kind) &
@@ -129,6 +147,32 @@ contains
       end if
       call characteristic%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
    end function new_FakeCharacteristic
+
+   function new_FakeCharacteristicB(value) result(characteristic)
+      character(*), intent(in) :: value
+      type(FakeCharacteristicB) :: characteristic
+
+      characteristic%value = value
+      call characteristic%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
+   end function new_FakeCharacteristicB
+
+   function fake_b_get_kind() result(kind)
+      type(StateItemCharacteristicKind) :: kind
+
+      kind = OTHER_KIND
+   end function fake_b_get_kind
+
+   function fake_b_covered_kinds(this, tip, goal) result(kinds)
+      class(FakeCharacteristicB), intent(in) :: this
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      type(StateItemCharacteristicMap), target, intent(in) :: goal
+      type(StateItemCharacteristicKind), allocatable :: kinds(:)
+
+      kinds = [OTHER_KIND]
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(tip)
+      _UNUSED_DUMMY(goal)
+   end function fake_b_covered_kinds
 
    function fake_get_kind() result(kind)
       type(StateItemCharacteristicKind) :: kind
@@ -195,7 +239,33 @@ contains
       type(PortNameGraphStateItemMap), intent(in) :: outputs
       integer, intent(out) :: rc
 
+      type(GraphStateItem), pointer :: item
+      type(ESMF_Field) :: field
+      real(ESMF_KIND_R4), pointer :: values(:,:), read_values(:,:)
+      real(ESMF_KIND_R4) :: base
+      integer :: status
+
+      ! Writes 10 plus the input's value into a realized output Field; an
+      ! unrealized item has nothing to read or write.
       rc = 0
+      item => outputs%at('destination_field')
+      if (.not. associated(item)) return
+      if (item%itemType() /= ESMF_STATEITEM_FIELD) return
+      base = 10.0
+      item => inputs%at('source_field')
+      if (associated(item)) then
+         if (item%itemType() == ESMF_STATEITEM_FIELD) then
+            field = item%get_field(rc=status)
+            call ESMF_FieldGet(field, farrayPtr=read_values, rc=status)
+            if (status == 0) base = base + read_values(1,1)
+         end if
+      end if
+      item => outputs%at('destination_field')
+      field = item%get_field(rc=status)
+      if (status /= 0) return
+      call ESMF_FieldGet(field, farrayPtr=values, rc=status)
+      if (status == 0) values = base
+      _UNUSED_DUMMY(this)
    end subroutine fake_compute
 
    ! -- mismatch detection ---------------------------------------------
@@ -267,8 +337,9 @@ contains
       call import_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, PhysicalUnitsCharacteristic('km'))
       mismatched = find_mismatched_characteristics(export_map, import_map)
 
-      call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
-           mismatched, final_id, intermediate_ids, unsupported, rc=status)
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
 
       @assertEqual(0, status)
       @assertEqual('', unsupported)
@@ -308,8 +379,9 @@ contains
       mismatched = find_mismatched_characteristics(export_map, import_map)
       @assertEqual(2, size(mismatched))
 
-      call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
-           mismatched, final_id, intermediate_ids, unsupported, rc=status)
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
 
       @assertEqual(0, status)
       @assertEqual('', unsupported)
@@ -369,8 +441,9 @@ contains
 
       ! Grid ids only, no VerticalGrid held: no level values to regrid
       ! between, so the step is unsupported.
-      call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
-           mismatched, final_id, intermediate_ids, unsupported, rc=status)
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
 
       @assertEqual(0, status)
       @assertEqual('VERTICAL_GRID', unsupported)
@@ -455,8 +528,9 @@ contains
            HorizontalDimsSpecCharacteristic(HORIZONTAL_DIMS_GEOM))
       mismatched = find_mismatched_characteristics(export_map, import_map)
 
-      call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
-           mismatched, final_id, intermediate_ids, unsupported, rc=status)
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
 
       @assertEqual(0, status)
       @assertEqual('HORIZONTAL_DIMS_SPEC', unsupported)
@@ -800,8 +874,9 @@ contains
       @assertEqual(1, size(mismatched))
       @assertTrue(mismatched(1) == ITEM_SHAPE_CHARACTERISTIC_KIND)
 
-      call find_or_build_extension_chain(graph, net_id, export_id, export_map, import_map, &
-           mismatched, final_id, intermediate_ids, unsupported, rc=status)
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
 
       @assertEqual(0, status)
       @assertEqual('', unsupported)
@@ -1858,6 +1933,357 @@ contains
       @assertTrue(is_flip)
       @assertTrue(is_vector)
    end subroutine test_vector_orientation_mismatch_builds_bundle_flip_chain
+
+   ! -- private chains and chains ending on an existing item ---------------
+
+   ! Neither direction of sharing: a private chain is not found by a later
+   ! consumer, and does not pick up a chain already built.
+   @test
+   subroutine test_private_chain_is_never_shared()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id
+      type(NodeId) :: private1, shared1, private2, shared2
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      integer :: status
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      mismatched = [MOCK_CHARACTERISTIC_KIND]
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, private1, intermediate_ids, &
+           unsupported, rc=status, private_chain=.true.)
+      @assertEqual(0, status)
+      @assertEqual(1, size(intermediate_ids))
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, shared1, intermediate_ids, &
+           unsupported, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(1, size(intermediate_ids))
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, private2, intermediate_ids, &
+           unsupported, rc=status, private_chain=.true.)
+      @assertEqual(0, status)
+      @assertEqual(1, size(intermediate_ids))
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, shared2, intermediate_ids, &
+           unsupported, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, size(intermediate_ids))
+
+      @assertTrue(shared1 == shared2)
+      @assertFalse(private1 == shared1)
+      @assertFalse(private2 == shared1)
+      @assertFalse(private1 == private2)
+   end subroutine test_private_chain_is_never_shared
+
+   ! The one node that feeds item_id in network_id, or a failed assert.
+   function find_producer(graph, network_id, item_id) result(producer)
+      type(ComponentGraph), target, intent(in) :: graph
+      type(DependencyNetworkId), intent(in) :: network_id
+      type(NodeId), intent(in) :: item_id
+      type(NodeId) :: producer
+
+      type(DependencyNetwork), pointer :: network
+      type(NodeId), pointer :: found
+
+      network => graph%get_network(network_id)
+      @assertEqual(1, network%predecessor_count(item_id))
+      found => network%get_sole_predecessor(item_id)
+      @assertTrue(associated(found))
+      producer = found
+   end function find_producer
+
+   ! Two steps in a put network: one new item, then the existing target,
+   ! which also has a forward producer.
+   @test
+   subroutine test_chain_ends_on_existing_item()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: forward_id, put_id
+      type(DependencyNetwork), pointer :: network
+      type(NodeId) :: source_id, target_id, forward_source_id, final_id
+      type(NodeId) :: last_step, first_step
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      integer :: status
+
+      graph = ComponentGraph()
+      forward_id = graph%get_forward_network_id()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      call add_plain_item(graph, source_id)
+      call add_plain_item(graph, target_id)
+      call add_plain_item(graph, forward_source_id)
+      call graph%add_dependency(forward_id, forward_source_id, target_id, &
+           rc=status)
+      @assertEqual(0, status)
+      call export_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('m'))
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
+      call import_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('km'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      @assertEqual(2, size(mismatched))
+
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status, target_node_id=target_id)
+
+      @assertEqual(0, status)
+      @assertEqual('', unsupported)
+      @assertTrue(final_id == target_id)
+      ! The target is not listed: it needs no materialization.
+      @assertEqual(1, size(intermediate_ids))
+      @assertFalse(intermediate_ids(1) == target_id)
+      ! source -> step -> intermediate -> step -> target
+      network => graph%get_network(put_id)
+      last_step = find_producer(graph, put_id, target_id)
+      @assertTrue(network%contains_dependency(intermediate_ids(1), last_step))
+      first_step = find_producer(graph, put_id, intermediate_ids(1))
+      @assertTrue(network%contains_dependency(source_id, first_step))
+      @assertFalse(first_step == last_step)
+      call graph%freeze(rc=status)
+      @assertEqual(0, status)
+      call graph%freeze_forward_network(rc=status)
+      @assertEqual(0, status)
+   end subroutine test_chain_ends_on_existing_item
+
+   ! One step covers every mismatched kind, so it is also the final step.
+   @test
+   subroutine test_covering_step_can_be_the_final_step()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(DependencyNetwork), pointer :: network
+      type(NodeId) :: source_id, target_id, final_id, step
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      integer :: status
+
+      graph = ComponentGraph()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      call add_plain_item(graph, source_id)
+      call add_plain_item(graph, target_id)
+      call export_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('m'))
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeCharacteristic('a', covers_units=.true.))
+      call import_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('km'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      mismatched = [MOCK_CHARACTERISTIC_KIND, &
+           PHYSICAL_UNITS_CHARACTERISTIC_KIND]
+
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status, target_node_id=target_id)
+
+      @assertEqual(0, status)
+      @assertTrue(final_id == target_id)
+      @assertEqual(0, size(intermediate_ids))
+      network => graph%get_network(put_id)
+      step = find_producer(graph, put_id, target_id)
+      @assertTrue(network%contains_dependency(source_id, step))
+   end subroutine test_covering_step_can_be_the_final_step
+
+   ! A two-step chain whose target is a real item of a sibling graph: the
+   ! pull writes the target's own Field and leaves its handle and descriptor.
+   @test
+   subroutine test_two_step_chain_fills_sibling_target()
+      type(HierarchyId) :: hierarchy_id
+      type(ComponentGraph), target :: invoker, owner
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: source_id, target_id, final_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      class(StateItemCharacteristic), allocatable :: kept
+      class(GraphNode), pointer :: node
+      type(StateItemNode) :: target_node
+      type(StateItemDescriptor), pointer :: descriptor
+      type(GraphStateItem) :: payload, middle_payload
+      type(NodeRevision) :: revision
+      type(ESMF_Field) :: field, field_after, middle_field
+      real(ESMF_KIND_R4), pointer :: before(:,:), after(:,:)
+      integer :: status
+
+      hierarchy_id = request_new_hierarchy()
+      invoker = ComponentGraph(hierarchy_id)
+      owner = ComponentGraph(hierarchy_id)
+      put_id = invoker%create_network(rc=status)
+      @assertEqual(0, status)
+      call add_plain_item(invoker, source_id)
+
+      field = make_test_field('target', rc=status)
+      @assertEqual(0, status)
+      call payload%set(field, rc=status)
+      @assertEqual(0, status)
+      target_id = owner%next_node_id(rc=status)
+      target_node = StateItemNode(target_id, payload, revision)
+      descriptor => target_node%get_descriptor()
+      call descriptor%set_characteristic(MOCK_CHARACTERISTIC_KIND, &
+           FakeCharacteristic('target'), rc=status)
+      @assertEqual(0, status)
+      call owner%register_node(target_node, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldGet(field, farrayPtr=before, rc=status)
+      @assertEqual(0, status)
+      before = 0.0
+
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
+      call export_map%insert(OTHER_KIND, FakeCharacteristicB('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      call import_map%insert(OTHER_KIND, FakeCharacteristicB('b'))
+      mismatched = [MOCK_CHARACTERISTIC_KIND, OTHER_KIND]
+      call find_or_build_extension_chain(invoker, put_id, source_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status, target_node_id=target_id)
+      @assertEqual(0, status)
+      @assertEqual(1, size(intermediate_ids))
+      ! Realize the intermediate: the second step reads what the first wrote.
+      middle_field = make_test_field('middle', rc=status)
+      @assertEqual(0, status)
+      call middle_payload%set(middle_field, rc=status)
+      @assertEqual(0, status)
+      node => invoker%get_node(intermediate_ids(1))
+      status = -1
+      select type (node)
+      class is (StateItemNode)
+         call node%set_payload(middle_payload)
+         status = 0
+      end select
+      @assertEqual(0, status)
+      call invoker%freeze(rc=status)
+      @assertEqual(0, status)
+
+      call invoker%update(target_id, rc=status, network_id=put_id)
+      @assertEqual(0, status)
+
+      node => owner%get_node(target_id)
+      status = -1
+      select type (node)
+      class is (StateItemNode)
+         payload = node%get_payload()
+         field_after = payload%get_field(rc=status)
+         descriptor => node%get_descriptor()
+      end select
+      @assertEqual(0, status)
+      call ESMF_FieldGet(field_after, farrayPtr=after, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(associated(before, after))
+      ! 10 from the first step, plus 10 from the second.
+      @assertEqual(20.0, after(1,1))
+      call descriptor%get_characteristic(MOCK_CHARACTERISTIC_KIND, kept, &
+           rc=status)
+      @assertEqual(0, status)
+      @assertEqual('mock=target', kept%get_signature())
+
+      call ESMF_FieldDestroy(field, rc=status)
+      @assertEqual(0, status)
+      call ESMF_FieldDestroy(middle_field, rc=status)
+      @assertEqual(0, status)
+      call release_hierarchy(hierarchy_id, rc=status)
+      @assertEqual(0, status)
+   end subroutine test_two_step_chain_fills_sibling_target
+
+   ! A bad target is refused before any node or edge is added.
+   @test
+   subroutine test_bad_chain_targets_leave_the_graph_unchanged()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(DependencyNetwork), pointer :: network
+      type(NodeId) :: source_id, item_id, missing_id, step_id, final_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(TransformGraphNode) :: step_node
+      type(FakeCompute) :: strategy
+      integer :: status, n_before
+
+      graph = ComponentGraph()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      call add_plain_item(graph, source_id)
+      call add_plain_item(graph, item_id)
+      step_id = graph%next_node_id(rc=status)
+      step_node = TransformGraphNode(step_id, strategy)
+      call graph%register_node(step_node, rc=status)
+      @assertEqual(0, status)
+      missing_id = graph%next_node_id(rc=status)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      network => graph%get_network(put_id)
+      n_before = graph%get_node_count()
+
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, [MOCK_CHARACTERISTIC_KIND], final_id, &
+           intermediate_ids, unsupported, rc=status, target_node_id=missing_id)
+      @assertTrue(status /= 0)
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, [MOCK_CHARACTERISTIC_KIND], final_id, &
+           intermediate_ids, unsupported, rc=status, target_node_id=step_id)
+      @assertTrue(status /= 0)
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, [MOCK_CHARACTERISTIC_KIND], final_id, &
+           intermediate_ids, unsupported, rc=status, target_node_id=source_id)
+      @assertTrue(status /= 0)
+
+      @assertEqual(n_before, graph%get_node_count())
+      @assertFalse(network%has_successors(source_id))
+      @assertFalse(network%has_predecessors(item_id))
+   end subroutine test_bad_chain_targets_leave_the_graph_unchanged
+
+   ! With nothing to convert no step would write the target.
+   @test
+   subroutine test_chain_with_target_needs_a_step()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: put_id
+      type(NodeId) :: source_id, target_id, final_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind) :: none(0)
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      integer :: status
+
+      graph = ComponentGraph()
+      put_id = graph%create_network(rc=status)
+      @assertEqual(0, status)
+      call add_plain_item(graph, source_id)
+      call add_plain_item(graph, target_id)
+
+      call find_or_build_extension_chain(graph, put_id, source_id, &
+           export_map, import_map, none, final_id, intermediate_ids, &
+           unsupported, rc=status, target_node_id=target_id)
+      @assertTrue(status /= 0)
+   end subroutine test_chain_with_target_needs_a_step
+
+   subroutine add_plain_item(graph, id)
+      type(ComponentGraph), intent(inout) :: graph
+      type(NodeId), intent(out) :: id
+
+      type(StateItemNode) :: node
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      integer :: status
+
+      id = graph%next_node_id(rc=status)
+      node = StateItemNode(id, payload, revision)
+      call graph%register_node(node, rc=status)
+      @assertEqual(0, status)
+   end subroutine add_plain_item
 
    subroutine insert_fixed_grid(map, id, levels)
       type(StateItemCharacteristicMap), intent(inout) :: map

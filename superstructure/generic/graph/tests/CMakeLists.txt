@@ -35,6 +35,7 @@ set(test_srcs
   Test_ComponentGraph.pf
   Test_RegisterNodeCopy.pf
   Test_ForwardNetwork.pf
+  Test_PutNetwork.pf
   Test_HierarchyRegistry.pf
   Test_ComponentGraph_Enumeration.pf
   Test_TransformGraphNode.pf

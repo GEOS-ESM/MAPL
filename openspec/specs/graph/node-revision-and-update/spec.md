@@ -53,15 +53,25 @@ value to represent "the value changed."
 - **THEN** every call returns an identical revision value
 
 ### Requirement: Demand-driven update executes a transform only when stale
-Requesting an up-to-date value for a `StateItemNode` SHALL name only
-the item. It SHALL recursively ensure every required predecessor value
-is current first, following the hierarchy's forward network, whichever
-component's declaration added each edge and whichever component makes
-the request. Write-back networks SHALL NOT be followed. A
-`TransformGraphNode` reached this way SHALL execute only if it has never
-executed, or if at least one of its declared inputs' current revisions
-differs from the revision recorded after its previous successful
-execution.
+Requesting an up-to-date value for a `StateItemNode` SHALL name the item
+and MAY name a network. It SHALL recursively ensure every required
+predecessor value is current first. A pull that names no network follows
+the hierarchy's forward network, whichever component's declaration added
+each edge and whichever component makes the request, and never follows a
+write-back network. A pull that names a network (the core
+`HierarchyGraph%update` with a network id, implemented) follows exactly that
+one network. Each pull walks exactly one network. Callback wiring that
+makes MAPL pull a callback's put network inside `execute` is design only and
+is not built yet. A `TransformGraphNode` reached this way SHALL execute only
+if it has never executed, or if the current revision of at least one
+edge-backed declared input differs from the revision recorded after its
+previous successful execution. An input port bound to an item downstream of
+the transform in that network has no edge (the edge would close a cycle);
+such an in-place input SHALL be passed to the transform as it is, SHALL NOT
+be pulled, and SHALL NOT make the transform stale. A bound input with no
+edge that is not downstream SHALL fail the pull. A transform SHALL be bound
+in one network only, and a state item SHALL have at most one predecessor in
+a network.
 
 #### Scenario: First request executes the transform
 - **WHEN** an output of a `TransformGraphNode` that has never executed
@@ -75,10 +85,15 @@ execution.
 - **THEN** the transform's execution strategy is not invoked again
 
 #### Scenario: Changed input triggers re-execution
-- **WHEN** a declared input's revision has advanced since a
+- **WHEN** an edge-backed declared input's revision has advanced since a
   `TransformGraphNode`'s last successful execution, and one of the
   transform's outputs is subsequently requested
 - **THEN** the transform's execution strategy is invoked again
+
+#### Scenario: In-place input does not trigger re-execution
+- **WHEN** a transform reads and writes the same item, has executed, and
+  only that item's revision has advanced since
+- **THEN** a further request for the item does not invoke the transform
 
 #### Scenario: Upstream chain updates before a downstream transform runs
 - **WHEN** a requested `TransformGraphNode`'s declared input is itself

@@ -2163,6 +2163,56 @@ contains
    end subroutine test_physical_units_build_transform_succeeds
 
    @test
+   subroutine test_physical_units_build_transform_incompatible_units()
+      type(PhysicalUnitsCharacteristic) :: m, s
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      m = PhysicalUnitsCharacteristic('m')
+      s = PhysicalUnitsCharacteristic('s')
+
+      call m%build_transform(s, transformer, rc=status)
+
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+   end subroutine test_physical_units_build_transform_incompatible_units
+
+   @test
+   subroutine test_physical_units_build_transform_invalid_unit_string()
+      type(PhysicalUnitsCharacteristic) :: m, bad
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      m = PhysicalUnitsCharacteristic('m')
+      bad = PhysicalUnitsCharacteristic('not_a_real_unit')
+
+      call m%build_transform(bad, transformer, rc=status)
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+   end subroutine test_physical_units_build_transform_invalid_unit_string
+
+   @test
+   subroutine test_physical_units_build_transform_placeholder_incompatible()
+      type(PhysicalUnitsCharacteristic) :: m, empty, dollar
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      m = PhysicalUnitsCharacteristic('m')
+      empty = PhysicalUnitsCharacteristic('')
+      dollar = PhysicalUnitsCharacteristic('$')
+
+      call empty%build_transform(m, transformer, rc=status)
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+      call m%build_transform(empty, transformer, rc=status)
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+      call m%build_transform(dollar, transformer, rc=status)
+      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertFalse(allocated(transformer))
+   end subroutine test_physical_units_build_transform_placeholder_incompatible
+
+   @test
    subroutine test_physical_units_get_signature()
       type(PhysicalUnitsCharacteristic) :: units
 
