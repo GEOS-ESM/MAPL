@@ -13,6 +13,8 @@ module mapl_ErrorHandling_mod
    ! Legacy
    public :: MAPL_abort
    public :: MAPL_set_abort_handler
+   public :: MAPL_get_abort_handler
+   public :: abort_handler_interface
 
    abstract interface
       subroutine abort_handler_interface()
@@ -182,10 +184,19 @@ contains
    end subroutine MAPL_SetFailOnDeprecated
 
 
+   ! Omitting handler restores the default (error stop in MAPL_abort).
    subroutine MAPL_set_abort_handler(handler)
-      procedure(abort_handler_interface) :: handler
-      abort_handler => handler
+      procedure(abort_handler_interface), optional :: handler
+
+      abort_handler => null()
+      if (present(handler)) abort_handler => handler
    end subroutine MAPL_set_abort_handler
+
+   ! The result is not associated when no handler is installed.
+   function MAPL_get_abort_handler() result(handler)
+      procedure(abort_handler_interface), pointer :: handler
+      handler => abort_handler
+   end function MAPL_get_abort_handler
 
    subroutine MAPL_abort()
       if (associated(abort_handler)) then

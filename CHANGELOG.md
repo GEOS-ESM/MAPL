@@ -289,6 +289,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now call `MAPL_initialize_error_handling()` after initializing MPI or ESMF,
   so a failed `_VERIFY` aborts all ranks through `MPI_Abort` instead of
   leaving them hung (#5681).
+- `MAPL_EQsatSET` and `NullStatistic%get_alarm` now call `MAPL_abort` instead of a bare `error stop` (the `MAPL_MODE` option is removed from `SatVapor`), and `Orbits_Track` returns a non-zero `rc` for a non-positive time step instead of hanging or stopping. `MAPL_get_abort_handler` is new (#5677).
 - Test harness: `ESMF_TestCase` now frees the sub-communicator that pFUnit 4.22
   `makeSubcontext` creates for each `ESMF_TestMethod` case, which was leaked
   once per case (#5675).
