@@ -43,6 +43,15 @@ Old `docs/graph/ARCHITECTURE.md` sections: 2.3, 2.4. Headings keep the old secti
 | `initialize_graph_freeze.F90` | `gb%run_graph_freeze_hook` (root only) |
 | `run_user.F90` | import couplers (legacy) → `gb%run_pull_hook` → user run → `gb%run_advance_hook` → export couplers (legacy); both coupler loops are skipped when `graph_populates_user_states()`, and so is the import-coupler initialize in `initialize_user.F90` |
 
+The graph mode, the user-state switch and the extension-materialization
+switch are per hierarchy, stored in the hierarchy's `HierarchyResources`:
+`init_meta.F90` creates the hierarchy with the root's mode (the root's
+`graph_mode` hconfig key, else the `mapl: graph_mode:` framework default), and
+`add_child_by_spec.F90` fails a child that asks for a different mode.
+`OuterMetaComponent%graph_mode()`, `graph_populates_user_states()` and
+`materialize_extensions_enabled()` read them (`OuterMetaComponent/graph_mode_accessors.F90`);
+tests set them with the `HierarchyRegistry` per-hierarchy setters.
+
 `run_reexport_hook` runs after `run_advertise_hook` and before export
 propagation: for each `ReexportConnection` it adds an export port named by
 the re-export destination, bound to the source's existing node (an own
