@@ -87,11 +87,10 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      _UNUSED_DUMMY(this)
-      _UNUSED_DUMMY(goal)
-
       outcome = BUILD_TRANSFORM_UNSUPPORTED
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
    end subroutine long_name_build_transform
 
    ! Descriptive: valid in either phase. MAPL_FieldSet stores a Field's

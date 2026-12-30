@@ -85,11 +85,10 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      _UNUSED_DUMMY(this)
-      _UNUSED_DUMMY(goal)
-
       outcome = BUILD_TRANSFORM_UNSUPPORTED
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
    end subroutine expression_build_transform
 
    ! No Info key for the expression string: succeeds, writes nothing.

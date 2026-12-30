@@ -116,11 +116,10 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      _UNUSED_DUMMY(this)
-      _UNUSED_DUMMY(goal)
-
       outcome = BUILD_TRANSFORM_INCOMPATIBLE
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
    end subroutine ungridded_dims_build_transform
 
    ! ungridded_dims= is a creation input: on a completed field the array shape

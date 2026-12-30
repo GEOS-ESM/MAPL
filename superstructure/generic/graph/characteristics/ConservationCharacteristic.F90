@@ -92,11 +92,10 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      _UNUSED_DUMMY(this)
-      _UNUSED_DUMMY(goal)
-
       outcome = BUILD_TRANSFORM_INCOMPATIBLE
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
    end subroutine conservation_build_transform
 
    ! Writes conservation_metadata= only (not a creation input, not a

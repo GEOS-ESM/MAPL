@@ -116,11 +116,10 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      _UNUSED_DUMMY(this)
-      _UNUSED_DUMMY(goal)
-
       outcome = BUILD_TRANSFORM_UNSUPPORTED
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
    end subroutine stagger_build_transform
 
    function stagger_get_signature(this) result(signature)

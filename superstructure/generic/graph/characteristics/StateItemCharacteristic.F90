@@ -284,10 +284,10 @@ contains
 
       outcome = BUILD_TRANSFORM_UNSUPPORTED
 
+      _RETURN(_SUCCESS)
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
       _UNUSED_DUMMY(tip)
-      _RETURN(_SUCCESS)
    end subroutine char_build_return_transform
 
    function char_get_status(this) result(status)
