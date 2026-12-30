@@ -193,9 +193,10 @@ contains
    end subroutine MAPL_set_abort_handler
 
    ! The result is not associated when no handler is installed.
-   function MAPL_get_abort_handler() result(handler)
-      procedure(abort_handler_interface), pointer :: handler
-      handler => abort_handler
+   ! No result clause: with one, NAG 7.2 ICEs ("RESULT is not S_PROC").
+   function MAPL_get_abort_handler()
+      procedure(abort_handler_interface), pointer :: MAPL_get_abort_handler
+      MAPL_get_abort_handler => abort_handler
    end function MAPL_get_abort_handler
 
    subroutine MAPL_abort()
