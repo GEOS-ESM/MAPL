@@ -21,7 +21,7 @@ contains
       type(MAPL_SimpleAlarm) :: alarm
 
       n_aborts = 0
-      saved => MAPL_get_abort_handler()
+      call MAPL_get_abort_handler(saved)
       call MAPL_set_abort_handler(counting_handler)
 
       alarm = stat%get_alarm()
