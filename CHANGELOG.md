@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `GeomManager%add_external_geom` registers a caller-built grid geom (#4698).
+- `GeomManager%add_external_geom` registers a caller-built grid geom (#4698) (#5693).
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
   non-callback imports at realize-accepted time, matching legacy mode (#5671).
 - MAPL3G graph mode: a callback argument whose member is in different units than
