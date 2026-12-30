@@ -15,6 +15,7 @@ set (TEST_SRCS
   test_sort.pf
   test_DirPath.pf
   test_CRC32.pf
+  Test_AbortHandler.pf
 )
 
 # Test_MemInfoWrite only works on Linux (requires /proc/self/status)

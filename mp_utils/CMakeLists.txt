@@ -123,4 +123,5 @@ set_target_properties (${this} PROPERTIES Fortran_MODULE_DIRECTORY ${include_${t
 add_subdirectory (profiler/examples)
 if (PFUNIT_FOUND)
   add_subdirectory (profiler/tests EXCLUDE_FROM_ALL)
+  add_subdirectory (tests EXCLUDE_FROM_ALL)
 endif ()

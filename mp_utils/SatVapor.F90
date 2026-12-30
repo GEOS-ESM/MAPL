@@ -40,7 +40,10 @@ module mapl_SatVapor_mod
                             MAPL_UseStarrQsat, MAPL_UseGoffGratchQsat, &
                             MAPL_UseMurphyKoopQsat
 #endif
-  use, intrinsic :: iso_fortran_env, only: REAL32, REAL64
+  use, intrinsic :: iso_fortran_env, only: REAL32, REAL64, ERROR_UNIT
+#ifdef MAPL_MODE
+  use mapl_ErrorHandling_mod, only: MAPL_abort
+#endif
 !
   implicit none(type,external)
   private
@@ -236,6 +239,26 @@ contains
     integer, optional, intent(IN) :: Subdivisions
     logical, optional, intent(IN) :: MixingRatio
 
+! Validate before touching any module state.
+
+    if (present(Formulation)) then
+       if (Formulation/=Starr .and. Formulation/=GoffGratch .and. &
+            Formulation/=MurphyKoop) then
+#ifdef MAPL_MODE
+          ! No rc argument: callers outside MAPL rely on this interface.
+          write(ERROR_UNIT,'(a)') 'Bad argument to MAPL_EQsatSET: ' // &
+               'Formulation must be one of MAPL_UseStarrQsat, ' // &
+               'MAPL_UseGoffGratchQsat, or MAPL_UseMurphyKoopQsat'
+          call MAPL_abort()
+          return
+#else
+          error stop 'Bad argument to MAPL_EQsatSET: ' // &
+               'Formulation must be one of MAPL_UseStarrQsat, ' // &
+               'MAPL_UseGoffGratchQsat, or MAPL_UseMurphyKoopQsat'
+#endif
+       end if
+    end if
+
 ! Set the global flags
 
     if (present(UseTable   )) UTBL = UseTable
@@ -247,10 +270,6 @@ contains
        TABLESIZE  =  nint(TMAXTBL-TMINTBL)*DEGSUBS + 1
        DELTA_T    =  1.0 / DEGSUBS
     endif
-
-    if (TYPE/=Starr .and. TYPE/=GoffGratch .and. TYPE/=MurphyKoop) then
-       error stop 'Bad argument to MAPL_EQsatSET: Formulation must be one of MAPL_UseStarrQsat, MAPL_UseGoffGratchQsat, or MAPL_UseMurphyKoopQsat'
-    end if
 
 ! Set the formulation dependent limits
 

@@ -1,0 +1,37 @@
+module Test_NullStatistic
+   use pfunit
+   use MAPL
+   use mapl_ErrorHandling_mod, only: MAPL_get_abort_handler, &
+        abort_handler_interface
+   use mapl_NullStatistic_mod, only: NullStatistic
+   implicit none(type, external)
+
+   integer :: n_aborts = 0
+
+contains
+
+   subroutine counting_handler()
+      n_aborts = n_aborts + 1
+   end subroutine counting_handler
+
+   @test
+   subroutine test_get_alarm_calls_abort()
+      procedure(abort_handler_interface), pointer :: saved
+      type(NullStatistic) :: stat
+      type(MAPL_SimpleAlarm) :: alarm
+
+      n_aborts = 0
+      saved => MAPL_get_abort_handler()
+      call MAPL_set_abort_handler(counting_handler)
+
+      alarm = stat%get_alarm()
+      @assertEqual(1, n_aborts)
+
+      if (associated(saved)) then
+         call MAPL_set_abort_handler(saved)
+      else
+         call MAPL_set_abort_handler()
+      end if
+   end subroutine test_get_alarm_calls_abort
+
+end module Test_NullStatistic

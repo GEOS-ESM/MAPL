@@ -1,0 +1,44 @@
+module Test_NominalOrbits
+   use pfunit
+   use mapl_NominalOrbits_mod, only: Orbits_Track
+   use, intrinsic :: iso_fortran_env, only: REAL64
+   implicit none(type, external)
+
+contains
+
+   @test
+   subroutine test_track_nonpositive_step_returns_error()
+      real(REAL64), pointer :: lons(:), lats(:)
+      integer :: rc
+
+      nullify(lons, lats)
+      call Orbits_Track(lons, lats, 'AQUA', [20200101, 20200101], &
+           [0, 1000], 0, rc)
+      @assertEqual(91, rc)
+      @assertFalse(associated(lons))
+      @assertFalse(associated(lats))
+
+      call Orbits_Track(lons, lats, 'AQUA', [20200101, 20200101], &
+           [0, 1000], -60, rc)
+      @assertEqual(91, rc)
+      @assertFalse(associated(lons))
+      @assertFalse(associated(lats))
+   end subroutine test_track_nonpositive_step_returns_error
+
+   @test
+   subroutine test_track_positive_step_succeeds()
+      real(REAL64), pointer :: lons(:), lats(:)
+      integer :: rc
+
+      nullify(lons, lats)
+      call Orbits_Track(lons, lats, 'AQUA', [20200101, 20200101], &
+           [0, 1000], 60, rc)
+      @assertEqual(0, rc)
+      @assertTrue(associated(lons))
+      @assertTrue(associated(lats))
+      @assertEqual(size(lons), size(lats))
+      if (associated(lons)) deallocate(lons)
+      if (associated(lats)) deallocate(lats)
+   end subroutine test_track_positive_step_succeeds
+
+end module Test_NominalOrbits
