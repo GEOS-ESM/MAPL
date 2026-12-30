@@ -10,8 +10,90 @@ module mapl_XYTestHelper_mod
    public :: create_xy_file
    public :: create_xy_file_with_corners
    public :: create_xy_file_with_undef
+   public :: create_xy_ascii_file
+   public :: write_text_file
+   public :: remove_file
+   public :: ascii_test_lon
+   public :: ascii_test_lat
 
 contains
+
+   ! Distinct, exactly representable test values in degrees so that a
+   ! mis-ordered or mis-sliced read is caught.
+   elemental function ascii_test_lon(i, j) result(lon)
+      integer, intent(in) :: i, j
+      real(REAL64) :: lon
+      lon = -170.0_REAL64 + 20.0_REAL64 * (i - 1) + 0.25_REAL64 * j
+   end function ascii_test_lon
+
+   elemental function ascii_test_lat(i, j) result(lat)
+      integer, intent(in) :: i, j
+      real(REAL64) :: lat
+      lat = -75.0_REAL64 + 30.0_REAL64 * (j - 1) + 0.0625_REAL64 * i
+   end function ascii_test_lat
+
+   ! Write a formatted ASCII coordinate file: all longitudes, then all
+   ! latitudes, in degrees, column-major, several values per line. Call
+   ! from one PET only.
+   subroutine create_xy_ascii_file(filename, im, jm, rc)
+      character(len=*), intent(in)  :: filename
+      integer,          intent(in)  :: im, jm
+      integer, optional, intent(out) :: rc
+
+      integer :: i, j, unit, status
+      real(REAL64), allocatable :: lons(:,:), lats(:,:)
+
+      allocate(lons(im,jm), lats(im,jm), stat=status)
+      _VERIFY(status)
+      do j = 1, jm
+         do i = 1, im
+            lons(i,j) = ascii_test_lon(i, j)
+            lats(i,j) = ascii_test_lat(i, j)
+         end do
+      end do
+
+      open(newunit=unit, file=filename, form='formatted', &
+           status='replace', action='write', iostat=status)
+      _VERIFY(status)
+      write(unit, '(4ES26.17)', iostat=status) lons
+      if (status == 0) write(unit, '(4ES26.17)', iostat=status) lats
+      _VERIFY(status)
+      close(unit, iostat=status)
+      _VERIFY(status)
+
+      _RETURN(_SUCCESS)
+   end subroutine create_xy_ascii_file
+
+   subroutine write_text_file(filename, text, rc)
+      character(len=*), intent(in) :: filename, text
+      integer, optional, intent(out) :: rc
+      integer :: unit, status
+
+      open(newunit=unit, file=filename, form='formatted', &
+           status='replace', action='write', iostat=status)
+      _VERIFY(status)
+      write(unit, '(a)', iostat=status) text
+      _VERIFY(status)
+      close(unit, iostat=status)
+      _VERIFY(status)
+
+      _RETURN(_SUCCESS)
+   end subroutine write_text_file
+
+   ! Remove the file if it exists; absent is not an error.
+   subroutine remove_file(filename, rc)
+      character(len=*), intent(in) :: filename
+      integer, optional, intent(out) :: rc
+      integer :: unit, status
+
+      open(newunit=unit, file=filename, status='old', iostat=status)
+      if (status == 0) then
+         close(unit, status='delete', iostat=status)
+         _VERIFY(status)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine remove_file
 
    ! Create a simple regular XY grid file with 'lons' and 'lats' variables.
    ! Coordinates are in degrees; the factory converts to radians on read.

@@ -21,12 +21,14 @@ contains
       character(len=:), allocatable :: grid_file_name
       character(len=:), allocatable :: coord_class
       integer :: thin_factor, n1, n2, ncid, dimid
-      logical :: has_lm, found
+      logical :: has_lm, found, has_n_peri_dim, positive
       character(len=:), allocatable :: index_name_x, index_name_y
       character(len=:), allocatable :: var_name_x, var_name_y
       character(len=:), allocatable :: var_name_proj, att_name_proj
       integer :: coord_mode
       integer :: n_peri_dim
+
+      call ESMF_VMGetCurrent(vm, _RC)
 
       ! Required: grid_file_name
       grid_file_name = ESMF_HConfigAsString(hconfig, keyString='grid_file_name', _RC)
@@ -34,8 +36,11 @@ contains
 
       ! Optional: n_peri_dim (0=non-periodic, 1=periodic in X for tripolar)
       n_peri_dim = 0
-      found = ESMF_HConfigIsDefined(hconfig, keyString='n_peri_dim', _RC)
-      if (found) n_peri_dim = ESMF_HConfigAsI4(hconfig, keyString='n_peri_dim', _RC)
+      has_n_peri_dim = &
+           ESMF_HConfigIsDefined(hconfig, keyString='n_peri_dim', _RC)
+      if (has_n_peri_dim) then
+         n_peri_dim = ESMF_HConfigAsI4(hconfig, keyString='n_peri_dim', _RC)
+      end if
       spec%n_peri_dim = n_peri_dim
 
       ! Optional vertical extent
@@ -50,10 +55,31 @@ contains
       if (found) coord_class = ESMF_HConfigAsString(hconfig, keyString='coord_class', _RC)
       if (coord_class == 'ABI') then
           coord_mode = XY_COORD_ABI
+      else if (coord_class == 'ASCII') then
+          coord_mode = XY_COORD_ASCII
       else
           coord_mode = XY_COORD_STANDARD
       end if
       spec%coord_mode = coord_mode
+
+      if (coord_mode == XY_COORD_ASCII) then
+         ! The file has no header, so the dimensions come from the config.
+         ! LLC grids are periodic in X, as in MAPL2, unless overridden.
+         if (.not. has_n_peri_dim) spec%n_peri_dim = 1
+         found = ESMF_HConfigIsDefined(hconfig, keyString='im_world', _RC)
+         _ASSERT(found, 'coord_class ASCII requires im_world')
+         found = ESMF_HConfigIsDefined(hconfig, keyString='jm_world', _RC)
+         _ASSERT(found, 'coord_class ASCII requires jm_world')
+         spec%im_world = ESMF_HConfigAsI4(hconfig, keyString='im_world', _RC)
+         spec%jm_world = ESMF_HConfigAsI4(hconfig, keyString='jm_world', _RC)
+         positive = (spec%im_world > 0 .and. spec%jm_world > 0)
+         _ASSERT(positive, 'im_world and jm_world must be positive')
+         spec%xdim_true = spec%im_world
+         spec%ydim_true = spec%jm_world
+         call check_file_exists(grid_file_name, vm, _RC)
+         call make_decomposition(spec, _RC)
+         _RETURN(_SUCCESS)
+      end if
 
       if (coord_mode == XY_COORD_ABI) then
          index_name_x  = 'x' ;  index_name_y  = 'y'
@@ -93,7 +119,6 @@ contains
       end if
 
       ! Read grid dimensions from file on root, then broadcast
-      call ESMF_VMGetCurrent(vm, _RC)
       if (am_i_root()) then
          status = nf90_open(grid_file_name, NF90_NOWRITE, ncid)
          _VERIFY(status)
@@ -132,6 +157,29 @@ contains
    end function make_XYGeomSpec_from_hconfig
 
    ! -----------------------------------------------------------------------
+
+   ! Fail on every PET if root cannot find the file, so no PET is left
+   ! waiting in a later collective.
+   subroutine check_file_exists(filename, vm, rc)
+      character(len=*), intent(in)    :: filename
+      type(ESMF_VM),    intent(in)    :: vm
+      integer, optional, intent(out)  :: rc
+
+      integer :: status
+      integer :: exists(1)
+      logical :: file_exists, found
+
+      exists(1) = 0
+      if (am_i_root()) then
+         inquire(file=filename, exist=file_exists)
+         if (file_exists) exists(1) = 1
+      end if
+      call ESMF_VMBroadcast(vm, exists, 1, ROOT_PROCESS_ID, _RC)
+      found = (exists(1) == 1)
+      _ASSERT(found, 'ASCII coordinate file not found: ' // filename)
+
+      _RETURN(_SUCCESS)
+   end subroutine check_file_exists
 
    subroutine check_has_corners(filename, has_corners, vm, rc)
       character(len=*), intent(in)    :: filename

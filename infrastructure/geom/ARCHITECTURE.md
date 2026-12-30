@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on `infrastructure/geom` in MAPL.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `47e89a375` (2026-11-28).
+**Verified against:** `MAPL` @ `07f47d2d9` (2026-12-29).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -45,7 +45,7 @@ the routine (for example `GeomManager/get_mapl_geom_from_spec.F90`).
 | `CoordinateAxis.F90`, `CoordinateAxis/` | `mapl_CoordinateAxis_mod` | `CoordinateAxis` (centers, corners, extent, tolerance, periodicity), `get_dim_name`, `get_coordinates`, `AxisRanges` |
 | `LatLon/` | `LonAxis`, `LatAxis`, `LatLonDecomposition`, `LatLonGeomSpec`, `LatLonGeomFactory` | Regular latitude-longitude grids |
 | `CubedSphere/` | `CubedSphereGeomSpec`, `CubedSphereGeomFactory`, `CubedSphereDecomposition` | Cubed-sphere grids, including Schmidt stretching parameters |
-| `XY/` | `XYGeomSpec`, `XYGeomFactory` | Grids read from a grid file with a projection (`grid_file_name`) |
+| `XY/` | `XYGeomSpec`, `XYGeomFactory` | Grids read from a grid file (`grid_file_name`): NetCDF, ABI or ASCII coordinates |
 | `EASE/` | `EASEGeomSpec`, `EASEGeomFactory`, `EASECoords`, `EASEConversion`, `EASEDecomposition` | EASE (Equal-Area Scalable Earth) grids selected by `grid_name` |
 | `LocStream/` | `LocStreamGeomSpec`, `LocStreamGeomFactory`, `LocStreamDecomposition` | Unstructured point sets (`ESMF_LocStream`) |
 | `Mesh/` | `MeshGeomSpec`, `MeshGeomFactory`, `MeshDecomposition`; `raster_to_mesh/` | Unstructured meshes (`ESMF_Mesh`); `raster_to_mesh` is added only when `BUILD_WITH_FARGPARSE` |
@@ -116,10 +116,18 @@ Kinds, with the configuration key that selects them (`class`, in each
 |---|---|---|
 | LatLon | `latlon` | longitude and latitude axis keys (`LonAxis/supports_hconfig.F90`, `LatAxis/supports_hconfig.F90`; for example `lon_range`, `im_world`, `dateline`) |
 | CubedSphere | `CubedSphere` (exact string) | `im_world`; optional `stretch_factor`, `target_lon`, `target_lat`, `ims`/`jms`, `nx_face`/`ny_face` (`CubedSphereGeomSpec_smod.F90`) |
-| XY | `xy` | `grid_file_name`; optional `n_peri_dim`, `LM`, `coord_class`, `index_name_x/y`, `var_name_x/y/proj`, `att_name_proj` (`XYGeomSpec/make_XYGeomSpec_from_hconfig.F90`) |
+| XY | `xy` | `grid_file_name`; optional `n_peri_dim`, `LM`, `coord_class` (`ABI` or `ASCII`, see below), `index_name_x/y`, `var_name_x/y/proj`, `att_name_proj` (`XYGeomSpec/make_XYGeomSpec_from_hconfig.F90`) |
 | EASE | `ease` | `grid_name` required (`EASEGeomSpec/supports_hconfig.F90`) |
 | LocStream | `locstream`, case-insensitive | either `lon` and `lat`, or `file`; both is an error (`LocStreamGeomFactory.F90`, `supports_hconfig`) |
 | Mesh | `mesh`, case-insensitive | `file` required (`MeshGeomSpec_smod.F90`, `supports_hconfig_`) |
+
+XY `coord_class: ABI` reads 1D scan-angle coordinates and projection
+metadata from a NetCDF file for NOAA GOES-R Advanced Baseline Imager
+(ABI) fixed-grid products (`XYGeomSpec/fill_coordinates_abi.F90`).
+XY `coord_class: ASCII` reads the cell-center longitudes and then
+latitudes, in degrees, from the formatted file named by `grid_file_name`
+(the MAPL2 LLC `mit.ascii` layout; `XYGeomSpec/fill_coordinates_ascii.F90`).
+It requires `im_world` and `jm_world`, and `n_peri_dim` defaults to 1.
 
 Metadata detection (`supports_metadata`): LatLon requires longitude and
 latitude axes and distinct longitude/latitude dimensions identified by units

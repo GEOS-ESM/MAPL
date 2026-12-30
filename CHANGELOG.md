@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MAPL3 `class: xy` geoms accept `coord_class: ASCII`, which reads global
+  center longitudes and latitudes in degrees from a formatted file (the MAPL2
+  LLC `mit.ascii` layout) with `im_world`, `jm_world` and a default
+  `n_peri_dim` of 1 (#5679).
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
   non-callback imports at realize-accepted time, matching legacy mode (#5671).
 - MAPL3G graph mode: a callback argument whose member is in different units than
