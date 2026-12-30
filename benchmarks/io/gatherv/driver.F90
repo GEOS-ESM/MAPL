@@ -5,6 +5,7 @@ program main
    use mapl_GathervKernel_mod
    use mapl_ErrorHandling_mod
    use mpi
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    implicit none
 
    type(GathervSpec) :: spec
@@ -12,6 +13,7 @@ program main
       
    call mpi_init(status)
    _VERIFY(status)
+   call MAPL_initialize_error_handling()
    spec = make_GathervSpec() ! CLI
 
    call run(spec, _RC)

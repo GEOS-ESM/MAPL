@@ -911,6 +911,7 @@ program checkpoint_tester
    use MPI
    use NetCDF
    use fargparse
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    use, intrinsic :: iso_fortran_env, only: REAL64, INT64
    implicit NONE
 
@@ -930,6 +931,7 @@ program checkpoint_tester
    call system_clock(count=start_app,count_rate=count_rate)
    call MPI_Init(status)
    _VERIFY(status)
+   call MAPL_initialize_error_handling()
    call MPI_Barrier(MPI_COMM_WORLD,status)
    _VERIFY(status)
 
