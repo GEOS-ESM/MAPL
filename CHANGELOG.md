@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- mlc-enable -->
 
+### Changed
+
+- Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
+
 ### Added
 
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
