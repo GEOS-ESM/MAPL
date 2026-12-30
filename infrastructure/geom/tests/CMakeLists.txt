@@ -2,6 +2,7 @@ set(MODULE_DIRECTORY "${esma_include}/MAPL.geom/tests")
 
 set (TEST_SRCS
   Test_GeomManager.pf
+  Test_ExternalGeom.pf
   Test_LatLonDecomposition.pf
   Test_CoordinateAxis.pf
   Test_LonAxis.pf
