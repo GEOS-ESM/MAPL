@@ -30,11 +30,10 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
    use mapl_StateItemCharacteristic_mod, only: &
         StateItemCharacteristicMapIterator, operator(/=)
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
-   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created
+   use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, &
+        activate_node
    use mapl_FieldCreate_mod, only: FieldsAreAliased
-   use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy, MAPL_FieldBundleSet
-   use mapl_field_api, only: MAPL_FieldSet
-   use mapl_enums_api, only: MAPL_STATEITEM_ALLOCATION_ACTIVE
+   use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
@@ -165,40 +164,14 @@ contains
          integer :: status
          class(StateItemNode), pointer :: src_node
 
-         call activate_item(node, _RC)
+         call activate_node(node, _RC)
          src_node => find_export_node(src_meta, effective_source_name(conn, node))
-         if (associated(src_node)) call activate_item(src_node, _RC)
+         if (associated(src_node)) call activate_node(src_node, _RC)
 
          _RETURN(_SUCCESS)
       end subroutine activate_match
 
    end subroutine activate_match_connection
-
-   ! Written without reading the current status: nothing is allocated yet at
-   ! the advertise-time point this runs, and a hand-built bundle may carry no
-   ! status to read.
-   subroutine activate_item(node, rc)
-      class(StateItemNode), target, intent(in) :: node
-      integer, optional, intent(out) :: rc
-
-      integer :: status
-      type(GraphStateItem), pointer :: handle
-      type(ESMF_StateItem_Flag) :: item_kind
-      type(ESMF_Field) :: field
-      type(ESMF_FieldBundle) :: bundle
-
-      handle => node%get_payload_ptr()
-      item_kind = handle%itemType(_RC)
-      if (item_kind == ESMF_STATEITEM_FIELD) then
-         field = handle%get_field(_RC)
-         call MAPL_FieldSet(field, allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
-      else if (item_kind == ESMF_STATEITEM_FIELDBUNDLE) then
-         bundle = handle%get_field_bundle(_RC)
-         call MAPL_FieldBundleSet(bundle, allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
-      end if
-
-      _RETURN(_SUCCESS)
-   end subroutine activate_item
 
    ! True when both nodes are STATE items and exactly one is plain: wiring a
    ! plain STATE to a composite STATE would replace the composite's payload.

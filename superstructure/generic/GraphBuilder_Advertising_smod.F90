@@ -3,12 +3,12 @@
 ! Advertising: one StateItemNode per declared import/export/internal item.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
-   use esmf, only: operator(==), operator(/=)
+   use esmf, only: operator(==), operator(/=), ESMF_STATEINTENT_INTERNAL
    use mapl_CompositeStateMaterialization_mod, only: materialize_composite
    use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_comms_mod, only: am_i_root
    use mapl_ExtensionMaterialization_mod, only: create_field_extension, &
-        create_bundle_extension, create_passthrough_extension
+        create_bundle_extension, create_passthrough_extension, activate_node
    use mapl_ItemClassPredicates_mod, only: is_graph_passthrough_class
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
@@ -43,7 +43,9 @@ contains
             call warn_if_callback_unwired(this, graph, var_spec)
             call advertise_one(graph, var_spec, &
                  this%graph_mode() /= GRAPH_MODE_REGISTRY, &
-                 this%graph_populates_user_states(), _RC)
+                 this%graph_populates_user_states(), &
+                 comp_spec%misc%activate_all_imports, &
+                 comp_spec%misc%activate_all_exports, _RC)
          end do
       end associate
 
@@ -98,11 +100,13 @@ contains
    ! calls back into advertise_one, so each expansion's own advertise
    ! work runs in this same stack frame, one call at a time.
    module subroutine advertise_one(graph, var_spec, create_fields, &
-        create_passthrough, rc)
+        create_passthrough, activate_all_imports, activate_all_exports, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       logical, intent(in) :: create_fields
       logical, intent(in) :: create_passthrough
+      logical, intent(in) :: activate_all_imports
+      logical, intent(in) :: activate_all_exports
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -125,24 +129,27 @@ contains
             clone = var_spec%expand_template_member(template_member_name, &
                  trim(matched_names(i)), _RC)
             call advertise_single(graph, clone, create_fields, &
-                 create_passthrough, _RC)
+                 create_passthrough, activate_all_imports, &
+                 activate_all_exports, _RC)
          end do
          _RETURN(_SUCCESS)
       end if
 
       call advertise_single(graph, var_spec, create_fields, &
-           create_passthrough, _RC)
+           create_passthrough, activate_all_imports, activate_all_exports, _RC)
       _RETURN(_SUCCESS)
    end subroutine advertise_one
 
    ! One StateItemNode for one already-concrete item (a plain declaration,
    ! or one template expansion built by advertise_one above).
    subroutine advertise_single(graph, var_spec, create_fields, &
-        create_passthrough, rc)
+        create_passthrough, activate_all_imports, activate_all_exports, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       logical, intent(in) :: create_fields
       logical, intent(in) :: create_passthrough
+      logical, intent(in) :: activate_all_imports
+      logical, intent(in) :: activate_all_exports
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -239,6 +246,12 @@ contains
                     back=.true.)+1:)
                call create_passthrough_extension(graph, id, leaf, _RC)
             end if
+            ! Gated like connection activation: only graph-owned user
+            ! states hold the graph's items.
+            if (create_passthrough .and. is_default_active(var_spec, &
+                 activate_all_imports, activate_all_exports)) then
+               call activate_node(registered_node, _RC)
+            end if
          end if
       class default
          _FAIL('GraphBuilder: advertise_single - newly-registered node is not a StateItemNode')
@@ -255,5 +268,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine advertise_single
+
+   ! Legacy set_default_activation: an INTERNAL item is always wanted; an
+   ! EXPORT or a non-callback IMPORT only under its activate_all_* flag.
+   logical function is_default_active(var_spec, activate_all_imports, &
+        activate_all_exports) result(active)
+      type(VariableSpec), intent(in) :: var_spec
+      logical, intent(in) :: activate_all_imports
+      logical, intent(in) :: activate_all_exports
+
+      active = .false.
+      if (var_spec%state_intent == ESMF_STATEINTENT_INTERNAL) then
+         active = .true.
+      else if (var_spec%state_intent == ESMF_STATEINTENT_EXPORT) then
+         active = activate_all_exports
+      else if (var_spec%state_intent == ESMF_STATEINTENT_IMPORT) then
+         active = activate_all_imports .and. &
+              .not. var_spec%callback_interface_id%is_valid()
+      end if
+   end function is_default_active
 
 end submodule GraphBuilder_Advertising_smod
