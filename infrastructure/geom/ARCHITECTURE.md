@@ -121,6 +121,9 @@ Kinds, with the configuration key that selects them (`class`, in each
 | LocStream | `locstream`, case-insensitive | either `lon` and `lat`, or `file`; both is an error (`LocStreamGeomFactory.F90`, `supports_hconfig`) |
 | Mesh | `mesh`, case-insensitive | `file` required (`MeshGeomSpec_smod.F90`, `supports_hconfig_`) |
 
+XY `coord_class: ABI` reads 1D scan-angle coordinates and projection
+metadata from a NetCDF file for NOAA GOES-R Advanced Baseline Imager
+(ABI) fixed-grid products (`XYGeomSpec/fill_coordinates_abi.F90`).
 XY `coord_class: ASCII` reads the cell-center longitudes and then
 latitudes, in degrees, from the formatted file named by `grid_file_name`
 (the MAPL2 LLC `mit.ascii` layout; `XYGeomSpec/fill_coordinates_ascii.F90`).
