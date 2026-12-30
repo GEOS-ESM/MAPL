@@ -24,9 +24,10 @@
 ! realized item (resolve_deferred); nothing else changes its status.
 !------------------------------------------------------------------------------
 module mapl_QuantityTypeCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_INCOMPATIBLE, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: &
-        report_build_transform_incompatible, report_build_transform_unsupported
    use mapl_CharacteristicStatus_mod, only: &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
         operator(==)
@@ -145,22 +146,26 @@ contains
       basis = this%basis
    end function get_basis
 
-   subroutine quantity_type_build_transform(this, goal, transformer, rc)
+   subroutine quantity_type_build_transform(this, goal, transformer, &
+        outcome, rc)
       class(QuantityTypeCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       select type (goal)
       class is (QuantityTypeCharacteristic)
          if (pair_outcome(this, goal) == PAIR_BASIS_ONLY) then
-            call report_build_transform_unsupported(rc)
+            outcome = BUILD_TRANSFORM_UNSUPPORTED
          else
-            call report_build_transform_incompatible(rc)
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
          end if
       class default
          _FAIL('QuantityTypeCharacteristic: build_transform: goal is not a quantity type')
       end select
+
+      _RETURN(_SUCCESS)
    end subroutine quantity_type_build_transform
 
    ! Writes quantity_type_metadata= only (not a creation input, not a
