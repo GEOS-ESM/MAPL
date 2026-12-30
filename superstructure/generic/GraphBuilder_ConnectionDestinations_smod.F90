@@ -84,7 +84,7 @@ contains
       type(StateItemDescriptor), pointer :: owner_item, borrower_item
       character(:), allocatable :: status_conflict
       type(StateItemCharacteristicKind), allocatable :: mismatched(:)
-      type(StringVector) :: match_warnings
+      type(StringVector) :: match_warnings, match_loggers
 
       graph => this%get_component_graph()
       net_id = graph%get_forward_network_id(_RC)
@@ -142,7 +142,9 @@ contains
 
       owner_item => owner_node%get_descriptor()
       borrower_item => mutable_descriptor(graph, import_node_id, _RC)
-      call resolve_descriptors(owner_item, borrower_item, mismatched, status_conflict, warnings=match_warnings, _RC)
+      call resolve_descriptors(owner_item, borrower_item, mismatched, &
+           status_conflict, warnings=match_warnings, &
+           warning_loggers=match_loggers, _RC)
       if (status_conflict /= '') then
          call push_entry(unsupported, dst_pt, dst_node, status_conflict)
          _RETURN(_SUCCESS)
@@ -166,7 +168,8 @@ contains
          _RETURN(_SUCCESS)
       end if
       call graph%add_dependency(net_id, owner_node_id, import_node_id, _RC)
-      call push_warnings(warnings, dst_pt%component_name, dst_node%get_short_name(), match_warnings)
+      call push_warnings(warnings, dst_pt%component_name, &
+           dst_node%get_short_name(), match_warnings, match_loggers)
 
       return_net_id = graph%create_network(_RC)
       call graph%add_dependency(return_net_id, import_node_id, owner_node_id, _RC)

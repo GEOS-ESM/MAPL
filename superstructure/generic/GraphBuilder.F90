@@ -637,11 +637,13 @@ module mapl_GraphBuilder_mod
       ! GraphBuilder_ConnectionMatching_smod.F90, GraphBuilder_ConnectionDestinations_smod.F90,
       ! GraphBuilder_ImportExportPropagation_smod.F90, GraphBuilder_PayloadMaterialization_smod.F90
       ! and GraphBuilder_ExpressionResolution_smod.F90.
-   module subroutine push_warnings(warnings, component_name, short_name, messages)
+   module subroutine push_warnings(warnings, component_name, short_name, &
+        messages, logger_names)
       type(GraphResolutionEntryVector), intent(inout) :: warnings
       character(*), intent(in) :: component_name
       character(*), intent(in) :: short_name
       type(StringVector), target, intent(in) :: messages
+      type(StringVector), target, intent(in) :: logger_names
 
    end subroutine push_warnings
    module subroutine push_entry(entries, dst_pt, dst_node, reason)

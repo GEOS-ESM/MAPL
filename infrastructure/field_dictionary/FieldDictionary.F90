@@ -19,6 +19,7 @@ module mapl_FieldDictionary_mod
    use pflogger, only: logging, logger_t => logger
    use gftl2_StringVector
    use gftl2_StringStringMap
+   use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
    use mapl_FieldDictionaryItem_mod
    use mapl_FieldDictionaryItemMap_mod
    use mapl_VerificationStatus_mod, only: MAPL_VerificationStatus => VerificationStatus
@@ -222,7 +223,7 @@ contains
                ! Warn and mark as ambiguous so any lookup via this alias
                ! will fail with a clear error rather than silently returning
                ! the wrong entry.
-               lgr => logging%get_logger('FieldDictionary')
+               lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
                call lgr%warning( &
                     'Short name "'//alias//'" is an alias for more than one standard name;' // &
                     ' lookups via this short name will fail.')
