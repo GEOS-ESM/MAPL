@@ -24,8 +24,9 @@
 ! the VariableSpec factory turns it into MIRRORED status.
 !------------------------------------------------------------------------------
 module mapl_UngriddedDimsCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_INCOMPATIBLE
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED
@@ -107,16 +108,18 @@ contains
    end function get_ungridded_dims
 
    ! A mismatch can never be adapted (module header): reports incompatible.
-   subroutine ungridded_dims_build_transform(this, goal, transformer, rc)
+   subroutine ungridded_dims_build_transform(this, goal, transformer, &
+        outcome, rc)
       class(UngriddedDimsCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
+      outcome = BUILD_TRANSFORM_INCOMPATIBLE
+      _RETURN(_SUCCESS)
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
-
-      call report_build_transform_incompatible(rc)
    end subroutine ungridded_dims_build_transform
 
    ! ungridded_dims= is a creation input: on a completed field the array shape
