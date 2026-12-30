@@ -13,8 +13,10 @@
 ! of a callback argument, not built from this characteristic.
 !------------------------------------------------------------------------------
 module mapl_NonNegativeCharacteristic_mod
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
-        ValueCharacteristic, report_build_transform_unsupported
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_UNSUPPORTED
+   use mapl_StateItemCharacteristic_mod, only: &
+        StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, NON_NEGATIVE_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED
@@ -81,16 +83,18 @@ contains
       if (allocated(this%fill)) fill = this%fill
    end function get_fill
 
-   subroutine non_negative_build_transform(this, goal, transformer, rc)
+   subroutine non_negative_build_transform(this, goal, transformer, outcome, rc)
       class(NonNegativeCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
 
-      call report_build_transform_unsupported(rc)
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      _RETURN(_SUCCESS)
    end subroutine non_negative_build_transform
 
    ! The graph reads the declaration from the descriptor; there is no Info

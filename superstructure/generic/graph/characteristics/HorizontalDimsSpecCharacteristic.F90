@@ -17,8 +17,10 @@
 ! horizontal grids.
 !------------------------------------------------------------------------------
 module mapl_HorizontalDimsSpecCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_INCOMPATIBLE
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_incompatible
+   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_MIRRORED
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, HORIZONTAL_DIMS_SPEC_CHARACTERISTIC_KIND
@@ -90,16 +92,18 @@ contains
       end select
    end function dims_spec_needs_extension_for
 
-   subroutine dims_spec_build_transform(this, goal, transformer, rc)
+   subroutine dims_spec_build_transform(this, goal, transformer, outcome, rc)
       class(HorizontalDimsSpecCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
 
-      call report_build_transform_incompatible(rc)
+      outcome = BUILD_TRANSFORM_INCOMPATIBLE
+      _RETURN(_SUCCESS)
    end subroutine dims_spec_build_transform
 
    function dims_spec_get_signature(this) result(signature)

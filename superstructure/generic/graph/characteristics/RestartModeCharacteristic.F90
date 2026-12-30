@@ -11,8 +11,10 @@
 ! No Transform exists for this axis: build_transform reports unsupported.
 !------------------------------------------------------------------------------
 module mapl_RestartModeCharacteristic_mod
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
-        ValueCharacteristic, report_build_transform_unsupported
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_UNSUPPORTED
+   use mapl_StateItemCharacteristic_mod, only: &
+        StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, RESTART_MODE_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED
@@ -79,16 +81,18 @@ contains
       if (allocated(this%mode)) mode = this%mode
    end function get_restart_mode
 
-   subroutine restart_mode_build_transform(this, goal, transformer, rc)
+   subroutine restart_mode_build_transform(this, goal, transformer, outcome, rc)
       class(RestartModeCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
 
-      call report_build_transform_unsupported(rc)
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      _RETURN(_SUCCESS)
    end subroutine restart_mode_build_transform
 
    ! Valid in either phase: it is not a creation input and not a FieldDelta

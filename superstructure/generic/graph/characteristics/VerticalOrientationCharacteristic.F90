@@ -31,8 +31,10 @@
 ! the vertical-grid step covers the orientation.
 !------------------------------------------------------------------------------
 module mapl_VerticalOrientationCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
+   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
    use mapl_CharacteristicStatus_mod, only: operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
@@ -173,15 +175,17 @@ contains
            direction == VCOORD_DIRECTION_DOWN
    end function is_up_or_down
 
-   subroutine orientation_build_transform(this, goal, transformer, rc)
+   subroutine orientation_build_transform(this, goal, transformer, outcome, rc)
       class(VerticalOrientationCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       select type (goal)
       class is (VerticalOrientationCharacteristic)
          allocate(transformer, source=VerticalFlipTransform())
+         outcome = BUILD_TRANSFORM_OK
       class default
          _FAIL('VerticalOrientationCharacteristic: goal is not an orientation')
       end select
@@ -192,11 +196,12 @@ contains
 
    ! Only a Field or a VECTOR has a flip. A tip with no shape entry is not restricted.
    subroutine orientation_build_transform_for_item(this, goal, tip, &
-        transformer, rc)
+        transformer, outcome, rc)
       class(VerticalOrientationCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -208,15 +213,17 @@ contains
          type is (ItemShapeCharacteristic)
             if (.not. (item_shape%get_item_class() == MAPL_STATEITEM_FIELD &
                  .or. item_shape%get_item_class() == MAPL_STATEITEM_VECTOR)) then
-               call report_build_transform_unsupported(rc)
-               return
+               outcome = BUILD_TRANSFORM_UNSUPPORTED
+               _RETURN(_SUCCESS)
             end if
          class default
             _FAIL('VerticalOrientationCharacteristic: bad ITEM_SHAPE entry')
          end select
       end if
 
-      call this%build_transform(goal, transformer, rc)
+      call this%build_transform(goal, transformer, outcome, _RC)
+
+      _RETURN(_SUCCESS)
    end subroutine orientation_build_transform_for_item
 
    function orientation_get_signature(this) result(signature)

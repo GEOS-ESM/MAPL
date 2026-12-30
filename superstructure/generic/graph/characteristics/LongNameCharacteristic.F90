@@ -10,8 +10,10 @@
 ! No Transform exists for this axis: build_transform reports unsupported.
 !------------------------------------------------------------------------------
 module mapl_LongNameCharacteristic_mod
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
-        ValueCharacteristic, report_build_transform_unsupported
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_UNSUPPORTED
+   use mapl_StateItemCharacteristic_mod, only: &
+        StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, LONG_NAME_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED
@@ -78,16 +80,18 @@ contains
       if (allocated(this%long_name)) long_name = this%long_name
    end function get_long_name
 
-   subroutine long_name_build_transform(this, goal, transformer, rc)
+   subroutine long_name_build_transform(this, goal, transformer, outcome, rc)
       class(LongNameCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
 
-      call report_build_transform_unsupported(rc)
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      _RETURN(_SUCCESS)
    end subroutine long_name_build_transform
 
    ! Descriptive: valid in either phase. MAPL_FieldSet stores a Field's

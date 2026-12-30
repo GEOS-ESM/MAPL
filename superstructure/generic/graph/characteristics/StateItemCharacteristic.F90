@@ -23,11 +23,12 @@
 ! build_transform / get_signature here absorb an independent role from
 ! graph/extension-reuse. A concrete subclass with no real provider
 ! implemented yet (e.g. VerticalStaggerCharacteristic) reports
-! BUILD_TRANSFORM_UNSUPPORTED from build_transform rather than returning a
-! stub Transform. That is an expected outcome, not an error: it raises
-! nothing, and the caller reports the pair as unsupported. A pair that can
-! never connect reports BUILD_TRANSFORM_INCOMPATIBLE instead; it also raises
-! nothing, and the caller reports a connection conflict.
+! BUILD_TRANSFORM_UNSUPPORTED through build_transform's `outcome` rather
+! than returning a stub Transform. That is an expected outcome, not an
+! error: rc stays _SUCCESS, and the caller reports the pair as unsupported.
+! A pair that can never connect reports BUILD_TRANSFORM_INCOMPATIBLE
+! instead; rc is again _SUCCESS, and the caller reports a connection
+! conflict.
 !
 ! status (CharacteristicStatus, CharacteristicStatus.F90) and, for
 ! ReferenceCharacteristic, the referenced NodeId are exposed only through
@@ -49,6 +50,8 @@
 !------------------------------------------------------------------------------
 module mapl_StateItemCharacteristic_mod
    use iso_fortran_env, only: INT64
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, &
         operator(==), CHARACTERISTIC_STATUS_INVALID, &
         CHARACTERISTIC_STATUS_SPECIFIED
@@ -80,10 +83,6 @@ module mapl_StateItemCharacteristic_mod
    public :: SYNC_PHASE_STRUCTURAL
    public :: SYNC_PHASE_DESCRIPTIVE
    public :: SYNC_PHASE_ADVERTISED
-   public :: BUILD_TRANSFORM_UNSUPPORTED
-   public :: report_build_transform_unsupported
-   public :: BUILD_TRANSFORM_INCOMPATIBLE
-   public :: report_build_transform_incompatible
 
    ! Phases of StateItemDescriptor%sync_to_info. STRUCTURAL: before the field
    ! is completed, every keyword may be written. DESCRIPTIVE: any time, so
@@ -93,14 +92,6 @@ module mapl_StateItemCharacteristic_mod
    integer, parameter :: SYNC_PHASE_STRUCTURAL = 1
    integer, parameter :: SYNC_PHASE_DESCRIPTIVE = 2
    integer, parameter :: SYNC_PHASE_ADVERTISED = 3
-
-   ! rc value of a build_transform that has no Transform for this pair yet.
-   ! Distinct from a failure: nothing is raised.
-   integer, parameter :: BUILD_TRANSFORM_UNSUPPORTED = 1
-
-   ! rc value of a build_transform for a pair that can never connect, so no
-   ! Transform will ever exist for it. Nothing is raised.
-   integer, parameter :: BUILD_TRANSFORM_INCOMPATIBLE = 2
 
    type, abstract :: StateItemCharacteristic
       private
@@ -204,13 +195,12 @@ module mapl_StateItemCharacteristic_mod
       ! value) - a pure value-to-strategy constructor, with no graph/
       ! NodeId concept involved. A
       ! subclass with no real conversion implemented yet MUST report
-      ! BUILD_TRANSFORM_UNSUPPORTED (through
-      ! report_build_transform_unsupported, raising nothing) and leave
-      ! `transformer` unallocated, rather than allocate a no-op/stub
+      ! BUILD_TRANSFORM_UNSUPPORTED (in `outcome`, with rc = _SUCCESS) and
+      ! leave `transformer` unallocated, rather than allocate a no-op/stub
       ! Transform. A pair that can never connect MUST report
-      ! BUILD_TRANSFORM_INCOMPATIBLE (through
-      ! report_build_transform_incompatible), also raising nothing. Any
-      ! other nonzero rc is a genuine error.
+      ! BUILD_TRANSFORM_INCOMPATIBLE (in `outcome`, with rc = _SUCCESS). Any
+      ! nonzero rc is a genuine error. `outcome` is BUILD_TRANSFORM_OK
+      ! whenever a Transform was built.
       ! `goal` is guaranteed the same dynamic type as `this` for the real
       ! call chain this method is used in (same guarantee documented on
       ! needs_extension_for above). Every concrete override still
@@ -220,11 +210,12 @@ module mapl_StateItemCharacteristic_mod
       ! derived polymorphic container is always legal; only the dummy
       ! argument's own declared type is TransformBase, not what gets
       ! allocated into it.
-      subroutine I_build_transform(this, goal, transformer, rc)
-         import StateItemCharacteristic, TransformBase
+      subroutine I_build_transform(this, goal, transformer, outcome, rc)
+         import StateItemCharacteristic, TransformBase, BuildTransformOutcome
          class(StateItemCharacteristic), intent(in) :: this
          class(StateItemCharacteristic), intent(in) :: goal
          class(TransformBase), allocatable, intent(out) :: transformer
+         type(BuildTransformOutcome), intent(out) :: outcome
          integer, optional, intent(out) :: rc
       end subroutine I_build_transform
 
@@ -264,14 +255,16 @@ contains
    ! build_transform for the item described by `tip` (the export with the
    ! goal values of the steps so far). Default: the item does not matter. A
    ! kind whose Transform handles only some item shapes overrides this.
-   subroutine char_build_transform_for_item(this, goal, tip, transformer, rc)
+   subroutine char_build_transform_for_item(this, goal, tip, transformer, &
+        outcome, rc)
       class(StateItemCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      call this%build_transform(goal, transformer, rc)
+      call this%build_transform(goal, transformer, outcome, rc)
 
       _UNUSED_DUMMY(tip)
    end subroutine char_build_transform_for_item
@@ -280,18 +273,21 @@ contains
    ! back into the owner's existing item (`goal`). Default: unsupported, so
    ! a kind converts for callbacks only when it opts in; a return may need
    ! more than the inverse of the forward step (a regrid needs a delta).
-   subroutine char_build_return_transform(this, goal, tip, transformer, rc)
+   subroutine char_build_return_transform(this, goal, tip, transformer, &
+        outcome, rc)
       class(StateItemCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      call report_build_transform_unsupported(rc)
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
       _UNUSED_DUMMY(tip)
+      _RETURN(_SUCCESS)
    end subroutine char_build_return_transform
 
    function char_get_status(this) result(status)
@@ -300,24 +296,6 @@ contains
 
       status = this%status
    end function char_get_status
-
-   ! The one way a build_transform reports "no Transform for this pair yet".
-   ! rc must be present: an absent rc would swallow the outcome.
-   subroutine report_build_transform_unsupported(rc)
-      integer, optional, intent(out) :: rc
-
-      _ASSERT(present(rc), 'build_transform reported unsupported but the caller passed no rc')
-      rc = BUILD_TRANSFORM_UNSUPPORTED
-   end subroutine report_build_transform_unsupported
-
-   ! The one way a build_transform reports "this pair can never connect".
-   ! rc must be present: an absent rc would swallow the outcome.
-   subroutine report_build_transform_incompatible(rc)
-      integer, optional, intent(out) :: rc
-
-      _ASSERT(present(rc), 'build_transform reported incompatible but the caller passed no rc')
-      rc = BUILD_TRANSFORM_INCOMPATIBLE
-   end subroutine report_build_transform_incompatible
 
    pure logical function char_is_unresolved(this) result(unresolved)
       class(StateItemCharacteristic), intent(in) :: this

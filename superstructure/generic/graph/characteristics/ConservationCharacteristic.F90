@@ -12,8 +12,9 @@
 ! conservation_metadata=, in either phase, for SPECIFIED entries.
 !------------------------------------------------------------------------------
 module mapl_ConservationCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_INCOMPATIBLE
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: report_build_transform_incompatible
    use mapl_CharacteristicStatus_mod, only: &
         CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, CONSERVATION_CHARACTERISTIC_KIND
@@ -84,16 +85,18 @@ contains
       metadata = this%metadata
    end function get_metadata
 
-   subroutine conservation_build_transform(this, goal, transformer, rc)
+   subroutine conservation_build_transform(this, goal, transformer, outcome, rc)
       class(ConservationCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
 
-      call report_build_transform_incompatible(rc)
+      outcome = BUILD_TRANSFORM_INCOMPATIBLE
+      _RETURN(_SUCCESS)
    end subroutine conservation_build_transform
 
    ! Writes conservation_metadata= only (not a creation input, not a
