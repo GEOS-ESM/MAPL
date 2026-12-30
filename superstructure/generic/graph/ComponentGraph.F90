@@ -146,9 +146,7 @@ module mapl_ComponentGraph_mod
       procedure :: get_reuse_entry => graph_get_reuse_entry
       ! -- full-graph enumeration (for exporters / full-graph walks) --------
       procedure :: get_node_ids => graph_get_node_ids
-      procedure :: get_node_count => graph_get_node_count
       procedure :: get_network_ids => graph_get_network_ids
-      procedure :: get_network_count => graph_get_network_count
       ! -- demand-driven update (implemented by HierarchyGraph) --
       procedure :: update => graph_update_item
       ! -- validation / lifecycle -------------------------------------------
@@ -873,15 +871,6 @@ contains
       ids = this%own_node_ids
    end function graph_get_node_ids
 
-   ! Number of nodes this instance registered, without copying the id set.
-   integer function graph_get_node_count(this) result(n)
-      class(ComponentGraph), intent(in) :: this
-
-      n = 0
-      if (this%is_finalized()) return
-      n = int(this%own_node_ids%size())
-   end function graph_get_node_count
-
    ! The forward network plus the write-back networks this instance created.
    function graph_get_network_ids(this) result(ids)
       class(ComponentGraph), target, intent(in) :: this
@@ -891,16 +880,6 @@ contains
       ids = this%own_network_ids
       call ids%insert(this%get_forward_network_id())
    end function graph_get_network_ids
-
-   ! Size of get_network_ids (the forward network plus the write-back
-   ! networks this instance created), without copying the id set.
-   integer function graph_get_network_count(this) result(n)
-      class(ComponentGraph), intent(in) :: this
-
-      n = 0
-      if (this%is_finalized()) return
-      n = 1 + int(this%own_network_ids%size())
-   end function graph_get_network_count
 
    ! -- demand-driven update ------------------------------------------------
 

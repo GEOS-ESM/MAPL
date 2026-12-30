@@ -2,7 +2,7 @@
 ! StateItemKeyPrefix: the resource-index key prefix for an INTERNAL
 ! item (GraphBuilder.F90's item_key()), shared with graph-neutral code
 ! (CompositeStateMaterialization.F90) that cannot depend on
-! mapl_GraphBuilder_mod (REQ-CG-002).
+! mapl_GraphBuilder_mod (layering rule: graph core never uses GraphBuilder).
 !------------------------------------------------------------------------------
 module mapl_StateItemKeyPrefix_mod
    implicit none(type, external)

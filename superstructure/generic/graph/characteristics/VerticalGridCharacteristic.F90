@@ -36,10 +36,11 @@
 ! once; the connect-time harvest only logs, so conflicts latch for freeze.
 !------------------------------------------------------------------------------
 module mapl_VerticalGridCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ReferenceCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, report_build_transform_unsupported
-   use mapl_StateItemCharacteristic_mod, only: &
-        report_build_transform_incompatible
+   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
    use mapl_CharacteristicStatus_mod, only: operator(==), &
         CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED
@@ -419,36 +420,38 @@ contains
    ! `dimensions` whichever comparison path detected the mismatch. A single
    ! overlap needs both grids held, each with level values in that
    ! dimension; two basic grids (no level values) cannot connect.
-   subroutine vcoord_build_transform(this, goal, transformer, rc)
+   subroutine vcoord_build_transform(this, goal, transformer, outcome, rc)
       class(VerticalGridCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       integer :: status
-      integer :: outcome
+      integer :: overlap_kind
       character(:), allocatable :: overlap_name
       character(:), allocatable :: overlap_list
       character(:), allocatable :: failure_message
 
       select type (goal)
       class is (VerticalGridCharacteristic)
-         outcome = classify_dimension_overlap(this%dimensions, goal%dimensions, overlap_name, overlap_list, _RC)
+         overlap_kind = classify_dimension_overlap(this%dimensions, &
+              goal%dimensions, overlap_name, overlap_list, _RC)
 
-         select case (outcome)
+         select case (overlap_kind)
          case (DIMENSION_OVERLAP_SINGLE)
             if (.not. (allocated(this%vgrid) .and. allocated(goal%vgrid))) then
-               call report_build_transform_unsupported(rc)
+               outcome = BUILD_TRANSFORM_UNSUPPORTED
             else if (is_basic(this%vgrid) .and. is_basic(goal%vgrid)) then
-               call report_build_transform_incompatible(rc)
+               outcome = BUILD_TRANSFORM_INCOMPATIBLE
             else if (this%vgrid%has_column_coordinate(overlap_name) .and. &
                  goal%vgrid%has_column_coordinate(overlap_name)) then
                allocate(transformer, source=VerticalColumnRegridTransform())
-               _RETURN(_SUCCESS)
+               outcome = BUILD_TRANSFORM_OK
             else
                ! A model grid's levels are a field (PLE, ZLE), which the
                ! graph cannot yet bind as a Transform input.
-               call report_build_transform_unsupported(rc)
+               outcome = BUILD_TRANSFORM_UNSUPPORTED
             end if
          case (DIMENSION_OVERLAP_INCOMPATIBLE)
             failure_message = 'VerticalGridCharacteristic: incompatible - ' // &
@@ -469,6 +472,8 @@ contains
       class default
          _FAIL('VerticalGridCharacteristic: goal is not a VerticalGridCharacteristic')
       end select
+
+      _RETURN(_SUCCESS)
    end subroutine vcoord_build_transform
 
    ! The regrid writes the import's orientation, so it also resolves an
@@ -490,11 +495,13 @@ contains
    ! Only a Field or a VECTOR has a vertical regrid, and only at level
    ! centers. A tip with no shape entry (component-level wiring), or a pair
    ! not holding both grids, is not restricted.
-   subroutine vcoord_build_transform_for_item(this, goal, tip, transformer, rc)
+   subroutine vcoord_build_transform_for_item(this, goal, tip, transformer, &
+        outcome, rc)
       class(VerticalGridCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -503,8 +510,8 @@ contains
 
       if (tip%count(ITEM_SHAPE_CHARACTERISTIC_KIND) == 0 .or. &
            .not. holds_both(this, goal)) then
-         call this%build_transform(goal, transformer, rc)
-         return
+         call this%build_transform(goal, transformer, outcome, _RC)
+         _RETURN(_SUCCESS)
       end if
 
       entry => tip%at(ITEM_SHAPE_CHARACTERISTIC_KIND, _RC)
@@ -512,8 +519,8 @@ contains
       type is (ItemShapeCharacteristic)
          if (.not. (entry%get_item_class() == MAPL_STATEITEM_FIELD .or. &
               entry%get_item_class() == MAPL_STATEITEM_VECTOR)) then
-            call report_build_transform_unsupported(rc)
-            return
+            outcome = BUILD_TRANSFORM_UNSUPPORTED
+            _RETURN(_SUCCESS)
          end if
       class default
          _FAIL('VerticalGridCharacteristic: ITEM_SHAPE entry has wrong type')
@@ -525,15 +532,17 @@ contains
          type is (VerticalStaggerCharacteristic)
             stagger = entry%get_vertical_stagger()
             if (stagger%to_string() /= VERTICAL_STAGGER_CENTER%to_string()) then
-               call report_build_transform_unsupported(rc)
-               return
+               outcome = BUILD_TRANSFORM_UNSUPPORTED
+               _RETURN(_SUCCESS)
             end if
          class default
             _FAIL('VerticalGridCharacteristic: bad VERTICAL_STAGGER entry')
          end select
       end if
 
-      call this%build_transform(goal, transformer, rc)
+      call this%build_transform(goal, transformer, outcome, _RC)
+
+      _RETURN(_SUCCESS)
    end subroutine vcoord_build_transform_for_item
 
    ! Legacy VerticalGridAspect rule: the same grid, or the export grid

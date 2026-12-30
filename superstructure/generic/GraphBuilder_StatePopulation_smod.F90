@@ -14,7 +14,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
    use mapl_ExtensionMaterialization_mod, only: complete_created_field, &
         describe_created_field, field_extension_is_created, &
         write_advertised_keys, &
-        is_passthrough_node
+        is_passthrough_node, node_is_active
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
@@ -67,8 +67,9 @@ contains
    !
    ! With graph_populates_user_states() off, only Fields already completed
    ! are inserted, and INTERNAL and EXPORT items are skipped: legacy filled
-   ! those user states and must keep them. With it on, an INTERNAL item is
-   ! completed and allocated, and a created export goes in as it is (GRIDSET).
+   ! those user states and must keep them. With it on, a created INTERNAL or
+   ! export goes in as it is (GRIDSET); graphbuilder_allocate_activated
+   ! allocates it later if it is ACTIVE.
    module subroutine graphbuilder_populate_state(this, multi_state, rc, &
         own_only)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -304,8 +305,8 @@ contains
       if (own_only) then
          call write_keys_on_created_field(graph, item_id, _RC)
       else if (owns .and. .not. (state_intent == ESMF_STATEINTENT_IMPORT)) then
-         call prepare_created_field(graph, item_id, &
-              state_intent == ESMF_STATEINTENT_INTERNAL, _RC)
+         ! Described only: graphbuilder_allocate_activated allocates it.
+         call prepare_created_field(graph, item_id, .false., _RC)
       end if
 
       if (own_only .or. state_intent == ESMF_STATEINTENT_EXPORT .or. &
@@ -433,8 +434,7 @@ contains
       if (own_only) then
          call write_keys_on_created_field(graph, node_id, _RC)
       else
-         call prepare_created_field(graph, node_id, &
-              node_is_internal(graph, node_id), _RC)
+         call prepare_created_field(graph, node_id, .false., _RC)
       end if
 
       call get_target_substate(multi_state, ESMF_STATEINTENT_EXPORT, &
@@ -553,30 +553,13 @@ contains
       _RETURN(_SUCCESS)
    end subroutine get_target_substate
 
-   ! A re-exported internal is allocated like any internal; a created export
-   ! stays created.
-   function node_is_internal(graph, node_id) result(is_internal)
-      type(ComponentGraph), target, intent(in) :: graph
-      type(NodeId), intent(in) :: node_id
-      logical :: is_internal
-
-      class(GraphNode), pointer :: node
-
-      is_internal = .false.
-      node => graph%get_node(node_id)
-      if (.not. associated(node)) return
-      select type (node)
-      class is (StateItemNode)
-         is_internal = (node%get_state_intent() == ESMF_STATEINTENT_INTERNAL)
-      end select
-   end function node_is_internal
-
-   ! Completes and allocates every INTERNAL Field of this component that is
-   ! still only created and whose descriptor is complete by now, every EXPORT
-   ! when activate_all_exports is set, and every unconnected non-callback
-   ! IMPORT when activate_all_imports is set. Incomplete descriptors stay
-   ! created.
-   module subroutine graphbuilder_allocate_default_activated(this, rc)
+   ! Completes and allocates every ACTIVE Field or bundle this component
+   ! declares, whatever activated it: the default (INTERNAL, activate_all_*)
+   ! or a connection. An IMPORT is allocated only under activate_all_imports
+   ! and when unconnected: a connected one aliases its producer and a
+   ! callback one has its own realization.
+   ! Incomplete descriptors stay unallocated.
+   module subroutine graphbuilder_allocate_activated(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
 
@@ -585,10 +568,9 @@ contains
       type(ComponentGraph), pointer :: graph
       type(DependencyNetwork), pointer :: net
       type(SpecEntry), allocatable :: entries(:)
-      type(NodeId) :: item_id, pred_id
+      type(NodeId) :: item_id
       class(GraphNode), pointer :: node
       type(CallbackInterfaceId) :: cb_id
-      logical :: found
       integer :: i
 
       _RETURN_UNLESS(this%graph_populates_user_states())
@@ -596,35 +578,37 @@ contains
       graph => this%get_component_graph()
       net => graph%get_network(graph%get_forward_network_id())
       spec => this%get_component_spec()
-      call collect_spec_entries(graph, spec%var_specs, &
-           want_import=spec%misc%activate_all_imports, &
-           want_export=spec%misc%activate_all_exports, &
-           want_internal=.true., entries=entries)
+      call collect_spec_entries(graph, spec%var_specs, want_import=.true., &
+           want_export=.true., want_internal=.true., entries=entries)
       do i = 1, size(entries)
          if (.not. associated(entries(i)%id_ptr)) cycle
          item_id = entries(i)%id_ptr
-         if (entries(i)%var_spec%state_intent == ESMF_STATEINTENT_IMPORT) then
-            node => graph%get_node(item_id)
-            if (associated(node)) then
-               select type (node)
-               class is (StateItemNode)
-                  cb_id = node%get_callback_interface_id()
-                  if (cb_id%is_valid()) cycle
-               end select
+         node => graph%get_node(item_id)
+         if (.not. associated(node)) cycle
+         select type (node)
+         class is (StateItemNode)
+            if (.not. node_is_active(node)) cycle
+            if (node%get_state_intent() == ESMF_STATEINTENT_IMPORT) then
+               ! A connection-activated import may still be waiting on its
+               ! producer, so has no edge yet.
+               if (.not. spec%misc%activate_all_imports) cycle
+               cb_id = node%get_callback_interface_id()
+               if (cb_id%is_valid()) cycle
+               if (net%has_predecessors(item_id)) cycle
             end if
-            pred_id = find_materialized_predecessor(graph, net, item_id, found)
-            if (found) cycle
-         end if
+         class default
+            cycle
+         end select
          call prepare_created_field(graph, item_id, .true., _RC)
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine graphbuilder_allocate_default_activated
+   end subroutine graphbuilder_allocate_activated
 
    ! A created Field whose descriptor is complete gets its description
-   ! (geom first), so a user sees a GRIDSET Field. An INTERNAL item is also
-   ! completed and allocated (legacy activates it always). An incomplete
-   ! descriptor leaves the Field as created.
+   ! (geom first), so a user sees a GRIDSET Field. With allocate_it it is
+   ! also completed and allocated. An incomplete descriptor leaves the Field
+   ! as created.
    subroutine prepare_created_field(graph, node_id, allocate_it, rc)
       type(ComponentGraph), target, intent(in) :: graph
       type(NodeId), intent(in) :: node_id

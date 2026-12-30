@@ -7,7 +7,8 @@
 ! VariableSpec or OuterMetaComponent, and names no characteristic.
 !
 ! A node's Field goes through the allocation statuses CREATED (empty Field,
-! no allocation: create_field_extension) and ALLOCATED, as one Field object.
+! no allocation: create_field_extension), optionally ACTIVE (wanted, still
+! unallocated: activate_node) and ALLOCATED, as one Field object.
 ! materialize_field_extension() completes a CREATED Field in place; it is a
 ! no-op for any other existing Field (e.g. a reused extension chain).
 !
@@ -74,6 +75,8 @@ module mapl_ExtensionMaterialization_mod
    public :: complete_created_field
    public :: describe_created_field
    public :: write_advertised_keys
+   public :: activate_node
+   public :: node_is_active
 
 contains
 
@@ -474,6 +477,74 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine write_advertised_keys
+
+   ! Marks the node's Field or FieldBundle ACTIVE: wanted, to be allocated by
+   ! its owner. Written without reading the current status: a hand-built
+   ! bundle may carry none. Any other payload is left alone.
+   subroutine activate_node(node, rc)
+      class(StateItemNode), target, intent(in) :: node
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+
+      payload => node%get_payload_ptr()
+      kind_flag = payload%itemType(_RC)
+      if (kind_flag == ESMF_STATEITEM_FIELD) then
+         field = payload%get_field(_RC)
+         call MAPL_FieldSet(field, &
+              allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
+      else if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = payload%get_field_bundle(_RC)
+         call MAPL_FieldBundleSet(bundle, &
+              allocation_status=MAPL_STATEITEM_ALLOCATION_ACTIVE, _RC)
+      end if
+
+      _RETURN(_SUCCESS)
+   end subroutine activate_node
+
+   ! True when the node's Field or FieldBundle is ACTIVE. Errors are
+   ! swallowed: a payload with no allocation status is not ACTIVE.
+   logical function node_is_active(node) result(is_active)
+      class(StateItemNode), target, intent(in) :: node
+
+      integer :: status
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag
+      type(ESMF_Field) :: field
+      type(ESMF_FieldBundle) :: bundle
+      type(ESMF_Info) :: info
+      type(MAPL_StateItemAllocation) :: alloc_status
+
+      is_active = .false.
+      payload => node%get_payload_ptr()
+      kind_flag = payload%itemType(rc=status)
+      if (status /= 0) return
+      if (kind_flag == ESMF_STATEITEM_FIELD) then
+         field = payload%get_field(rc=status)
+         if (status /= 0) return
+         call MAPL_FieldGet(field, allocation_status=alloc_status, rc=status)
+         if (status /= 0) return
+      else if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) then
+         bundle = payload%get_field_bundle(rc=status)
+         if (status /= 0) return
+         ! A bundle built by hand may carry no status; reading it would
+         ! record an error.
+         call ESMF_InfoGetFromHost(bundle, info, rc=status)
+         if (status /= 0) return
+         if (.not. ESMF_InfoIsPresent(info, &
+              key=INFO_INTERNAL_NAMESPACE // KEY_ALLOCATION_STATUS)) return
+         call MAPL_FieldBundleGet(bundle, allocation_status=alloc_status, &
+              rc=status)
+         if (status /= 0) return
+      else
+         return
+      end if
+      is_active = (alloc_status == MAPL_STATEITEM_ALLOCATION_ACTIVE)
+   end function node_is_active
 
    ! Errors are swallowed: a Field or FieldBundle with no allocation status is
    ! not CREATED. The item must also be an original, never a named alias

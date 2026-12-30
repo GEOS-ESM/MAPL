@@ -15,17 +15,17 @@ contains
    subroutine test_set_get_and_clear_abort_handler()
       procedure(abort_handler_interface), pointer :: saved, current
 
-      saved => MAPL_get_abort_handler()
+      call MAPL_get_abort_handler(saved)
       n_calls = 0
 
       call MAPL_set_abort_handler(counting_handler)
-      current => MAPL_get_abort_handler()
+      call MAPL_get_abort_handler(current)
       @assertTrue(associated(current))
       call MAPL_abort()
       @assertEqual(1, n_calls)
 
       call MAPL_set_abort_handler()
-      current => MAPL_get_abort_handler()
+      call MAPL_get_abort_handler(current)
       @assertFalse(associated(current))
 
       if (associated(saved)) call MAPL_set_abort_handler(saved)

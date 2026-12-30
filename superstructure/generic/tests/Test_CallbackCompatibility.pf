@@ -20,6 +20,8 @@ module Test_CallbackCompatibility
    use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
    use mapl_MatchConnection_mod, only: MatchConnection
    use mapl_NodeId_mod, only: NodeId
+   use mapl_NodeIdSet_mod, only: NodeIdSet
+   use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet
    use mapl_StateItem_mod, only: MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELD, &
         MAPL_STATEITEM_FIELDBUNDLE
    use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELD => MAPL_STATEITEM_FIELD, &
@@ -265,18 +267,22 @@ contains
       type(OuterMetaComponent), pointer, intent(in) :: parent_meta
 
       type(ComponentGraph), pointer :: parent_graph
+      type(NodeIdSet) :: ids
 
       parent_graph => parent_meta%get_component_graph()
-      n = parent_graph%get_node_count()
+      ids = parent_graph%get_node_ids()
+      n = int(ids%size())
    end function parent_node_count
 
    integer function parent_network_count(parent_meta) result(n)
       type(OuterMetaComponent), pointer, intent(in) :: parent_meta
 
       type(ComponentGraph), pointer :: parent_graph
+      type(DependencyNetworkIdSet) :: ids
 
       parent_graph => parent_meta%get_component_graph()
-      n = parent_graph%get_network_count()
+      ids = parent_graph%get_network_ids()
+      n = int(ids%size())
    end function parent_network_count
 
    ! A second connect pass over a converted member builds nothing more: no

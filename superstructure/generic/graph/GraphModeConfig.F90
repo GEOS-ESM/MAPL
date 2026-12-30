@@ -24,7 +24,6 @@ module mapl_GraphModeConfig_mod
    implicit none(type, external)
    private
 
-   public :: GRAPH_MODE_KEY
    public :: graph_mode_from_hconfig
    public :: configure_graph_mode
    public :: component_graph_mode_from_hconfig

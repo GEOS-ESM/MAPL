@@ -35,8 +35,6 @@ module mapl_StateMethodInvocation_mod
       class(StateMethodInvoker), allocatable :: invoker
    contains
       procedure :: invoke => state_method_invoke
-      procedure :: get_state_node_id => state_method_get_state_node_id
-      procedure :: get_method_name => state_method_get_method_name
    end type StateMethodInvocation
 
    interface StateMethodInvocation
@@ -58,20 +56,6 @@ contains
       adapter%method_name = method_name
       if (present(invoker)) allocate(adapter%invoker, source=invoker)
    end function new_StateMethodInvocation
-
-   function state_method_get_state_node_id(this) result(state_node_id)
-      class(StateMethodInvocation), intent(in) :: this
-      type(NodeId) :: state_node_id
-
-      state_node_id = this%state_node_id
-   end function state_method_get_state_node_id
-
-   function state_method_get_method_name(this) result(method_name)
-      class(StateMethodInvocation), intent(in) :: this
-      character(:), allocatable :: method_name
-
-      method_name = this%method_name
-   end function state_method_get_method_name
 
    ! Gathers bound arguments, calls the one injected
    ! StateMethodInvoker entry point, returns. Nothing else. clock is
