@@ -26,7 +26,7 @@ contains
       call this%run_custom(ESMF_METHOD_INITIALIZE, PHASE_NAME, _RC)
 
       call this%registry%allocate(_RC)
-      call gb%allocate_default_activated(this, _RC)
+      call gb%allocate_activated(this, _RC)
       call gb%realize_callback_states(this, exportState, _RC)
 
       user_states = this%user_gc_driver%get_states()

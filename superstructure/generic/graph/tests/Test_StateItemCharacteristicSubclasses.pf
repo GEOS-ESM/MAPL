@@ -11,9 +11,11 @@
 ! same outcomes Test_Characteristic.pf/Test_GeomCharacteristic.pf
 ! already asserted (ported, not just a smoke test).
 module Test_StateItemCharacteristicSubclasses
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_UNSUPPORTED, &
+        BUILD_TRANSFORM_INCOMPATIBLE, operator(==)
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic, &
-                                                ReferenceCharacteristic, &
-                                                BUILD_TRANSFORM_UNSUPPORTED, BUILD_TRANSFORM_INCOMPATIBLE
+                                                ReferenceCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: operator(==), &
                                                     VERTICAL_GRID_CHARACTERISTIC_KIND, &
                                                     ATTRIBUTES_CHARACTERISTIC_KIND, &
@@ -208,6 +210,7 @@ contains
       type(VerticalGridCharacteristic) :: a, b
       class(mapl_VerticalGrid), allocatable :: g
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       logical :: is_regrid
 
@@ -216,8 +219,9 @@ contains
       call make_fixed_grid(22, [25., 15.], g)
       b = VerticalGridCharacteristic(vgrid=g)
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
       @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_OK)
       is_regrid = .false.
       if (allocated(transformer)) then
          select type (transformer)
@@ -235,6 +239,7 @@ contains
       type(VerticalGridCharacteristic) :: model, fixed
       class(mapl_VerticalGrid), allocatable :: g
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       logical :: built
 
@@ -243,14 +248,16 @@ contains
       call make_fixed_grid(32, [25., 15.], g)
       fixed = VerticalGridCharacteristic(vgrid=g)
 
-      call model%build_transform(fixed, transformer, rc=status)
+      call model%build_transform(fixed, transformer, outcome, rc=status)
       built = allocated(transformer)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(built)
 
-      call fixed%build_transform(model, transformer, rc=status)
+      call fixed%build_transform(model, transformer, outcome, rc=status)
       built = allocated(transformer)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(built)
    end subroutine test_vertical_grid_build_transform_model_grid_unsupported
 
@@ -260,6 +267,7 @@ contains
       type(VerticalGridCharacteristic) :: a, b
       class(mapl_VerticalGrid), allocatable :: g
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       logical :: built
 
@@ -268,9 +276,10 @@ contains
       call make_basic_grid(42, 2, g)
       b = VerticalGridCharacteristic(vgrid=g)
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
       built = allocated(transformer)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(built)
    end subroutine test_vertical_grid_build_transform_basic_counts_incompatible
 
@@ -279,7 +288,9 @@ contains
    @test
    subroutine test_vertical_grid_build_transform_for_item_dispatch()
       type(VerticalGridCharacteristic) :: a, b
-      integer, parameter :: UNSUPPORTED = BUILD_TRANSFORM_UNSUPPORTED
+      type(BuildTransformOutcome), parameter :: UNSUPPORTED = &
+           BUILD_TRANSFORM_UNSUPPORTED
+      type(BuildTransformOutcome), parameter :: OK = BUILD_TRANSFORM_OK
       class(mapl_VerticalGrid), allocatable :: g
 
       call make_fixed_grid(51, [30., 20., 10.], g)
@@ -287,31 +298,32 @@ contains
       call make_fixed_grid(52, [25., 15.], g)
       b = VerticalGridCharacteristic(vgrid=g)
 
-      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, 0)
-      call check_shape(S_FIELD, .false., VERTICAL_STAGGER_CENTER, 0)
+      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, OK)
+      call check_shape(S_FIELD, .false., VERTICAL_STAGGER_CENTER, OK)
       call check_shape(S_FIELD, .true., VERTICAL_STAGGER_EDGE, UNSUPPORTED)
-      call check_shape(S_VECTOR, .true., VERTICAL_STAGGER_CENTER, 0)
+      call check_shape(S_VECTOR, .true., VERTICAL_STAGGER_CENTER, OK)
       call check_shape(S_VECTOR, .true., VERTICAL_STAGGER_EDGE, UNSUPPORTED)
-      call check_shape(S_VECTOR, .true., VERTICAL_STAGGER_CENTER, 0, 'R8')
+      call check_shape(S_VECTOR, .true., VERTICAL_STAGGER_CENTER, OK, 'R8')
       call check_shape(S_BRACKET, .true., VERTICAL_STAGGER_CENTER, UNSUPPORTED)
       call check_shape(S_BUNDLE, .true., VERTICAL_STAGGER_CENTER, UNSUPPORTED)
       call check_shape(S_VECTORBRACKET, .true., VERTICAL_STAGGER_CENTER, &
            UNSUPPORTED)
-      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, 0, 'R4')
-      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, 0, 'R8')
+      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, OK, 'R4')
+      call check_shape(S_FIELD, .true., VERTICAL_STAGGER_CENTER, OK, 'R8')
 
    contains
 
       subroutine check_shape(item_class, with_shape, stagger, &
-           expected_status, typekind)
+           expected, typekind)
          type(ESMF_StateItem_Flag), intent(in) :: item_class
          logical, intent(in) :: with_shape
          type(VerticalStaggerLoc), intent(in) :: stagger
-         integer, intent(in) :: expected_status
+         type(BuildTransformOutcome), intent(in) :: expected
          character(*), optional, intent(in) :: typekind
 
          type(StateItemCharacteristicMap) :: tip
          class(TransformBase), allocatable :: transformer
+         type(BuildTransformOutcome) :: outcome
          integer :: status
          logical :: built
 
@@ -325,10 +337,12 @@ contains
             call tip%insert(TYPE_KIND_CHARACTERISTIC_KIND, &
                  TypeKindCharacteristic(typekind))
          end if
-         call a%build_transform_for_item(b, tip, transformer, rc=status)
+         call a%build_transform_for_item(b, tip, transformer, &
+              outcome, rc=status)
          built = allocated(transformer)
-         @assertEqual(expected_status, status)
-         @assertEqual(expected_status == 0, built)
+         @assertEqual(0, status)
+         @assertTrue(outcome == expected)
+         @assertEqual(expected == BUILD_TRANSFORM_OK, built)
       end subroutine check_shape
 
    end subroutine test_vertical_grid_build_transform_for_item_dispatch
@@ -406,14 +420,14 @@ contains
 
    ! A basic grid names no physical dimension, so against a fixed grid of
    ! another level count the overlap is empty and build_transform fails
-   ! (not the INCOMPATIBLE status). Legacy fails here too. The failure
-   ! status equals BUILD_TRANSFORM_UNSUPPORTED, so a chain reports the pair
-   ! unsupported.
+   ! (not the INCOMPATIBLE outcome). Legacy fails here too. A chain still
+   ! reports the pair unsupported.
    @test
    subroutine test_vertical_grid_build_transform_basic_vs_fixed_fails()
       type(VerticalGridCharacteristic) :: basic2, fixed3
       class(mapl_VerticalGrid), allocatable :: g
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       logical :: built
 
@@ -422,10 +436,9 @@ contains
       call make_fixed_grid(64, [30., 20., 10.], g)
       fixed3 = VerticalGridCharacteristic(vgrid=g)
 
-      call basic2%build_transform(fixed3, transformer, rc=status)
+      call basic2%build_transform(fixed3, transformer, outcome, rc=status)
       built = allocated(transformer)
       @assertFalse(status == 0)
-      @assertFalse(status == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(built)
    end subroutine test_vertical_grid_build_transform_basic_vs_fixed_fails
 
@@ -567,12 +580,14 @@ contains
    subroutine test_vertical_stagger_build_transform_unsupported()
       type(VerticalStaggerCharacteristic) :: center, edge
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       center = VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER)
       edge = VerticalStaggerCharacteristic(VERTICAL_STAGGER_EDGE)
-      call center%build_transform(edge, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call center%build_transform(edge, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
    end subroutine test_vertical_stagger_build_transform_unsupported
 
    @test
@@ -941,13 +956,15 @@ contains
    subroutine test_vertical_orientation_build_transform_flips()
       type(VerticalOrientationCharacteristic) :: up, down
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       logical :: is_flip
 
       up = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP)
       down = VerticalOrientationCharacteristic(VCOORD_DIRECTION_DOWN)
-      call up%build_transform(down, transformer, rc=status)
+      call up%build_transform(down, transformer, outcome, rc=status)
       @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_OK)
       is_flip = .false.
       if (allocated(transformer)) then
          select type (transformer)
@@ -967,22 +984,23 @@ contains
       up = VerticalOrientationCharacteristic(VCOORD_DIRECTION_UP)
       down = VerticalOrientationCharacteristic(VCOORD_DIRECTION_DOWN)
 
-      call check_shape(S_FIELD, .true., 0)
-      call check_shape(S_VECTOR, .true., 0)
+      call check_shape(S_FIELD, .true., BUILD_TRANSFORM_OK)
+      call check_shape(S_VECTOR, .true., BUILD_TRANSFORM_OK)
       call check_shape(S_BRACKET, .true., BUILD_TRANSFORM_UNSUPPORTED)
       call check_shape(S_BUNDLE, .true., BUILD_TRANSFORM_UNSUPPORTED)
       call check_shape(S_VECTORBRACKET, .true., BUILD_TRANSFORM_UNSUPPORTED)
-      call check_shape(S_FIELD, .false., 0)
+      call check_shape(S_FIELD, .false., BUILD_TRANSFORM_OK)
 
    contains
 
-      subroutine check_shape(item_class, with_shape, expected_status)
+      subroutine check_shape(item_class, with_shape, expected)
          type(ESMF_StateItem_Flag), intent(in) :: item_class
          logical, intent(in) :: with_shape
-         integer, intent(in) :: expected_status
+         type(BuildTransformOutcome), intent(in) :: expected
 
          type(StateItemCharacteristicMap) :: tip
          class(TransformBase), allocatable :: transformer
+         type(BuildTransformOutcome) :: outcome
          integer :: status
          logical :: built
 
@@ -990,10 +1008,12 @@ contains
             call tip%insert(ITEM_SHAPE_CHARACTERISTIC_KIND, &
                  ItemShapeCharacteristic(item_class))
          end if
-         call up%build_transform_for_item(down, tip, transformer, rc=status)
+         call up%build_transform_for_item(down, tip, transformer, &
+              outcome, rc=status)
          built = allocated(transformer)
-         @assertEqual(expected_status, status)
-         @assertEqual(expected_status == 0, built)
+         @assertEqual(0, status)
+         @assertTrue(outcome == expected)
+         @assertEqual(expected == BUILD_TRANSFORM_OK, built)
       end subroutine check_shape
 
    end subroutine test_vertical_orientation_build_transform_for_item_dispatch
@@ -1037,15 +1057,18 @@ contains
    subroutine test_horizontal_dims_spec_build_transform_incompatible()
       type(HorizontalDimsSpecCharacteristic) :: geom, none
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       geom = HorizontalDimsSpecCharacteristic(HORIZONTAL_DIMS_GEOM)
       none = HorizontalDimsSpecCharacteristic(HORIZONTAL_DIMS_NONE)
-      call geom%build_transform(none, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call geom%build_transform(none, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
-      call none%build_transform(geom, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call none%build_transform(geom, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_horizontal_dims_spec_build_transform_incompatible
 
@@ -1429,12 +1452,14 @@ contains
    subroutine test_long_name_build_transform_reports_unsupported()
       type(LongNameCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = LongNameCharacteristic('a')
       b = LongNameCharacteristic('b')
-      call a%build_transform(b, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call a%build_transform(b, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_long_name_build_transform_reports_unsupported
 
@@ -1474,12 +1499,14 @@ contains
    subroutine test_restart_mode_build_transform_reports_unsupported()
       type(RestartModeCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = RestartModeCharacteristic(RESTART_REQUIRED)
       b = RestartModeCharacteristic(RESTART_SKIP)
-      call a%build_transform(b, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call a%build_transform(b, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_restart_mode_build_transform_reports_unsupported
 
@@ -1537,12 +1564,14 @@ contains
    subroutine test_non_negative_build_transform_reports_unsupported()
       type(NonNegativeCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = NonNegativeCharacteristic(NON_NEGATIVE_FILL_COLUMN)
       b = NonNegativeCharacteristic(NON_NEGATIVE_FILL_COLUMN)
-      call a%build_transform(b, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call a%build_transform(b, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_non_negative_build_transform_reports_unsupported
 
@@ -1582,12 +1611,14 @@ contains
    subroutine test_expression_build_transform_reports_unsupported()
       type(ExpressionCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = ExpressionCharacteristic('A')
       b = ExpressionCharacteristic('B')
-      call a%build_transform(b, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call a%build_transform(b, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_expression_build_transform_reports_unsupported
 
@@ -1601,14 +1632,16 @@ contains
    subroutine test_attributes_build_transform_reports_incompatible()
       type(AttributesCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = AttributesCharacteristic()
       b = AttributesCharacteristic()
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_attributes_build_transform_reports_incompatible
 
@@ -1616,14 +1649,16 @@ contains
    subroutine test_conservation_build_transform_reports_incompatible()
       type(ConservationCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = ConservationCharacteristic(ConservationMetadata(CONSERVE_MASS))
       b = ConservationCharacteristic(ConservationMetadata(CONSERVE_MASS))
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_conservation_build_transform_reports_incompatible
 
@@ -1631,14 +1666,16 @@ contains
    subroutine test_normalization_build_transform_reports_incompatible()
       type(NormalizationCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = NormalizationCharacteristic(NormalizationMetadata(NORMALIZE_DELP))
       b = NormalizationCharacteristic(NormalizationMetadata(NORMALIZE_DELP))
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_normalization_build_transform_reports_incompatible
 
@@ -1647,15 +1684,16 @@ contains
    subroutine test_quantity_type_mismatch_reports_incompatible()
       type(QuantityTypeCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = QuantityTypeCharacteristic(QUANTITY_MIXING_RATIO, BASIS_WET_MASS)
       b = QuantityTypeCharacteristic(QUANTITY_TEMPERATURE, BASIS_WET_MASS)
 
-      status = BUILD_TRANSFORM_UNSUPPORTED
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_quantity_type_mismatch_reports_incompatible
 
@@ -1665,15 +1703,16 @@ contains
    subroutine test_quantity_type_and_basis_mismatch_reports_incompatible()
       type(QuantityTypeCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = QuantityTypeCharacteristic(QUANTITY_MIXING_RATIO, BASIS_WET_MASS)
       b = QuantityTypeCharacteristic(QUANTITY_TEMPERATURE, BASIS_DRY_MASS)
 
-      status = BUILD_TRANSFORM_UNSUPPORTED
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_quantity_type_and_basis_mismatch_reports_incompatible
 
@@ -1683,6 +1722,7 @@ contains
    subroutine test_quantity_type_basis_only_mismatch_reports_unsupported()
       type(QuantityTypeCharacteristic) :: wet_mass, dry_mass
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       wet_mass = QuantityTypeCharacteristic(QUANTITY_MIXING_RATIO, &
@@ -1690,14 +1730,14 @@ contains
       dry_mass = QuantityTypeCharacteristic(QUANTITY_MIXING_RATIO, &
            BASIS_DRY_MASS)
 
-      status = BUILD_TRANSFORM_INCOMPATIBLE
-      call wet_mass%build_transform(dry_mass, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call wet_mass%build_transform(dry_mass, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
 
-      status = BUILD_TRANSFORM_INCOMPATIBLE
-      call dry_mass%build_transform(wet_mass, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call dry_mass%build_transform(wet_mass, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_quantity_type_basis_only_mismatch_reports_unsupported
 
@@ -1707,6 +1747,7 @@ contains
    subroutine test_quantity_type_unknown_with_differing_bases_incompatible()
       type(QuantityTypeCharacteristic) :: known, unknown
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       known = QuantityTypeCharacteristic(QUANTITY_MIXING_RATIO, BASIS_WET_MASS)
@@ -1715,14 +1756,14 @@ contains
       @assertTrue(known%needs_extension_for(unknown))
       @assertTrue(unknown%needs_extension_for(known))
 
-      status = BUILD_TRANSFORM_INCOMPATIBLE
-      call known%build_transform(unknown, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call known%build_transform(unknown, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
 
-      status = BUILD_TRANSFORM_INCOMPATIBLE
-      call unknown%build_transform(known, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call unknown%build_transform(known, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_quantity_type_unknown_with_differing_bases_incompatible
 
@@ -1776,14 +1817,16 @@ contains
    subroutine test_standard_name_build_transform_reports_incompatible()
       type(StandardNameCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = StandardNameCharacteristic('air_temperature')
       b = StandardNameCharacteristic('surface_pressure')
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_standard_name_build_transform_reports_incompatible
 
@@ -1791,14 +1834,16 @@ contains
    subroutine test_ungridded_dims_build_transform_reports_incompatible()
       type(UngriddedDimsCharacteristic) :: a, b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       a = UngriddedDimsCharacteristic(UngriddedDims([5]))
       b = UngriddedDimsCharacteristic(UngriddedDims([5]))
 
-      call a%build_transform(b, transformer, rc=status)
+      call a%build_transform(b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_ungridded_dims_build_transform_reports_incompatible
 
@@ -2165,12 +2210,13 @@ contains
    subroutine test_physical_units_build_transform_succeeds()
       type(PhysicalUnitsCharacteristic) :: m, km
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       m = PhysicalUnitsCharacteristic('m')
       km = PhysicalUnitsCharacteristic('km')
 
-      call m%build_transform(km, transformer, rc=status)
+      call m%build_transform(km, transformer, outcome, rc=status)
 
       @assertEqual(0, status)
       @assertTrue(allocated(transformer))
@@ -2180,14 +2226,16 @@ contains
    subroutine test_physical_units_build_transform_incompatible_units()
       type(PhysicalUnitsCharacteristic) :: m, s
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       m = PhysicalUnitsCharacteristic('m')
       s = PhysicalUnitsCharacteristic('s')
 
-      call m%build_transform(s, transformer, rc=status)
+      call m%build_transform(s, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_physical_units_build_transform_incompatible_units
 
@@ -2195,13 +2243,15 @@ contains
    subroutine test_physical_units_build_transform_invalid_unit_string()
       type(PhysicalUnitsCharacteristic) :: m, bad
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       m = PhysicalUnitsCharacteristic('m')
       bad = PhysicalUnitsCharacteristic('not_a_real_unit')
 
-      call m%build_transform(bad, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call m%build_transform(bad, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_physical_units_build_transform_invalid_unit_string
 
@@ -2209,20 +2259,24 @@ contains
    subroutine test_physical_units_build_transform_placeholder_incompatible()
       type(PhysicalUnitsCharacteristic) :: m, empty, dollar
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       m = PhysicalUnitsCharacteristic('m')
       empty = PhysicalUnitsCharacteristic('')
       dollar = PhysicalUnitsCharacteristic('$')
 
-      call empty%build_transform(m, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call empty%build_transform(m, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
-      call m%build_transform(empty, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call m%build_transform(empty, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
-      call m%build_transform(dollar, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call m%build_transform(dollar, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_physical_units_build_transform_placeholder_incompatible
 
@@ -2239,12 +2293,13 @@ contains
    subroutine test_type_kind_build_transform_succeeds()
       type(TypeKindCharacteristic) :: r4, r8
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       r4 = TypeKindCharacteristic('R4')
       r8 = TypeKindCharacteristic('R8')
 
-      call r4%build_transform(r8, transformer, rc=status)
+      call r4%build_transform(r8, transformer, outcome, rc=status)
 
       @assertEqual(0, status)
       @assertTrue(allocated(transformer))
@@ -2264,15 +2319,21 @@ contains
    @test
    subroutine test_vertical_grid_build_transform_reports_unsupported()
       type(VerticalGridCharacteristic) :: grid_a, grid_b
+      type(StringVector) :: dimensions
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
-      grid_a = VerticalGridCharacteristic(grid_id='gridA')
-      grid_b = VerticalGridCharacteristic(grid_id='gridB')
+      call dimensions%push_back('pressure')
+      grid_a = VerticalGridCharacteristic(grid_id='gridA', &
+           dimensions=dimensions)
+      grid_b = VerticalGridCharacteristic(grid_id='gridB', &
+           dimensions=dimensions)
 
-      call grid_a%build_transform(grid_b, transformer, rc=status)
+      call grid_a%build_transform(grid_b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_vertical_grid_build_transform_reports_unsupported
 
@@ -2291,14 +2352,16 @@ contains
    subroutine test_geometry_build_transform_reports_unsupported()
       type(GeometryCharacteristic) :: geom_a, geom_b
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       geom_a = GeometryCharacteristic(geom_id='1')
       geom_b = GeometryCharacteristic(geom_id='2')
 
-      call geom_a%build_transform(geom_b, transformer, rc=status)
+      call geom_a%build_transform(geom_b, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_reports_unsupported
 
@@ -2309,6 +2372,7 @@ contains
       type(ESMF_Geom) :: src_geom, dst_geom
       type(EsmfRegridderParam) :: param
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2320,7 +2384,7 @@ contains
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom, &
            regridder_param=param)
 
-      call src%build_transform(dst, transformer, rc=status)
+      call src%build_transform(dst, transformer, outcome, rc=status)
 
       @assertEqual(0, status)
       call check_param(param)
@@ -2329,7 +2393,7 @@ contains
       src = GeometryCharacteristic(geom_id='1', geom=src_geom, &
            regridder_param=param)
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom)
-      call src%build_transform(dst, transformer, rc=status)
+      call src%build_transform(dst, transformer, outcome, rc=status)
       @assertEqual(0, status)
       call check_param(param)
 
@@ -2355,6 +2419,7 @@ contains
       type(GeometryCharacteristic) :: src, dst
       type(ESMF_Geom) :: src_geom
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2362,12 +2427,14 @@ contains
       src = GeometryCharacteristic(geom_id='1', geom=src_geom)
       dst = GeometryCharacteristic(geom_id='2')
 
-      call src%build_transform(dst, transformer, rc=status)
+      call src%build_transform(dst, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
-      call dst%build_transform(src, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call dst%build_transform(src, transformer, outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_one_geom_unsupported
 
@@ -2378,6 +2445,7 @@ contains
       type(ESMF_Geom) :: src_geom, dst_geom
       type(EsmfRegridderParam) :: param
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2390,9 +2458,10 @@ contains
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom, &
            regridder_param=param)
 
-      call src%build_transform(dst, transformer, rc=status)
+      call src%build_transform(dst, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_both_params_incompatible
 
@@ -2506,6 +2575,7 @@ contains
       type(CharacteristicDefaults) :: defaults
       type(ESMF_Geom) :: src_geom, dst_geom
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2520,9 +2590,10 @@ contains
 
       call src%resolve_deferred(defaults, rc=status)
       @assertEqual(0, status)
-      call src%build_transform(dst, transformer, rc=status)
+      call src%build_transform(dst, transformer, outcome, rc=status)
 
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_read_back_param_on_both_sides_incompatible
 
@@ -2547,6 +2618,7 @@ contains
       type(GeometryCharacteristic) :: src, dst
       type(ESMF_Geom) :: src_geom, dst_geom
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2556,9 +2628,9 @@ contains
       src = GeometryCharacteristic(geom_id='1', geom=src_geom)
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom)
 
-      call check_shape(S_FIELD, 0, 'field')
-      call check_shape(S_VECTOR, 0, 'bundle')
-      call check_shape(S_BRACKET, 0, 'bundle')
+      call check_shape(S_FIELD, BUILD_TRANSFORM_OK, 'field')
+      call check_shape(S_VECTOR, BUILD_TRANSFORM_OK, 'bundle')
+      call check_shape(S_BRACKET, BUILD_TRANSFORM_OK, 'bundle')
       call check_shape(S_BUNDLE, BUILD_TRANSFORM_UNSUPPORTED, 'none')
       call check_shape(S_VECTORBRACKET, BUILD_TRANSFORM_UNSUPPORTED, 'none')
       call check_shape(S_SERVICE, BUILD_TRANSFORM_UNSUPPORTED, 'none')
@@ -2567,9 +2639,9 @@ contains
 
    contains
 
-      subroutine check_shape(item_class, expected_status, expected_kind)
+      subroutine check_shape(item_class, expected, expected_kind)
          type(ESMF_StateItem_Flag), intent(in) :: item_class
-         integer, intent(in) :: expected_status
+         type(BuildTransformOutcome), intent(in) :: expected
          character(*), intent(in) :: expected_kind
 
          type(StateItemCharacteristicMap) :: tip
@@ -2577,7 +2649,8 @@ contains
 
          call tip%insert(ITEM_SHAPE_CHARACTERISTIC_KIND, &
               ItemShapeCharacteristic(item_class))
-         call src%build_transform_for_item(dst, tip, transformer, rc=status)
+         call src%build_transform_for_item(dst, tip, transformer, &
+              outcome, rc=status)
 
          kind = 'none'
          if (allocated(transformer)) then
@@ -2590,7 +2663,8 @@ contains
                kind = 'other'
             end select
          end if
-         @assertEqual(expected_status, status)
+         @assertEqual(0, status)
+         @assertTrue(outcome == expected)
          @assertEqual(expected_kind, kind)
       end subroutine check_shape
 
@@ -2605,6 +2679,7 @@ contains
       type(ESMF_Geom) :: src_geom, dst_geom
       class(TransformBase), allocatable :: transformer
       type(StateItemCharacteristicMap) :: tip
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2618,14 +2693,18 @@ contains
            regridder_param=EsmfRegridderParam())
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom, &
            regridder_param=EsmfRegridderParam())
-      call src%build_transform_for_item(dst, tip, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+      call src%build_transform_for_item(dst, tip, transformer, &
+           outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
 
       src = GeometryCharacteristic(geom_id='1', geom=src_geom)
       id_only = GeometryCharacteristic(geom_id='2')
-      call src%build_transform_for_item(id_only, tip, transformer, rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+      call src%build_transform_for_item(id_only, tip, transformer, &
+           outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_geometry_build_transform_for_item_bundle_pair_rules
 
@@ -2637,6 +2716,7 @@ contains
       type(ESMF_Geom) :: src_geom, dst_geom
       class(TransformBase), allocatable :: transformer
       type(StateItemCharacteristicMap) :: tip
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       src_geom = make_latlon_geom(12, 13, status)
@@ -2646,7 +2726,8 @@ contains
       src = GeometryCharacteristic(geom_id='1', geom=src_geom)
       dst = GeometryCharacteristic(geom_id='2', geom=dst_geom)
 
-      call src%build_transform_for_item(dst, tip, transformer, rc=status)
+      call src%build_transform_for_item(dst, tip, transformer, &
+           outcome, rc=status)
       @assertEqual(0, status)
       @assertTrue(allocated(transformer))
    end subroutine test_geometry_build_transform_for_item_without_shape
@@ -2758,12 +2839,13 @@ contains
    subroutine test_item_shape_build_transform_bracket_to_field_succeeds()
       type(ItemShapeCharacteristic) :: bracket, field
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       bracket = ItemShapeCharacteristic(MAPL_STATEITEM_BRACKET)
       field = ItemShapeCharacteristic(MAPL_STATEITEM_FIELD)
 
-      call bracket%build_transform(field, transformer, rc=status)
+      call bracket%build_transform(field, transformer, outcome, rc=status)
 
       @assertEqual(0, status)
       @assertTrue(allocated(transformer))
@@ -2792,13 +2874,15 @@ contains
    @test
    subroutine test_item_shape_vectorbracket_reports_unsupported()
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
       type(ItemShapeCharacteristic) :: vectorbracket
 
       vectorbracket = shape_of(S_VECTORBRACKET)
       call vectorbracket%build_transform(shape_of(S_VECTOR), transformer, &
-           rc=status)
-      @assertEqual(BUILD_TRANSFORM_UNSUPPORTED, status)
+           outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
       @assertFalse(allocated(transformer))
    end subroutine test_item_shape_vectorbracket_reports_unsupported
 
@@ -2829,13 +2913,15 @@ contains
 
       type(ItemShapeCharacteristic) :: export_shape
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       integer :: status
 
       export_shape = shape_of(export_class)
       @assertTrue(export_shape%needs_extension_for(shape_of(import_class)))
       call export_shape%build_transform(shape_of(import_class), transformer, &
-           rc=status)
-      @assertEqual(BUILD_TRANSFORM_INCOMPATIBLE, status)
+           outcome, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
       @assertFalse(allocated(transformer))
    end subroutine check_incompatible
 

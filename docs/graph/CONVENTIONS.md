@@ -125,13 +125,14 @@ read-only through a helper with exported key constants.
 - Pending or expected-fail work is gated by an explicit toggle, never by
   a red test.
 - A `build_transform` with no Transform for a pair yet (a stub axis, or
-  an unsupported pairing) calls `report_build_transform_unsupported(rc)`
-  and leaves `transformer` unallocated. It raises nothing, so a test that
-  provokes such a mismatch asserts `BUILD_TRANSFORM_UNSUPPORTED` (or the
+  an unsupported pairing) sets `outcome = BUILD_TRANSFORM_UNSUPPORTED` and
+  leaves `transformer` unallocated. `rc` stays `_SUCCESS` and nothing is
+  raised, so a test that provokes such a mismatch asserts
+  `outcome == BUILD_TRANSFORM_UNSUPPORTED` (or the
   `unsupported_characteristics` entry) and needs no
   `@assertExceptionRaised`. Reserve `_FAIL` for genuine errors.
-- A pair that can never connect calls
-  `report_build_transform_incompatible(rc)` instead. The criterion is one
+- A pair that can never connect sets
+  `outcome = BUILD_TRANSFORM_INCOMPATIBLE` instead. The criterion is one
   general rule: legacy rejects every mismatch of two non-mirror values of
   that kind, and no reachable case converts data (so no Transform will ever
   exist). It applies to HorizontalDimsSpec (GEOM vs NONE), the pairs the

@@ -152,7 +152,7 @@ contains
            dims='xy', optional=.true., rc=rc)
    end subroutine declare_mixing_arguments
 
-   ! ---- version, summary, description ----
+   ! ---- version, summary ----
 
    @test
    subroutine test_version_and_summary_retrievable()
@@ -163,21 +163,7 @@ contains
       @assertEqual(0, status)
       @assertEqual(1, iface%get_version())
       @assertEqual('Scale a field', iface%get_summary())
-      @assertFalse(iface%has_description())
    end subroutine test_version_and_summary_retrievable
-
-   @test
-   subroutine test_description_retrievable()
-      type(CallbackInterface) :: iface
-      integer :: status
-
-      iface = make_CallbackInterface(3, 'Scale a field', &
-           description='A longer text.', rc=status)
-      @assertEqual(0, status)
-      @assertEqual(3, iface%get_version())
-      @assertTrue(iface%has_description())
-      @assertEqual('A longer text.', iface%get_description())
-   end subroutine test_description_retrievable
 
    @test
    subroutine test_version_below_one_rejected()

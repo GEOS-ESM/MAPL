@@ -9,6 +9,7 @@ module Test_GraphExport
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use mapl_Transform_mod, only: Transform
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
+   use mapl_PortNameRevisionMap_mod, only: PortNameRevisionMap
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_NodeRevision_mod, only: NodeRevision
@@ -179,8 +180,8 @@ contains
       @assertTrue(index(dot_with, 'revision="0"') > 0)
    end subroutine test_revision_metadata_optional_when_requested_and_valid
 
-   ! Export never executes a TransformGraphNode
-   ! or advances any NodeRevision as a side effect.
+   ! Export never executes a TransformGraphNode (it stays stale: never
+   ! run) or advances any NodeRevision as a side effect.
    @test
    subroutine test_export_does_not_mutate_graph_state()
       use mapl_GraphNode_mod, only: GraphNode
@@ -189,7 +190,8 @@ contains
       type(DependencyNetworkId) :: default_id
       character(:), allocatable :: dot_text, json_text
       class(GraphNode), pointer :: retrieved
-      logical :: has_run_before, has_run_after
+      type(PortNameRevisionMap), target :: no_inputs
+      logical :: stale_before, stale_after
       type(NodeRevision) :: revision_check
       integer :: status
 
@@ -198,11 +200,11 @@ contains
       retrieved => graph%get_node(transform_id)
       select type (retrieved)
       class is (TransformGraphNode)
-         has_run_before = retrieved%has_run()
+         stale_before = retrieved%needs_execution(no_inputs)
       class default
          @assertTrue(.false.)
       end select
-      @assertFalse(has_run_before)
+      @assertTrue(stale_before)
 
       dot_text = export_graph_dot(graph, rc=status, include_revisions=.true.)
       @assertEqual(0, status)
@@ -212,11 +214,11 @@ contains
       retrieved => graph%get_node(transform_id)
       select type (retrieved)
       class is (TransformGraphNode)
-         has_run_after = retrieved%has_run()
+         stale_after = retrieved%needs_execution(no_inputs)
       class default
          @assertTrue(.false.)
       end select
-      @assertFalse(has_run_after)
+      @assertTrue(stale_after)
 
       retrieved => graph%get_node(output_id)
       select type (retrieved)

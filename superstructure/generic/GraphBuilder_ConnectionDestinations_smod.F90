@@ -188,7 +188,7 @@ contains
    ! those private chains twice.
    ! This runs at CONNECT, not REALIZE_ACCEPTED: everything the binding
    ! builders need (each match's already-materialized state members, read
-   ! from GraphStateItem%state_members(), never re-derived from a
+   ! from GraphStateItem%state_members_ptr(), never re-derived from a
    ! VariableSpec) is available right after ADVERTISE, and
    ! Test_GraphBuilder_CallbackWiring.pf already exercises
    ! build_callback_state_binding/build_callback_method_binding

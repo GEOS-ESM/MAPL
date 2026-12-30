@@ -1,10 +1,11 @@
 module Test_StateItemDescriptor
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
         ValueCharacteristic, SYNC_PHASE_STRUCTURAL, SYNC_PHASE_DESCRIPTIVE, &
-        SYNC_PHASE_ADVERTISED, &
-        report_build_transform_unsupported
+        SYNC_PHASE_ADVERTISED
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_StateItemCharacteristicKind_mod, only: PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
         GEOMETRY_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND, UNGRIDDED_DIMS_CHARACTERISTIC_KIND, &
@@ -186,13 +187,15 @@ contains
       needs = .false.
    end function no_write_needs_extension_for
 
-   subroutine no_write_build_transform(this, goal, transformer, rc)
+   subroutine no_write_build_transform(this, goal, transformer, outcome, rc)
       class(NoWriteCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      call report_build_transform_unsupported(rc)
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      if (present(rc)) rc = 0
    end subroutine no_write_build_transform
 
    function no_write_get_signature(this) result(signature)

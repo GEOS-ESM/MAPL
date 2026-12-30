@@ -18,10 +18,11 @@
 ! not name are ordered by the caller.
 !------------------------------------------------------------------------------
 module mapl_ItemShapeCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
-        ValueCharacteristic, StateItemCharacteristicMap, &
-        report_build_transform_unsupported, &
-        report_build_transform_incompatible, SYNC_PHASE_STRUCTURAL
+        ValueCharacteristic, StateItemCharacteristicMap, SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_StateItemCharacteristicKind_mod, only: &
@@ -135,10 +136,11 @@ contains
       end select
    end function item_shape_needs_extension_for
 
-   subroutine item_shape_build_transform(this, goal, transformer, rc)
+   subroutine item_shape_build_transform(this, goal, transformer, outcome, rc)
       class(ItemShapeCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       select type (goal)
@@ -146,12 +148,13 @@ contains
          select case (shape_outcome(this%item_class, goal%item_class))
          case (SHAPE_CONVERT)
             allocate(transformer, source=BracketTimeInterpolationTransform())
+            outcome = BUILD_TRANSFORM_OK
          case (SHAPE_INCOMPATIBLE)
-            call report_build_transform_incompatible(rc)
-            return
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
+            _RETURN(_SUCCESS)
          case default
-            call report_build_transform_unsupported(rc)
-            return
+            outcome = BUILD_TRANSFORM_UNSUPPORTED
+            _RETURN(_SUCCESS)
          end select
       class default
          _FAIL('ItemShapeCharacteristic: build_transform: goal is not a shape')
