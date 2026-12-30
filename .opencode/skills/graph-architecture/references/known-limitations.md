@@ -5,7 +5,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
 
 ## 3. Known limitations (current)
 
-- Callbacks work in place on one grid. The design (owner, 2026-12-28) is a per-Invoker put network, pulled by MAPL inside `execute`: `get` runs the Handler first, then advances the owner item and pulls the Invoker's item through the forward network; `put` advances the Invoker item, pulls the owner's item through the put network, then runs the Handler. The graph core supports it (pull by network id, private chain ending on an existing item, in-place inputs: `docs/graph/dependency-network.md`), but the callback layer does not use it yet (`docs/graph/callbacks.md`, INVARIANTS rule 15).
+- Callbacks work on one grid. A member on another grid is an error at connect. A member in different units than the contract states is converted: the Invoker works on its own copy, built by a private forward chain after the Handler's procedure and a put chain before it (`put_leg`, `target_node_id`), and MAPL pulls the put network inside `execute` (`docs/graph/callbacks.md`, "Units conversion"). Only units opts in (`build_return_transform`). A converted argument in a contract with call scalars, two converted arguments that alias one owner item and are both sent back, a put (or first `inout`) of an argument no earlier method returned, and an Invoker whose put interleaves with another caller's on the same owner item are limits (the last is unchecked; components run sequentially).
 - `WeightedDeltaBackTransform` and `ConservativeColumnFillTransform` cannot be two steps of one put network yet. Both produce the owner item, so an intermediate item is needed between them, but each uses the port name `owner` for its input and its output, and a port name has one binding per network. They need a different output port name first. The delta-back alone works in place.
 - A horizontal regrid is built only for a pair whose two sides hold an
   `ESMF_Geom` (`characteristic-details.md`, Geometry). An id-only geometry pair, and a geometry mismatch on a
@@ -20,7 +20,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 3. Headings keep the old section numb
     legacy `StateClassAspect`); SERVICE (being replaced by callbacks).
     Under the temporary SERVICE support, a SERVICE member on another grid
     is an error at connect, not a regrid.
-    STATE: the AERO case is an opaque pass-through (issue #5613).
+    STATE: a plain STATE or FIELDBUNDLE is an opaque pass-through (issue #5613, `graphbuilder-integration.md`, "Resolution coverage by item class"); a STATE with members or a callback interface is a composite and is not.
     Also not planned: an id-only geometry pair (no geom to regrid between). They stay
     reported unsupported by design.
   - **Planned:** VECTORBRACKET horizontal regrid and time interpolation (the

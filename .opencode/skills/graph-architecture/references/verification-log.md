@@ -39,6 +39,19 @@ SERVICE rows of `graphbuilder-integration.md` (§1.2 submodule table, §2.6,
 `extension-chains-and-materialization.md` and the SERVICE bullets of §3,
 against `GraphBuilder_ServicePort_smod.F90` and its hooks.
 
+Updated on 2026-12-29 against `07f47d2d9` (landings #5656, #5659, #5660, #5662,
+#5663, #5664, #5667, #5668, #5669, #5671), from the commit diffs and the touched
+source: the `HierarchyRegistry`, `GraphMode`/`GraphModeConfig`,
+`ItemClassPredicates`, `ExtensionResolution`, `ExtensionMaterialization`,
+`callback/*` and `EsmfStateMethodInvoker` rows of `module-table.md`; the three
+callback submodule rows and the STATE/FIELDBUNDLE pass-through row of
+`graphbuilder-integration.md`; the status predicates, `filled_in` and
+`deferred=` text of `characteristic-status-and-harvest.md`; the units text of
+`characteristic-details.md`; the callback and STATE limits of
+`known-limitations.md`; the per-hierarchy mode paragraph of
+`lifecycle-and-ports.md`; the test lists of `build-and-test.md`. Not re-read in
+full: the other rows and sections.
+
 Reference split (information architecture only; no facts re-verified, no source read): the former
 `characteristics-and-transforms.md` text was moved unchanged into `build-transform-coverage.md`,
 `characteristic-details.md`, `characteristic-status-and-harvest.md`,

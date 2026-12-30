@@ -33,21 +33,21 @@ graph-side prerequisites that must land first.
 
 | File | Responsibility |
 |---|---|
-| `Connection.F90` | Abstract base: `get_source`/`get_destination`/`activate`/`connect`, all deferred. |
+| `Connection.F90` | Abstract base: `get_source`/`get_destination`/`activate`/`connect`, all deferred, plus non-deferred queries the graph integration asks instead of a `select type`: `effective_source_name(dst_short_name)` (default: the destination's own name), `is_pairwise()` (default false) and `is_reexport()` (default false). |
 | `ConnectionPt.F90`, `ConnectionPtVector.F90` | A resolved (component, item-name) address and its vector container. |
 | `VirtualConnectionPt.F90`, `VirtualConnectionPtVector.F90` | An *unresolved* connection endpoint (declared name, before matching). |
 | `ActualConnectionPt.F90` | A resolved endpoint bound to a real `StateItemSpec`. |
-| `SimpleConnection.F90` | A connection with explicit, named source and destination (`ConnectionPt` pair) — the ordinary case. |
-| `MatchConnection.F90` | A connection matching by pattern/wildcard rather than an explicit pair; shares `connect`/structural-resolution logic with `SimpleConnection` on the graph-integration side (see skill `graph-architecture`, `references/graphbuilder-integration.md`, note on `source_satisfies_import`/`for_each_connection_pair`). |
-| `ReexportConnection.F90` | Re-exports an already-connected item under a different name/level; stays on the `class default` (not-specially-handled) path in `GraphBuilder_ConnectionMatching_smod.F90`'s resolution dispatch. |
+| `SimpleConnection.F90` | A connection with explicit, named source and destination (`ConnectionPt` pair) — the ordinary case. Overrides `effective_source_name` (the declared source name) and `is_pairwise` (true). |
+| `MatchConnection.F90` | A connection matching by pattern/wildcard rather than an explicit pair; overrides `is_pairwise` (true) and shares `connect`/structural-resolution logic with `SimpleConnection` on the graph-integration side (see skill `graph-architecture`, `references/graphbuilder-integration.md`, note on `source_satisfies_import`/`for_each_connection_pair`). |
+| `ReexportConnection.F90` | Re-exports an already-connected item under a different name/level; overrides `is_reexport` (true); it is skipped by the pairwise resolution (`is_pairwise` is false) and handled by `run_reexport_hook`. |
 | `ConnectionVector.F90` | gFTL vector of `class(Connection)`. |
 
-Every concrete `Connection` subtype, plus `StateRegistry`, is
-referenced directly by `superstructure/generic/graph/` integration
-code (`GraphBuilder_ConnectionMatching_smod.F90` dispatches on
-`class is (SimpleConnection)` / `class is (MatchConnection)`) — this is
-one of the two families (along with `specs/`) that both the legacy
-path and the graph integration layer depend on directly.
+`StateRegistry` and the `Connection` family are used directly by the
+`superstructure/generic/` graph integration code. The `GraphBuilder*`
+submodules ask a `Connection` through its virtual methods
+(`effective_source_name`, `is_pairwise`, `is_reexport`) rather than a
+`select type` on the concrete subtype. This family and `specs/` are the two
+that both the legacy path and the graph integration layer depend on directly.
 
 ### 1.5 `ComponentSpecParser/` — YAML → `ComponentSpec` (9 files, 1034 lines)
 

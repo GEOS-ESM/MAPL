@@ -54,8 +54,13 @@ IMPORT nodes of FIELD class when graph mode is not `REGISTRY`, and the empty
 bundle (`create_bundle_extension`) for every VECTOR item and for a BRACKET
 export, whichever way the user-state switch is set. A BRACKET import or
 internal gets none (a bracket exists only for ExtData, as an export).
-Composites, expressions, state items and plain FIELDBUNDLEs get no
-payload. A SERVICE item gets an empty `ACTIVE` SERVICE bundle from the
+A plain STATE or FIELDBUNDLE (no members, no callback interface) gets an
+empty `ESMF_State` or `ESMF_FieldBundle` from `create_passthrough_extension`
+(`is_passthrough_node`) at advertise only where the graph fills the user
+states (switch on, `GRAPH` mode); the component fills it, the
+graph never looks inside, and a connection or re-export aliases it. A plain
+and a composite STATE, or two different classes, are not wired together.
+Composites and expressions get no payload. A SERVICE item gets an empty `ACTIVE` SERVICE bundle from the
 temporary SERVICE support (`service_port_create_bundle`), not from
 `create_bundle_extension`. A declared name
 containing `/` gets a Field or bundle named by the part after the last slash.

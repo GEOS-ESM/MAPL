@@ -24,6 +24,13 @@ axes, the parser) dispatches on. Three loosely-layered families:
   `VariableSpecTag` specifically to let `VariableSpec` contain a map of
   its own type without a circular module dependency — see that file's
   own header comment and `design.md` "Decisions").
+- `DeferredCharacteristics.F90` — the set of characteristics a
+  `VariableSpec` marks deferred (`deferred=` on `MAPL_GridCompAddSpec`;
+  markers `DEFERRED_UNGRIDDED_DIMS`, `DEFERRED_TYPEKIND`,
+  `DEFERRED_VERTICAL_GRID`, `DEFERRED_VERTICAL_STAGGER`,
+  `DEFERRED_VERTICAL_ALIGNMENT`). It replaces the five `*_deferred` logical
+  flags; the graph side is in skill `graph-architecture`,
+  `references/characteristic-status-and-harvest.md`.
 - `GeometrySpec.F90`, `GridSpec.F90` — declared geometry (grid kind,
   resolution, or "inherit from parent").
 - `CheckpointControls.F90` — four independent boolean flags
