@@ -178,51 +178,31 @@ contains
       logical, intent(out) :: strict
       integer, optional, intent(out) :: rc
 
-      integer :: status, i, k
-      type(StateItemDescriptor), pointer :: export_desc, input_desc, stored
-      type(StateItemCharacteristicKind), allocatable :: kinds(:)
-      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
-      type(StateItemCharacteristicKind), allocatable :: adopted(:)
-      logical, allocatable :: declared_wins(:)
-      class(StateItemCharacteristic), allocatable :: c
-      character(:), allocatable :: key, expression, item_name
-      character(:), allocatable :: status_conflict, unsupported_kind
+      integer :: status, i
+      type(StateItemDescriptor), pointer :: export_desc
+      type(StateItemDescriptor) :: result_values
+      character(:), allocatable :: key, signatures, expression
       type(NodeId), pointer :: existing
       type(StringVector) :: names
-      character(:), pointer :: name
       type(NodeId), allocatable :: input_ids(:), bound_ids(:)
-      type(NodeId), allocatable :: intermediates(:)
-      type(NodeId) :: input_id, transform_id, export_id
-      class(StateItemNode), pointer :: input_node
-      type(ExpressionTransform) :: transformer
-      type(GraphStateItem) :: empty_payload
-      type(NodeRevision) :: empty_revision
-      type(StateItemCharacteristicMap), target :: export_map
-      type(StateItemCharacteristicMapIterator) :: iter
-      logical :: found, has, input_waiting
-      character(:), allocatable :: failure
-      type(ESMF_StateItem_Flag) :: input_type
+      type(NodeId) :: transform_id, export_id
+      logical :: unresolved, located, ready
 
       evaluated = .false.
       problem = ''
       conflict = ''
       strict = .false.
-      item_name = export_node%get_short_name()
       export_desc => export_node%get_descriptor()
-      call export_desc%get_consumer_adopted_kinds(kinds, &
-           declared_wins=declared_wins, _RC)
+
+      call collect_result_values(export_desc, import_item, result_values, &
+           signatures, unresolved, _RC)
+      if (unresolved) then
+         waiting = .true.
+         _RETURN(_SUCCESS)
+      end if
 
       export_id = export_node%get_node_id()
-      key = 'EXPREVAL:' // export_id%to_string()
-      do k = 1, size(kinds)
-         call result_characteristic(k, c, has, _RC)
-         if (.not. has) cycle
-         if (c%is_unresolved()) then
-            waiting = .true.
-            _RETURN(_SUCCESS)
-         end if
-         key = key // ':' // c%get_signature()
-      end do
+      key = 'EXPREVAL:' // export_id%to_string() // signatures
       existing => graph%get_reuse_entry(key, _RC)
       if (associated(existing)) then
          result_id = existing
@@ -233,11 +213,137 @@ contains
       call export_desc%get_expression(expression, _RC)
       _RETURN_IF(len_trim(expression) == 0)
       names = parser_variables_in_expression(expression, _RC)
-      allocate(input_ids(names%size()), bound_ids(names%size()))
+      call locate_expression_inputs(this, src_comp, export_node, names, &
+           input_ids, located, _RC)
+      _RETURN_UNLESS(located)
+
+      ! Every input settled and comparable before anything is built.
+      call settle_input_goals(graph, input_ids, result_values, waiting, &
+           problem, ready, _RC)
+      _RETURN_UNLESS(ready)
+
+      call require_input_fields(this, graph, src_comp, names, input_ids, &
+           problem, _RC)
+      _RETURN_IF(problem /= '')
+
+      allocate(bound_ids(names%size()))
       do i = 1, names%size()
-         name => names%of(i)
-         _RETURN_IF(name == item_name)
-         found = find_export_node_id(this, src_comp, name, input_id, &
+         call build_input_chain(this, graph, net_id, input_ids(i), &
+              names%of(i), result_values, bound_ids(i), problem, conflict, &
+              strict, _RC)
+         _RETURN_IF(conflict /= '' .or. problem /= '')
+      end do
+
+      call add_evaluation_nodes(graph, expression, transform_id, result_id, &
+           _RC)
+      call mirror_result_characteristics(graph, result_id, export_desc, &
+           result_values, _RC)
+      call wire_evaluation(graph, net_id, names, bound_ids, transform_id, &
+           result_id, _RC)
+      call graph%add_reuse_entry(key, result_id, _RC)
+      evaluated = .true.
+
+      _RETURN(_SUCCESS)
+   end subroutine build_expression_evaluation
+
+   subroutine result_characteristic(kind, declared_wins, export_desc, &
+        import_item, value, has, rc)
+      type(StateItemCharacteristicKind), intent(in) :: kind
+      logical, intent(in) :: declared_wins
+      type(StateItemDescriptor), intent(in) :: export_desc
+      type(StateItemDescriptor), intent(in) :: import_item
+      class(StateItemCharacteristic), allocatable, intent(out) :: value
+      logical, intent(out) :: has
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      has = .false.
+      if (declared_wins .and. export_desc%has_characteristic(kind)) then
+         call export_desc%get_characteristic(kind, value, _RC)
+         has = value%get_status() == CHARACTERISTIC_STATUS_SPECIFIED
+         if (has) then
+            _RETURN(_SUCCESS)
+         end if
+         deallocate(value)
+      end if
+      if (import_item%has_characteristic(kind)) then
+         call import_item%get_characteristic(kind, value, _RC)
+         has = .not. (value%get_status() == CHARACTERISTIC_STATUS_MIRRORED)
+         if (has) then
+            _RETURN(_SUCCESS)
+         end if
+         deallocate(value)
+      end if
+      if (export_desc%has_characteristic(kind)) then
+         call export_desc%get_characteristic(kind, value, _RC)
+         has = .true.
+      end if
+      _RETURN(_SUCCESS)
+   end subroutine result_characteristic
+
+   ! Every adopted kind's result value, gathered into `values` once so the
+   ! input goals and the result node read the same set. `signatures` is
+   ! the ordered ':<signature>' suffix of the reuse key; `unresolved` is
+   ! true when a value is not yet known (the caller waits).
+   subroutine collect_result_values(export_desc, import_item, values, &
+        signatures, unresolved, rc)
+      type(StateItemDescriptor), intent(in) :: export_desc
+      type(StateItemDescriptor), intent(in) :: import_item
+      type(StateItemDescriptor), intent(out) :: values
+      character(:), allocatable, intent(out) :: signatures
+      logical, intent(out) :: unresolved
+      integer, optional, intent(out) :: rc
+
+      integer :: status, k
+      type(StateItemCharacteristicKind), allocatable :: kinds(:)
+      logical, allocatable :: declared_wins(:)
+      class(StateItemCharacteristic), allocatable :: c
+      logical :: has
+
+      unresolved = .false.
+      signatures = ''
+      call export_desc%get_consumer_adopted_kinds(kinds, &
+           declared_wins=declared_wins, _RC)
+      do k = 1, size(kinds)
+         call result_characteristic(kinds(k), declared_wins(k), export_desc, &
+              import_item, c, has, _RC)
+         if (.not. has) cycle
+         if (c%is_unresolved()) then
+            unresolved = .true.
+            _RETURN(_SUCCESS)
+         end if
+         signatures = signatures // ':' // c%get_signature()
+         call values%set_characteristic(kinds(k), c, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine collect_result_values
+
+   subroutine locate_expression_inputs(this, src_comp, export_node, names, &
+        input_ids, located, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      character(*), intent(in) :: src_comp
+      class(StateItemNode), target, intent(in) :: export_node
+      type(StringVector), intent(in) :: names
+      type(NodeId), allocatable, intent(out) :: input_ids(:)
+      logical, intent(out) :: located
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i
+      character(:), allocatable :: item_name
+      type(StateItemDescriptor), pointer :: input_desc
+      type(NodeId) :: input_id
+      class(StateItemNode), pointer :: input_node
+      type(ESMF_StateItem_Flag) :: input_type
+      logical :: found
+
+      located = .false.
+      item_name = export_node%get_short_name()
+      allocate(input_ids(names%size()))
+      do i = 1, names%size()
+         _RETURN_IF(names%of(i) == item_name)
+         found = find_export_node_id(this, src_comp, names%of(i), input_id, &
               input_node, _RC)
          _RETURN_UNLESS(found)
          call input_node%set_has_subscribers()
@@ -246,13 +352,70 @@ contains
          _RETURN_IF(input_type == MAPL_STATEITEM_EXPRESSION)
          input_ids(i) = input_id
       end do
+      located = .true.
 
-      ! Every input settled and comparable before anything is built.
-      do i = 1, names%size()
+      _RETURN(_SUCCESS)
+   end subroutine locate_expression_inputs
+
+   subroutine input_goal(input, values, goal, rc, full)
+      type(StateItemDescriptor), target, intent(in) :: input
+      type(StateItemDescriptor), target, intent(in) :: values
+      type(StateItemDescriptor), intent(inout) :: goal
+      integer, optional, intent(out) :: rc
+      logical, optional, intent(in) :: full
+
+      integer :: status, j
+      type(StateItemCharacteristicKind), allocatable :: present_kinds(:)
+      type(StateItemCharacteristicKind), allocatable :: result_kinds(:)
+      class(StateItemCharacteristic), allocatable :: value
+
+      call goal%set_declared_item_type(input%get_declared_item_type())
+      if (present(full)) then
+         if (full) then
+            ! Entry by entry: no copy of the polymorphic map.
+            call input%get_kinds(present_kinds)
+            do j = 1, size(present_kinds)
+               call input%get_characteristic(present_kinds(j), value, _RC)
+               call goal%set_characteristic(present_kinds(j), value, _RC)
+               deallocate(value)
+            end do
+         end if
+      end if
+      call values%get_kinds(result_kinds)
+      do j = 1, size(result_kinds)
+         if (.not. input%has_characteristic(result_kinds(j))) cycle
+         call values%get_characteristic(result_kinds(j), value, _RC)
+         call goal%set_characteristic(result_kinds(j), value, _RC)
+      end do
+      if (input%get_declared_item_type() == MAPL_STATEITEM_BRACKET) then
+         call goal%set_item_class(MAPL_STATEITEM_FIELD, _RC)
+      end if
+      _RETURN(_SUCCESS)
+   end subroutine input_goal
+
+   subroutine settle_input_goals(graph, input_ids, values, waiting, problem, &
+        ready, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: input_ids(:)
+      type(StateItemDescriptor), intent(in) :: values
+      logical, intent(inout) :: waiting
+      character(:), allocatable, intent(inout) :: problem
+      logical, intent(out) :: ready
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i
+      type(StateItemDescriptor), pointer :: input_desc
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(StateItemCharacteristicKind), allocatable :: adopted(:)
+      character(:), allocatable :: status_conflict
+      logical :: input_waiting
+
+      ready = .false.
+      do i = 1, size(input_ids)
          input_desc => mutable_descriptor(graph, input_ids(i), _RC)
          block
             type(StateItemDescriptor) :: goal
-            call input_goal(input_desc, goal, _RC)
+            call input_goal(input_desc, values, goal, _RC)
             call resolve_characteristics(input_desc%get_characteristics(), &
                  goal%get_characteristics(), &
                  input_desc%get_declared_item_type(), mismatched, adopted, &
@@ -268,73 +431,151 @@ contains
             _RETURN(_SUCCESS)
          end if
       end do
+      ready = .true.
 
-      ! Inputs need real fields for the transform to compute.
-      if (this%graph_mode() /= GRAPH_MODE_REGISTRY) then
-         do i = 1, names%size()
-            name => names%of(i)
-            ! A BRACKET input is interpolated to a Field by its extension
-            ! chain; any other bundle input (VECTOR, SERVICE, ...) cannot
-            ! be read as a Field, so it is refused here rather than failing
-            ! when the transform computes.
-            input_desc => mutable_descriptor(graph, input_ids(i), _RC)
-            input_type = input_desc%get_declared_item_type()
-            if (input_type /= MAPL_STATEITEM_FIELD .and. &
-                 input_type /= MAPL_STATEITEM_BRACKET) then
-               problem = 'unsupported_item_class:' // itemtype_name(input_type)
-               _RETURN(_SUCCESS)
-            end if
-            call ensure_export_payload(this, src_comp, name, graph, input_ids(i), input_desc, input_desc, &
-                 name, .true., failure, _RC)
-            if (failure /= '') then
-               problem = failure
-               _RETURN(_SUCCESS)
-            end if
-         end do
+      _RETURN(_SUCCESS)
+   end subroutine settle_input_goals
+
+   subroutine require_input_fields(this, graph, src_comp, names, input_ids, &
+        problem, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ComponentGraph), target, intent(inout) :: graph
+      character(*), intent(in) :: src_comp
+      type(StringVector), intent(in) :: names
+      type(NodeId), intent(in) :: input_ids(:)
+      character(:), allocatable, intent(inout) :: problem
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i
+      type(StateItemDescriptor), pointer :: input_desc
+      type(ESMF_StateItem_Flag) :: input_type
+      character(:), allocatable :: failure
+
+      if (this%graph_mode() == GRAPH_MODE_REGISTRY) then
+         _RETURN(_SUCCESS)
+      end if
+      do i = 1, names%size()
+         ! A BRACKET input is interpolated to a Field by its extension
+         ! chain; any other bundle input (VECTOR, SERVICE, ...) cannot
+         ! be read as a Field, so it is refused here rather than failing
+         ! when the transform computes.
+         input_desc => mutable_descriptor(graph, input_ids(i), _RC)
+         input_type = input_desc%get_declared_item_type()
+         if (input_type /= MAPL_STATEITEM_FIELD .and. &
+              input_type /= MAPL_STATEITEM_BRACKET) then
+            problem = 'unsupported_item_class:' // itemtype_name(input_type)
+            _RETURN(_SUCCESS)
+         end if
+         call ensure_export_payload(this, src_comp, names%of(i), graph, &
+              input_ids(i), input_desc, input_desc, names%of(i), .true., &
+              failure, _RC)
+         if (failure /= '') then
+            problem = failure
+            _RETURN(_SUCCESS)
+         end if
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine require_input_fields
+
+   subroutine build_input_chain(this, graph, net_id, input_id, name, &
+        values, bound_id, problem, conflict, strict, rc)
+      class(OuterMetaComponent), target, intent(inout) :: this
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: net_id
+      type(NodeId), intent(in) :: input_id
+      character(*), intent(in) :: name
+      type(StateItemDescriptor), intent(in) :: values
+      type(NodeId), intent(out) :: bound_id
+      character(:), allocatable, intent(inout) :: problem
+      character(:), allocatable, intent(inout) :: conflict
+      logical, intent(inout) :: strict
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(StateItemDescriptor), pointer :: input_desc
+      type(StateItemDescriptor) :: goal, full_goal
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(StateItemCharacteristicKind), allocatable :: adopted(:)
+      type(NodeId), allocatable :: intermediates(:)
+      character(:), allocatable :: status_conflict, unsupported_kind
+      character(:), allocatable :: failure
+
+      input_desc => mutable_descriptor(graph, input_id, _RC)
+      bound_id = input_id
+      call input_goal(input_desc, values, goal, _RC)
+      call resolve_characteristics(input_desc%get_characteristics(), &
+           goal%get_characteristics(), &
+           input_desc%get_declared_item_type(), mismatched, adopted, &
+           status_conflict, _RC)
+      if (size(mismatched) == 0) then
+         _RETURN(_SUCCESS)
+      end if
+      call find_or_build_extension_chain(graph, net_id, input_id, &
+           input_desc%get_characteristics(), goal%get_characteristics(), &
+           mismatched, bound_id, intermediates, unsupported_kind, &
+           conflict=conflict, _RC)
+      _RETURN_IF(conflict /= '')
+      if (unsupported_kind /= '') then
+         problem = unsupported_kind
+         strict = .true.
+         _RETURN(_SUCCESS)
+      end if
+      if (size(intermediates) == 0) then
+         _RETURN(_SUCCESS)
+      end if
+      if (this%materialize_extensions_enabled()) then
+         call input_goal(input_desc, values, full_goal, full=.true., _RC)
+         ! StateEval finds each input by its field name.
+         call materialize_extension_chain(input_desc, full_goal, &
+              intermediates, graph, failure, name=name, _RC)
+         if (failure /= '') then
+            problem = failure
+            _RETURN(_SUCCESS)
+         end if
       end if
 
-      do i = 1, names%size()
-         input_desc => mutable_descriptor(graph, input_ids(i), _RC)
-         bound_ids(i) = input_ids(i)
-         block
-            type(StateItemDescriptor) :: goal, full_goal
-            call input_goal(input_desc, goal, _RC)
-            call resolve_characteristics(input_desc%get_characteristics(), &
-                 goal%get_characteristics(), &
-                 input_desc%get_declared_item_type(), mismatched, adopted, &
-                 status_conflict, _RC)
-            if (size(mismatched) == 0) cycle
-            call find_or_build_extension_chain(graph, net_id, input_ids(i), &
-                 input_desc%get_characteristics(), goal%get_characteristics(), &
-                 mismatched, bound_ids(i), intermediates, unsupported_kind, &
-                 conflict=conflict, _RC)
-            _RETURN_IF(conflict /= '')
-            if (unsupported_kind /= '') then
-               problem = unsupported_kind
-               strict = .true.
-               _RETURN(_SUCCESS)
-            end if
-            if (size(intermediates) == 0) cycle
-            if (this%materialize_extensions_enabled()) then
-               call input_goal(input_desc, full_goal, full=.true., _RC)
-               ! StateEval finds each input by its field name.
-               call materialize_extension_chain(input_desc, &
-                    full_goal, intermediates, graph, failure, &
-                    name=names%of(i), _RC)
-               if (failure /= '') then
-                  problem = failure
-                  _RETURN(_SUCCESS)
-               end if
-            end if
-         end block
-      end do
+      _RETURN(_SUCCESS)
+   end subroutine build_input_chain
+
+   subroutine add_evaluation_nodes(graph, expression, transform_id, &
+        result_id, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      character(*), intent(in) :: expression
+      type(NodeId), intent(out) :: transform_id
+      type(NodeId), intent(out) :: result_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      type(ExpressionTransform) :: transformer
+      type(GraphStateItem) :: empty_payload
+      type(NodeRevision) :: empty_revision
 
       transformer = ExpressionTransform(expression, _RC)
       transform_id = graph%next_node_id(_RC)
-      call graph%register_node(TransformGraphNode(transform_id, transformer), _RC)
+      call graph%register_node(TransformGraphNode(transform_id, transformer), &
+           _RC)
       result_id = graph%next_node_id(_RC)
       call graph%register_node(StateItemNode(result_id, empty_payload, &
            empty_revision), _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine add_evaluation_nodes
+
+   subroutine mirror_result_characteristics(graph, result_id, export_desc, &
+        values, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: result_id
+      type(StateItemDescriptor), intent(in) :: export_desc
+      type(StateItemDescriptor), target, intent(in) :: values
+      integer, optional, intent(out) :: rc
+
+      integer :: status, k
+      type(StateItemDescriptor), pointer :: stored
+      type(StateItemCharacteristicKind), allocatable :: result_kinds(:)
+      class(StateItemCharacteristic), allocatable :: c
+      type(StateItemCharacteristicMap), target :: export_map
+      type(StateItemCharacteristicMapIterator) :: iter
 
       ! Filled entry by entry: whole-descriptor assignment copies a map of
       ! polymorphic values, which gfortran does not do reliably.
@@ -346,101 +587,38 @@ contains
          call iter%next()
          call stored%set_characteristic(iter%first(), iter%second(), _RC)
       end do
-      do k = 1, size(kinds)
-         call result_characteristic(k, c, has, _RC)
-         if (has) call stored%set_characteristic(kinds(k), c, _RC)
+      call values%get_kinds(result_kinds)
+      do k = 1, size(result_kinds)
+         call values%get_characteristic(result_kinds(k), c, _RC)
+         call stored%set_characteristic(result_kinds(k), c, _RC)
       end do
       call stored%add_expression_result_defaults(_RC)
 
+      _RETURN(_SUCCESS)
+   end subroutine mirror_result_characteristics
+
+   subroutine wire_evaluation(graph, net_id, names, bound_ids, transform_id, &
+        result_id, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: net_id
+      type(StringVector), intent(in) :: names
+      type(NodeId), intent(in) :: bound_ids(:)
+      type(NodeId), intent(in) :: transform_id
+      type(NodeId), intent(in) :: result_id
+      integer, optional, intent(out) :: rc
+
+      integer :: status, i
+
       do i = 1, names%size()
-         name => names%of(i)
-         call graph%bind_port(net_id, transform_id, name, bound_ids(i), _RC)
+         call graph%bind_port(net_id, transform_id, names%of(i), bound_ids(i), &
+              _RC)
          call graph%add_dependency(net_id, bound_ids(i), transform_id, _RC)
       end do
       call graph%bind_port(net_id, transform_id, 'destination_field', &
            result_id, _RC)
       call graph%add_dependency(net_id, transform_id, result_id, _RC)
-      call graph%add_reuse_entry(key, result_id, _RC)
-      evaluated = .true.
 
       _RETURN(_SUCCESS)
-   contains
-
-      ! The result's value for adopted kind kinds(k): a SPECIFIED value
-      ! declared on the expression where the kind lets it win; else the
-      ! consumer's unless it mirrors; else the expression's own.
-      subroutine result_characteristic(k, value, has, rc)
-         integer, intent(in) :: k
-         class(StateItemCharacteristic), allocatable, intent(out) :: value
-         logical, intent(out) :: has
-         integer, optional, intent(out) :: rc
-
-         integer :: status
-
-         has = .false.
-         if (declared_wins(k) .and. &
-              export_desc%has_characteristic(kinds(k))) then
-            call export_desc%get_characteristic(kinds(k), value, _RC)
-            has = value%get_status() == CHARACTERISTIC_STATUS_SPECIFIED
-            if (has) then
-               _RETURN(_SUCCESS)
-            end if
-            deallocate(value)
-         end if
-         if (import_item%has_characteristic(kinds(k))) then
-            call import_item%get_characteristic(kinds(k), value, _RC)
-            has = .not. (value%get_status() == CHARACTERISTIC_STATUS_MIRRORED)
-            if (has) then
-               _RETURN(_SUCCESS)
-            end if
-            deallocate(value)
-         end if
-         if (export_desc%has_characteristic(kinds(k))) then
-            call export_desc%get_characteristic(kinds(k), value, _RC)
-            has = .true.
-         end if
-         _RETURN(_SUCCESS)
-      end subroutine result_characteristic
-
-      ! What an input must become: the result's value for each adopted kind
-      ! the input has, and a Field for a BRACKET (interpolated before the
-      ! expression is evaluated). With `full`, also the input's other
-      ! entries (for materialization), so units and dimensions stay the
-      ! input's own.
-      subroutine input_goal(input, goal, rc, full)
-         type(StateItemDescriptor), target, intent(in) :: input
-         type(StateItemDescriptor), intent(inout) :: goal
-         integer, optional, intent(out) :: rc
-         logical, optional, intent(in) :: full
-
-         integer :: status, j
-         type(StateItemCharacteristicKind), allocatable :: present_kinds(:)
-         class(StateItemCharacteristic), allocatable :: value
-         logical :: has_value
-
-         call goal%set_declared_item_type(input%get_declared_item_type())
-         if (present(full)) then
-            if (full) then
-               ! Entry by entry: no copy of the polymorphic map.
-               call input%get_kinds(present_kinds)
-               do j = 1, size(present_kinds)
-                  call input%get_characteristic(present_kinds(j), value, _RC)
-                  call goal%set_characteristic(present_kinds(j), value, _RC)
-                  deallocate(value)
-               end do
-            end if
-         end if
-         do j = 1, size(kinds)
-            if (.not. input%has_characteristic(kinds(j))) cycle
-            call result_characteristic(j, value, has_value, _RC)
-            if (has_value) call goal%set_characteristic(kinds(j), value, _RC)
-         end do
-         if (input%get_declared_item_type() == MAPL_STATEITEM_BRACKET) then
-            call goal%set_item_class(MAPL_STATEITEM_FIELD, _RC)
-         end if
-         _RETURN(_SUCCESS)
-      end subroutine input_goal
-
-   end subroutine build_expression_evaluation
+   end subroutine wire_evaluation
 
 end submodule GraphBuilder_ExpressionResolution_smod
