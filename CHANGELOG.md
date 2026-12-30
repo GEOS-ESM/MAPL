@@ -277,6 +277,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Test harness: `ESMF_TestCase` now frees the sub-communicator that pFUnit 4.22
+  `makeSubcontext` creates for each `ESMF_TestMethod` case, which was leaked
+  once per case (#TBD).
 - MAPL3G graph mode: unit conversion leaves undefined cells undefined, and
   incompatible units (for example `m` and `s`) are reported as a connection
   conflict during connection resolution instead of failing at run time (#5667).
