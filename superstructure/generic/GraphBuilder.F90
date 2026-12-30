@@ -110,7 +110,6 @@ module mapl_GraphBuilder_mod
    ! limitation). Each is called from at least one submodule.
    public :: is_self
    public :: itemtype_name
-   public :: for_each_child
    public :: for_each_descendant
    ! Called from GraphBuilder_CallbackWiring_smod.F90 as well as its home
    ! submodule; public for the same gfortran cross-submodule-linkage reason.
@@ -395,7 +394,7 @@ module mapl_GraphBuilder_mod
       procedure :: check_all => callback_collection_iterator_check_all
    end type CallbackCollectionIterator
 
-   ! Matches mapl_MethodInvocation_mod's MAX_ARGUMENT_NAME_LEN.
+   ! Upper bound on callback argument names stored in fixed-width arrays.
    integer, parameter :: MAX_CALLBACK_ARGUMENT_NAME_LEN = 128
 
    ! ---- Interface block: one declaration per procedure whose body is in

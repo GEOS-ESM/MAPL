@@ -47,7 +47,6 @@ set(test_srcs
   Test_StateMethodInvocation.pf
   Test_EsmfStateMethodInvoker.pf
   Test_MethodGraphNode.pf
-  Test_MethodInvocation.pf
   Test_GraphExport.pf
   Test_StateItemNodeWalk.pf
   Test_ExtensionResolution.pf

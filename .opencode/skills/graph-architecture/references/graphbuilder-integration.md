@@ -44,7 +44,7 @@ Three shared walk helpers, all using the same internal-procedure callback
 idiom (the caller passes a host-associated internal procedure as `op`, so no
 context type is needed): `for_each_connection_pair`
 (`GraphBuilder_ConnectionResolution_smod.F90`, the one Match/Simple loop for
-the three connection-resolution passes); `for_each_child`/
+the three connection-resolution passes); `for_each_child` (module-private) /
 `for_each_descendant` (`GraphBuilder.F90`, public for the same gfortran
 cross-submodule linkage reason as `is_self`; pre-order over the component
 tree, the op can clear its `descend` flag to skip a subtree); and
