@@ -277,7 +277,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- In MAPL builds, `MAPL_EQsatSET` and `NullStatistic%get_alarm` now call `MAPL_abort` instead of a bare `error stop`, and `Orbits_Track` returns a non-zero `rc` for a non-positive time step instead of hanging or stopping. `MAPL_get_abort_handler` is new (#TBD).
+- In MAPL builds, `MAPL_EQsatSET` and `NullStatistic%get_alarm` now call `MAPL_abort` instead of a bare `error stop`, and `Orbits_Track` returns a non-zero `rc` for a non-positive time step instead of hanging or stopping. `MAPL_get_abort_handler` is new (#5677).
 - MAPL3G graph mode: unit conversion leaves undefined cells undefined, and
   incompatible units (for example `m` and `s`) are reported as a connection
   conflict during connection resolution instead of failing at run time (#5667).
