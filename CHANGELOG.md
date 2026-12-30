@@ -155,7 +155,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default pflogger configuration is now the readable `default_logging.yaml`,
   compiled into MAPL and installed to `etc/` as a template for a
   `pflogger_cfg_file`; the logging behavior is unchanged, and the minimum
-  pFlogger is now 1.18.1 (#TBD).
+  pFlogger is now 1.18.1 (#5686).
 - Field-dictionary and standard-name warnings now go to the logger
   `MAPL.field_dictionary`, which the default pflogger configuration filters to
   rank 0, so a mismatch is printed once instead of once per PE. A user
