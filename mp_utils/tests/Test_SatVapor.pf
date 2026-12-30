@@ -1,0 +1,43 @@
+module Test_SatVapor
+   use pfunit
+   use mapl_SatVapor_mod, only: MAPL_EQsatSET, MAPL_EQsat
+   use mapl_ErrorHandling_mod, only: MAPL_set_abort_handler, &
+        MAPL_get_abort_handler, abort_handler_interface
+   use MAPL_Constants, only: MAPL_UseStarrQsat
+   implicit none(type, external)
+
+   integer :: n_aborts = 0
+
+contains
+
+   subroutine counting_handler()
+      n_aborts = n_aborts + 1
+   end subroutine counting_handler
+
+   @test
+   subroutine test_bad_formulation_calls_abort_and_keeps_state()
+      procedure(abort_handler_interface), pointer :: saved
+      real :: before, after
+
+      call MAPL_EQsatSET(Formulation=MAPL_UseStarrQsat)
+      before = MAPL_EQsat(300.0)
+
+      n_aborts = 0
+      saved => MAPL_get_abort_handler()
+      call MAPL_set_abort_handler(counting_handler)
+
+      call MAPL_EQsatSET(Formulation=-999)
+      @assertEqual(1, n_aborts)
+
+      if (associated(saved)) then
+         call MAPL_set_abort_handler(saved)
+      else
+         call MAPL_set_abort_handler()
+      end if
+
+      ! The rejected call must not have changed the formulation.
+      after = MAPL_EQsat(300.0)
+      @assertEqual(before, after)
+   end subroutine test_bad_formulation_calls_abort_and_keeps_state
+
+end module Test_SatVapor

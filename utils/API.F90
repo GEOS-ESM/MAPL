@@ -77,6 +77,8 @@ module mapl_utils_api
    public :: MAPL_SetFailOnDeprecated
    public :: MAPL_abort
    public :: MAPL_set_abort_handler
+   public :: MAPL_get_abort_handler
+   public :: abort_handler_interface
    public :: MAPL_SUCCESS
    public :: MAPL_UNKNOWN_ERROR
    public :: MAPL_NO_SUCH_PROPERTY

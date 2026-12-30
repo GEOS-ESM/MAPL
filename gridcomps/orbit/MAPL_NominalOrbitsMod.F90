@@ -20,6 +20,7 @@
 !
   MODULE mapl_NominalOrbits_mod
      use MAPL_Constants
+     use, intrinsic :: iso_fortran_env, only: ERROR_UNIT
      IMPLICIT NONE
 
       PRIVATE
@@ -130,6 +131,8 @@
 !      0 - OK
 !      3 - ALLOCATE (memory) problem
 !     90 - Swath width is not given correctly
+!     91 - Time step is not positive
+!     92 - Too few grid centers
 !     99 - Satellite name is not correct
 
 
@@ -175,6 +178,13 @@ CONTAINS
       if ( rc /= 0 ) return
       CALL get_time(Sat, nymd(1), nhms(1), s_fraction2day, sim_start) ! handle time 
       CALL get_time(Sat, nymd(2), nhms(2), e_fraction2day, sim_end)
+
+      ! built_vecsize never terminates for a non-positive step.
+      if (deltat <= 0) then
+         write(ERROR_UNIT,*) "Error: time step must be positive"
+         rc = 91
+         return
+      end if
 
       time_day = deltat/(24.0*60.0*60.0)  !()()()()
       CALL built_vecsize(sim_start, sim_end, time_day, say) ! ()()()()()
@@ -448,12 +458,16 @@ Subroutine do_gridcorrections(lon_vec_centers1, lat_vec_centers1, &
 !      90 to -90, lon has to be in between -180 to 180
 
        if (size(lon_vec_centers1) < 30) then
-             print*, " you need to have minimum of 30 members in lon centers"
-             stop
+             write(ERROR_UNIT,*) &
+                  " you need to have minimum of 30 members in lon centers"
+             rc = 92
+             return
        end if
        if (size(lat_vec_centers1) < 30) then
-             print*, " you need to have minimum of 30 members in lat centers"
-             stop
+             write(ERROR_UNIT,*) &
+                  " you need to have minimum of 30 members in lat centers"
+             rc = 92
+             return
        end if
 
        lon_vec_centers = lon_vec_centers1
@@ -528,8 +542,10 @@ SUBROUTINE find_waypointslat(iSat, time_sec, sim_start,sim_end, distlat,   &
       _UNUSED_DUMMY(distlat)
 
           IF (time_sec.LE.0.0) THEN
-              print*, "Error: time is negative. For now it is not allowed"
-              STOP
+              write(ERROR_UNIT,*) &
+                   "Error: time step must be positive"
+              rc = 91
+              return
           ENDIF
           time_day = time_sec/(24.0*60.0*60.0) 
           CALL built_vecsize(sim_start, sim_end, time_day, say)
