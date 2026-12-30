@@ -157,14 +157,14 @@ module mapl_GraphBuilder_mod
    ! called from GraphBuilder_LifecycleHooks_smod.F90. graphbuilder_unresolved_import_node_ids
    ! is implemented in GraphBuilder_ConnectionMatching_smod.F90; the three
    ! run_*_hook procedures in GraphBuilder_ImportExportPropagation_smod.F90;
-   ! graphbuilder_allocate_default_activated in
+   ! graphbuilder_allocate_activated in
    ! GraphBuilder_StatePopulation_smod.F90.
    public :: UnresolvedImportEntry
    public :: graphbuilder_unresolved_import_node_ids
    public :: graphbuilder_run_propagate_hook
    public :: graphbuilder_run_export_propagate_hook
    public :: graphbuilder_run_reexport_hook
-   public :: graphbuilder_allocate_default_activated
+   public :: graphbuilder_allocate_activated
    public :: graphbuilder_realize_callback_states
    public :: graphbuilder_fill_callback_collections
    public :: add_member_at_path
@@ -197,10 +197,9 @@ module mapl_GraphBuilder_mod
       ! initialize_advertise.F90 after run_advertise_hook and before the
       ! export propagation of this component's parent reads these ports.
       procedure, nopass :: run_reexport_hook => graphbuilder_run_reexport_hook
-      ! Completes and allocates default-activated items (INTERNALs, plus
-      ! EXPORTs/IMPORTs when activate_all_* is set) at REALIZE_ACCEPTED.
-      procedure, nopass :: allocate_default_activated => &
-           graphbuilder_allocate_default_activated
+      ! Completes and allocates every ACTIVE item at REALIZE_ACCEPTED.
+      procedure, nopass :: allocate_activated => &
+           graphbuilder_allocate_activated
       procedure, nopass :: realize_callback_states => graphbuilder_realize_callback_states
       ! Fills each callback-interface IMPORT's matched collection with a
       ! named alias of every matched Handler's own composite ESMF_State,
@@ -410,11 +409,13 @@ module mapl_GraphBuilder_mod
 
    end subroutine graphbuilder_advertise
    module subroutine advertise_one(graph, var_spec, create_fields, &
-        create_passthrough, rc)
+        create_passthrough, activate_all_imports, activate_all_exports, rc)
       type(ComponentGraph), target, intent(inout) :: graph
       type(VariableSpec), intent(in) :: var_spec
       logical, intent(in) :: create_fields
       logical, intent(in) :: create_passthrough
+      logical, intent(in) :: activate_all_imports
+      logical, intent(in) :: activate_all_exports
       integer, optional, intent(out) :: rc
 
    end subroutine advertise_one
@@ -448,7 +449,7 @@ module mapl_GraphBuilder_mod
       ! (the run_propagate/run_export_propagate/run_reexport hooks),
       ! GraphBuilder_ConnectionDestinations_smod.F90 (resolve_inout_destination),
       ! and GraphBuilder_PayloadMaterialization_smod.F90 (try_alias_export_field).
-      ! graphbuilder_allocate_default_activated and find_export_node_id
+      ! graphbuilder_allocate_activated and find_export_node_id
       ! are noted individually below; they are not part of this split.
    module subroutine graphbuilder_check_unsatisfied_imports(this, unusable, unresolved_imports, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -518,10 +519,10 @@ module mapl_GraphBuilder_mod
     end subroutine graphbuilder_run_reexport_hook
    ! Implemented in GraphBuilder_StatePopulation_smod.F90; declared here
    ! only to sit with the other per-hook interfaces.
-   module subroutine graphbuilder_allocate_default_activated(this, rc)
+   module subroutine graphbuilder_allocate_activated(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
-   end subroutine graphbuilder_allocate_default_activated
+   end subroutine graphbuilder_allocate_activated
    module subroutine graphbuilder_realize_callback_states(this, export_state, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       type(ESMF_State), intent(inout) :: export_state

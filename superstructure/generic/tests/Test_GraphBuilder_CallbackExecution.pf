@@ -399,7 +399,7 @@ contains
       _RETURN(status)
    end subroutine build_execution_fixture
 
-   ! Carries the fixture through allocate_default_activated,
+   ! Carries the fixture through allocate_activated,
    ! realize_callback_states, and StateAddMethod attachment (the own
    ! scope of build_execution_fixture stops right after
    ! resolve_connections), and returns a freshly built (not yet
@@ -461,12 +461,12 @@ contains
       end if
       @assertEqual(0, status)
 
-      call gb%allocate_default_activated(handler_meta, status)
+      call gb%allocate_activated(handler_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_default_activated(invoker_meta, status)
+      call gb%allocate_activated(invoker_meta, status)
       @assertEqual(0, status)
       if (present(second_iter)) then
-         call gb%allocate_default_activated(invoker2_meta, status)
+         call gb%allocate_activated(invoker2_meta, status)
          @assertEqual(0, status)
       end if
 
@@ -676,11 +676,11 @@ contains
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assertEqual(0, status)
 
-      call gb%allocate_default_activated(handler_meta, status)
+      call gb%allocate_activated(handler_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_default_activated(handler2_meta, status)
+      call gb%allocate_activated(handler2_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_default_activated(invoker_meta, status)
+      call gb%allocate_activated(invoker_meta, status)
       @assertEqual(0, status)
 
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
