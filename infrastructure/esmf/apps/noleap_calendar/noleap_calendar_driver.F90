@@ -16,6 +16,7 @@
 program noleap_calendar_driver
    use esmf
    use mapl_ErrorHandling_mod
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    implicit none
 
    integer :: status
@@ -41,6 +42,7 @@ program noleap_calendar_driver
         config=config, &
         defaultDefaultCalKind=ESMF_CALKIND_GREGORIAN, &
         _RC)
+   call MAPL_initialize_error_handling()
 
    ! -----------------------------------------------------------------------
    ! Check 1: verify the default calendar set by ESMF_Initialize is NOLEAP.

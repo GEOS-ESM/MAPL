@@ -277,6 +277,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Benchmark, profiler-example, `raster_to_mesh` and `noleap_calendar` drivers
+  now call `MAPL_initialize_error_handling()` after initializing MPI or ESMF,
+  so a failed `_VERIFY` aborts all ranks through `MPI_Abort` instead of
+  leaving them hung (#TBD).
 - MAPL3G graph mode: unit conversion leaves undefined cells undefined, and
   incompatible units (for example `m` and `s`) are reported as a connection
   conflict during connection resolution instead of failing at run time (#5667).

@@ -8,6 +8,7 @@ program main
    use esmf
    use mpi
    use fargparse
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    use, intrinsic :: iso_fortran_env, only: REAL64, INT64
    implicit none(type,external)
 
@@ -78,6 +79,7 @@ program main
    end select
 
    call MPI_Init(status)
+   call MAPL_initialize_error_handling()
    _HERE
    in_filename = 'GEOS5_10arcsec_mask.nc'
    call fill_pixels(pixels, in_filename, _RC)
