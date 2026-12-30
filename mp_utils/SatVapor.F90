@@ -13,11 +13,9 @@
 ! or vapor pressure \(e_s\), over either liquid water or ice.
 ! The function can also return the derivatives \(\frac{d q_s}{dT}\),
 ! \(\frac{d r_s}{dT}\), or \(\frac{d e_s}{dT}\) through an optional argument.
-! The module does not depend on ESMF and its only dependence
-! on the rest of MAPL is for the definition
-! of gas constants. If the preprocessor macro MAPL_MODE is not defined,
-! these are assigned standard values and the build becomes
-! independent of the rest of MAPL.
+! The module does not depend on ESMF. Its only dependences on the
+! rest of MAPL are the gas constants (`MAPL_Constants`) and
+! `MAPL_abort`.
 !
 !#### File Used
 ! The main computations are done in the following include files:
@@ -35,12 +33,11 @@ module mapl_SatVapor_mod
 
 ! !USES:
 !
-#ifdef MAPL_MODE
   use MAPL_Constants, only: MAPL_H2OMW, MAPL_AIRMW, MAPL_TICE, &
                             MAPL_UseStarrQsat, MAPL_UseGoffGratchQsat, &
                             MAPL_UseMurphyKoopQsat
-#endif
-  use, intrinsic :: iso_fortran_env, only: REAL32, REAL64
+  use, intrinsic :: iso_fortran_env, only: REAL32, REAL64, ERROR_UNIT
+  use mapl_ErrorHandling_mod, only: MAPL_abort
 !
   implicit none(type,external)
   private
@@ -68,13 +65,8 @@ module mapl_SatVapor_mod
      module procedure QSATd3
   end interface
 
-#ifndef MAPL_MODE
-  real(kind=REAL64), parameter :: ESFAC = 0.622
-  real(kind=REAL64), parameter :: ZEROC = 273.16  ! K
-#else
   real(kind=REAL64), parameter :: ESFAC = MAPL_H2OMW/MAPL_AIRMW
   real(kind=REAL64), parameter :: ZEROC = MAPL_TICE
-#endif
 
 ! Physical parameters
 
@@ -236,6 +228,20 @@ contains
     integer, optional, intent(IN) :: Subdivisions
     logical, optional, intent(IN) :: MixingRatio
 
+! Validate before touching any module state.
+
+    if (present(Formulation)) then
+       if (Formulation/=Starr .and. Formulation/=GoffGratch .and. &
+            Formulation/=MurphyKoop) then
+          ! No rc argument: callers outside MAPL rely on this interface.
+          write(ERROR_UNIT,'(a)') 'Bad argument to MAPL_EQsatSET: ' // &
+               'Formulation must be one of MAPL_UseStarrQsat, ' // &
+               'MAPL_UseGoffGratchQsat, or MAPL_UseMurphyKoopQsat'
+          call MAPL_abort()
+          return
+       end if
+    end if
+
 ! Set the global flags
 
     if (present(UseTable   )) UTBL = UseTable
@@ -247,10 +253,6 @@ contains
        TABLESIZE  =  nint(TMAXTBL-TMINTBL)*DEGSUBS + 1
        DELTA_T    =  1.0 / DEGSUBS
     endif
-
-    if (TYPE/=Starr .and. TYPE/=GoffGratch .and. TYPE/=MurphyKoop) then
-       error stop 'Bad argument to MAPL_EQsatSET: Formulation must be one of MAPL_UseStarrQsat, MAPL_UseGoffGratchQsat, or MAPL_UseMurphyKoopQsat'
-    end if
 
 ! Set the formulation dependent limits
 

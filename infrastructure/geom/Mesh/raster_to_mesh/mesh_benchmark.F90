@@ -7,6 +7,7 @@ program main
    use esmf
    use mpi
    use fargparse
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
 
    implicit none(type,external)
 
@@ -66,6 +67,7 @@ program main
    call cast(options%at('im_world'), im_world)
   
    call ESMF_Initialize(_RC)
+   call MAPL_initialize_error_handling()
 
    call ESMF_VMGetGlobal(VM, _RC)
    call ESMF_VMGet(vm, localPet=localPet, petCount=petCount, _RC)

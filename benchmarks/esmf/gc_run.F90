@@ -94,6 +94,7 @@ program main
    use esmf
    use mapl_ErrorHandling_mod
    use iso_fortran_env, only: INT64
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    implicit none
 
    integer :: status
@@ -108,6 +109,7 @@ program main
    integer :: rc, userStatus
 
    call ESMF_Initialize(_RC)
+   call MAPL_initialize_error_handling()
    allocate(gcs(N_GCS))
    do i= 1, N_GCS
       gcs(i) = make_gc_t(_RC)

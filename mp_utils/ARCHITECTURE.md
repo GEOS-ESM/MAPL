@@ -55,7 +55,7 @@ and `MAPL_LoadBalancer*` plus the old aliases. Other modules (`SatVapor`, comm s
 - Used by (CMake): `MAPL.utils` tests, `MAPL.pfio`, `MAPL.base`, `MAPL` (`mapl/`), `infrastructure/esmf`, `infrastructure/geom`.
 
 ## Build and tests
-- `MAPL_MODE` is a private compile definition. When `DUSTY` is set, `Shmem/Shmem.F90`, `Shmem/Shmem_implementation.F90` and `MAPL_LoadBalancer.F90` get extra compile flags (comment: relaxed flags for MPI interfaces).
+- When `DUSTY` is set, `Shmem/Shmem.F90`, `Shmem/Shmem_implementation.F90` and `MAPL_LoadBalancer.F90` get extra compile flags (comment: relaxed flags for MPI interfaces).
 - Profiler examples (`profiler/examples/CMakeLists.txt`): executables `profiler_demo.x`, `mpi_demo.x`, `hybrid_demo.x`, `csv_demo.x`; ctest tests
   `Profiler_Demo_Basic`, `Profiler_Demo_MPI`, `Profiler_Demo_Hybrid`, labelled `ESSENTIAL`.
 - Profiler unit tests (`profiler/tests/`, only when `PFUNIT_FOUND`, `EXCLUDE_FROM_ALL`): pFUnit target `MAPL.profiler.tests` (`MAX_PES 8`, label `ESSENTIAL`).

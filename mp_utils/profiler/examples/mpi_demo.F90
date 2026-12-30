@@ -7,6 +7,7 @@ program main
    use mapl_ErrorHandling_mod
    use MPI
    use gFTL2_StringVector
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
 
    implicit none
 
@@ -25,6 +26,7 @@ program main
 
    call MPI_Init(ierror)
    _VERIFY(ierror)
+   call MAPL_initialize_error_handling()
    call MPI_Comm_rank(MPI_COMM_WORLD, rank, ierror)
    _VERIFY(ierror)
 

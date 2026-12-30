@@ -5,6 +5,7 @@ module mapl_NullStatistic_mod
    use mapl_AbstractTimeStatistic_mod
    use MAPL
    use esmf, only: esmf_State, esmf_GridComp, esmf_Clock
+   use, intrinsic :: iso_fortran_env, only: ERROR_UNIT
 
    implicit none(type,external)
    private
@@ -70,7 +71,9 @@ contains
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(alarm)
-      error stop 'NullStatistic does not have an alarm'
+      ! No rc in the deferred interface, so abort rather than return silently.
+      write(ERROR_UNIT,'(a)') 'NullStatistic does not have an alarm'
+      call MAPL_abort()
    end function noop_get_alarm
 
 end module mapl_NullStatistic_mod
