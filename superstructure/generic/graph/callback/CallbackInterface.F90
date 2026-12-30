@@ -84,8 +84,6 @@ module mapl_CallbackInterface_mod
    contains
       procedure :: get_version => interface_get_version
       procedure :: get_summary => interface_get_summary
-      procedure :: has_description => interface_has_description
-      procedure :: get_description => interface_get_description
       procedure :: declare_argument => interface_declare_argument
       procedure :: is_argument => interface_is_argument
       procedure :: get_argument => interface_get_argument
@@ -171,21 +169,6 @@ contains
       summary = ''
       if (allocated(this%summary)) summary = this%summary
    end function interface_get_summary
-
-   logical function interface_has_description(this) result(has_description)
-      class(CallbackInterface), intent(in) :: this
-
-      has_description = allocated(this%description)
-   end function interface_has_description
-
-   ! Returns '' when no description was given.
-   function interface_get_description(this) result(description)
-      class(CallbackInterface), intent(in) :: this
-      character(:), allocatable :: description
-
-      description = ''
-      if (allocated(this%description)) description = this%description
-   end function interface_get_description
 
    ! '/' separates the interface namespace from the key in Info, so no
    ! declared name may contain one.

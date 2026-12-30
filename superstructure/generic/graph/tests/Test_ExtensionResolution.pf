@@ -1992,13 +1992,15 @@ contains
       type(NodeId) :: producer
 
       type(DependencyNetwork), pointer :: network
-      type(NodeId), pointer :: found
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
 
       network => graph%get_network(network_id)
-      @assertEqual(1, network%predecessor_count(item_id))
-      found => network%get_sole_predecessor(item_id)
-      @assertTrue(associated(found))
-      producer = found
+      preds = network%get_predecessors(item_id)
+      @assertEqual(1, int(preds%size()))
+      iter = preds%ftn_begin()
+      call iter%next()
+      producer = iter%of()
    end function find_producer
 
    ! Two steps in a put network: one new item, then the existing target,
@@ -2211,7 +2213,8 @@ contains
       character(:), allocatable :: unsupported
       type(TransformGraphNode) :: step_node
       type(FakeCompute) :: strategy
-      integer :: status, n_before
+      type(NodeIdSet) :: ids_before, ids_after
+      integer :: status
 
       graph = ComponentGraph()
       put_id = graph%create_network(rc=status)
@@ -2226,7 +2229,7 @@ contains
       call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
       call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
       network => graph%get_network(put_id)
-      n_before = graph%get_node_count()
+      ids_before = graph%get_node_ids()
 
       call find_or_build_extension_chain(graph, put_id, source_id, &
            export_map, import_map, [MOCK_CHARACTERISTIC_KIND], final_id, &
@@ -2241,7 +2244,8 @@ contains
            intermediate_ids, unsupported, rc=status, target_node_id=source_id)
       @assertTrue(status /= 0)
 
-      @assertEqual(n_before, graph%get_node_count())
+      ids_after = graph%get_node_ids()
+      @assertEqual(int(ids_before%size()), int(ids_after%size()))
       @assertFalse(network%has_successors(source_id))
       @assertFalse(network%has_predecessors(item_id))
    end subroutine test_bad_chain_targets_leave_the_graph_unchanged

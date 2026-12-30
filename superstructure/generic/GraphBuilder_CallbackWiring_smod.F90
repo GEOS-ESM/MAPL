@@ -479,7 +479,7 @@ contains
 
    ! Builds a CallbackStateBinding using the matched callback state's
    ! already-materialized composite member NodeIds, read from its owning
-   ! component's graph via GraphStateItem%state_members(), not
+   ! component's graph via GraphStateItem%state_members_ptr(), not
    ! re-derived from VariableSpec.
    module function build_callback_state_binding(this, src_component_name, entry, expected_interface_id, &
         expected_iface, rc) result(binding)

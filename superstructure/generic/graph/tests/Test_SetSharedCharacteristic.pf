@@ -1,15 +1,11 @@
-! Sharing a GeometryCharacteristic across two GraphStateItems, the
-! set_shared_characteristic() eager-structural/lazy-content mutator,
-! and its composition with the pre-invocation pull
-! (invoke_on_forward_network in MethodInvocation.F90).
+! Sharing a GeometryCharacteristic across two GraphStateItems and the
+! set_shared_characteristic() eager-structural/lazy-content mutator.
 !
 ! Synthetic ComponentGraph/StateItemNode/TransformGraphNode/
 ! MethodGraphNode only - no ESMF component/GridComp/StateRegistry
-! involved anywhere, matching Test_DemandDrivenUpdate.pf/
-! Test_MethodInvocation.pf's own posture.
+! involved anywhere, matching Test_DemandDrivenUpdate.pf's own posture.
 module Test_SetSharedCharacteristic
    use mapl_SetSharedCharacteristic_mod, only: set_shared_characteristic
-   use mapl_MethodInvocation_mod, only: invoke_on_forward_network
    use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -25,7 +21,6 @@ module Test_SetSharedCharacteristic
    use mapl_MethodInvocationAdapter_mod, only: MethodInvocationAdapter
    use mapl_ArgumentSpecMap_mod, only: ArgumentSpecMap
    use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
-   use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_StateItemCharacteristicKind_mod, only: &
         GEOMETRY_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND
@@ -44,13 +39,10 @@ module Test_SetSharedCharacteristic
       procedure :: compute => counting_compute
    end type CountingCompute
 
-   ! RecordingAdapter (Test_MethodInvocation.pf's own precedent):
-   ! snapshots run_count at the exact moment invoke() fires, proving
-   ! pull-before-invoke ordering.
+   ! RecordingAdapter: counts invoke() calls, proving the mutator never
+   ! invokes a method node.
    type, extends(MethodInvocationAdapter) :: RecordingAdapter
       integer, pointer :: call_count => null()
-      integer, pointer :: run_count_source => null()
-      integer, pointer :: run_count_at_invoke => null()
    contains
       procedure :: invoke => recording_adapter_invoke
    end type RecordingAdapter
@@ -75,8 +67,6 @@ contains
       integer, optional, intent(out) :: rc
 
       if (associated(this%call_count)) this%call_count = this%call_count + 1
-      if (associated(this%run_count_at_invoke) .and. associated(this%run_count_source)) &
-           this%run_count_at_invoke = this%run_count_source
       if (present(rc)) rc = 0
    end subroutine recording_adapter_invoke
 
@@ -398,108 +388,5 @@ contains
       @assertEqual(0, status)
       @assertEqual(2, run_count)
    end subroutine test_content_recompute_is_lazy_after_structural_reset
-
-   ! -- composition with the existing pre-invocation pull ------------
-
-   ! Spec "Pre-invocation pull reflects a prior mid-Run structural
-   ! reset": a mid-"Run" structural reset via set_shared_characteristic
-   ! on shared_id, followed by invoke_on_forward_network on a
-   ! MethodGraphNode whose bound IN argument is final_id (the output of
-   ! an ordinary TransformGraphNode chain rooted at shared_id's direct
-   ! dependent dep_id), confirms the ALREADY-SHIPPED pre-invocation pull
-   ! (MethodInvocation.F90's pull_bound_inputs) resolves the
-   ! staleness introduced by the new mutator, with zero special-cased
-   ! interaction coded between the two.
-   @test
-   subroutine test_pre_invocation_pull_reflects_prior_structural_reset()
-      type(ComponentGraph) :: graph
-      type(NodeId) :: shared_id, dep_id, transform_id, final_id, method_id
-      type(StateItemNode) :: shared_node, dep_node, final_node
-      type(GraphStateItem) :: payload
-      type(NodeRevision) :: revision
-      type(DependencyNetworkId) :: default_id
-      type(TransformGraphNode) :: transform
-      type(CountingCompute) :: strategy
-      type(MethodGraphNode) :: method_node
-      type(RecordingAdapter) :: adapter
-      class(GraphNode), pointer :: retrieved
-      integer, target :: run_count
-      integer, target :: call_count
-      integer, target :: run_count_at_invoke
-      integer :: status
-
-      graph = ComponentGraph()
-      default_id = graph%get_forward_network_id()
-
-      shared_id = graph%next_node_id(rc=status)
-      shared_node = StateItemNode(shared_id, payload, revision)
-      call graph%register_node(shared_node, rc=status)
-
-      dep_id = graph%next_node_id(rc=status)
-      dep_node = StateItemNode(dep_id, payload, revision)
-      call graph%register_node(dep_node, rc=status)
-      call graph%add_dependency(default_id, shared_id, dep_id, rc=status)
-
-      ! See test_content_recompute_is_lazy_after_structural_reset's own
-      ! comment: dep_id needs a real, advanced revision before priming
-      ! so the mutator's later reset-to-invalid is an actual change.
-      retrieved => graph%get_node(dep_id)
-      select type (retrieved)
-      class is (StateItemNode)
-         call retrieved%advance_revision(rc=status)
-      end select
-
-      run_count = 0
-      strategy%run_count => run_count
-      transform_id = graph%next_node_id(rc=status)
-      transform = TransformGraphNode(transform_id, strategy)
-      call transform%declare_input_port('in', rc=status)
-      call transform%declare_output_port('out', rc=status)
-      call graph%register_node(transform, rc=status)
-
-      final_id = graph%next_node_id(rc=status)
-      final_node = StateItemNode(final_id, payload, revision)
-      call graph%register_node(final_node, rc=status)
-
-      call graph%add_dependency(default_id, dep_id, transform_id, rc=status)
-      call graph%add_dependency(default_id, transform_id, final_id, rc=status)
-      call graph%bind_port(default_id, transform_id, 'in', dep_id, rc=status)
-      call graph%bind_port(default_id, transform_id, 'out', final_id, rc=status)
-
-      ! Prime the chain.
-      call graph%update(final_id, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(1, run_count)
-
-      ! A method node whose one bound IN argument is final_id.
-      run_count_at_invoke = -1
-      call_count = 0
-      adapter%run_count_source => run_count
-      adapter%call_count => call_count
-      adapter%run_count_at_invoke => run_count_at_invoke
-      method_id = graph%next_node_id(rc=status)
-      method_node = MethodGraphNode(method_id, adapter)
-      call method_node%declare_argument('x_in', MAPL_ACCESS_IN, rc=status)
-      call method_node%bind_argument('x_in', final_id, rc=status)
-      call graph%register_node(method_node, rc=status)
-
-      ! Mid-"Run" structural reset on the shared node, upstream of
-      ! final_id through dep_id/transform_id.
-      call set_shared_characteristic(graph, shared_id, &
-           TYPE_KIND_CHARACTERISTIC_KIND, TypeKindCharacteristic('R8'), &
-           rc=status)
-      @assertEqual(0, status)
-      @assertEqual(1, run_count)
-
-      ! Invoking the method node triggers the EXISTING pre-invocation
-      ! pull over its bound IN argument (final_id), which
-      ! recognizes dep_id's now-invalid revision and re-executes the
-      ! transform chain BEFORE the adapter's own invoke() is called.
-      call invoke_on_forward_network(graph, method_id, rc=status)
-      @assertEqual(0, status)
-      @assertEqual(1, call_count)
-      @assertEqual(2, run_count)
-      @assertEqual(2, run_count_at_invoke)
-   end subroutine test_pre_invocation_pull_reflects_prior_structural_reset
 
 end module Test_SetSharedCharacteristic

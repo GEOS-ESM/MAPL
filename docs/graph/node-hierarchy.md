@@ -62,7 +62,7 @@ diagnostic-only (used by `GraphExport`).
 name `transformer`) and delegates every port-query method to it
 unchanged. Adds only graph-plumbing the `Transform` itself doesn't
 carry: staleness/baseline bookkeeping for the demand-driven update
-algorithm (`has_run()`/`needs_execution()`/`record_run()`). Port
+algorithm (`needs_execution()`/`record_run()`). Port
 *bindings* (which `NodeId` fills which named port, per network) are
 **not** stored here — see `transforms-and-update.md` on
 `PortBindingTable`.

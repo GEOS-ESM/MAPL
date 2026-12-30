@@ -24,7 +24,6 @@ module mapl_GraphStateItem_mod
                    ESMF_STATEITEM_STATE, ESMF_STATEITEM_ROUTEHANDLE, &
                    ESMF_STATEITEM_NOTFOUND
    use ESMF, only: ESMF_StateCreate, ESMF_StateAdd, ESMF_StateGet
-   use ESMF, only: ESMF_MAXSTR
    use ESMF, only: operator(==)
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, &
                                       MAPL_STATEITEM_FIELD, MAPL_STATEITEM_FIELDBUNDLE, &
@@ -70,10 +69,7 @@ module mapl_GraphStateItem_mod
       procedure :: get_field => stateitem_get_field
       procedure :: get_field_bundle => stateitem_get_field_bundle
       procedure :: get_state => stateitem_get_state
-      procedure :: get_route_handle => stateitem_get_route_handle
-      procedure :: field_bundle_members => stateitem_field_bundle_members
       procedure :: field_bundle_members_ptr => stateitem_field_bundle_members_ptr
-      procedure :: state_members => stateitem_state_members
       procedure :: state_members_ptr => stateitem_state_members_ptr
       procedure :: add_field_bundle_member => stateitem_add_field_bundle_member
       procedure :: add_state_member => stateitem_add_state_member
@@ -162,28 +158,22 @@ contains
 
    ! Inspects the sole member of an allocated esmf_state via ESMF_StateGet and
    ! reports whether it is a route handle - the one place this module consults
-   ! ESMF's native classification below the itemType() tier. If so, also
-   ! returns the member's item name; ESMF_StateAdd assigns it and it cannot be
-   ! chosen, so callers must use the returned name.
-   logical function state_is_route_handle_wrapper(this, rc, member_name) result(is_wrapper)
+   ! ESMF's native classification below the itemType() tier.
+   logical function state_is_route_handle_wrapper(this, rc) result(is_wrapper)
       class(GraphStateItem), intent(in) :: this
       integer, optional, intent(out) :: rc
-      character(:), allocatable, optional, intent(out) :: member_name
 
       integer :: status
       integer :: item_count
       type(ESMF_StateItem_Flag), allocatable :: item_types(:)
-      character(len=ESMF_MAXSTR), allocatable :: item_names(:)
 
       is_wrapper = .false.
 
       call ESMF_StateGet(this%esmf_state, itemCount=item_count, _RC)
       if (item_count > 0) then
          allocate(item_types(item_count))
-         allocate(item_names(item_count))
-         call ESMF_StateGet(this%esmf_state, itemNameList=item_names, itemTypeList=item_types, _RC)
+         call ESMF_StateGet(this%esmf_state, itemTypeList=item_types, _RC)
          is_wrapper = (item_types(1) == ESMF_STATEITEM_ROUTEHANDLE)
-         if (is_wrapper .and. present(member_name)) member_name = trim(item_names(1))
       end if
 
       _RETURN(_SUCCESS)
@@ -305,40 +295,10 @@ contains
       _RETURN(_SUCCESS)
    end function stateitem_get_state
 
-   ! Resolves the route handle out of the wrapper's sole member rather than
-   ! exposing a bare stored component. Gated on variant(), not
-   ! itemType() (which reports plain STATE for a wrapper; see the module
-   ! header). Looks the member up by the name ESMF_StateAdd assigned.
-   function stateitem_get_route_handle(this, rc) result(route_handle)
-      class(GraphStateItem), intent(in) :: this
-      integer, optional, intent(out) :: rc
-      type(ESMF_RouteHandle) :: route_handle
-
-      integer :: status
-      logical :: is_wrapper
-      character(:), allocatable :: member_name
-
-      is_wrapper = state_is_route_handle_wrapper(this, rc=status, member_name=member_name)
-      _VERIFY(status)
-      _ASSERT(is_wrapper, 'GraphStateItem: not playing the route-handle-wrapper role')
-
-      call ESMF_StateGet(this%esmf_state, itemName=member_name, routehandle=route_handle, _RC)
-
-      _RETURN(_SUCCESS)
-   end function stateitem_get_route_handle
-
-   function stateitem_field_bundle_members(this) result(members)
-      class(GraphStateItem), intent(in) :: this
-      type(StateItemMemberMap) :: members
-
-      members = this%field_bundle_members_map
-   end function stateitem_field_bundle_members
-
-   ! Pointer accessor into the stored member map, deliberately not an
-   ! intrinsic assignment like field_bundle_members(): copying a populated
-   ! StateItemMemberMap (gFTL2 defined-assignment deep_copy) segfaults
-   ! nondeterministically under gfortran, not under NAG. Callers that only read
-   ! the map should prefer this. `this` must be a target.
+   ! Pointer accessor into the stored member map, not a copy: copying a
+   ! populated StateItemMemberMap (gFTL2 defined-assignment deep_copy)
+   ! segfaults nondeterministically under gfortran, not under NAG.
+   ! `this` must be a target.
    function stateitem_field_bundle_members_ptr(this) result(members)
       class(GraphStateItem), target, intent(in) :: this
       type(StateItemMemberMap), pointer :: members
@@ -346,15 +306,7 @@ contains
       members => this%field_bundle_members_map
    end function stateitem_field_bundle_members_ptr
 
-   function stateitem_state_members(this) result(members)
-      class(GraphStateItem), intent(in) :: this
-      type(StateItemMemberMap) :: members
-
-      members = this%state_members_map
-   end function stateitem_state_members
-
-   ! Same pointer-accessor fix as field_bundle_members_ptr; this is the one
-   ! implicated in the crash (state_members() on a composite/multi-member item).
+   ! Pointer accessor for the same reason as field_bundle_members_ptr.
    function stateitem_state_members_ptr(this) result(members)
       class(GraphStateItem), target, intent(in) :: this
       type(StateItemMemberMap), pointer :: members

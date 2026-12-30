@@ -40,8 +40,6 @@ module mapl_GridCompMethodInvocation_mod
       class(GridCompPhaseInvoker), allocatable :: invoker
    contains
       procedure :: invoke => gridcomp_invoke
-      procedure :: get_driver_key => gridcomp_get_driver_key
-      procedure :: get_phase_idx => gridcomp_get_phase_idx
    end type GridCompMethodInvocation
 
    interface GridCompMethodInvocation
@@ -63,20 +61,6 @@ contains
       adapter%phase_idx = phase_idx
       if (present(invoker)) allocate(adapter%invoker, source=invoker)
    end function new_GridCompMethodInvocation
-
-   function gridcomp_get_driver_key(this) result(driver_key)
-      class(GridCompMethodInvocation), intent(in) :: this
-      character(:), allocatable :: driver_key
-
-      driver_key = this%driver_key
-   end function gridcomp_get_driver_key
-
-   function gridcomp_get_phase_idx(this) result(phase_idx)
-      class(GridCompMethodInvocation), intent(in) :: this
-      integer :: phase_idx
-
-      phase_idx = this%phase_idx
-   end function gridcomp_get_phase_idx
 
    ! Gathers bound arguments, calls the one injected
    ! GridCompPhaseInvoker entry point, returns. Nothing else.

@@ -42,8 +42,6 @@ module mapl_DependencyNetwork_mod
       procedure :: get_predecessors => network_get_predecessors
       procedure :: get_successors => network_get_successors
       procedure :: has_predecessors => network_has_predecessors
-      procedure :: predecessor_count => network_predecessor_count
-      procedure :: get_sole_predecessor => network_get_sole_predecessor
       procedure :: has_successors => network_has_successors
       procedure :: would_create_cycle => network_would_create_cycle
       procedure :: validate => network_validate
@@ -185,35 +183,6 @@ contains
       has = associated(found)
       if (has) has = .not. found%empty()
    end function network_has_predecessors
-
-   integer function network_predecessor_count(this, node) result(n)
-      class(DependencyNetwork), intent(in) :: this
-      type(NodeId), intent(in) :: node
-
-      type(NodeIdSet), pointer :: found
-
-      n = 0
-      found => this%predecessors_map%at(node)
-      if (associated(found)) n = int(found%size())
-   end function network_predecessor_count
-
-   ! Pointer to the only predecessor of node; null if it has none or several.
-   function network_get_sole_predecessor(this, node) result(predecessor)
-      class(DependencyNetwork), target, intent(in) :: this
-      type(NodeId), intent(in) :: node
-      type(NodeId), pointer :: predecessor
-
-      type(NodeIdSet), pointer :: found
-      type(NodeIdSetIterator) :: iter
-
-      predecessor => null()
-      found => this%predecessors_map%at(node)
-      if (.not. associated(found)) return
-      if (found%size() /= 1) return
-      iter = found%ftn_begin()
-      call iter%next()
-      predecessor => iter%of()
-   end function network_get_sole_predecessor
 
    logical function network_has_successors(this, node) result(has)
       class(DependencyNetwork), intent(in) :: this

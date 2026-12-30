@@ -37,7 +37,6 @@ target_sources(MAPL.generic PRIVATE
   StateMethodInvocation.F90
   EsmfStateMethodInvoker.F90
   MethodGraphNode.F90
-  MethodInvocation.F90
 
   PortBindingKey.F90
   containers/PortBindingKeyPortMap.F90
