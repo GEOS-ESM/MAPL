@@ -17,6 +17,8 @@
 ! typekind_to_label, moved from the retired mapl_TypeKindCharacteristicAdapter_mod.
 !------------------------------------------------------------------------------
 module mapl_TypeKindCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), &
@@ -139,16 +141,18 @@ contains
    ! Moved from the retired mapl_TypeKindCharacteristicAdapter_mod's own
    ! adapter_build_transform, reading through get_type_kind() (already
    ! existed) in place of the original's inner-component access.
-   subroutine typekind_build_transform(this, goal, transformer, rc)
+   subroutine typekind_build_transform(this, goal, transformer, outcome, rc)
       class(TypeKindCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       select type (goal)
       class is (TypeKindCharacteristic)
          allocate(transformer, source=TypeKindConverterTransform( &
               label_to_typekind(this%get_type_kind()), label_to_typekind(goal%get_type_kind())))
+         outcome = BUILD_TRANSFORM_OK
       class default
          _FAIL('TypeKindCharacteristic: build_transform called with a non-typekind goal')
       end select

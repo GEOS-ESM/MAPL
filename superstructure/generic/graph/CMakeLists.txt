@@ -89,6 +89,7 @@ target_sources(MAPL.generic PRIVATE
   CompositeStateMaterialization.F90
 
   characteristics/CharacteristicStatus.F90
+  characteristics/BuildTransformOutcome.F90
   characteristics/StateItemCharacteristicKind.F90
   characteristics/CharacteristicDefaults.F90
   characteristics/StateItemCharacteristic.F90

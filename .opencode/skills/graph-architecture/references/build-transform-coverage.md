@@ -4,7 +4,7 @@ Part of skill `graph-architecture` (`.opencode/skills/graph-architecture/SKILL.m
 Old `docs/graph/ARCHITECTURE.md` section 1.1 "Characteristics" table, split from the former `characteristics-and-transforms.md` (now an index).
 This file answers "which characteristics have a real `build_transform`, which are unsupported stubs". Conditions, exceptions and read-back rules per kind: `characteristic-details.md`. The concrete Transform classes: `transforms-implementation.md`.
 
-Outcomes: **Real** = a `Transform` is built; **Unsupported** = `report_build_transform_unsupported` (a stub, or a case the graph cannot repair yet); **Incompatible** = `report_build_transform_incompatible` (a pair that can never connect); **Never compared** = `needs_extension_for` is always false.
+Outcomes: **Real** = a `Transform` is built; **Unsupported** = `outcome = BUILD_TRANSFORM_UNSUPPORTED` (a stub, or a case the graph cannot repair yet); **Incompatible** = `outcome = BUILD_TRANSFORM_INCOMPATIBLE` (a pair that can never connect); **Never compared** = `needs_extension_for` is always false.
 
 | Characteristic | Kind constant | `build_transform` today |
 |---|---|---|
@@ -23,14 +23,15 @@ Outcomes: **Real** = a `Transform` is built; **Unsupported** = `report_build_tra
 | `LongName` | `LONG_NAME_…` | Never compared; unsupported stub |
 | `RestartMode` | `RESTART_MODE_…` | Never compared; unsupported stub |
 
-"Unsupported" means `build_transform` calls
-`report_build_transform_unsupported(rc)` (`StateItemCharacteristic.F90`),
-which sets `rc = BUILD_TRANSFORM_UNSUPPORTED` and raises nothing;
-`ExtensionResolution` then reports the kind through
-`unsupported_characteristics`. A test of a stub-axis mismatch asserts that
-status or entry and needs no `@assertExceptionRaised`. A pair that can
-never connect calls `report_build_transform_incompatible(rc)` instead
-(`rc = BUILD_TRANSFORM_INCOMPATIBLE`, raises nothing).
+"Unsupported" means `build_transform(this, goal, transformer, outcome, rc)`
+sets `outcome = BUILD_TRANSFORM_UNSUPPORTED` (`BuildTransformOutcome.F90`)
+with `rc = _SUCCESS` and raises nothing; `ExtensionResolution` then reports
+the kind through `unsupported_characteristics`. A test of a stub-axis
+mismatch asserts that outcome or entry and needs no
+`@assertExceptionRaised`. A pair that can never connect sets
+`outcome = BUILD_TRANSFORM_INCOMPATIBLE` instead (also `rc = _SUCCESS`,
+raises nothing). `outcome` is `BUILD_TRANSFORM_OK` when a Transform was
+built. `rc` is nonzero only for a genuine failure.
 `ExtensionResolution` returns it through the optional `conflict` argument
 (kind plus both `get_signature()` values); `graphbuilder_resolve_connections`
 collects it in `connection_conflicts` and the connect hook logs it as a

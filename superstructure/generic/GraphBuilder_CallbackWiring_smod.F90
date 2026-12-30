@@ -14,8 +14,8 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use mapl_EsmfStateMethodInvoker_mod, only: EsmfStateMethodInvoker
    use mapl_CallbackMethodBinding_mod, only: CallbackConvertedArgument
    use mapl_ExtensionResolution_mod, only: find_or_build_extension_chain
-   use mapl_StateItemCharacteristic_mod, only: BUILD_TRANSFORM_UNSUPPORTED, &
-        BUILD_TRANSFORM_INCOMPATIBLE
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_UNSUPPORTED, operator(==)
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
@@ -815,6 +815,7 @@ contains
       character(:), allocatable :: kinds, msg
       class(StateItemCharacteristic), pointer :: member_char, caller_char
       class(TransformBase), allocatable :: probe
+      type(BuildTransformOutcome) :: outcome
       logical :: is_field
 
       kinds = ''
@@ -822,12 +823,10 @@ contains
          member_char => member_map%at(mismatched(i))
          caller_char => caller_map%at(mismatched(i))
          call caller_char%build_return_transform(member_char, caller_map, &
-              probe, status)
-         if (status == BUILD_TRANSFORM_UNSUPPORTED) then
+              probe, outcome, _RC)
+         if (outcome == BUILD_TRANSFORM_UNSUPPORTED) then
             if (len(kinds) > 0) kinds = kinds // ', '
             kinds = kinds // mismatched(i)%to_string()
-         else if (status /= BUILD_TRANSFORM_INCOMPATIBLE) then
-            _VERIFY(status)
          end if
       end do
       msg = prefix // ' in ' // kinds // &
@@ -840,17 +839,16 @@ contains
          member_char => member_map%at(mismatched(i))
          caller_char => caller_map%at(mismatched(i))
          call member_char%build_transform_for_item(caller_char, member_map, &
-              probe, status)
-         if (status == 0) then
+              probe, outcome, _RC)
+         if (outcome == BUILD_TRANSFORM_OK) then
             call caller_char%build_return_transform(member_char, &
-                 caller_map, probe, status)
+                 caller_map, probe, outcome, _RC)
          end if
          msg = prefix // ' in ' // mismatched(i)%to_string() // &
               ": the owner's " // member_char%get_signature() // &
               " cannot be converted to the Invoker's " // &
               caller_char%get_signature()
-         _ASSERT(status /= BUILD_TRANSFORM_INCOMPATIBLE, msg)
-         _VERIFY(status)
+         _ASSERT(outcome == BUILD_TRANSFORM_OK, msg)
       end do
 
       msg = prefix // &

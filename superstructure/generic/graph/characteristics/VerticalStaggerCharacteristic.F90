@@ -27,9 +27,10 @@
 ! centers and edges, and the vertical regrid between grids needs centers.
 !------------------------------------------------------------------------------
 module mapl_VerticalStaggerCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
-        report_build_transform_unsupported
+   use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL
    use mapl_CharacteristicStatus_mod, only: operator(==), CHARACTERISTIC_STATUS_SPECIFIED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
    use mapl_GraphStateItem_mod, only: GraphStateItem
@@ -108,16 +109,17 @@ contains
       end select
    end function stagger_needs_extension_for
 
-   subroutine stagger_build_transform(this, goal, transformer, rc)
+   subroutine stagger_build_transform(this, goal, transformer, outcome, rc)
       class(VerticalStaggerCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      _RETURN(_SUCCESS)
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
-
-      call report_build_transform_unsupported(rc)
    end subroutine stagger_build_transform
 
    function stagger_get_signature(this) result(signature)
