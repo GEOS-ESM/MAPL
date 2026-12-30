@@ -56,6 +56,7 @@ module mapl_VariableSpec_mod
    use mapl_FieldDictionary_mod
    use mapl_FieldDictionaryItem_mod, only: FieldDictionaryItem
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, get_field_dictionary_config
+   use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
    use mapl_ValidationMode_mod, only: MAPL_VALIDATION_MODE_STRICT => VALIDATION_MODE_STRICT
    use mapl_ValidationMode_mod, only: operator(==)
    use mapl_KeywordEnforcer_mod
@@ -644,7 +645,7 @@ contains
          _FAIL(msg // ' (strict mode).')
       end if
       if (.not. standard_name_warnings_suppressed()) then
-         lgr => logging%get_logger('MAPL')
+         lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
          call lgr%warning(msg // '.')
       end if
 
@@ -695,7 +696,7 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      lgr => logging%get_logger('MAPL')
+      lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
       if (by_alias) then
          ! No standard_name was declared at all (falling back to short_name
          ! as a dictionary alias); a miss here is always just a warning,

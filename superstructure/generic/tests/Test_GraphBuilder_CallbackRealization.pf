@@ -5,7 +5,8 @@
 ! graphbuilder_realize_callback_states: giving each Handler's declared
 ! callback composite (itemType STATE) a real ESMF_State holding its
 ! members, at the point initialize_realize_accepted.F90 calls
-! gb%realize_callback_states (right after gb%allocate_internals).
+! gb%realize_callback_states (right after
+! gb%allocate_default_activated).
 !
 ! type=ESMF_TestMethod, npes=[1] throughout, following
 ! Test_GraphBuilderMaterializeGate.pf's own precedent: every test here
@@ -112,7 +113,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -191,7 +192,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -302,7 +303,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -419,7 +420,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -490,7 +491,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -588,7 +589,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -736,7 +737,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -807,7 +808,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -895,7 +896,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -968,7 +969,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1048,7 +1049,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1218,7 +1219,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1424,7 +1425,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1525,7 +1526,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1625,7 +1626,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -1700,7 +1701,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       outer_export_state = ESMF_StateCreate(name='outer_export', rc=status)
@@ -1907,7 +1908,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2020,7 +2021,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2107,7 +2108,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2205,7 +2206,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2296,7 +2297,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2391,7 +2392,7 @@ contains
       call gb%advertise(meta, status)
       @assertEqual(0, status)
       call gb%run_geometry_hook(meta)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       export_state = ESMF_StateCreate(name='export', rc=status)
@@ -2428,9 +2429,10 @@ contains
    ! 'CALLBACK_COLLECTION:' reuse entry gb%fill_callback_collections reads
    ! is populated by production connection-resolution code
    ! (resolve_callback_destination), not hand-built. Stops right after
-   ! resolve_connections: gb%allocate_internals/gb%realize_callback_states
-   ! on handler_meta are left to each test, since not every test needs the
-   ! matched member's own Field actually materialized.
+   ! resolve_connections: gb%allocate_default_activated and
+   ! gb%realize_callback_states on handler_meta are left to each test,
+   ! since not every test needs the matched member's own Field actually
+   ! materialized.
    subroutine build_invoker_fixture(service_name, geom, parent_meta, handler_meta, invoker_meta, &
         interface_id, rc, settings)
       type(TestHierarchySettings), optional, intent(in) :: settings
@@ -2542,7 +2544,7 @@ contains
            interface_id, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
       @assertEqual(0, status)
@@ -2613,7 +2615,7 @@ contains
            interface_id, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
       @assertEqual(0, status)
@@ -2674,7 +2676,7 @@ contains
            interface_id, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
       @assertEqual(0, status)
@@ -2744,7 +2746,7 @@ contains
 
       call gb%advertise(meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
 
       import_state = ESMF_StateCreate(name='import', rc=status)
@@ -2859,7 +2861,7 @@ contains
            parent_meta, invoker_meta, interface_id, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
-      call gb%allocate_internals(invoker_meta, status)
+      call gb%allocate_default_activated(invoker_meta, status)
       @assertEqual(0, status)
 
       invoker_import_state = ESMF_StateCreate(name='invoker_import', rc=status)
@@ -2930,7 +2932,7 @@ contains
            interface_id, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.), _RC)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
       @assertEqual(0, status)

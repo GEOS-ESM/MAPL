@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- mlc-enable -->
 
+### Changed
+
+- Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
+
 ### Added
 
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
@@ -152,6 +156,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Field-dictionary and standard-name warnings now go to the logger
+  `MAPL.field_dictionary`, which the default pflogger configuration filters to
+  rank 0, so a mismatch is printed once instead of once per PE. A user
+  `pflogger_cfg_file` replaces this default (#5680).
 - MAPL3G: the explicit deferred markers on `MAPL_GridCompAddSpec` are now one
   optional `deferred=` argument holding a `MAPL_DeferredCharacteristics` set
   (kinds `MAPL_DEFERRED_UNGRIDDED_DIMS`, `_TYPEKIND`, `_VERTICAL_GRID`,
