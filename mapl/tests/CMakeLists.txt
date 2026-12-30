@@ -54,6 +54,17 @@ else ()
   set(LD_PATH "LD_LIBRARY_PATH")
 endif ()
 
+# MaplFramework%initialize with the default logging configuration, in its own
+# process per level (see default_logging_check.F90).
+if (BUILD_WITH_PFLOGGER)
+  add_executable(default_logging_check default_logging_check.F90)
+  target_link_libraries(default_logging_check PRIVATE MAPL ESMF::ESMF MPI::MPI_Fortran
+    PFLOGGER::pflogger)
+  set_target_properties(default_logging_check PROPERTIES
+    Fortran_MODULE_DIRECTORY ${MODULE_DIRECTORY}/default_logging_check)
+  add_dependencies(build-tests default_logging_check)
+endif ()
+
 foreach (graph_mode_value none both graph)
   add_test(
     NAME MAPL.mapl.graph_mode_init.${graph_mode_value}
@@ -64,3 +75,19 @@ foreach (graph_mode_value none both graph)
     PROPERTIES LABELS "ESSENTIAL"
     ENVIRONMENT "${LD_PATH}=${CMAKE_BINARY_DIR}/lib:$ENV{${LD_PATH}};UDUNITS2_XML_PATH=${udunits_XML_PATH}")
 endforeach ()
+
+if (BUILD_WITH_PFLOGGER)
+  foreach (level default DEBUG)
+    set(_dir ${CMAKE_CURRENT_BINARY_DIR}/default_logging_${level})
+    file(MAKE_DIRECTORY ${_dir})
+    add_test(
+      NAME MAPL.mapl.default_logging.${level}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:default_logging_check>
+        ${MAPL_SOURCE_DIR}/mapl/default_logging.yaml ${level}
+      WORKING_DIRECTORY ${_dir})
+    set_tests_properties(MAPL.mapl.default_logging.${level}
+      PROPERTIES LABELS "ESSENTIAL"
+      ENVIRONMENT "${LD_PATH}=${CMAKE_BINARY_DIR}/lib:$ENV{${LD_PATH}};UDUNITS2_XML_PATH=${udunits_XML_PATH}")
+  endforeach ()
+endif ()
