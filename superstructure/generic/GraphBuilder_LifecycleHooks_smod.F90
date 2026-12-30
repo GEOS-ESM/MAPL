@@ -7,7 +7,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_LifecycleHooks_smod
    use mapl_GraphResolutionEntry_mod, only: GraphResolutionEntry
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_StateItemNodeWalk_mod, only: for_each_state_item_node
-   use pflogger, only: Logger
+   use pflogger, only: Logger, logging
    use mapl_ErrorHandling_mod
    implicit none(type, external)
 
@@ -71,7 +71,7 @@ contains
       type(GraphResolutionEntryVector) :: no_fallback_warnings
       integer :: i
       type(GraphResolutionEntry), pointer :: entry
-      class(Logger), pointer :: lgr
+      class(Logger), pointer :: lgr, named_lgr
       character(:), allocatable :: msg
 
       if (present(fallback_warnings)) then
@@ -121,7 +121,11 @@ contains
       do i = 1, warnings%size()
          entry => warnings%of(i)
          msg = 'GraphBuilder: ' // entry%component_name // ':' // entry%short_name // ': ' // entry%reason
-         call lgr%warning(msg)
+         named_lgr => lgr
+         if (len(entry%logger_name) > 0) then
+            named_lgr => logging%get_logger(entry%logger_name)
+         end if
+         call named_lgr%warning(msg)
       end do
    end subroutine graphbuilder_run_connect_hook
 

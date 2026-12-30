@@ -3718,7 +3718,7 @@ contains
       call gb%populate_state(meta, states, status, own_only=.true.)
       @assertEqual(0, status)
 
-      call gb%allocate_internals(meta, rc=status)
+      call gb%allocate_default_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -3802,7 +3802,7 @@ contains
       call gb%populate_state(meta, states, status, own_only=.true.)
       @assertEqual(0, status)
 
-      call gb%allocate_internals(meta, rc=status)
+      call gb%allocate_default_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -3901,7 +3901,7 @@ contains
 
       call gb%advertise(meta, _RC)
       call gb%resolve_connections(meta, _RC)
-      call gb%allocate_internals(meta, rc=status)
+      call gb%allocate_default_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -4299,10 +4299,10 @@ contains
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle
    ! in the import state, without members, as an unconnected Field import
-   ! does; allocate_internals completes the internal bundle with its two
-   ! members and the full populate puts it in the internal state.
-   ! Seeded to fail: with the bundle branch of allocate_internals off, VN has
-   ! no members; with the import fallback off, VI is absent.
+   ! does; allocate_default_activated completes the internal bundle with
+   ! its two members and the full populate puts it in the internal state.
+   ! Seeded to fail: with the bundle branch of allocate_default_activated
+   ! off, VN has no members; with the import fallback off, VI is absent.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_populate_state_vector_import_and_internal(this)
       class(ESMF_TestMethod), intent(inout) :: this
@@ -4344,7 +4344,7 @@ contains
       call gb%advertise(meta, _RC)
       states = make_plain_states('vi')
 
-      call gb%allocate_internals(meta, status)
+      call gb%allocate_default_activated(meta, status)
       @assertEqual(0, status)
       call gb%populate_state(meta, states, status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
@@ -6403,7 +6403,7 @@ contains
    ! complete is allocated; one still incomplete stays created. Seeded to
    ! fail: with the hook a no-op Z stays CREATED.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_allocate_internals_hook_completes_only_complete(this)
+   subroutine test_allocate_default_activated_hook_completes_only_complete(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: parent_meta, src_meta, dst_meta
@@ -6439,7 +6439,7 @@ contains
       @assert_that(status, is(0))
       @assertTrue(size(descriptor%get_incomplete_kinds()) > 0)
 
-      call gb%allocate_internals(src_meta, status)
+      call gb%allocate_default_activated(src_meta, status)
       @assert_that(status, is(0))
       call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(parent_meta, .false.)
@@ -6464,7 +6464,7 @@ contains
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(parent_meta)
       _UNUSED_DUMMY(dst_meta)
-   end subroutine test_allocate_internals_hook_completes_only_complete
+   end subroutine test_allocate_default_activated_hook_completes_only_complete
 
    ! An import with a producer is fed the producer Field; its own Field made
    ! at advertise stays on its node, created and in no state.

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- mlc-enable -->
 
+### Changed
+
+- Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
+
 ### Added
 
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
@@ -152,6 +156,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Field-dictionary and standard-name warnings now go to the logger
+  `MAPL.field_dictionary`, which the default pflogger configuration filters to
+  rank 0, so a mismatch is printed once instead of once per PE. A user
+  `pflogger_cfg_file` replaces this default (#5680).
 - MAPL3G: the explicit deferred markers on `MAPL_GridCompAddSpec` are now one
   optional `deferred=` argument holding a `MAPL_DeferredCharacteristics` set
   (kinds `MAPL_DEFERRED_UNGRIDDED_DIMS`, `_TYPEKIND`, `_VERTICAL_GRID`,
@@ -278,6 +286,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `MAPL_EQsatSET` and `NullStatistic%get_alarm` now call `MAPL_abort` instead of a bare `error stop` (the `MAPL_MODE` option is removed from `SatVapor`), and `Orbits_Track` returns a non-zero `rc` for a non-positive time step instead of hanging or stopping. `MAPL_get_abort_handler` is new (#5677).
+- Test harness: `ESMF_TestCase` now frees the sub-communicator that pFUnit 4.22
+  `makeSubcontext` creates for each `ESMF_TestMethod` case, which was leaked
+  once per case (#5675).
 - MAPL3G graph mode: unit conversion leaves undefined cells undefined, and
   incompatible units (for example `m` and `s`) are reported as a connection
   conflict during connection resolution instead of failing at run time (#5667).

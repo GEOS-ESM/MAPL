@@ -21,9 +21,15 @@ module mapl_FieldDictionaryConfig_mod
    implicit none(type, external)
    private
 
+   public :: FIELD_DICTIONARY_LOGGER_NAME
    public :: FieldDictionaryConfig
    public :: set_field_dictionary_config
    public :: get_field_dictionary_config
+
+   ! Every field-dictionary and standard-name warning goes to this logger so
+   ! the default pFlogger configuration can emit them from one rank only.
+   character(*), parameter :: FIELD_DICTIONARY_LOGGER_NAME = &
+        'MAPL.field_dictionary'
 
    type :: FieldDictionaryConfig
       private

@@ -576,7 +576,7 @@ contains
    ! when activate_all_exports is set, and every unconnected non-callback
    ! IMPORT when activate_all_imports is set. Incomplete descriptors stay
    ! created.
-   module subroutine graphbuilder_allocate_internals(this, rc)
+   module subroutine graphbuilder_allocate_default_activated(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
       integer, optional, intent(out) :: rc
 
@@ -619,7 +619,7 @@ contains
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine graphbuilder_allocate_internals
+   end subroutine graphbuilder_allocate_default_activated
 
    ! A created Field whose descriptor is complete gets its description
    ! (geom first), so a user sees a GRIDSET Field. An INTERNAL item is also
