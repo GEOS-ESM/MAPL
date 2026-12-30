@@ -19,7 +19,9 @@ module mapl_MaplFramework_mod
    use mapl_FixedLevelsVerticalGrid_mod
    use mapl_ModelVerticalGrid_mod
     use mapl_FieldDictionary_mod, only: load_field_dictionary
-    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig
+    use mapl_FieldDictionaryConfig_mod, only: set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
     use mapl_CallbackRegistrationLoader_mod, only: load_configured_callback_registration_file
     use mapl_GraphModeConfig_mod, only: graph_mode_from_hconfig, &
          configure_graph_mode
@@ -1082,7 +1084,7 @@ contains
    subroutine default_initialize_pflogger(world_comm, unusable, level_name, rc)
       use pflogger, only: StreamHandler, FileHandler, HandlerVector
       use pflogger, only: MpiLock, MpiFormatter
-      use pflogger, only: INFO, WARNING, name_to_level
+      use pflogger, only: INFO, WARNING, name_to_level, MpiFilter
 
       use, intrinsic :: iso_fortran_env, only: OUTPUT_UNIT
 
@@ -1122,6 +1124,11 @@ contains
 
       call logging%basic_config(level=level, handlers=handlers, rc=status)
       _VERIFY(status)
+
+      ! Only rank 0 logs field-dictionary warnings: the filter drops them
+      ! on other ranks before any handler sees them.
+      lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
+      call lgr%add_filter(MpiFilter(world_comm))
 
       if (rank == 0) then
          lgr => logging%get_logger('mapl')
@@ -1258,7 +1265,7 @@ contains
          _ASSERT(.false., 'Field dictionary not found at configured path: "'//path//'"')
       else
          ! Default path absent — warn and proceed without the dictionary.
-         lgr => logging%get_logger('MAPL')
+         lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
          call lgr%warning('Field dictionary not loaded: "'//path//'" not found. ' // &
               'Dictionary defaults (units, long_name) will not be applied.')
       end if

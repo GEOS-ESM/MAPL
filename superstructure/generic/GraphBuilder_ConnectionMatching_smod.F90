@@ -306,7 +306,7 @@ contains
          type(CallbackInterfaceId) :: callback_interface_id
          type(StateItemDescriptor), pointer :: dst_descriptor
          character(:), allocatable :: status_conflict
-         type(StringVector) :: match_warnings
+         type(StringVector) :: match_warnings, match_loggers
          logical :: is_evaluation, evaluated, expression_strict
          character(:), allocatable :: expression_problem
          character(:), allocatable :: failure_report
@@ -426,14 +426,15 @@ contains
             export_item => mutable_descriptor(this_graph, export_node_id, _RC)
          end if
          call resolve_descriptors(export_item, import_item, mismatched, status_conflict, rc=status, waiting=waiting, &
-              warnings=match_warnings)
+              warnings=match_warnings, warning_loggers=match_loggers)
          _VERIFY(status)
          _RETURN_IF(waiting)
          if (status_conflict /= '') then
             call push_entry(unsupported, dst_pt, dst_node, status_conflict)
             _RETURN(_SUCCESS)
          end if
-         call push_warnings(warnings, dst_pt%component_name, dst_node%get_short_name(), match_warnings)
+         call push_warnings(warnings, dst_pt%component_name, &
+              dst_node%get_short_name(), match_warnings, match_loggers)
 
          if (size(mismatched) == 0) then
             ! Exact match: wire directly, no extension.

@@ -18,6 +18,7 @@ module mapl_StandardNameAspect_mod
    use mapl_field_api
    use mapl_field_bundle_api
    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, get_field_dictionary_config
+   use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
    use mapl_ValidationMode_mod, only: MAPL_VALIDATION_MODE_STRICT => VALIDATION_MODE_STRICT
    use mapl_ValidationMode_mod, only: operator(==)
    use mapl_KeywordEnforcer_mod
@@ -130,7 +131,7 @@ contains
          ! standard_name), but warn, independent of ValidationMode.
          if (src%is_unchecked()) then
             matches = .true.
-            lgr => logging%get_logger('mapl.generic')
+            lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
             fd_config => get_field_dictionary_config()
             if (.not. fd_config%suppress_field_name_warnings_flag()) then
                call lgr%warning('standard_name convention: Import declares standard_name "' // &
@@ -146,16 +147,18 @@ contains
          end if
 
          ! Disagreement: severity governed by the active ValidationMode.
-         lgr => logging%get_logger('mapl.generic')
          fd_config => get_field_dictionary_config()
          if (fd_config%get_validation_mode() == MAPL_VALIDATION_MODE_STRICT) then
             matches = .false.
+            ! Not the rank-filtered logger: an error must never be dropped.
+            lgr => logging%get_logger('mapl.generic')
             call lgr%error('standard_name convention violation (strict mode): Export declares ' // &
                  'standard_name "' // src%standard_name // '" but connected Import declares "' // &
                  dst%standard_name // '". These must agree.')
          else
             matches = .true.
             if (.not. fd_config%suppress_field_name_warnings_flag()) then
+               lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
                call lgr%warning('standard_name convention violation (permissive mode): Export declares ' // &
                     'standard_name "' // src%standard_name // '" but connected Import declares "' // &
                     dst%standard_name // '". Connecting anyway; the Export value wins.')

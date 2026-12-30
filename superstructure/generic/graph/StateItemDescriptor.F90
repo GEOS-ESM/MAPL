@@ -341,9 +341,10 @@ contains
    ! A kind that must wait (a DEFERRED side) sets `waiting`; a caller that
    ! does not pass `waiting` gets a conflict instead, since it cannot retry.
    ! `mismatched` is in extension order (order_mismatched).
-   ! `warnings` collects each matched pair's match_warning text.
+   ! `warnings` collects each matched pair's match_warning text and
+   ! `warning_loggers` the logger name for each, in the same order.
    subroutine resolve_characteristics(export_map, import_map, export_item_type, mismatched, adopted, conflict, rc, &
-        waiting, warnings)
+        waiting, warnings, warning_loggers)
       type(StateItemCharacteristicMap), target, intent(in) :: export_map
       type(StateItemCharacteristicMap), target, intent(in) :: import_map
       type(ESMF_StateItem_Flag), intent(in) :: export_item_type
@@ -353,6 +354,7 @@ contains
       integer, optional, intent(out) :: rc
       logical, optional, intent(out) :: waiting
       type(StringVector), optional, intent(out) :: warnings
+      type(StringVector), optional, intent(out) :: warning_loggers
 
       type(StateItemCharacteristicMapIterator) :: iter
       type(StateItemCharacteristicKind) :: kind
@@ -378,7 +380,13 @@ contains
             case (PAIR_MATCH)
                if (present(warnings)) then
                   warning = export_c%match_warning(import_c)
-                  if (warning /= '') call warnings%push_back(warning)
+                  if (warning /= '') then
+                     call warnings%push_back(warning)
+                     if (present(warning_loggers)) then
+                        call warning_loggers%push_back( &
+                             export_c%match_warning_logger_name())
+                     end if
+                  end if
                end if
             case (PAIR_EXTEND)
                mismatched = [mismatched, kind]
@@ -513,7 +521,8 @@ contains
    ! Descriptor form of resolve_characteristics: uses the export's declared
    ! item type for the allowlist and records each adoption on the import.
    ! The export is never modified.
-   subroutine resolve_descriptors(export, import, mismatched, conflict, rc, waiting, warnings)
+   subroutine resolve_descriptors(export, import, mismatched, conflict, rc, &
+        waiting, warnings, warning_loggers)
       type(StateItemDescriptor), intent(in) :: export
       type(StateItemDescriptor), intent(inout) :: import
       type(StateItemCharacteristicKind), allocatable, intent(out) :: mismatched(:)
@@ -521,13 +530,15 @@ contains
       integer, optional, intent(out) :: rc
       logical, optional, intent(out) :: waiting
       type(StringVector), optional, intent(out) :: warnings
+      type(StringVector), optional, intent(out) :: warning_loggers
 
       integer :: status, i
       type(StateItemCharacteristicKind), allocatable :: adopted(:)
       class(StateItemCharacteristic), allocatable :: source
 
       call resolve_characteristics(export%characteristics, import%characteristics, export%declared_item_type, &
-           mismatched, adopted, conflict, rc=status, waiting=waiting, warnings=warnings)
+           mismatched, adopted, conflict, rc=status, waiting=waiting, &
+           warnings=warnings, warning_loggers=warning_loggers)
       _VERIFY(status)
       _RETURN_UNLESS(conflict == '')
       if (present(waiting)) then
