@@ -3783,9 +3783,9 @@ contains
       call GeomSetId(geom, 345, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta(name, gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       spec%misc%activate_all_imports = activate
       var_spec%state_intent = ESMF_STATEINTENT_IMPORT
@@ -3803,8 +3803,8 @@ contains
       @assertEqual(0, status)
 
       call gb%allocate_internals(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       call ESMF_StateGet(states%importState, 'I', field, rc=status)
@@ -3863,9 +3863,9 @@ contains
       call GeomSetId(geom, 346, rc=status)
       @assertEqual(0, status)
 
-      call set_graph_mode(GRAPH_MODE_GRAPH)
-      call set_graph_owns_user_states(.true.)
       call make_outer_meta('aai_conn', gc, meta, _RC)
+      call set_test_graph_mode(meta, GRAPH_MODE_GRAPH)
+      call set_test_owns_user_states(meta, .true.)
       spec => meta%get_component_spec()
       spec%misc%activate_all_imports = .true.
 
@@ -3894,14 +3894,16 @@ contains
       call spec%add_var_spec(unconn_spec)
 
       call spec%add_connection(SimpleConnection( &
-           src_comp='<self>', src_name='E', src_intent=ESMF_STATEINTENT_EXPORT, &
-           dst_comp='<self>', dst_name='I', dst_intent=ESMF_STATEINTENT_IMPORT))
+           ConnectionPt('<self>', VirtualConnectionPt( &
+           state_intent='export', short_name='E')), &
+           ConnectionPt('<self>', VirtualConnectionPt( &
+           state_intent='import', short_name='I'))))
 
       call gb%advertise(meta, _RC)
       call gb%resolve_connections(meta, _RC)
       call gb%allocate_internals(meta, rc=status)
-      call set_graph_mode(GRAPH_MODE_REGISTRY)
-      call set_graph_owns_user_states(.false.)
+      call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()

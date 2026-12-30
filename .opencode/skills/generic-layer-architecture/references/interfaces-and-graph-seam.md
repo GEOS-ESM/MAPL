@@ -65,12 +65,12 @@ re-derive it from individual aspect files.
 ### 2.3 `GRAPH_MODE_*` — who actually produces a component's `ESMF_State`
 
 `superstructure/generic/graph/GraphMode.F90` (`mapl_GraphMode_mod`) is
-the single global 3-way selector between the legacy path this skill
+the 3-way selector (a value per hierarchy) between the legacy path this skill
 documents and the graph-native path `docs/graph/` documents:
 
 | Mode | Behavior |
 |---|---|
-| `GRAPH_MODE_REGISTRY` (default) | Only `StateRegistry`/`transforms/` populate the real `ESMF_State`. Zero behavior change from before the graph layer existed. Used when the configuration key `mapl: graph_mode:` is absent; the key (`graph/GraphModeConfig.F90`) or `set_graph_mode()` in tests selects another mode. |
+| `GRAPH_MODE_REGISTRY` (default) | Only `StateRegistry`/`transforms/` populate the real `ESMF_State`. Zero behavior change from before the graph layer existed. Used when no mode is configured: the framework default comes from the `mapl: graph_mode:` key (`graph/GraphModeConfig.F90`, `set_default_graph_mode`), a root component's own `graph_mode` hconfig key overrides it for its hierarchy, and a child that asks for another mode than its hierarchy is an error (`OuterMetaComponent/add_child_by_spec.F90`). Tests use the per-hierarchy setters of `HierarchyRegistry` (`set_hierarchy_graph_mode`); there is no process-global setter. |
 | `GRAPH_MODE_BOTH` | Graph-native materialization runs *alongside* the legacy coupler, but never inserts into the same `ESMF_State` — readable only out of band, directly from the graph node's own payload. Used to compare the two paths with no collision risk. |
 | `GRAPH_MODE_GRAPH` | Graph-native state population is the *sole* producer; the legacy coupler's population step is skipped for that component. The component tests also run in graph and both variants (`_graph`, `_both`); the known failures are listed in `graph_mode_known_failures.txt` and labelled PENDING. Unit-testable regardless. |
 
