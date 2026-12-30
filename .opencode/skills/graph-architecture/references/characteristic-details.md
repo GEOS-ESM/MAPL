@@ -9,7 +9,7 @@ Each section is the full former table cell for that kind (kind constants as in t
 
 Kind constant: `PHYSICAL_UNITS_CHARACTERISTIC_KIND`
 
-Real: `UnitsConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization)
+Real: `UnitsConverterTransform`, for a Field or, member by member, a VECTOR bundle (only VECTOR reaches it: plain FIELDBUNDLE links are refused at materialization). `build_transform` probes the UDUNITS converter, so a pair that cannot convert, or one that includes a placeholder (empty, `<unknown>`, a `$...` name), is reported incompatible at connect rather than failing at compute. The transform leaves undefined cells (`MAPL_UNDEFINED_REAL`, and for R8 also the promoted R4 sentinel) as they are and converts only the defined ones. `build_return_transform` is the inverse step of a callback put chain (`graphbuilder-integration.md`); units is the only kind that opts in.
 
 #### `TypeKind`
 
