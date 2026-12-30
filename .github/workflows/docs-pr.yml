@@ -2,6 +2,7 @@ name: "Build MAPL3 Documentation for PR"
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     branches:
       - develop
     # FORD embeds the root README and reads its configuration from docs/Ford.
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   build-mapl3-docs:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,6 +37,7 @@ jobs:
           doc-folder: docs/Ford/mapl3-doc
 
   build-mapl3-dev-docs:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

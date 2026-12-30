@@ -3,7 +3,7 @@ name: Build Tests
 on:
   pull_request:
     # Workflow-level path filters leave required checks pending when skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
 
 permissions:
   contents: read
@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   changes:
+    # Skip on close so concurrency cancels older runs without a runner.
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     outputs:
       # The pull request files API returns at most 3000 files; build if it may be incomplete.
@@ -230,7 +232,7 @@ jobs:
   build_gate:
     name: Build gate
     # Evaluate skipped and failed dependencies rather than silently skipping the required check.
-    if: always()
+    if: always() && github.event.action != 'closed'
     # The matrix result covers every compiler and preserves the reusable workflow's label-based skip.
     needs: [changes, build_gcm]
     runs-on: ubuntu-latest

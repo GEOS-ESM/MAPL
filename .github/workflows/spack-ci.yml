@@ -2,7 +2,7 @@ name: Spack CI GCC Build
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     # Do not run if the only files changed cannot affect the build
     paths-ignore:
       - "**.md"
@@ -23,7 +23,12 @@ concurrency:
 
 jobs:
   spack_builds:
-    if: github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        github.event.action != 'closed' &&
+        github.event.pull_request.draft == false
+      )
     strategy:
       fail-fast: false
       matrix:
