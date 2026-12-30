@@ -11,6 +11,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_PayloadMaterialization_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
@@ -93,6 +94,7 @@ contains
       type(ESMF_Field) :: alias
       type(ESMF_FieldBundle) :: bundle, bundle_alias
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
 
       found = .false.
@@ -130,7 +132,8 @@ contains
          _RETURN(_SUCCESS)
       end if
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'GraphBuilder: try_alias_export_field - NodeId not found in graph')
       select type (node)
       class is (StateItemNode)
@@ -437,12 +440,14 @@ contains
       integer :: status
       integer :: i
       class(GraphNode), pointer :: link_node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(ESMF_StateItem_Flag) :: link_type
       type(StateItemDescriptor), pointer :: link_descriptor
 
       failure_reason = ''
+      hierarchy_graph => graph%get_hierarchy_graph()
       do i = 1, size(intermediate_node_ids)
-         link_node => graph%get_node(intermediate_node_ids(i))
+         link_node => hierarchy_graph%get_node(intermediate_node_ids(i))
          _ASSERT(associated(link_node), 'GraphBuilder: materialize_extension_chain - link NodeId not found in graph')
          select type (link_node)
          class is (StateItemNode)

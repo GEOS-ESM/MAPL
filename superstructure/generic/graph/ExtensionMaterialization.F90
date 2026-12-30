@@ -22,6 +22,7 @@
 !------------------------------------------------------------------------------
 module mapl_ExtensionMaterialization_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_NodeId_mod, only: NodeId
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -98,6 +99,7 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       type(ESMF_Field) :: field
@@ -106,7 +108,8 @@ contains
       members = .false.
       if (present(with_members)) members = with_members
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
 
       select type (node)
@@ -154,12 +157,14 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem) :: payload
       type(ESMF_Field) :: old_field
       type(ESMF_StateItem_Flag) :: kind_flag
       character(len=ESMF_MAXSTR) :: old_name
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'rebuild: NodeId not found in graph')
 
       select type (node)
@@ -191,12 +196,14 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       type(ESMF_Field) :: field
       character(:), allocatable :: msg
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       msg = 'ExtensionMaterialization: NodeId not found in graph'
       _ASSERT(associated(node), msg)
 
@@ -231,11 +238,13 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       character(:), allocatable :: msg
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       msg = 'ExtensionMaterialization: NodeId not found in graph'
       _ASSERT(associated(node), msg)
 
@@ -289,9 +298,11 @@ contains
       type(NodeId), intent(in) :: node_id
 
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       is_plain = .false.
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       if (.not. associated(node)) return
       select type (node)
       class is (StateItemNode)
@@ -311,9 +322,11 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       logical :: has_payload
 
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
 
       select type (node)
@@ -383,10 +396,12 @@ contains
       logical :: is_created
 
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
 
       is_created = .false.
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       if (.not. associated(node)) return
       select type (node)
       class is (StateItemNode)

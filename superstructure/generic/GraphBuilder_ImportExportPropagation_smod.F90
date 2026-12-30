@@ -10,6 +10,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ImportExportPropagation_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
@@ -326,11 +327,13 @@ contains
       logical :: mergeable
 
       class(GraphNode), pointer :: node_a, node_b
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(CallbackInterfaceId) :: iface_a, iface_b
 
       mergeable = .false.
-      node_a => graph%get_node(id_a)
-      node_b => graph%get_node(id_b)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node_a => hierarchy_graph%get_node(id_a)
+      node_b => hierarchy_graph%get_node(id_b)
       if (.not. (associated(node_a) .and. associated(node_b))) return
 
       select type (node_a)
