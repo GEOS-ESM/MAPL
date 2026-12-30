@@ -19,7 +19,9 @@ module mapl_MaplFramework_mod
    use mapl_FixedLevelsVerticalGrid_mod
    use mapl_ModelVerticalGrid_mod
     use mapl_FieldDictionary_mod, only: load_field_dictionary
-    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig
+    use mapl_FieldDictionaryConfig_mod, only: set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
     use mapl_CallbackRegistrationLoader_mod, only: load_configured_callback_registration_file
     use mapl_GraphModeConfig_mod, only: graph_mode_from_hconfig, &
          configure_graph_mode
@@ -1079,49 +1081,51 @@ contains
    end subroutine mapl_run_servers
 
 #ifdef BUILD_WITH_PFLOGGER
+   ! Applies the configuration compiled in from default_logging.yaml.
    subroutine default_initialize_pflogger(world_comm, unusable, level_name, rc)
-      use pflogger, only: StreamHandler, FileHandler, HandlerVector
-      use pflogger, only: MpiLock, MpiFormatter
-      use pflogger, only: INFO, WARNING, name_to_level
-
-      use, intrinsic :: iso_fortran_env, only: OUTPUT_UNIT
+      use pflogger, only: AbstractHandler, name_to_level
+      use PFL_yaFyaml_ConfigBuilder, only: yaFyaml_ConfigBuilder
+      use gFTL2_StringUnlimitedMap, only: StringUnlimitedMap
+      use yafyaml, only: YAML_Node, TextStream, load
+      use mapl_DefaultLogging_mod, only: DEFAULT_LOGGING_YAML
 
       integer, intent(in) :: world_comm
       class (KeywordEnforcer), optional, intent(in) :: unusable
       character(*), optional, intent(in) :: level_name
       integer, optional, intent(out) :: rc
 
-      type (HandlerVector) :: handlers
-      type (StreamHandler) :: console
-      type (FileHandler) :: file_handler
-      integer :: level,rank,status
-      type(Logger), pointer :: lgr
-      character(:), allocatable :: level_name_
+      type(yaFyaml_ConfigBuilder) :: builder
+      class(YAML_Node), allocatable :: config
+      type(StringUnlimitedMap) :: extra
+      class(Logger), pointer :: lgr
+      class(AbstractHandler), pointer :: console
+      integer :: rank, level, status
 
-      ! Default configuration if no file provided
+      call load(config, TextStream(DEFAULT_LOGGING_YAML), rc=status)
+      _VERIFY(status)
+      call builder%load_from_node(config, rc=status)
+      _VERIFY(status)
+      call logging%set_builder(builder)
 
-      level_name_ = 'INFO'
-      if (present(level_name)) level_name_ = level_name
+      ! Names the communicator that the configuration's MPI objects use.
+      call extra%insert('COMM_LOGGER', world_comm)
+      call logging%load_config(extra=extra, comm=world_comm, rc=status)
+      _VERIFY(status)
 
-      call MPI_COMM_Rank(world_comm,rank,status)
-      level = WARNING ! except on root
-      if (rank == 0) then
-         level = name_to_level(level_name_)
+      call MPI_COMM_Rank(world_comm, rank, status)
+      _VERIFY(status)
+
+      lgr => logging%get_logger()
+      if (rank == 0 .and. present(level_name)) then
+         call lgr%set_level(name_to_level(level_name))
       end if
 
-      console = StreamHandler(OUTPUT_UNIT)
+      ! A handler level cannot depend on the rank in the configuration, so the
+      ! console shows what this rank's root logger lets through.
+      level = lgr%get_level()
+      console => logging%get_handler('console')
+      _ASSERT(associated(console), 'default logging configuration has no console handler')
       call console%set_level(level)
-      call console%set_formatter(MpiFormatter(world_comm, fmt='%(name)a15~: %(message)a'))
-      call handlers%push_back(console)
-
-      file_handler = FileHandler('warnings_and_errors.log')
-      call file_handler%set_level(WARNING)
-      call file_handler%set_formatter(MpiFormatter(world_comm, fmt='pe=%(mpi_rank)i5.5~: %(name)a~: %(message)a'))
-      call file_handler%set_lock(MpiLock(world_comm))
-      call handlers%push_back(file_handler)
-
-      call logging%basic_config(level=level, handlers=handlers, rc=status)
-      _VERIFY(status)
 
       if (rank == 0) then
          lgr => logging%get_logger('mapl')
@@ -1258,7 +1262,7 @@ contains
          _ASSERT(.false., 'Field dictionary not found at configured path: "'//path//'"')
       else
          ! Default path absent — warn and proceed without the dictionary.
-         lgr => logging%get_logger('MAPL')
+         lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
          call lgr%warning('Field dictionary not loaded: "'//path//'" not found. ' // &
               'Dictionary defaults (units, long_name) will not be applied.')
       end if

@@ -7,6 +7,7 @@ program main
    use mapl_ErrorHandling_mod
    use Kernel_mod
    use mpi
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
    implicit none
 
    type(ComboSpec) :: spec
@@ -14,6 +15,7 @@ program main
       
    call mpi_init(status)
    _VERIFY(status)
+   call MAPL_initialize_error_handling()
    spec = make_ComboSpec() ! CLI
 
    call run(spec, _RC)

@@ -1403,6 +1403,20 @@ contains
       call set_field_dictionary_config(saved)
    end subroutine test_standard_name_match_warning
 
+   ! StandardName warnings go to the rank-filtered field-dictionary logger;
+   ! a characteristic that does not override it uses the component logger.
+   @test
+   subroutine test_standard_name_match_warning_logger_name()
+      type(StandardNameCharacteristic) :: a
+      type(LongNameCharacteristic) :: n
+
+      a = StandardNameCharacteristic('air_temperature')
+      n = LongNameCharacteristic('Air Temperature')
+
+      @assertEqual('MAPL.field_dictionary', a%match_warning_logger_name())
+      @assertEqual('', n%match_warning_logger_name())
+   end subroutine test_standard_name_match_warning_logger_name
+
    ! --- LongNameCharacteristic (never compared) ---
 
    @test

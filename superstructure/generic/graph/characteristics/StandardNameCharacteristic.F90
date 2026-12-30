@@ -29,6 +29,7 @@ module mapl_StandardNameCharacteristic_mod
    use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_StateItem_Flag, &
         ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, operator(==)
    use mapl_TransformBase_mod, only: TransformBase
+   use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -50,6 +51,8 @@ module mapl_StandardNameCharacteristic_mod
       procedure :: get_signature => standard_name_get_signature
       procedure :: write_info => standard_name_write_info
       procedure :: match_warning => standard_name_match_warning
+      procedure :: match_warning_logger_name => &
+           standard_name_match_warning_logger_name
       procedure :: get_standard_name
    end type StandardNameCharacteristic
 
@@ -133,6 +136,15 @@ contains
          end if
       end select
    end function standard_name_match_warning
+
+   ! Rank-filtered logger shared by every field-dictionary warning.
+   function standard_name_match_warning_logger_name(this) result(name)
+      class(StandardNameCharacteristic), intent(in) :: this
+      character(:), allocatable :: name
+
+      name = FIELD_DICTIONARY_LOGGER_NAME
+      _UNUSED_DUMMY(this)
+   end function standard_name_match_warning_logger_name
 
    ! Descriptive: a standard_name write does not touch the field's structure,
    ! so it is valid in either phase. UNCHECKED writes UNKNOWN_STANDARD_NAME.

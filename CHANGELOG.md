@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- mlc-enable -->
 
+### Changed
+
+- Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
+
 ### Added
 
 - MAPL3G graph mode: `misc: activate_all_imports` now allocates unconnected
@@ -152,6 +156,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The default pflogger configuration is now the readable `default_logging.yaml`,
+  compiled into MAPL and installed to `etc/` as a template for a
+  `pflogger_cfg_file`; the logging behavior is unchanged, and the minimum
+  pFlogger is now 1.18.1 (#5686).
+- Field-dictionary and standard-name warnings now go to the logger
+  `MAPL.field_dictionary`, which the default pflogger configuration filters to
+  rank 0, so a mismatch is printed once instead of once per PE. A user
+  `pflogger_cfg_file` replaces this default (#5680).
 - MAPL3G: the explicit deferred markers on `MAPL_GridCompAddSpec` are now one
   optional `deferred=` argument holding a `MAPL_DeferredCharacteristics` set
   (kinds `MAPL_DEFERRED_UNGRIDDED_DIMS`, `_TYPEKIND`, `_VERTICAL_GRID`,
@@ -277,6 +289,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Benchmark, profiler-example, `raster_to_mesh` and `noleap_calendar` drivers
+  now call `MAPL_initialize_error_handling()` after initializing MPI or ESMF,
+  so a failed `_VERIFY` aborts all ranks through `MPI_Abort` instead of
+  leaving them hung (#5681).
+- `MAPL_EQsatSET` and `NullStatistic%get_alarm` now call `MAPL_abort` instead of a bare `error stop` (the `MAPL_MODE` option is removed from `SatVapor`), and `Orbits_Track` returns a non-zero `rc` for a non-positive time step instead of hanging or stopping. `MAPL_get_abort_handler` is new (#5677).
 - Test harness: `ESMF_TestCase` now frees the sub-communicator that pFUnit 4.22
   `makeSubcontext` creates for each `ESMF_TestMethod` case, which was leaked
   once per case (#5675).

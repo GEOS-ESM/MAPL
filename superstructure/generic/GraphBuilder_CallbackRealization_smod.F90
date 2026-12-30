@@ -7,8 +7,9 @@
 ! member gets its Field/FieldBundle created and completed here (deferred
 ! from ADVERTISE, which only attaches its descriptor); an alias member's
 ! Field is already complete by this point, shared zero-copy with its own
-! INTERNAL item (graphbuilder_allocate_internals runs just before this).
-! A nested composite member recurses the same fill-then-insert shape.
+! INTERNAL item (graphbuilder_allocate_default_activated runs just
+! before this). A nested composite member recurses the same
+! fill-then-insert shape.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
    use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove, ESMF_StateGet, ESMF_StateCreate

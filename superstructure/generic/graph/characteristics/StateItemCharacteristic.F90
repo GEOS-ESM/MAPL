@@ -121,6 +121,7 @@ module mapl_StateItemCharacteristic_mod
       procedure :: drop_if_unsupplied => char_drop_if_unsupplied
       procedure :: is_deferred_fatal => char_is_deferred_fatal
       procedure :: match_warning => char_match_warning
+      procedure :: match_warning_logger_name => char_match_warning_logger_name
       procedure :: resolution_conflict => char_resolution_conflict
       procedure :: is_complete => char_is_complete
       procedure :: harvest => char_harvest
@@ -427,6 +428,16 @@ contains
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
    end function char_match_warning
+
+   ! Name of the logger match_warning text goes to, '' for the component's
+   ! own logger.
+   function char_match_warning_logger_name(this) result(name)
+      class(StateItemCharacteristic), intent(in) :: this
+      character(:), allocatable :: name
+
+      name = ''
+      _UNUSED_DUMMY(this)
+   end function char_match_warning_logger_name
 
    ! Error text for a declared value the component's record contradicts, ''
    ! for none. Raised at freeze: the connect-time harvest only logs.

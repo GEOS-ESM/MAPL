@@ -7,6 +7,7 @@ program main
    use mapl_Profiler_mod
    use mapl_ErrorHandling_mod
    use gFTL2_StringVector
+   use mapl_MpiErrorHandling_mod, only: MAPL_initialize_error_handling
 
    implicit none
 
@@ -23,6 +24,7 @@ program main
 
    call MPI_Init(ierror)
    _VERIFY(ierror)
+   call MAPL_initialize_error_handling()
    main_prof = TimeProfiler('TOTAL')   ! timer 1
    call main_prof%start()
    lap_prof = TimeProfiler('Lap')

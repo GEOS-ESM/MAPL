@@ -1,7 +1,20 @@
 esma_set_this(OVERRIDE MAPL)
 
+# The default logging configuration is compiled into the library, so no file
+# is looked up at run time. A quote is doubled and each line becomes one
+# continued Fortran literal.
+set (default_logging_yaml ${CMAKE_CURRENT_SOURCE_DIR}/default_logging.yaml)
+set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${default_logging_yaml})
+file (READ ${default_logging_yaml} MAPL_DEFAULT_LOGGING_YAML)
+string (REPLACE "'" "''" MAPL_DEFAULT_LOGGING_YAML "${MAPL_DEFAULT_LOGGING_YAML}")
+string (REPLACE "\n" "'//new_line('a')//&\n      '"
+  MAPL_DEFAULT_LOGGING_YAML "${MAPL_DEFAULT_LOGGING_YAML}")
+configure_file (MaplDefaultLogging.F90.in MaplDefaultLogging.F90 @ONLY)
+install (FILES ${default_logging_yaml} DESTINATION etc)
+
 set (srcs
   MAPL.F90
+  ${CMAKE_CURRENT_BINARY_DIR}/MaplDefaultLogging.F90
   MaplServerUtilities.F90
   MaplFramework.F90
   PfioServerGridComp.F90

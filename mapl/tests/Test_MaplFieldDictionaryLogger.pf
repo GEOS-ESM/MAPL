@@ -1,0 +1,124 @@
+#include "MAPL_TestErr.h"
+
+! The default pflogger configuration, applied by the pFUnit Initialize hook
+! through MAPL_initialize, emits field-dictionary warnings from rank 0 only.
+! These tests run on 4 PEs and count what each rank's handlers receive: a
+! permissive standard_name mismatch must reach the handlers once in the
+! whole communicator, on rank 0, on the field-dictionary logger and on its
+! parent 'MAPL' logger (so root's output is not duplicated either).
+module Test_MaplFieldDictionaryLogger
+   use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME, &
+        FieldDictionaryConfig, set_field_dictionary_config
+   use mapl_StandardNameAspect_mod, only: StandardNameAspect
+   use pflogger, only: logging, Logger, AbstractHandler, WARNING
+   use PFL_LogRecord, only: LogRecord
+   use PFL_KeywordEnforcer, only: KeywordEnforcer
+   use mpi
+   use pfunit
+   implicit none
+
+   ! Counts the messages logged while it is attached to a logger.
+   type, extends(AbstractHandler) :: CountHandler
+      integer :: num_messages = 0
+   contains
+      procedure :: emit_message => count_emit
+      procedure :: close => count_close
+      procedure :: flush => count_flush
+      procedure :: free => count_free
+      procedure :: equal => count_equal
+   end type CountHandler
+
+contains
+
+   subroutine count_emit(this, record, unusable, rc)
+      class(CountHandler), intent(inout) :: this
+      type(LogRecord), intent(in) :: record
+      class(KeywordEnforcer), optional, intent(in) :: unusable
+      integer, optional, intent(out) :: rc
+
+      this%num_messages = this%num_messages + 1
+      if (present(rc)) rc = 0
+   end subroutine count_emit
+
+   subroutine count_close(this)
+      class(CountHandler), intent(inout) :: this
+   end subroutine count_close
+
+   subroutine count_flush(this)
+      class(CountHandler), intent(in) :: this
+   end subroutine count_flush
+
+   subroutine count_free(this, rc)
+      class(CountHandler), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      if (present(rc)) rc = 0
+   end subroutine count_free
+
+   logical function count_equal(a, b)
+      class(CountHandler), intent(in) :: a
+      class(AbstractHandler), intent(in) :: b
+
+      count_equal = same_type_as(a, b)
+   end function count_equal
+
+   ! Counts, across the communicator, the handler calls caused by one
+   ! permissive standard_name mismatch. `total` and `local` hold the
+   ! field-dictionary logger count, then the parent 'MAPL' logger count.
+   subroutine count_mismatch_warnings(comm, local, total, connects)
+      integer, intent(in) :: comm
+      integer, intent(out) :: local(2), total(2)
+      logical, intent(out) :: connects
+
+      type(CountHandler), target, save :: on_field_dictionary, on_parent
+      class(Logger), pointer :: fd_lgr, parent_lgr
+      type(StandardNameAspect) :: import, export
+      integer :: ier, saved_fd_level, saved_parent_level
+
+      fd_lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
+      parent_lgr => logging%get_logger('MAPL')
+      on_field_dictionary%num_messages = 0
+      on_parent%num_messages = 0
+      saved_fd_level = fd_lgr%get_level()
+      saved_parent_level = parent_lgr%get_level()
+      call fd_lgr%set_level(WARNING)
+      call parent_lgr%set_level(WARNING)
+      call fd_lgr%add_handler(on_field_dictionary)
+      call parent_lgr%add_handler(on_parent)
+
+      ! Permissive, warnings on.
+      call set_field_dictionary_config(FieldDictionaryConfig())
+      import = StandardNameAspect('air_temperature')
+      export = StandardNameAspect('surface_temperature')
+      connects = export%can_connect_to(import)
+
+      call fd_lgr%remove_handler(on_field_dictionary)
+      call parent_lgr%remove_handler(on_parent)
+      call fd_lgr%set_level(saved_fd_level)
+      call parent_lgr%set_level(saved_parent_level)
+
+      local = [on_field_dictionary%num_messages, on_parent%num_messages]
+      call MPI_Allreduce(local, total, 2, MPI_INTEGER, MPI_SUM, comm, ier)
+   end subroutine count_mismatch_warnings
+
+   ! Relies on the filter the framework's default initialization installed.
+   @test(npes=[4])
+   subroutine test_permissive_mismatch_warns_once(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      integer :: local(2), total(2)
+      logical :: connects
+
+      call count_mismatch_warnings(this%getMpiCommunicator(), local, total, &
+           connects)
+
+      @assert_that(connects, is(true()))
+      @assertEqual(1, total(1))
+      @assertEqual(1, total(2))
+      if (this%getProcessRank() /= 0) then
+         @assertEqual(0, local(1))
+         @assertEqual(0, local(2))
+      end if
+   end subroutine test_permissive_mismatch_warns_once
+
+end module Test_MaplFieldDictionaryLogger

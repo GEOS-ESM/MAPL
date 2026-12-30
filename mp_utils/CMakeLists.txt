@@ -97,8 +97,6 @@ endif ()
 
 target_link_libraries (${this} PRIVATE OpenMP::OpenMP_Fortran)
 
-target_compile_definitions (${this} PRIVATE MAPL_MODE)
-
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   include (CheckSymbolExists)
   check_symbol_exists (mallinfo2 "malloc.h" MAPL_HAVE_MALLINFO2)
@@ -123,4 +121,5 @@ set_target_properties (${this} PROPERTIES Fortran_MODULE_DIRECTORY ${include_${t
 add_subdirectory (profiler/examples)
 if (PFUNIT_FOUND)
   add_subdirectory (profiler/tests EXCLUDE_FROM_ALL)
+  add_subdirectory (tests EXCLUDE_FROM_ALL)
 endif ()
