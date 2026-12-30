@@ -97,8 +97,6 @@ endif ()
 
 target_link_libraries (${this} PRIVATE OpenMP::OpenMP_Fortran)
 
-target_compile_definitions (${this} PRIVATE MAPL_MODE)
-
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   include (CheckSymbolExists)
   check_symbol_exists (mallinfo2 "malloc.h" MAPL_HAVE_MALLINFO2)

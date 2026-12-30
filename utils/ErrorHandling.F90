@@ -188,11 +188,8 @@ contains
    subroutine MAPL_set_abort_handler(handler)
       procedure(abort_handler_interface), optional :: handler
 
-      if (present(handler)) then
-         abort_handler => handler
-      else
-         abort_handler => null()
-      end if
+      abort_handler => null()
+      if (present(handler)) abort_handler => handler
    end subroutine MAPL_set_abort_handler
 
    ! The result is not associated when no handler is installed.
