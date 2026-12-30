@@ -23,6 +23,8 @@ contains
       select case (this%get_coord_mode())
       case (XY_COORD_ABI)
          call fill_coordinates_abi(this, grid, _RC)
+      case (XY_COORD_ASCII)
+         call fill_coordinates_ascii(this, grid, _RC)
       case default
          call fill_coordinates(this, grid, _RC)
       end select

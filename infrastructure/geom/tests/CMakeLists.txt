@@ -23,6 +23,7 @@ set (TEST_SRCS
   Test_MeshGeomFactory_Distribution.pf
   Test_XYGeomSpec.pf
   Test_XYGeomFactory.pf
+  Test_XYGeomASCII.pf
   Test_EASEGeomSpec.pf
   Test_EASEGeomFactory.pf
   Test_HorzIJIndex.pf

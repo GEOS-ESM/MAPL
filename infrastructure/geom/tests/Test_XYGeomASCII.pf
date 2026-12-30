@@ -1,0 +1,402 @@
+#define I_AM_PFUNIT
+#include "MAPL_ErrLog.h"
+
+! XYGeomSpec in coord_class ASCII mode: center coordinates read from a
+! formatted file of global longitudes then latitudes in degrees.
+
+module Test_XYGeomASCII
+
+   use pfunit
+   use esmf_TestMethod_mod
+   use mapl_XYGeomSpec_mod
+   use mapl_XYTestHelper_mod
+   use mapl_ErrorHandling_mod
+   use MAPL_Constants, only: MAPL_DEGREES_TO_RADIANS_R8
+   use esmf
+   implicit none
+
+   integer, parameter :: IM = 8, JM = 4
+
+contains
+
+   ! Build the 8x4 ASCII file on PET 0 only; all PETs wait for it.
+   subroutine make_ascii_file(filename)
+      character(len=*), intent(in) :: filename
+      type(ESMF_VM) :: vm
+      integer :: pet, status
+
+      call ESMF_VMGetCurrent(vm, rc=status)
+      call ESMF_VMGet(vm, localPet=pet, rc=status)
+      if (pet == 0) then
+         call create_xy_ascii_file(filename, IM, JM, rc=status)
+         @assert_that(status, is(0))
+      end if
+      call ESMF_VMBarrier(vm, rc=status)
+   end subroutine make_ascii_file
+
+   subroutine delete_ascii_file(filename)
+      character(len=*), intent(in) :: filename
+      type(ESMF_VM) :: vm
+      integer :: pet, status
+
+      call ESMF_VMGetCurrent(vm, rc=status)
+      call ESMF_VMGet(vm, localPet=pet, rc=status)
+      call ESMF_VMBarrier(vm, rc=status)
+      if (pet == 0) then
+         call remove_file(filename, rc=status)
+         @assert_that(status, is(0))
+      end if
+      call ESMF_VMBarrier(vm, rc=status)
+   end subroutine delete_ascii_file
+
+   function ascii_hconfig(filename, extra) result(hconfig)
+      character(len=*), intent(in) :: filename
+      character(len=*), optional, intent(in) :: extra
+      type(ESMF_HConfig) :: hconfig
+      character(len=:), allocatable :: content
+      integer :: status
+
+      content = '{class: xy, coord_class: ASCII, grid_file_name: ' // &
+           filename // ', im_world: 8, jm_world: 4'
+      if (present(extra)) content = content // ', ' // extra
+      content = content // '}'
+      hconfig = ESMF_HConfigCreate(content=content, rc=status)
+   end function ascii_hconfig
+
+   ! -----------------------------------------------------------------------
+   ! hconfig parsing
+   ! -----------------------------------------------------------------------
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_hconfig_defaults(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      logical :: supports
+      integer :: status
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_defaults.txt')
+      hconfig = ascii_hconfig('test_xy_ascii_defaults.txt')
+
+      supports = spec%supports_hconfig(hconfig, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(supports)
+
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(spec%get_coord_mode(), is(XY_COORD_ASCII))
+      @assert_that(spec%get_im_world(), is(IM))
+      @assert_that(spec%get_jm_world(), is(JM))
+      @assert_that(spec%get_n_peri_dim(), is(1))
+      @assertFalse(spec%get_has_corners())
+      @assert_that(spec%get_grid_file_name(), is('test_xy_ascii_defaults.txt'))
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      call delete_ascii_file('test_xy_ascii_defaults.txt')
+   end subroutine test_hconfig_defaults
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_hconfig_n_peri_dim_override(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Geom) :: geom
+      type(ESMF_Grid) :: grid
+      type(ESMF_DistGrid) :: distgrid
+      integer :: connection_count, status
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_peri0.txt')
+      hconfig = ascii_hconfig('test_xy_ascii_peri0.txt', 'n_peri_dim: 0')
+
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(spec%get_n_peri_dim(), is(0))
+
+      geom = spec%make_geom(rc=status)
+      @assert_that(status, is(0))
+      call ESMF_GeomGet(geom, grid=grid, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_GridGet(grid, distgrid=distgrid, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_DistGridGet(distgrid, connectionCount=connection_count, &
+           rc=status)
+      @assert_that(status, is(0))
+      @assert_that(connection_count, is(0))
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      call delete_ascii_file('test_xy_ascii_peri0.txt')
+   end subroutine test_hconfig_n_peri_dim_override
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_hconfig_requires_dims(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      integer :: status
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_nodims.txt')
+
+      hconfig = ESMF_HConfigCreate(content= &
+           '{class: xy, coord_class: ASCII, ' // &
+           'grid_file_name: test_xy_ascii_nodims.txt, jm_world: 4}', rc=status)
+      @assert_that(status, is(0))
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+
+      hconfig = ESMF_HConfigCreate(content= &
+           '{class: xy, coord_class: ASCII, ' // &
+           'grid_file_name: test_xy_ascii_nodims.txt, im_world: 8}', rc=status)
+      @assert_that(status, is(0))
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+
+      call delete_ascii_file('test_xy_ascii_nodims.txt')
+   end subroutine test_hconfig_requires_dims
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   subroutine test_hconfig_missing_file(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      integer :: status
+
+      _UNUSED_DUMMY(this)
+
+      call delete_ascii_file('test_xy_ascii_no_such_file.txt')
+      hconfig = ascii_hconfig('test_xy_ascii_no_such_file.txt')
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+   end subroutine test_hconfig_missing_file
+
+   ! -----------------------------------------------------------------------
+   ! make_geom: coordinates, topology
+   ! -----------------------------------------------------------------------
+
+   subroutine check_geom_coordinates(geom)
+      type(ESMF_Geom), intent(in) :: geom
+
+      type(ESMF_Grid) :: grid
+      type(ESMF_DistGrid) :: distgrid
+      integer :: connection_count
+      real(ESMF_KIND_R8) :: expected_lon, expected_lat
+      real(ESMF_KIND_R8), pointer :: lon(:,:), lat(:,:)
+      integer :: lb(2), ub(2), i, j, status
+
+      call ESMF_GeomGet(geom, grid=grid, rc=status)
+      @assert_that(status, is(0))
+
+      ! The periodic and pole connections exist only for a grid made with
+      ! ESMF_GridCreate1PeriDim; ESMF cannot report the pole kinds directly.
+      call ESMF_GridGet(grid, distgrid=distgrid, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_DistGridGet(distgrid, connectionCount=connection_count, &
+           rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(connection_count > 0)
+
+      call ESMF_GridGet(grid, localDE=0, staggerloc=ESMF_STAGGERLOC_CENTER, &
+           exclusiveLBound=lb, exclusiveUBound=ub, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_GridGetCoord(grid, coordDim=1, localDE=0, &
+           staggerloc=ESMF_STAGGERLOC_CENTER, farrayPtr=lon, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_GridGetCoord(grid, coordDim=2, localDE=0, &
+           staggerloc=ESMF_STAGGERLOC_CENTER, farrayPtr=lat, rc=status)
+      @assert_that(status, is(0))
+
+      do j = lb(2), ub(2)
+         do i = lb(1), ub(1)
+            expected_lon = ascii_test_lon(i, j) * MAPL_DEGREES_TO_RADIANS_R8
+            expected_lat = ascii_test_lat(i, j) * MAPL_DEGREES_TO_RADIANS_R8
+            @assertTrue(lon(i-lb(1)+1, j-lb(2)+1) == expected_lon)
+            @assertTrue(lat(i-lb(1)+1, j-lb(2)+1) == expected_lat)
+         end do
+      end do
+   end subroutine check_geom_coordinates
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   subroutine test_make_geom_from_hconfig(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Geom) :: geom
+      integer :: status
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_geom.txt')
+      hconfig = ascii_hconfig('test_xy_ascii_geom.txt')
+
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assert_that(status, is(0))
+      geom = spec%make_geom(rc=status)
+      @assert_that(status, is(0))
+
+      call check_geom_coordinates(geom)
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      call delete_ascii_file('test_xy_ascii_geom.txt')
+   end subroutine test_make_geom_from_hconfig
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_make_geom_from_constructor(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: spec, from_hconfig
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Geom) :: geom
+      integer :: status
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_ctor.txt')
+
+      spec = XYGeomSpec('test_xy_ascii_ctor.txt', IM, JM, ims=[IM], jms=[JM], &
+           n_peri_dim=1, coord_mode=XY_COORD_ASCII)
+      geom = spec%make_geom(rc=status)
+      @assert_that(status, is(0))
+      call check_geom_coordinates(geom)
+
+      hconfig = ascii_hconfig('test_xy_ascii_ctor.txt')
+      from_hconfig = make_XYGeomSpec(hconfig, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(spec == from_hconfig)
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      call delete_ascii_file('test_xy_ascii_ctor.txt')
+   end subroutine test_make_geom_from_constructor
+
+   ! -----------------------------------------------------------------------
+   ! equal_to
+   ! -----------------------------------------------------------------------
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_equal_to(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+      type(XYGeomSpec) :: a, same, other_file, other_dims, other_peri, standard
+      integer :: status
+      type(ESMF_HConfig) :: ha, hb, hc, hd
+
+      _UNUSED_DUMMY(this)
+
+      call make_ascii_file('test_xy_ascii_eqA.txt')
+      call make_ascii_file('test_xy_ascii_eqB.txt')
+
+      ha = ascii_hconfig('test_xy_ascii_eqA.txt')
+      hb = ascii_hconfig('test_xy_ascii_eqB.txt')
+      hc = ESMF_HConfigCreate(content= &
+           '{class: xy, coord_class: ASCII, ' // &
+           'grid_file_name: test_xy_ascii_eqA.txt, ' // &
+           'im_world: 4, jm_world: 8}', rc=status)
+      @assert_that(status, is(0))
+      hd = ascii_hconfig('test_xy_ascii_eqA.txt', 'n_peri_dim: 0')
+
+      a = make_XYGeomSpec(ha, rc=status)
+      @assert_that(status, is(0))
+      same = make_XYGeomSpec(ha, rc=status)
+      @assert_that(status, is(0))
+      other_file = make_XYGeomSpec(hb, rc=status)
+      @assert_that(status, is(0))
+      other_dims = make_XYGeomSpec(hc, rc=status)
+      @assert_that(status, is(0))
+
+      ! Same file name and shape, but coordinates come from NetCDF.
+      standard = XYGeomSpec('test_xy_ascii_eqA.txt', IM, JM, n_peri_dim=1)
+
+      @assertTrue(a == same)
+      @assertFalse(a == other_file)
+      @assertFalse(a == other_dims)
+      @assertFalse(a == standard)
+      @assertFalse(standard == a)
+
+      other_peri = make_XYGeomSpec(hd, rc=status)
+      @assert_that(status, is(0))
+      @assertFalse(a == other_peri)
+
+      call ESMF_HConfigDestroy(ha, rc=status)
+      call ESMF_HConfigDestroy(hb, rc=status)
+      call ESMF_HConfigDestroy(hc, rc=status)
+      call ESMF_HConfigDestroy(hd, rc=status)
+      call delete_ascii_file('test_xy_ascii_eqA.txt')
+      call delete_ascii_file('test_xy_ascii_eqB.txt')
+   end subroutine test_equal_to
+
+   ! -----------------------------------------------------------------------
+   ! Bad files fail on every PET without hanging
+   ! -----------------------------------------------------------------------
+
+   subroutine check_make_geom_fails(filename, text)
+      character(len=*), intent(in) :: filename, text
+
+      type(XYGeomSpec) :: spec
+      type(ESMF_HConfig) :: hconfig
+      type(ESMF_Geom) :: geom
+      type(ESMF_VM) :: vm
+      integer :: pet, status
+
+      call ESMF_VMGetCurrent(vm, rc=status)
+      call ESMF_VMGet(vm, localPet=pet, rc=status)
+      if (pet == 0) then
+         call write_text_file(filename, text, rc=status)
+         @assert_that(status, is(0))
+      end if
+      call ESMF_VMBarrier(vm, rc=status)
+
+      hconfig = ascii_hconfig(filename)
+      spec = make_XYGeomSpec(hconfig, rc=status)
+      @assert_that(status, is(0))
+
+      geom = spec%make_geom(rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      call delete_ascii_file(filename)
+   end subroutine check_make_geom_fails
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   subroutine test_make_geom_non_numeric(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      _UNUSED_DUMMY(this)
+      call check_make_geom_fails('test_xy_ascii_bad.txt', 'not a number')
+   end subroutine test_make_geom_non_numeric
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   subroutine test_make_geom_too_few_values(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      _UNUSED_DUMMY(this)
+      ! Fewer than IM*JM longitudes and no latitudes.
+      call check_make_geom_fails('test_xy_ascii_short.txt', '1.0 2.0 3.0 4.0')
+   end subroutine test_make_geom_too_few_values
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   subroutine test_make_geom_missing_latitudes(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      character(len=8*IM*JM) :: text
+      integer :: k
+
+      _UNUSED_DUMMY(this)
+
+      ! All IM*JM longitudes are present but the latitudes are absent.
+      do k = 1, IM*JM
+         text(8*(k-1)+1:8*k) = '  10.00 '
+      end do
+      call check_make_geom_fails('test_xy_ascii_nolat.txt', text)
+   end subroutine test_make_geom_missing_latitudes
+
+end module Test_XYGeomASCII

@@ -18,6 +18,7 @@ esma_add_fortran_submodules(
           create_basic_grid.F90
           fill_coordinates.F90
           fill_coordinates_abi.F90
+          fill_coordinates_ascii.F90
           add_mask.F90
           make_file_metadata.F90
           make_gridded_dims.F90

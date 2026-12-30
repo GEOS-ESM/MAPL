@@ -4,6 +4,7 @@ module Test_GeomManager
    use mapl_geom_api
    use mapl_GeomId_mod, only: GeomId, operator(==), operator(/=)
    use mapl_LatLonTestHelper_mod
+   use mapl_XYTestHelper_mod, only: create_xy_ascii_file, remove_file
    use pfio, only: FileMetadata
    use esmf_TestMethod_mod ! mapl
    use esmf
@@ -334,5 +335,55 @@ contains
       @assert_that(status, is(0))
 
    end subroutine test_reuse_geom_id_differs_from_position
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Identical ASCII-coordinate XY configs share one MaplGeom; a config
+   ! naming a different file gets its own.
+   subroutine test_xy_ascii_same_config_same_geom(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_HConfig) :: hconfig_a, hconfig_b
+      integer :: status
+      type(mapl_MaplGeom), pointer :: geom_a, geom_b, geom_c
+      type(GeomId) :: id_a, id_b, id_c
+
+      call create_xy_ascii_file('test_gm_xy_ascii_a.txt', 8, 4, rc=status)
+      @assert_that(status, is(0))
+      call create_xy_ascii_file('test_gm_xy_ascii_b.txt', 8, 4, rc=status)
+      @assert_that(status, is(0))
+
+      hconfig_a = ESMF_HConfigCreate(content= &
+           "{class: xy, coord_class: ASCII, " // &
+           "grid_file_name: test_gm_xy_ascii_a.txt, " // &
+           "im_world: 8, jm_world: 4}", rc=status)
+      @assert_that(status, is(0))
+      hconfig_b = ESMF_HConfigCreate(content= &
+           "{class: xy, coord_class: ASCII, " // &
+           "grid_file_name: test_gm_xy_ascii_b.txt, " // &
+           "im_world: 8, jm_world: 4}", rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      geom_a => geom_manager%get_mapl_geom(hconfig_a, rc=status)
+      @assert_that(status, is(0))
+      geom_b => geom_manager%get_mapl_geom(hconfig_a, rc=status)
+      @assert_that(status, is(0))
+      geom_c => geom_manager%get_mapl_geom(hconfig_b, rc=status)
+      @assert_that(status, is(0))
+
+      id_a = geom_a%get_id()
+      id_b = geom_b%get_id()
+      id_c = geom_c%get_id()
+      @assertTrue(associated(geom_a, geom_b))
+      @assertTrue(id_a == id_b)
+      @assertFalse(associated(geom_a, geom_c))
+      @assertTrue(id_a /= id_c)
+
+      call ESMF_HConfigDestroy(hconfig_a, rc=status)
+      call ESMF_HConfigDestroy(hconfig_b, rc=status)
+      call remove_file('test_gm_xy_ascii_a.txt')
+      call remove_file('test_gm_xy_ascii_b.txt')
+   end subroutine test_xy_ascii_same_config_same_geom
 
 end module Test_GeomManager

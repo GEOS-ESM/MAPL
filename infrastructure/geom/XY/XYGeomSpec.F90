@@ -14,10 +14,12 @@ module mapl_XYGeomSpec_mod
    public :: make_XYGeomSpec
 
    ! Coordinate mode: whether coordinates come from a standard XY file
-   ! (2D lon/lat arrays) or an ABI/GOES file (1D scan-angle arrays +
-   ! satellite longitude attribute).
+   ! (2D lon/lat arrays), an ABI/GOES file (1D scan-angle arrays +
+   ! satellite longitude attribute), or a formatted ASCII file holding the
+   ! global center longitudes then latitudes in degrees (MAPL2 LLC grids).
    integer, public, parameter :: XY_COORD_STANDARD = 0
    integer, public, parameter :: XY_COORD_ABI      = 1
+   integer, public, parameter :: XY_COORD_ASCII    = 2
 
    type, extends(GeomSpec) :: XYGeomSpec
       private
@@ -180,6 +182,15 @@ interface
       class(KeywordEnforcer), optional, intent(in) :: unusable
       integer, optional, intent(out) :: rc
    end subroutine fill_coordinates_abi
+
+   module subroutine fill_coordinates_ascii(spec, grid, unusable, rc)
+      use esmf, only: ESMF_Grid
+      use mapl_KeywordEnforcer_mod
+      type(XYGeomSpec), intent(in) :: spec
+      type(ESMF_Grid),  intent(inout) :: grid
+      class(KeywordEnforcer), optional, intent(in) :: unusable
+      integer, optional, intent(out) :: rc
+   end subroutine fill_coordinates_ascii
 
    module subroutine add_mask(spec, grid, rc)
       use esmf, only: ESMF_Grid
