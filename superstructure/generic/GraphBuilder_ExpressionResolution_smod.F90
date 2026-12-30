@@ -262,17 +262,13 @@ contains
       if (declared_wins .and. export_desc%has_characteristic(kind)) then
          call export_desc%get_characteristic(kind, value, _RC)
          has = value%get_status() == CHARACTERISTIC_STATUS_SPECIFIED
-         if (has) then
-            _RETURN(_SUCCESS)
-         end if
+         _RETURN_IF(has)
          deallocate(value)
       end if
       if (import_item%has_characteristic(kind)) then
          call import_item%get_characteristic(kind, value, _RC)
          has = .not. (value%get_status() == CHARACTERISTIC_STATUS_MIRRORED)
-         if (has) then
-            _RETURN(_SUCCESS)
-         end if
+         _RETURN_IF(has)
          deallocate(value)
       end if
       if (export_desc%has_characteristic(kind)) then
@@ -451,9 +447,7 @@ contains
       type(ESMF_StateItem_Flag) :: input_type
       character(:), allocatable :: failure
 
-      if (this%graph_mode() == GRAPH_MODE_REGISTRY) then
-         _RETURN(_SUCCESS)
-      end if
+      _RETURN_IF(this%graph_mode() == GRAPH_MODE_REGISTRY)
       do i = 1, names%size()
          ! A BRACKET input is interpolated to a Field by its extension
          ! chain; any other bundle input (VECTOR, SERVICE, ...) cannot
@@ -461,8 +455,8 @@ contains
          ! when the transform computes.
          input_desc => mutable_descriptor(graph, input_ids(i), _RC)
          input_type = input_desc%get_declared_item_type()
-         if (input_type /= MAPL_STATEITEM_FIELD .and. &
-              input_type /= MAPL_STATEITEM_BRACKET) then
+         if (.not. any(input_type == &
+              [MAPL_STATEITEM_FIELD, MAPL_STATEITEM_BRACKET])) then
             problem = 'unsupported_item_class:' // itemtype_name(input_type)
             _RETURN(_SUCCESS)
          end if
@@ -508,9 +502,7 @@ contains
            goal%get_characteristics(), &
            input_desc%get_declared_item_type(), mismatched, adopted, &
            status_conflict, _RC)
-      if (size(mismatched) == 0) then
-         _RETURN(_SUCCESS)
-      end if
+      _RETURN_IF(size(mismatched) == 0)
       call find_or_build_extension_chain(graph, net_id, input_id, &
            input_desc%get_characteristics(), goal%get_characteristics(), &
            mismatched, bound_id, intermediates, unsupported_kind, &
@@ -521,9 +513,7 @@ contains
          strict = .true.
          _RETURN(_SUCCESS)
       end if
-      if (size(intermediates) == 0) then
-         _RETURN(_SUCCESS)
-      end if
+      _RETURN_IF(size(intermediates) == 0)
       if (this%materialize_extensions_enabled()) then
          call input_goal(input_desc, values, full_goal, full=.true., _RC)
          ! StateEval finds each input by its field name.
