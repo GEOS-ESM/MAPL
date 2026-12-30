@@ -54,9 +54,6 @@ module mapl_MaplFramework_mod
    public :: MAPL_RunServers
    public :: MAPL_ConnectToServer
    public :: MAPL_PublishServer
-#ifdef BUILD_WITH_PFLOGGER
-   public :: configure_field_dictionary_logger
-#endif
 
    type :: MaplFramework
       private
@@ -1087,7 +1084,7 @@ contains
    subroutine default_initialize_pflogger(world_comm, unusable, level_name, rc)
       use pflogger, only: StreamHandler, FileHandler, HandlerVector
       use pflogger, only: MpiLock, MpiFormatter
-      use pflogger, only: INFO, WARNING, name_to_level
+      use pflogger, only: INFO, WARNING, name_to_level, MpiFilter
 
       use, intrinsic :: iso_fortran_env, only: OUTPUT_UNIT
 
@@ -1128,7 +1125,10 @@ contains
       call logging%basic_config(level=level, handlers=handlers, rc=status)
       _VERIFY(status)
 
-      call configure_field_dictionary_logger(world_comm)
+      ! Only rank 0 logs field-dictionary warnings: the filter drops them
+      ! on other ranks before any handler sees them.
+      lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
+      call lgr%add_filter(MpiFilter(world_comm))
 
       if (rank == 0) then
          lgr => logging%get_logger('mapl')
@@ -1138,19 +1138,6 @@ contains
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
    end subroutine default_initialize_pflogger
-
-   ! Only rank 0 of communicator logs field-dictionary warnings: the filter
-   ! drops them on other ranks before any handler. Default config only.
-   subroutine configure_field_dictionary_logger(communicator)
-      use pflogger, only: MpiFilter
-
-      integer, intent(in) :: communicator
-
-      class(Logger), pointer :: lgr
-
-      lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
-      call lgr%add_filter(MpiFilter(communicator))
-   end subroutine configure_field_dictionary_logger
 #endif
 
    subroutine initialize_field_fill_defaults(this, unusable, field_default_fill_value_r4, field_default_fill_value_r8, rc)

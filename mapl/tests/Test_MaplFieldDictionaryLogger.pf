@@ -7,7 +7,6 @@
 ! whole communicator, on rank 0, on the field-dictionary logger and on its
 ! parent 'MAPL' logger (so root's output is not duplicated either).
 module Test_MaplFieldDictionaryLogger
-   use mapl_MaplFramework_mod, only: configure_field_dictionary_logger
    use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME, &
         FieldDictionaryConfig, set_field_dictionary_config
    use mapl_StandardNameAspect_mod, only: StandardNameAspect
@@ -121,22 +120,5 @@ contains
          @assertEqual(0, local(2))
       end if
    end subroutine test_permissive_mismatch_warns_once
-
-   ! Configuring again must not add a second pass-through filter.
-   @test(npes=[4])
-   subroutine test_configure_is_idempotent(this)
-      class(MpiTestMethod), intent(inout) :: this
-
-      integer :: local(2), total(2)
-      logical :: connects
-
-      call configure_field_dictionary_logger(this%getMpiCommunicator())
-      call configure_field_dictionary_logger(this%getMpiCommunicator())
-      call count_mismatch_warnings(this%getMpiCommunicator(), local, total, &
-           connects)
-
-      @assertEqual(1, total(1))
-      @assertEqual(1, total(2))
-   end subroutine test_configure_is_idempotent
 
 end module Test_MaplFieldDictionaryLogger
