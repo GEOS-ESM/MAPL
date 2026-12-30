@@ -1,0 +1,737 @@
+#include "MAPL_TestErr.h"
+#include "unused_dummy.H"
+
+! Structural topology invariants on HierarchyGraph after connection
+! resolution; asserts shape rather than brittle node counts or ids.
+module Test_GraphTopologyInvariants
+   use mapl_OuterMetaComponent_mod
+   use mapl_GraphBuilder_mod
+   use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
+   use mapl_HierarchyRegistry_mod, only: release_hierarchy
+   use mapl_DependencyNetwork_mod, only: DependencyNetwork
+   use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, operator(==)
+   use mapl_DependencyNetworkIdSet_mod, only: DependencyNetworkIdSet, &
+        DependencyNetworkIdSetIterator, operator(/=)
+   use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
+   use mapl_ChildSpec_mod, only: ChildSpec
+   use mapl_ComponentSpec_mod, only: ComponentSpec
+   use mapl_VariableSpec_mod, only: VariableSpec
+   use mapl_ConnectionPt_mod, only: ConnectionPt
+   use mapl_VirtualConnectionPt_mod, only: VirtualConnectionPt
+   use mapl_MatchConnection_mod, only: MatchConnection
+   use mapl_SimpleConnection_mod, only: SimpleConnection
+   use mapl_NodeId_mod, only: NodeId, operator(==)
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
+   use mapl_GraphNode_mod, only: GraphNode
+   use mapl_StateItemNode_mod, only: StateItemNode
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap, &
+        PortIdNodeIdMapIterator, operator(/=)
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap, &
+        StateItemMemberMapIterator, operator(/=)
+   use mapl_GraphResolutionEntryVector_mod, only: GraphResolutionEntryVector
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_EXPRESSION, &
+        MAPL_STATEITEM_STATE, MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_StateItemFlag_mod, only: MAPL_VARIANT_FIELDBUNDLE => &
+        MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
+   use mapl_CallbackInterface_mod, only: CallbackInterface
+   use mapl_CallbackInterfaceRegistry_mod, only: register_callback_interface, &
+        reset_callback_registry_for_testing
+   use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT
+   use GraphBuilderTestSupport_mod, only: make_outer_meta, make_var
+   use esmf
+   use pfunit
+   implicit none(type, external)
+
+   ! The components of one hierarchy; index 1 is the component whose
+   ! connections are resolved (the one that must own every helper node).
+   type :: MetaRef
+      type(OuterMetaComponent), pointer :: meta => null()
+   end type MetaRef
+
+   ! An item a component declared; the graph must index it under its name.
+   type :: DeclaredItem
+      integer :: component = 0
+      logical :: is_import = .false.
+      character(32) :: name = ''
+   end type DeclaredItem
+
+contains
+
+   ! -- invariant checker ------------------------------------------------
+
+   subroutine check_topology(members, declared, n_helper, n_networks, &
+        n_edges, n_bindings)
+      type(MetaRef), intent(in) :: members(:)
+      type(DeclaredItem), intent(in) :: declared(:)
+      integer, intent(out) :: n_helper
+      integer, intent(out) :: n_networks
+      integer, intent(out) :: n_edges
+      integer, intent(out) :: n_bindings
+
+      type(HierarchyGraph), pointer :: hg
+      type(NodeIdSet), target :: owned, known
+      type(DependencyNetworkIdSet), target :: network_ids
+
+      hg => members(1)%meta%get_hierarchy_graph()
+      call check_one_hierarchy_graph(members, hg)
+      call check_single_ownership(members, hg, owned)
+      call check_ports(members, hg, owned, known)
+      call check_declared_items(members, hg, declared, known)
+      call check_helper_ownership(members, known, n_helper)
+      call check_networks(members, hg, owned, network_ids, n_edges, n_bindings)
+      n_networks = int(network_ids%size())
+   end subroutine check_topology
+
+   ! Every component reaches the same HierarchyGraph and forward network.
+   subroutine check_one_hierarchy_graph(members, hg)
+      type(MetaRef), intent(in) :: members(:)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+
+      type(HierarchyGraph), pointer :: other
+      type(ComponentGraph), pointer :: graph
+      integer :: i
+
+      do i = 1, size(members)
+         other => members(i)%meta%get_hierarchy_graph()
+         @assertTrue(associated(other, hg))
+         graph => members(i)%meta%get_component_graph()
+         @assertTrue(graph%get_forward_network_id() == &
+              hg%get_forward_network_id())
+      end do
+   end subroutine check_one_hierarchy_graph
+
+   ! Each component-owned node is registered in the hierarchy and owned by
+   ! exactly one component.
+   subroutine check_single_ownership(members, hg, owned)
+      type(MetaRef), intent(in) :: members(:)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(NodeIdSet), target, intent(out) :: owned
+
+      type(ComponentGraph), pointer :: graph, other
+      type(NodeIdSet), target :: ids
+      type(NodeIdSetIterator) :: iter
+      type(NodeId) :: id
+      integer :: i, j
+
+      do i = 1, size(members)
+         graph => members(i)%meta%get_component_graph()
+         ids = graph%get_node_ids()
+         iter = ids%ftn_begin()
+         do while (iter /= ids%ftn_end())
+            call iter%next()
+            id = iter%of()
+            @assertTrue(id%is_valid())
+            @assertTrue(hg%has_node(id), 'unregistered node ' // &
+                 id%to_string())
+            @assertEqual(0, int(owned%count(id)), 'node owned twice: ' // &
+                 id%to_string())
+            call owned%insert(id)
+            do j = 1, size(members)
+               if (j == i) cycle
+               other => members(j)%meta%get_component_graph()
+               @assertFalse(other%owns_node(id), 'shared node ' // &
+                    id%to_string())
+            end do
+         end do
+      end do
+   end subroutine check_single_ownership
+
+   ! Invariant 2: every port resolves to a node registered in the
+   ! hierarchy and owned by some component (an export propagated upward
+   ! names a descendant's node). Fills known with the nodes ports name.
+   subroutine check_ports(members, hg, owned, known)
+      type(MetaRef), intent(in) :: members(:)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(NodeIdSet), target, intent(in) :: owned
+      type(NodeIdSet), target, intent(inout) :: known
+
+      type(ComponentGraph), pointer :: graph
+      type(PortIdNodeIdMap), target :: ports
+      integer :: i, kind
+
+      do i = 1, size(members)
+         graph => members(i)%meta%get_component_graph()
+         do kind = 1, 2
+            if (kind == 1) then
+               ports = graph%get_import_ports()
+            else
+               ports = graph%get_export_ports()
+            end if
+            call check_port_map(ports, hg, owned, known)
+         end do
+      end do
+   end subroutine check_ports
+
+   subroutine check_port_map(ports, hg, owned, known)
+      type(PortIdNodeIdMap), target, intent(in) :: ports
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(NodeIdSet), target, intent(in) :: owned
+      type(NodeIdSet), target, intent(inout) :: known
+
+      type(PortIdNodeIdMapIterator) :: iter
+      type(NodeId) :: id
+
+      iter = ports%ftn_begin()
+      do while (iter /= ports%ftn_end())
+         call iter%next()
+         id = iter%second()
+         @assertTrue(id%is_valid())
+         @assertTrue(hg%has_node(id), 'port names unregistered node')
+         @assertEqual(1, int(owned%count(id)), 'port names unowned node')
+         call known%insert(id)
+      end do
+   end subroutine check_port_map
+
+   ! Invariant 5: a declared item is indexed under its own name, to a node
+   ! its component owns, that appears in one of the component's port
+   ! tables; no node is indexed under two names.
+   subroutine check_declared_items(members, hg, declared, known)
+      type(MetaRef), intent(in) :: members(:)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(DeclaredItem), intent(in) :: declared(:)
+      type(NodeIdSet), target, intent(inout) :: known
+
+      type(ComponentGraph), pointer :: graph
+      type(NodeId), pointer :: id
+      type(NodeIdSet), target :: indexed
+      type(PortIdNodeIdMap), target :: ports
+      class(GraphNode), pointer :: node
+      character(:), allocatable :: key
+      integer :: i
+
+      do i = 1, size(declared)
+         graph => members(declared(i)%component)%meta%get_component_graph()
+         if (declared(i)%is_import) then
+            key = item_key(ESMF_STATEINTENT_IMPORT, trim(declared(i)%name))
+            ports = graph%get_import_ports()
+         else
+            key = item_key(ESMF_STATEINTENT_EXPORT, trim(declared(i)%name))
+            ports = graph%get_export_ports()
+         end if
+         id => graph%get_resource_index(key)
+         @assertTrue(associated(id), 'no resource index entry: ' // key)
+         if (.not. associated(id)) cycle
+         @assertTrue(graph%owns_node(id), 'index names foreign node: ' // key)
+         @assertEqual(0, int(indexed%count(id)), 'node indexed twice: ' // key)
+         call indexed%insert(id)
+         @assertEqual(1, int(known%count(id)), 'declared item has no port: ' &
+              // key)
+         node => hg%get_node(id)
+         select type (node)
+         class is (StateItemNode)
+            continue
+         class default
+            @assertTrue(.false., 'declared item is not a state item: ' // key)
+         end select
+         call known%insert(id)
+         call add_member_nodes(hg, id, known)
+      end do
+   end subroutine check_declared_items
+
+   ! The member nodes of a composite item are declared with it.
+   subroutine add_member_nodes(hg, id, known)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(NodeId), intent(in) :: id
+      type(NodeIdSet), target, intent(inout) :: known
+
+      class(GraphNode), pointer :: node
+      type(GraphStateItem), pointer :: payload
+      type(StateItemMemberMap), pointer :: members
+      type(StateItemMemberMapIterator) :: iter
+      type(NodeId) :: member_id
+
+      node => hg%get_node(id)
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         members => payload%state_members_ptr()
+         iter = members%ftn_begin()
+         do while (iter /= members%ftn_end())
+            call iter%next()
+            member_id = iter%second()
+            if (hg%has_node(member_id)) call known%insert(member_id)
+         end do
+      end select
+   end subroutine add_member_nodes
+
+   ! Invariant 3: a node that is neither a declared item nor on a port is
+   ! one connection resolution created; component 1 resolved the
+   ! connections, so it owns every such node (extension chains,
+   ! expression evaluations, callback collections).
+   subroutine check_helper_ownership(members, known, n_helper)
+      type(MetaRef), intent(in) :: members(:)
+      type(NodeIdSet), target, intent(in) :: known
+      integer, intent(out) :: n_helper
+
+      type(ComponentGraph), pointer :: graph, resolver
+      type(NodeIdSet), target :: ids
+      type(NodeIdSetIterator) :: iter
+      type(NodeId) :: id
+      integer :: i
+
+      n_helper = 0
+      resolver => members(1)%meta%get_component_graph()
+      do i = 1, size(members)
+         graph => members(i)%meta%get_component_graph()
+         ids = graph%get_node_ids()
+         iter = ids%ftn_begin()
+         do while (iter /= ids%ftn_end())
+            call iter%next()
+            id = iter%of()
+            if (known%count(id) > 0) cycle
+            n_helper = n_helper + 1
+            @assertTrue(resolver%owns_node(id), 'helper node ' // &
+                 id%to_string() // ' not owned by the resolving component')
+         end do
+      end do
+   end subroutine check_helper_ownership
+
+   ! Invariant 4: every network's edge ends are registered, owned nodes;
+   ! each network and each transform's port bindings are valid.
+   subroutine check_networks(members, hg, owned, network_ids, n_edges, &
+        n_bindings)
+      type(MetaRef), intent(in) :: members(:)
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(NodeIdSet), target, intent(in) :: owned
+      type(DependencyNetworkIdSet), target, intent(out) :: network_ids
+      integer, intent(out) :: n_edges
+      integer, intent(out) :: n_bindings
+
+      type(ComponentGraph), pointer :: graph
+      type(DependencyNetworkIdSet), target :: ids
+      type(DependencyNetworkIdSetIterator) :: iter
+      type(DependencyNetworkId) :: net_id
+      integer :: i, status, net_edges, net_bindings
+
+      n_edges = 0
+      n_bindings = 0
+      do i = 1, size(members)
+         graph => members(i)%meta%get_component_graph()
+         ids = graph%get_network_ids()
+         iter = ids%ftn_begin()
+         do while (iter /= ids%ftn_end())
+            call iter%next()
+            net_id = iter%of()
+            call network_ids%insert(net_id)
+         end do
+      end do
+
+      iter = network_ids%ftn_begin()
+      do while (iter /= network_ids%ftn_end())
+         call iter%next()
+         net_id = iter%of()
+         graph => members(1)%meta%get_component_graph()
+         call check_one_network(graph, hg, net_id, owned, net_edges, &
+              net_bindings)
+         n_edges = n_edges + net_edges
+         n_bindings = n_bindings + net_bindings
+         call hg%validate_network(net_id, rc=status)
+         @assertEqual(0, status)
+      end do
+   end subroutine check_networks
+
+   subroutine check_one_network(graph, hg, net_id, owned, n_edges, n_bindings)
+      type(ComponentGraph), pointer, intent(in) :: graph
+      type(HierarchyGraph), pointer, intent(in) :: hg
+      type(DependencyNetworkId), intent(in) :: net_id
+      type(NodeIdSet), target, intent(in) :: owned
+      integer, intent(out) :: n_edges
+      integer, intent(out) :: n_bindings
+
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: referenced, successors
+      type(NodeIdSetIterator) :: iter, succ_iter
+      type(NodeId) :: id, succ_id
+      type(StateItemMemberMap), target :: bindings
+      type(StateItemMemberMapIterator) :: bind_iter
+      type(NodeId) :: bound_id
+      class(GraphNode), pointer :: node
+
+      n_edges = 0
+      n_bindings = 0
+      net => hg%get_network(net_id)
+      @assertTrue(associated(net))
+      if (.not. associated(net)) return
+
+      referenced = net%get_referenced_ids()
+      iter = referenced%ftn_begin()
+      do while (iter /= referenced%ftn_end())
+         call iter%next()
+         id = iter%of()
+         @assertTrue(hg%has_node(id), 'edge end unregistered: ' // &
+              id%to_string())
+         @assertEqual(1, int(owned%count(id)), 'edge end unowned: ' // &
+              id%to_string())
+
+         successors = net%get_successors(id)
+         succ_iter = successors%ftn_begin()
+         do while (succ_iter /= successors%ftn_end())
+            call succ_iter%next()
+            succ_id = succ_iter%of()
+            n_edges = n_edges + 1
+            @assertTrue(hg%has_node(succ_id), 'edge target unregistered')
+            @assertEqual(1, int(referenced%count(succ_id)), &
+                 'edge target missing from network')
+         end do
+
+         node => hg%get_node(id)
+         select type (node)
+         class is (TransformGraphNode)
+            bindings = graph%get_port_bindings(net_id, id)
+            bind_iter = bindings%ftn_begin()
+            do while (bind_iter /= bindings%ftn_end())
+               call bind_iter%next()
+               bound_id = bind_iter%second()
+               n_bindings = n_bindings + 1
+               @assertTrue(hg%has_node(bound_id), 'binding unregistered')
+               @assertEqual(1, int(owned%count(bound_id)), 'binding unowned')
+            end do
+         end select
+      end do
+   end subroutine check_one_network
+
+   ! -- fixtures ---------------------------------------------------------
+
+   ! parent with two children, 'src' and 'dst'; members is (parent, src,
+   ! dst). Both children advertise after the caller declares variables.
+   subroutine make_pair(parent_name, members, rc)
+      character(*), intent(in) :: parent_name
+      type(MetaRef), intent(out) :: members(3)
+      integer, optional, intent(out) :: rc
+
+      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(GriddedComponentDriver) :: driver
+      type(ChildSpec) :: child_spec
+      integer :: status
+
+      call make_outer_meta(parent_name, parent_gc, members(1)%meta, _RC)
+      child_spec = ChildSpec()
+      call members(1)%meta%add_child('src', child_spec, _RC)
+      child_spec = ChildSpec()
+      call members(1)%meta%add_child('dst', child_spec, _RC)
+      driver = members(1)%meta%get_child('src', _RC)
+      child_gc = driver%get_gridcomp()
+      members(2)%meta => get_outer_meta(child_gc, _RC)
+      driver = members(1)%meta%get_child('dst', _RC)
+      child_gc = driver%get_gridcomp()
+      members(3)%meta => get_outer_meta(child_gc, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine make_pair
+
+   subroutine advertise_children(members, rc)
+      type(MetaRef), intent(in) :: members(:)
+      integer, optional, intent(out) :: rc
+
+      type(GraphBuilder) :: gb
+      integer :: i, status
+
+      do i = size(members), 2, -1
+         call gb%advertise(members(i)%meta, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine advertise_children
+
+   subroutine add_match_all(parent)
+      type(OuterMetaComponent), pointer, intent(in) :: parent
+
+      type(MatchConnection) :: conn
+      type(ComponentSpec), pointer :: spec
+
+      conn = MatchConnection( &
+           ConnectionPt('src', VirtualConnectionPt(state_intent='export', &
+           short_name='^.*$')), &
+           ConnectionPt('dst', VirtualConnectionPt(state_intent='import', &
+           short_name='^.*$')))
+      spec => parent%get_component_spec()
+      call spec%add_connection(conn)
+   end subroutine add_match_all
+
+   ! Resolves the parent's connections; all must settle cleanly.
+   subroutine resolve_cleanly(parent)
+      type(OuterMetaComponent), pointer, intent(in) :: parent
+
+      type(GraphBuilder) :: gb
+      type(GraphResolutionEntryVector) :: unresolved, unsupported
+      integer :: status
+
+      call gb%resolve_connections(parent, unresolved_imports=unresolved, &
+           unsupported_characteristics=unsupported, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(0, unresolved%size())
+      @assertEqual(0, unsupported%size())
+   end subroutine resolve_cleanly
+
+   ! -- scenarios --------------------------------------------------------
+
+   ! A units mismatch gets an extension chain; a matching pair wires
+   ! directly. Resolving again changes no ownership.
+   @test(npes=[0])
+   subroutine test_extension_chain_nodes_belong_to_resolving_parent(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MetaRef) :: members(3)
+      type(ComponentSpec), pointer :: spec
+      type(DeclaredItem) :: declared(4)
+      integer :: n_helper, n_networks, n_edges, n_bindings, status
+
+      call make_pair('topo_chain', members, _RC)
+      spec => members(2)%meta%get_component_spec()
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'T', &
+           units='m'))
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'U', &
+           units='m'))
+      spec => members(3)%meta%get_component_spec()
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'T', &
+           units='km'))
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_IMPORT, 'U', &
+           units='m'))
+      call advertise_children(members, _RC)
+      call add_match_all(members(1)%meta)
+
+      declared = [DeclaredItem(2, .false., 'T'), &
+           DeclaredItem(2, .false., 'U'), &
+           DeclaredItem(3, .true., 'T'), DeclaredItem(3, .true., 'U')]
+
+      call resolve_cleanly(members(1)%meta)
+      call check_topology(members, declared, n_helper, n_networks, &
+           n_edges, n_bindings)
+      @assertTrue(n_helper > 0, 'the chain created no helper node')
+      @assertTrue(n_edges > 0, 'the chain created no edges')
+      @assertTrue(n_bindings > 0, 'the chain created no port bindings')
+      @assertEqual(1, n_networks)
+
+      call resolve_cleanly(members(1)%meta)
+      call check_topology(members, declared, n_helper, n_networks, &
+           n_edges, n_bindings)
+
+      call release_hierarchy(members(1)%meta%get_hierarchy_id())
+      _UNUSED_DUMMY(this)
+   end subroutine test_extension_chain_nodes_belong_to_resolving_parent
+
+   @test(npes=[0])
+   subroutine test_expression_evaluation_belongs_to_resolving_parent(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MetaRef) :: members(3)
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: var
+      type(SimpleConnection) :: conn
+      type(DeclaredItem) :: declared(4)
+      integer :: n_helper, n_networks, n_edges, n_bindings, status
+
+      call make_pair('topo_expr', members, _RC)
+      spec => members(2)%meta%get_component_spec()
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'A', &
+           units='m'))
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'B', &
+           units='m'))
+      var = make_var(ESMF_STATEINTENT_EXPORT, 'expr')
+      var%units = 'm'
+      var%itemType = MAPL_STATEITEM_EXPRESSION
+      var%expression = 'A + B'
+      call spec%add_var_spec(var)
+
+      spec => members(3)%meta%get_component_spec()
+      var = make_var(ESMF_STATEINTENT_IMPORT, 'I', units='m')
+      var%typekind = ESMF_TYPEKIND_R4
+      call spec%add_var_spec(var)
+      call advertise_children(members, _RC)
+
+      conn = SimpleConnection( &
+           ConnectionPt('src', VirtualConnectionPt( &
+           state_intent='export', short_name='expr')), &
+           ConnectionPt('dst', VirtualConnectionPt( &
+           state_intent='import', short_name='I')))
+      spec => members(1)%meta%get_component_spec()
+      call spec%add_connection(conn)
+
+      declared = [DeclaredItem(2, .false., 'A'), &
+           DeclaredItem(2, .false., 'B'), &
+           DeclaredItem(2, .false., 'expr'), DeclaredItem(3, .true., 'I')]
+
+      call resolve_cleanly(members(1)%meta)
+      call check_topology(members, declared, n_helper, n_networks, &
+           n_edges, n_bindings)
+      @assertTrue(n_helper > 0, 'the expression created no helper node')
+      @assertTrue(n_edges > 0, 'the expression created no edges')
+      @assertTrue(n_bindings > 0, 'the expression created no port bindings')
+
+      call release_hierarchy(members(1)%meta%get_hierarchy_id())
+      _UNUSED_DUMMY(this)
+   end subroutine test_expression_evaluation_belongs_to_resolving_parent
+
+   @test(npes=[0])
+   subroutine test_inout_write_back_network_references_valid_nodes(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MetaRef) :: members(3)
+      type(ComponentSpec), pointer :: spec
+      type(VariableSpec) :: borrower
+      type(DeclaredItem) :: declared(2)
+      integer :: n_helper, n_networks, n_edges, n_bindings, status
+
+      call make_pair('topo_inout', members, _RC)
+      spec => members(2)%meta%get_component_spec()
+      call spec%add_var_spec(make_var(ESMF_STATEINTENT_EXPORT, 'T'))
+      spec => members(3)%meta%get_component_spec()
+      borrower = make_var(ESMF_STATEINTENT_IMPORT, 'T')
+      borrower%is_inout_borrower = .true.
+      call spec%add_var_spec(borrower)
+      call advertise_children(members, _RC)
+      call add_match_all(members(1)%meta)
+
+      declared = [DeclaredItem(2, .false., 'T'), &
+           DeclaredItem(3, .true., 'T')]
+
+      call resolve_cleanly(members(1)%meta)
+      call check_topology(members, declared, n_helper, n_networks, &
+           n_edges, n_bindings)
+      @assertEqual(0, n_helper)
+      @assertEqual(2, n_networks)
+      @assertTrue(n_edges > 0, 'inout wiring created no edges')
+
+      call release_hierarchy(members(1)%meta%get_hierarchy_id())
+      _UNUSED_DUMMY(this)
+   end subroutine test_inout_write_back_network_references_valid_nodes
+
+   @test(npes=[0])
+   subroutine test_callback_collection_belongs_to_resolving_root(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(MetaRef) :: members(5)
+      type(DeclaredItem) :: declared(3)
+      integer :: n_helper, n_networks, n_edges, n_bindings, status
+
+      call reset_callback_registry_for_testing()
+      call build_tracer_hierarchy('topology-invariants', members, _RC)
+      declared = [DeclaredItem(3, .false., 'tracer_callback'), &
+           DeclaredItem(4, .false., 'tracer_callback'), &
+           DeclaredItem(5, .true., 'tracers')]
+
+      call resolve_cleanly(members(1)%meta)
+      call check_topology(members, declared, n_helper, n_networks, &
+           n_edges, n_bindings)
+      @assertTrue(n_helper > 0, 'no collection node was created')
+
+      call release_hierarchy(members(1)%meta%get_hierarchy_id())
+      call reset_callback_registry_for_testing()
+      _UNUSED_DUMMY(this)
+   end subroutine test_callback_collection_belongs_to_resolving_root
+
+   ! root -> CHEM -> (DU, SS) and root -> DYN, as members (root, CHEM, DU,
+   ! SS, DYN). DU and SS each export a PassiveTracer composite; DYN
+   ! imports the collection; root connects CHEM's exports to it.
+   subroutine build_tracer_hierarchy(service_name, members, rc)
+      character(*), intent(in) :: service_name
+      type(MetaRef), intent(out) :: members(5)
+      integer, optional, intent(out) :: rc
+
+      type(ESMF_GridComp) :: root_gc, gc
+      type(GriddedComponentDriver) :: driver
+      type(ChildSpec) :: child_spec
+      type(ComponentSpec), pointer :: spec
+      type(CallbackInterface) :: iface
+      type(CallbackInterfaceId) :: interface_id
+      type(VariableSpec) :: var
+      type(MatchConnection) :: conn
+      type(GraphBuilder) :: gb
+      integer :: status
+
+      iface = make_passive_tracer_interface(_RC)
+      call register_callback_interface(service_name, iface, interface_id, _RC)
+
+      call make_outer_meta('root_' // service_name, root_gc, &
+           members(1)%meta, _RC)
+      child_spec = ChildSpec()
+      call members(1)%meta%add_child('CHEM', child_spec, _RC)
+      child_spec = ChildSpec()
+      call members(1)%meta%add_child('DYN', child_spec, _RC)
+      driver = members(1)%meta%get_child('CHEM', _RC)
+      gc = driver%get_gridcomp()
+      members(2)%meta => get_outer_meta(gc, _RC)
+      driver = members(1)%meta%get_child('DYN', _RC)
+      gc = driver%get_gridcomp()
+      members(5)%meta => get_outer_meta(gc, _RC)
+
+      child_spec = ChildSpec()
+      call members(2)%meta%add_child('DU', child_spec, _RC)
+      child_spec = ChildSpec()
+      call members(2)%meta%add_child('SS', child_spec, _RC)
+      driver = members(2)%meta%get_child('DU', _RC)
+      gc = driver%get_gridcomp()
+      members(3)%meta => get_outer_meta(gc, _RC)
+      driver = members(2)%meta%get_child('SS', _RC)
+      gc = driver%get_gridcomp()
+      members(4)%meta => get_outer_meta(gc, _RC)
+
+      var = make_tracer_export('tracer_callback', _RC)
+      spec => members(3)%meta%get_component_spec()
+      call spec%add_var_spec(var)
+      spec => members(4)%meta%get_component_spec()
+      call spec%add_var_spec(var)
+
+      spec => members(5)%meta%get_component_spec()
+      var = make_var(ESMF_STATEINTENT_IMPORT, 'tracers')
+      var%callback_interface_id = interface_id
+      call spec%add_var_spec(var)
+
+      call gb%advertise(members(3)%meta, _RC)
+      call gb%advertise(members(4)%meta, _RC)
+      call gb%advertise(members(2)%meta, _RC)
+      call gb%advertise(members(5)%meta, _RC)
+      call gb%advertise(members(1)%meta, _RC)
+
+      conn = MatchConnection( &
+           ConnectionPt('CHEM', VirtualConnectionPt( &
+           state_intent='export', short_name='.*/tracer_callback')), &
+           ConnectionPt('DYN', VirtualConnectionPt( &
+           state_intent='import', short_name='tracers')))
+      spec => members(1)%meta%get_component_spec()
+      call spec%add_connection(conn)
+
+      _RETURN(_SUCCESS)
+   end subroutine build_tracer_hierarchy
+
+   ! One 'tracers' FieldBundle argument, 'get' (OUT) and 'put' (IN).
+   function make_passive_tracer_interface(rc) result(iface)
+      integer, optional, intent(out) :: rc
+      type(CallbackInterface) :: iface
+
+      integer :: status
+
+      call iface%declare_argument('tracers', MAPL_VARIANT_FIELDBUNDLE, _RC)
+      call iface%declare_method('get', _RC)
+      call iface%declare_method('put', _RC)
+      call iface%set_method_argument_access('get', 'tracers', &
+           MAPL_ACCESS_OUT, _RC)
+      call iface%set_method_argument_access('put', 'tracers', &
+           MAPL_ACCESS_IN, _RC)
+
+      _RETURN(_SUCCESS)
+   end function make_passive_tracer_interface
+
+   ! A composite export (STATE) declaring one 'tracers' bundle member.
+   function make_tracer_export(short_name, rc) result(var_spec)
+      character(*), intent(in) :: short_name
+      integer, optional, intent(out) :: rc
+      type(VariableSpec) :: var_spec
+
+      type(VariableSpec) :: member
+      integer :: status
+
+      var_spec = make_var(ESMF_STATEINTENT_EXPORT, short_name)
+      var_spec%itemType = MAPL_STATEITEM_STATE
+      member = make_var(ESMF_STATEINTENT_EXPORT, 'tracers')
+      member%itemType = MAPL_STATEITEM_FIELDBUNDLE
+      call var_spec%declare_member('tracers', member, _RC)
+
+      _RETURN(_SUCCESS)
+   end function make_tracer_export
+
+end module Test_GraphTopologyInvariants
