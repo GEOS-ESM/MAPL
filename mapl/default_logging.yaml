@@ -1,0 +1,43 @@
+# Default MAPL logging, used when no pflogger_cfg_file is given.
+# A copy can serve as a starting point for a pflogger_cfg_file.
+schema_version: 1
+
+formatters:
+  console:
+    class: MpiFormatter
+    format: '%(name)a15~: %(message)a'
+  file:
+    class: MpiFormatter
+    format: 'pe=%(mpi_rank)i5.5~: %(name)a~: %(message)a'
+
+locks:
+  mpi:
+    class: MpiLock
+
+filters:
+  root_only:
+    class: MpiFilter
+
+handlers:
+  # Rank 0 shows INFO and above; every other rank shows WARNING and above.
+  console:
+    class: StreamHandler
+    unit: OUTPUT_UNIT
+    formatter: console
+  # Every rank appends warnings and errors to one shared file.
+  warnings_and_errors:
+    class: FileHandler
+    filename: warnings_and_errors.log
+    level: WARNING
+    formatter: file
+    lock: mpi
+
+root:
+  level: WARNING
+  root_level: INFO
+  handlers: [console, warnings_and_errors]
+
+loggers:
+  # Field-dictionary warnings are logged by rank 0 only.
+  MAPL.field_dictionary:
+    filters: [root_only]

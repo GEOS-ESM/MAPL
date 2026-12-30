@@ -29,10 +29,12 @@ graph-phase-5-archive:openspec/changes/archive/2026-11-11-characteristic-separat
      `ReferenceCharacteristic` (holds a `NodeId`).
    - Implements the deferred `get_kind`, `needs_extension_for`,
      `build_transform`, `get_signature`. A `build_transform` with no
-     Transform for a pair calls `report_build_transform_unsupported(rc)`
-     (raises nothing; `transformer` stays unallocated). A pair that can
-     never connect calls `report_build_transform_incompatible(rc)`
-     (also raises nothing; reported as a connection conflict). The test for
+     Transform for a pair sets `outcome = BUILD_TRANSFORM_UNSUPPORTED`
+     (`rc` stays `_SUCCESS`; `transformer` stays unallocated). A pair that
+     can never connect sets `outcome = BUILD_TRANSFORM_INCOMPATIBLE` (also
+     `_SUCCESS`; reported as a connection conflict). A built Transform sets
+     `outcome = BUILD_TRANSFORM_OK`. The outcome type is
+     `BuildTransformOutcome` (`BuildTransformOutcome.F90`). The test for
      the second: legacy rejects every mismatch of two non-mirror values and
      no reachable case converts data (see CONVENTIONS.md; StandardName and
      QuantityType's basis-only mismatch fail the test and stay unsupported).
@@ -768,11 +770,11 @@ value, writes only its own Info key, and has no Transform.
   `make_ConservationAspect` and `make_NormalizationAspect` always build
   non-mirror aspects, so none of this reaches the graph and none is
   reproduced.
-- Mismatch: `build_transform` calls `report_build_transform_incompatible`
+- Mismatch: `build_transform` reports `BUILD_TRANSFORM_INCOMPATIBLE`
   (B3-IncompatibleSweep), as do Attributes and UngriddedDims, so
   `check_graph` needs no new step kind. The one exception is QuantityType's
-  basis-only mismatch (same quantity type, two real bases), which calls
-  `report_build_transform_unsupported`: a conversion can exist. Legacy
+  basis-only mismatch (same quantity type, two real bases), which reports
+  `BUILD_TRANSFORM_UNSUPPORTED`: a conversion can exist. Legacy
   check: the three
   aspects return true from `supports_conversion_general`, but
   `supports_conversion_specific` is true only for matching pairs (or a

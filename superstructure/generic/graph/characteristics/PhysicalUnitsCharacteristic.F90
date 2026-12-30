@@ -10,10 +10,10 @@
 ! mapl_UnitsCharacteristic_mod type.
 !------------------------------------------------------------------------------
 module mapl_PhysicalUnitsCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
         ValueCharacteristic, StateItemCharacteristicMap
-   use mapl_StateItemCharacteristic_mod, only: &
-         report_build_transform_incompatible
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, &
         SYNC_PHASE_ADVERTISED
    use mapl_CharacteristicStatus_mod, only: operator(==), &
@@ -103,10 +103,11 @@ contains
    end function get_units
 
    ! Read through accessor for symmetry with get_signature.
-   subroutine units_build_transform(this, goal, transformer, rc)
+   subroutine units_build_transform(this, goal, transformer, outcome, rc)
       class(PhysicalUnitsCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       type(UDUNITS_Converter) :: probe
@@ -118,19 +119,20 @@ contains
          ! pair that includes one is incompatible rather than unchecked.
          if (.not. (is_comparable(this%get_units()) .and. &
               is_comparable(goal%get_units()))) then
-            call report_build_transform_incompatible(rc)
-            return
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
+            _RETURN(_SUCCESS)
          end if
          call UDUNITS_GetConverter(probe, from=this%get_units(), &
               to=goal%get_units(), rc=status)
          if (status /= 0) then
-            call report_build_transform_incompatible(rc)
-            return
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
+            _RETURN(_SUCCESS)
          end if
          ! CptrWrapper has no finalizer; release the C converter.
          call probe%free()
          allocate(transformer, source=UnitsConverterTransform( &
               this%get_units(), goal%get_units()))
+         outcome = BUILD_TRANSFORM_OK
       class default
          _FAIL('PhysicalUnitsCharacteristic: build_transform called with a non-units goal')
       end select
@@ -140,14 +142,16 @@ contains
 
    ! A units copy holds the whole value, so the return is the plain
    ! conversion back into the owner's units.
-   subroutine units_build_return_transform(this, goal, tip, transformer, rc)
+   subroutine units_build_return_transform(this, goal, tip, transformer, &
+        outcome, rc)
       class(PhysicalUnitsCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      call this%build_transform(goal, transformer, rc)
+      call this%build_transform(goal, transformer, outcome, rc)
 
       _UNUSED_DUMMY(tip)
    end subroutine units_build_return_transform

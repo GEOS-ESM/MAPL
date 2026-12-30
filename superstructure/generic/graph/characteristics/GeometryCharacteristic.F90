@@ -44,11 +44,11 @@
 ! DEFERRED, and is written to Info only when it holds a geom.
 !------------------------------------------------------------------------------
 module mapl_GeometryCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE, &
+        BUILD_TRANSFORM_UNSUPPORTED
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ReferenceCharacteristic
    use mapl_StateItemCharacteristic_mod, only: SYNC_PHASE_STRUCTURAL, StateItemCharacteristicMap
-   use mapl_StateItemCharacteristic_mod, only: report_build_transform_unsupported
-   use mapl_StateItemCharacteristic_mod, only: &
-        report_build_transform_incompatible
    use mapl_CharacteristicStatus_mod, only: CharacteristicStatus, operator(==), CHARACTERISTIC_STATUS_SPECIFIED, CHARACTERISTIC_STATUS_DEFERRED, &
         CHARACTERISTIC_STATUS_MIRRORED, CHARACTERISTIC_STATUS_UNCHECKED
    use mapl_CharacteristicDefaults_mod, only: CharacteristicDefaults
@@ -184,22 +184,25 @@ contains
    ! Only one side may choose the regrid method, so a pair that both declare
    ! a regridder param can never connect. That is checked first: such a pair
    ! is incompatible whatever its geoms.
-   subroutine geometry_build_transform(this, goal, transformer, rc)
+   subroutine geometry_build_transform(this, goal, transformer, outcome, rc)
       class(GeometryCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      call this%build_regrid_transform(goal, .false., transformer, rc)
+      call this%build_regrid_transform(goal, .false., transformer, outcome, rc)
    end subroutine geometry_build_transform
 
    ! The Field regrid, or with `bundle` the bundle regrid, of the pair; the
    ! rules for which pairs can connect do not depend on the item shape.
-   subroutine build_regrid_transform(this, goal, bundle, transformer, rc)
+   subroutine build_regrid_transform(this, goal, bundle, transformer, &
+        outcome, rc)
       class(GeometryCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       logical, intent(in) :: bundle
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -209,12 +212,12 @@ contains
       class is (GeometryCharacteristic)
          if (allocated(this%regridder_param) .and. &
               allocated(goal%regridder_param)) then
-            call report_build_transform_incompatible(rc)
-            return
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
+            _RETURN(_SUCCESS)
          end if
          if (.not. (allocated(this%geom) .and. allocated(goal%geom))) then
-            call report_build_transform_unsupported(rc)
-            return
+            outcome = BUILD_TRANSFORM_UNSUPPORTED
+            _RETURN(_SUCCESS)
          end if
          call this%select_regridder_param(goal, regridder_param, _RC)
          if (bundle) then
@@ -224,6 +227,7 @@ contains
             allocate(transformer, &
                  source=HorizontalRegridTransform(regridder_param))
          end if
+         outcome = BUILD_TRANSFORM_OK
       class default
          _FAIL('GeometryCharacteristic: build_transform needs a geometry goal')
       end select
@@ -236,11 +240,12 @@ contains
    ! regrid yet and reports unsupported. A tip with no shape entry
    ! (component-level wiring) is not restricted.
    subroutine geometry_build_transform_for_item(this, goal, tip, &
-        transformer, rc)
+        transformer, outcome, rc)
       class(GeometryCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       type(StateItemCharacteristicMap), target, intent(in) :: tip
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -248,8 +253,8 @@ contains
       type(ESMF_StateItem_Flag) :: item_class
 
       if (tip%count(ITEM_SHAPE_CHARACTERISTIC_KIND) == 0) then
-         call this%build_transform(goal, transformer, rc)
-         return
+         call this%build_transform(goal, transformer, outcome, _RC)
+         _RETURN(_SUCCESS)
       end if
 
       item_shape => tip%at(ITEM_SHAPE_CHARACTERISTIC_KIND, _RC)
@@ -261,13 +266,16 @@ contains
       end select
 
       if (item_class == MAPL_STATEITEM_FIELD) then
-         call this%build_transform(goal, transformer, rc)
+         call this%build_transform(goal, transformer, outcome, _RC)
       else if (item_class == MAPL_STATEITEM_VECTOR .or. &
            item_class == MAPL_STATEITEM_BRACKET) then
-         call this%build_regrid_transform(goal, .true., transformer, rc)
+         call this%build_regrid_transform(goal, .true., transformer, &
+              outcome, _RC)
       else
-         call report_build_transform_unsupported(rc)
+         outcome = BUILD_TRANSFORM_UNSUPPORTED
       end if
+
+      _RETURN(_SUCCESS)
    end subroutine geometry_build_transform_for_item
 
    ! The regridder param is part of the signature so that imports asking for
