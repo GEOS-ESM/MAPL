@@ -152,6 +152,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Field-dictionary and standard-name warnings now go to the logger
+  `MAPL.field_dictionary`, which the default pflogger configuration filters to
+  rank 0, so a mismatch is printed once instead of once per PE. A user
+  `pflogger_cfg_file` replaces this default (#TBD).
 - MAPL3G: the explicit deferred markers on `MAPL_GridCompAddSpec` are now one
   optional `deferred=` argument holding a `MAPL_DeferredCharacteristics` set
   (kinds `MAPL_DEFERRED_UNGRIDDED_DIMS`, `_TYPEKIND`, `_VERTICAL_GRID`,

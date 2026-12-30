@@ -19,7 +19,9 @@ module mapl_MaplFramework_mod
    use mapl_FixedLevelsVerticalGrid_mod
    use mapl_ModelVerticalGrid_mod
     use mapl_FieldDictionary_mod, only: load_field_dictionary
-    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig, set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FieldDictionaryConfig
+    use mapl_FieldDictionaryConfig_mod, only: set_field_dictionary_config
+    use mapl_FieldDictionaryConfig_mod, only: FIELD_DICTIONARY_LOGGER_NAME
     use mapl_CallbackRegistrationLoader_mod, only: load_configured_callback_registration_file
     use mapl_GraphModeConfig_mod, only: graph_mode_from_hconfig, &
          configure_graph_mode
@@ -52,6 +54,9 @@ module mapl_MaplFramework_mod
    public :: MAPL_RunServers
    public :: MAPL_ConnectToServer
    public :: MAPL_PublishServer
+#ifdef BUILD_WITH_PFLOGGER
+   public :: configure_field_dictionary_logger
+#endif
 
    type :: MaplFramework
       private
@@ -1123,6 +1128,8 @@ contains
       call logging%basic_config(level=level, handlers=handlers, rc=status)
       _VERIFY(status)
 
+      call configure_field_dictionary_logger(world_comm)
+
       if (rank == 0) then
          lgr => logging%get_logger('mapl')
          call lgr%info('No configure file specified for logging layer.  Using defaults.')
@@ -1131,6 +1138,19 @@ contains
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
    end subroutine default_initialize_pflogger
+
+   ! Only rank 0 of communicator logs field-dictionary warnings: the filter
+   ! drops them on other ranks before any handler. Default config only.
+   subroutine configure_field_dictionary_logger(communicator)
+      use pflogger, only: MpiFilter
+
+      integer, intent(in) :: communicator
+
+      class(Logger), pointer :: lgr
+
+      lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
+      call lgr%add_filter(MpiFilter(communicator))
+   end subroutine configure_field_dictionary_logger
 #endif
 
    subroutine initialize_field_fill_defaults(this, unusable, field_default_fill_value_r4, field_default_fill_value_r8, rc)
@@ -1258,7 +1278,7 @@ contains
          _ASSERT(.false., 'Field dictionary not found at configured path: "'//path//'"')
       else
          ! Default path absent — warn and proceed without the dictionary.
-         lgr => logging%get_logger('MAPL')
+         lgr => logging%get_logger(FIELD_DICTIONARY_LOGGER_NAME)
          call lgr%warning('Field dictionary not loaded: "'//path//'" not found. ' // &
               'Dictionary defaults (units, long_name) will not be applied.')
       end if

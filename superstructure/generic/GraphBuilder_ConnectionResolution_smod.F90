@@ -54,16 +54,19 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
 contains
 
 
-   module subroutine push_warnings(warnings, component_name, short_name, messages)
+   module subroutine push_warnings(warnings, component_name, short_name, &
+        messages, logger_names)
       type(GraphResolutionEntryVector), intent(inout) :: warnings
       character(*), intent(in) :: component_name
       character(*), intent(in) :: short_name
       type(StringVector), target, intent(in) :: messages
+      type(StringVector), target, intent(in) :: logger_names
 
       integer :: i
 
       do i = 1, messages%size()
-         call warnings%push_back(GraphResolutionEntry(component_name, short_name, messages%of(i)))
+         call warnings%push_back(GraphResolutionEntry(component_name, &
+              short_name, messages%of(i), logger_names%of(i)))
       end do
    end subroutine push_warnings
 
