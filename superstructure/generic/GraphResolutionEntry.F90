@@ -35,11 +35,8 @@ contains
       else
          entry%reason = ''
       end if
-      if (present(logger_name)) then
-         entry%logger_name = logger_name
-      else
-         entry%logger_name = ''
-      end if
+      entry%logger_name = ''
+      if (present(logger_name)) entry%logger_name = logger_name
 
    end function new_graph_resolution_entry
 

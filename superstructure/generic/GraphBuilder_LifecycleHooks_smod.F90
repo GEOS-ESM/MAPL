@@ -121,12 +121,11 @@ contains
       do i = 1, warnings%size()
          entry => warnings%of(i)
          msg = 'GraphBuilder: ' // entry%component_name // ':' // entry%short_name // ': ' // entry%reason
-         if (entry%logger_name == '') then
-            call lgr%warning(msg)
-         else
+         named_lgr => lgr
+         if (len(entry%logger_name) > 0) then
             named_lgr => logging%get_logger(entry%logger_name)
-            call named_lgr%warning(msg)
          end if
+         call named_lgr%warning(msg)
       end do
    end subroutine graphbuilder_run_connect_hook
 
