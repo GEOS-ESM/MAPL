@@ -26,8 +26,9 @@ The cap gridded component itself is in `gridcomps/cap/` and is documented in [..
 | `CapDriver.F90` | `mapl_CapDriver_mod` | `MAPL_CapCreate`, `MAPL_CapRun`. |
 | `GEOS.F90` | program `geos` (executable `GEOS.x`) | Calls the framework and driver in order. |
 | `cap_driver.yaml` | data | Driver configuration (below). |
+| `default_logging.yaml` | data | Default pFlogger configuration, used when no `pflogger_cfg_file` is given. CMake compiles it into `MaplDefaultLogging.F90` (module `mapl_DefaultLogging_mod`, `DEFAULT_LOGGING_YAML`) and installs it to `etc/`. |
 | `mapl.yaml` | data | Top-level application configuration example: `app.config`, `esmf`, `pflogger`, `app_petcount`, `servers`. |
-| `tests/` | | pFUnit tests of `MaplServerUtilities`. |
+| `tests/` | | pFUnit tests of `MaplServerUtilities`, plus `default_logging_check.F90`, which checks the default logging configuration on two ranks. |
 
 ## Program flow (`GEOS.F90`)
 1. `MAPL_Initialize(configFileNameFromArgNum=1, app_config=config)`: initializes the framework and returns the hconfig named by the top-level

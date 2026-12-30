@@ -94,8 +94,6 @@ module mapl_CallbackRegistrationLoader_mod
 
    public :: load_callback_registration_file
    public :: load_configured_callback_registration_file
-   public :: CALLBACK_INTERFACES_KEY
-   public :: DEFAULT_CALLBACK_INTERFACES_PATH
 
    ! Key in the framework (mapl:) configuration naming the registration file.
    character(*), parameter :: CALLBACK_INTERFACES_KEY = 'callback_interfaces'

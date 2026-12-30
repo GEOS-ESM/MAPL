@@ -41,7 +41,6 @@ module mapl_PortBindingTable_mod
       procedure :: bind => table_bind
       procedure :: get_binding => table_get_binding
       procedure :: get_bindings => table_get_bindings
-      procedure :: has_binding => table_has_binding
       procedure :: get_bindings_ptr => table_get_bindings_ptr
       procedure :: get_bound_node_ids_ptr => table_get_bound_node_ids_ptr
       procedure :: is_bound_in_other_network => table_is_bound_in_other
@@ -158,17 +157,5 @@ contains
       other = .false.
       if (associated(home)) other = .not. (home == network_id)
    end function table_is_bound_in_other
-
-   logical function table_has_binding(this, network_id, node_id, port_name) result(has)
-      class(PortBindingTable), target, intent(in) :: this
-      type(DependencyNetworkId), intent(in) :: network_id
-      type(NodeId), intent(in) :: node_id
-      character(*), intent(in) :: port_name
-
-      type(NodeId), pointer :: found
-
-      found => this%get_binding(network_id, node_id, port_name)
-      has = associated(found)
-   end function table_has_binding
 
 end module mapl_PortBindingTable_mod

@@ -2725,7 +2725,8 @@ per component; line-number citations), the `component-graph` spec scenario
 graph" (C4-b carve-out), the duplicated comment in `OuterMetaComponent.F90`
 (`connections_resolved`), the `GraphExport.F90` comment before
 `graph%get_node_ids()`, and the `HierarchyRegistry.F90` header.
-- **Status:** F4a done on the working tree (gfortran and ifx ESSENTIAL:
+- **Status:** F4a landed (merged to `develop` via #5594;
+  gfortran and ifx ESSENTIAL:
   100% tests passed out of 75 each; NAG not run); F4b-F4d not started. New
   tests: `Test_HierarchyRegistry` (pointer rule) and
   `test_components_share_one_hierarchy_graph`. gFTL map entries are address-stable (each
@@ -2841,7 +2842,7 @@ target `develop`, not the feature branch.
   `Connection` itself (`effective_source_name`, the Simple/Match/Reexport
   filters). Cheapest main-line item; coordinate with whatever B/C/D task
   currently owns those files before starting.
-  - **Status:** not started
+  - **Status:** landed in #5660
 - `G2-ProfilerMeter` (assessment §2.4; parallel-safe, `mp_utils/profiler/`):
   lift the statistics interface (`get_min_cycle`, `get_max_cycle`,
   `get_mean_cycle`, `get_num_cycles`, `get_standard_deviation`,
@@ -3062,7 +3063,7 @@ it may author D1/A4/B5 with sonnet review.
 | E2-TeamWalkthrough | opus | sonnet | after the develop merge; slide deck for the owner's team; scope questions first |
 | E3-ESMFDestroy | sonnet | sonnet | after the develop merge on GitHub; new ESMF release; destroy breaks only scenario shards |
 | rebase-case-sensitive | sonnet | sonnet | right after the next develop rebase/merge (PR #5501) |
-| F4a-ComponentGraphForwarders | sonnet | sonnet | can start now; touches only ComponentGraph/HierarchyGraph internals |
+| F4a-ComponentGraphForwarders | sonnet | sonnet | landed (merged to `develop` via #5594) |
 | F4b-ComponentIdOwnerMap | opus | sonnet | after the callback branch merges; design-bearing (owner map, lifecycle, finalize at teardown) |
 | F4c-MigrateCallers | sonnet | sonnet | after F4b; one or two GraphBuilder submodules per commit |
 | F4d-ComponentNamespaceRename | sonnet | sonnet | with or after C4-b |
@@ -3070,7 +3071,7 @@ it may author D1/A4/B5 with sonnet review.
 | F2-4-VerticalDeferred | opus | gpt-sol | design-bearing; subtle component scope vs harvest scope in `drop_if_unsupplied` |
 | F2-internal-marker | sonnet | gpt-sol | after F2-2; owner question open (marker on INTERNAL items; Statistics gridcomps) |
 | ExtDataDerived-graph | sonnet | gpt-sol | interpolate bracket inputs first, then evaluate (legacy order) |
-| G1-Connection | sonnet | sonnet | main-line; coordinate with active B/C/D graph-layer task |
+| G1-Connection | sonnet | sonnet | landed in #5660 |
 | G2-ProfilerMeter | sonnet | sonnet | self-contained library, no public-interface impact |
 | G3-GeomFactory | sonnet | opus | public geometry API shape change; owner review (owner, 2026-11-26: spec-vs-factory concern, see task text) |
 | G4a-GraphNodeInterface | opus | sonnet | design-bearing; real missing virtual methods |

@@ -39,7 +39,7 @@ Old `docs/graph/ARCHITECTURE.md` sections: 2.3, 2.4. Headings keep the old secti
 | `initialize_advertise.F90` | `recurse()` (children first) → `self_advertise` → `gb%run_advertise_hook` → `gb%run_reexport_hook` → legacy `process_connections` → `gb%run_activate_hook` → `gb%run_propagate_hook` → `registry%propagate_unsatisfied_imports` → `gb%run_export_propagate_hook` → `registry%propagate_exports` → either `gb%run_populate_state_hook(..., own_only=.true.)` (user-state switch on) or `registry%add_to_states(mode='user')` |
 | `initialize_accept_transfer.F90` | `gb%run_connect_hook`, then `gb%service_port_connect` (temporary SERVICE support; `graphbuilder-integration.md`), then `gb%run_expression_hook`, then `gb%run_populate_state_hook` |
 | `initialize_geom_b.F90` | `gb%run_geometry_hook` |
-| `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_default_activated` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` |
+| `initialize_realize_accepted.F90` | `recurse()` → user phase → legacy `registry%allocate` → `gb%allocate_activated` → user-state `add_to_states(mode='user')` (switch off only) → outer states: `gb%run_populate_outer_hook` (switch on, `GRAPH` mode) or `registry%add_to_states(mode='outer')` |
 | `initialize_graph_freeze.F90` | `gb%run_graph_freeze_hook` (root only) |
 | `run_user.F90` | import couplers (legacy) → `gb%run_pull_hook` → user run → `gb%run_advance_hook` → export couplers (legacy); both coupler loops are skipped when `graph_populates_user_states()`, and so is the import-coupler initialize in `initialize_user.F90` |
 
@@ -100,12 +100,15 @@ by alias name, so it is idempotent) and walks every descendant, not only
 direct children (`populate_descendants`), each against the forward network;
 below the direct children an import with no producer yet gets no
 own-created fallback, because an ancestor whose connection supplies it
-inserts the right Field and the fallback would replace it. `allocate_default_activated` allocates each INTERNAL whose
-descriptor is complete by then, each EXPORT too when the component sets
-`activate_all_exports` (legacy activates and allocates it, consumer or not),
-and each unconnected non-callback IMPORT when the component sets
-`activate_all_imports`; any other unconnected export or import stays created,
-never allocated. With the switch on, `populate` also walks the component's
+inserts the right Field and the fallback would replace it. Default
+activation is recorded at advertise (`advertise_single` marks the Field or
+bundle ACTIVE with `activate_node`): every INTERNAL, every EXPORT when the
+component sets `activate_all_exports`, every non-callback IMPORT when it
+sets `activate_all_imports`. `populate` only describes created items; at
+realize_accepted `allocate_activated` allocates each ACTIVE item whose
+descriptor is complete by then, an IMPORT only under `activate_all_imports`
+and with no producer edge. Any other unconnected export or import stays
+created, never allocated. With the switch on, `populate` also walks the component's
 export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the
@@ -126,7 +129,7 @@ BRACKET export goes into the user and outer export states; an import is
 found by the producer walk (`find_materialized_predecessor` accepts a bundle
 payload that is not merely created); an unconnected VECTOR import keeps its
 own empty bundle, and an unconnected export keeps its empty bundle too.
-`allocate_default_activated` completes a VECTOR internal with its two members, as it
+`allocate_activated` completes a VECTOR internal with its two members, as it
 does a Field internal. With the switch off legacy fills the states and the
 graph adds only Fields. `sync_alias_info` does nothing for a
 bundle alias. A SERVICE item is the exception: with the switch on,

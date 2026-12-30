@@ -37,7 +37,6 @@ target_sources(MAPL.generic PRIVATE
   StateMethodInvocation.F90
   EsmfStateMethodInvoker.F90
   MethodGraphNode.F90
-  MethodInvocation.F90
 
   PortBindingKey.F90
   containers/PortBindingKeyPortMap.F90
@@ -90,6 +89,7 @@ target_sources(MAPL.generic PRIVATE
   CompositeStateMaterialization.F90
 
   characteristics/CharacteristicStatus.F90
+  characteristics/BuildTransformOutcome.F90
   characteristics/StateItemCharacteristicKind.F90
   characteristics/CharacteristicDefaults.F90
   characteristics/StateItemCharacteristic.F90

@@ -112,6 +112,7 @@ contains
       integer :: i
       integer :: status
 
+      dot_text = ''
       call collect_graph(graph, include_revisions, label_map, nodes, edges, _RC)
 
       dot_text = 'digraph ComponentGraph {' // NEW_LINE('a')
@@ -155,6 +156,7 @@ contains
       integer :: i
       integer :: status
 
+      json_text = ''
       call collect_graph(graph, include_revisions, label_map, nodes, edges, _RC)
 
       json_text = '{' // NEW_LINE('a')

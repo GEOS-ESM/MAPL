@@ -18,7 +18,6 @@ module mapl_PortBindingKey_mod
       type(DependencyNetworkId) :: network_id
       type(NodeId) :: node_id
    contains
-      procedure :: get_network_id => key_get_network_id
       procedure :: get_node_id => key_get_node_id
    end type PortBindingKey
 
@@ -44,13 +43,6 @@ contains
       key%network_id = network_id
       key%node_id = node_id
    end function new_PortBindingKey
-
-   function key_get_network_id(this) result(network_id)
-      class(PortBindingKey), intent(in) :: this
-      type(DependencyNetworkId) :: network_id
-
-      network_id = this%network_id
-   end function key_get_network_id
 
    function key_get_node_id(this) result(node_id)
       class(PortBindingKey), intent(in) :: this

@@ -187,6 +187,7 @@ set(components_test_srcs
   Test_WriteYaml.pf
   Test_ExtensionFamily.pf
   Test_ComponentHierarchyGraph.pf
+  Test_GraphTopologyInvariants.pf
   Test_GraphBuilder.pf
   Test_GraphBuilder_Advertising.pf
   Test_GraphBuilder_Freeze.pf

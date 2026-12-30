@@ -12,7 +12,7 @@
 ! without needing a second real, executing characteristic.
 !
 ! FakeCharacteristic extends StateItemCharacteristic (nopass get_kind,
-! four-argument build_transform, no graph/NodeId argument); its
+! build_transform with no graph/NodeId argument); its
 ! get_signature returns a simple mock= prefix plus this%value.
 module Test_ExtensionResolution
    use mapl_ComponentGraph_mod, only: ComponentGraph
@@ -29,6 +29,8 @@ module Test_ExtensionResolution
    use mapl_Transform_mod, only: Transform
    use mapl_TransformBase_mod, only: TransformBase
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, MOCK_CHARACTERISTIC_KIND, operator(==)
@@ -217,10 +219,11 @@ contains
       end select
    end function fake_needs_extension_for
 
-   subroutine fake_build_transform(this, goal, transformer, rc)
+   subroutine fake_build_transform(this, goal, transformer, outcome, rc)
       class(FakeCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
       type(FakeCompute) :: strategy
@@ -230,6 +233,7 @@ contains
       allocate(transformer, source=strategy)
       call transformer%declare_input_port('source_field')
       call transformer%declare_output_port('destination_field')
+      outcome = BUILD_TRANSFORM_OK
       if (present(rc)) rc = 0
    end subroutine fake_build_transform
 
@@ -1992,13 +1996,15 @@ contains
       type(NodeId) :: producer
 
       type(DependencyNetwork), pointer :: network
-      type(NodeId), pointer :: found
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
 
       network => graph%get_network(network_id)
-      @assertEqual(1, network%predecessor_count(item_id))
-      found => network%get_sole_predecessor(item_id)
-      @assertTrue(associated(found))
-      producer = found
+      preds = network%get_predecessors(item_id)
+      @assertEqual(1, int(preds%size()))
+      iter = preds%ftn_begin()
+      call iter%next()
+      producer = iter%of()
    end function find_producer
 
    ! Two steps in a put network: one new item, then the existing target,
@@ -2211,7 +2217,8 @@ contains
       character(:), allocatable :: unsupported
       type(TransformGraphNode) :: step_node
       type(FakeCompute) :: strategy
-      integer :: status, n_before
+      type(NodeIdSet) :: ids_before, ids_after
+      integer :: status
 
       graph = ComponentGraph()
       put_id = graph%create_network(rc=status)
@@ -2226,7 +2233,7 @@ contains
       call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
       call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
       network => graph%get_network(put_id)
-      n_before = graph%get_node_count()
+      ids_before = graph%get_node_ids()
 
       call find_or_build_extension_chain(graph, put_id, source_id, &
            export_map, import_map, [MOCK_CHARACTERISTIC_KIND], final_id, &
@@ -2241,7 +2248,8 @@ contains
            intermediate_ids, unsupported, rc=status, target_node_id=source_id)
       @assertTrue(status /= 0)
 
-      @assertEqual(n_before, graph%get_node_count())
+      ids_after = graph%get_node_ids()
+      @assertEqual(int(ids_before%size()), int(ids_after%size()))
       @assertFalse(network%has_successors(source_id))
       @assertFalse(network%has_predecessors(item_id))
    end subroutine test_bad_chain_targets_leave_the_graph_unchanged

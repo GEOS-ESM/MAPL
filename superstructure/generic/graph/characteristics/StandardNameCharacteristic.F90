@@ -17,8 +17,9 @@
 ! suppressed.
 !------------------------------------------------------------------------------
 module mapl_StandardNameCharacteristic_mod
+   use mapl_BuildTransformOutcome_mod, only: &
+        BuildTransformOutcome, BUILD_TRANSFORM_INCOMPATIBLE
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, ValueCharacteristic
-   use mapl_StateItemCharacteristic_mod, only: report_build_transform_incompatible
    use mapl_ValidationPolicy_mod, only: validation_is_strict, standard_name_warnings_suppressed
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, STANDARD_NAME_CHARACTERISTIC_KIND
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_UNCHECKED, CHARACTERISTIC_STATUS_SPECIFIED, operator(==)
@@ -98,16 +99,18 @@ contains
       if (allocated(this%standard_name)) standard_name = this%standard_name
    end function get_standard_name
 
-   subroutine standard_name_build_transform(this, goal, transformer, rc)
+   subroutine standard_name_build_transform(this, goal, transformer, &
+        outcome, rc)
       class(StandardNameCharacteristic), intent(in) :: this
       class(StateItemCharacteristic), intent(in) :: goal
       class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
+      outcome = BUILD_TRANSFORM_INCOMPATIBLE
+      _RETURN(_SUCCESS)
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(goal)
-
-      call report_build_transform_incompatible(rc)
    end subroutine standard_name_build_transform
 
    function standard_name_match_warning(this, goal) result(msg)
