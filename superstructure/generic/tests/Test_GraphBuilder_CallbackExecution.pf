@@ -399,10 +399,11 @@ contains
       _RETURN(status)
    end subroutine build_execution_fixture
 
-   ! Carries the fixture through allocate_internals/realize_callback_states/
-   ! StateAddMethod attachment (the own scope of build_execution_fixture
-   ! stops right after resolve_connections), and returns a freshly built
-   ! (not yet advanced) iterator over the "cb" import of the Invoker.
+   ! Carries the fixture through allocate_default_activated,
+   ! realize_callback_states, and StateAddMethod attachment (the own
+   ! scope of build_execution_fixture stops right after
+   ! resolve_connections), and returns a freshly built (not yet
+   ! advanced) iterator over the "cb" import of the Invoker.
    ! `attach_methods` false leaves get/put unattached.
    subroutine prepare_execution_iterator(service_name, geom_id, connect, &
         parent_meta, invoker_meta, cb_state, iter, rc, with_optional_argument, attach_methods, &
@@ -460,12 +461,12 @@ contains
       end if
       @assertEqual(0, status)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(invoker_meta, status)
+      call gb%allocate_default_activated(invoker_meta, status)
       @assertEqual(0, status)
       if (present(second_iter)) then
-         call gb%allocate_internals(invoker2_meta, status)
+         call gb%allocate_default_activated(invoker2_meta, status)
          @assertEqual(0, status)
       end if
 
@@ -675,11 +676,11 @@ contains
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
       @assertEqual(0, status)
 
-      call gb%allocate_internals(handler_meta, status)
+      call gb%allocate_default_activated(handler_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(handler2_meta, status)
+      call gb%allocate_default_activated(handler2_meta, status)
       @assertEqual(0, status)
-      call gb%allocate_internals(invoker_meta, status)
+      call gb%allocate_default_activated(invoker_meta, status)
       @assertEqual(0, status)
 
       handler_export_state = ESMF_StateCreate(name='handler_export', rc=status)
