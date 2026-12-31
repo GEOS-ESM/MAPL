@@ -2899,6 +2899,7 @@ contains
       logical, intent(in) :: check_import
 
       type(OuterMetaComponent), pointer :: p_meta, src_meta, dst_meta
+      type(OuterMetaComponent), pointer :: mid_meta
       type(GriddedComponentDriver) :: driver
       type(ESMF_GridComp) :: gc
       type(GriddedComponentDriver), pointer :: src_driver, dst_driver
@@ -2922,6 +2923,17 @@ contains
       driver = p_meta%get_child('DST', rc=status)
       gc = driver%get_gridcomp()
       dst_meta => get_outer_meta(gc, rc=status)
+      ! Connecting only marks the export ACTIVE; its owner allocates it at
+      ! realize_accepted, children before parents.
+      call gb%allocate_activated(src_meta, status)
+      @assertEqual(0, status)
+      driver = p_meta%get_child('MID', rc=status)
+      gc = driver%get_gridcomp()
+      mid_meta => get_outer_meta(gc, rc=status)
+      call gb%allocate_activated(mid_meta, status)
+      @assertEqual(0, status)
+      call gb%allocate_activated(p_meta, status)
+      @assertEqual(0, status)
 
       p_states = make_plain_states('p')
       call gb%populate_state(p_meta, p_states, status)
@@ -6257,11 +6269,14 @@ contains
       type(MAPL_StateItemAllocation) :: node_alloc
       logical :: same
       integer :: status, st_n, st_a, st_s
+      type(GraphBuilder) :: gb
 
       call make_field_per_node_fixture('comp_parent_fpn_on', parent_meta, &
            src_meta, dst_meta, .true., &
            MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
            settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
+      @assert_that(status, is(0))
+      call gb%allocate_activated(src_meta, status)
       @assert_that(status, is(0))
       call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(parent_meta, .false.)
@@ -6284,6 +6299,99 @@ contains
       _UNUSED_DUMMY(parent_meta)
       _UNUSED_DUMMY(dst_meta)
    end subroutine test_connected_export_not_aliased_when_graph_owns_states
+
+   ! Switch ON: connecting only marks the connected export ACTIVE; its
+   ! owner allocates it in allocate_activated. An unconnected export stays
+   ! CREATED. Seeded to fail: allocating at connect leaves it ALLOCATED
+   ! before allocate_activated.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_connected_export_active_until_allocate_activated(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, dst_meta
+      type(ESMF_Field) :: legacy(3), node_conn, node_unconn
+      type(MAPL_StateItemAllocation) :: before, after, unconn
+      integer :: status, st(6)
+      type(GraphBuilder) :: gb
+
+      call make_field_per_node_fixture('comp_parent_active', parent_meta, &
+           src_meta, dst_meta, .false., &
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
+      @assert_that(status, is(0))
+
+      call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_conn', &
+           node_conn, st(1))
+      call get_allocation_status(node_conn, before, st(2))
+      call gb%allocate_activated(src_meta, status)
+      call get_allocation_status(node_conn, after, st(3))
+      call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_unconn', &
+           node_unconn, st(4))
+      call get_allocation_status(node_unconn, unconn, st(5))
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
+
+      @assertEqual(0, status)
+      @assertEqual(0, st(1:5))
+      @assertTrue(before == MAPL_STATEITEM_ALLOCATION_ACTIVE)
+      @assertTrue(after == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
+      @assertTrue(unconn == MAPL_STATEITEM_ALLOCATION_CREATED)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_connected_export_active_until_allocate_activated
+
+   ! Switch ON: the parent populates before the producer allocates (an
+   ! ACTIVE producer). The import still aliases the producer Field, and the
+   ! alias holds the allocated Field afterwards (completed in place).
+   ! Seeded to fail: treating an ACTIVE producer as none leaves the import
+   ! with its own Field.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_connected_import_aliases_active_producer(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta, src_meta, dst_meta
+      type(ESMF_Field) :: legacy(3), node_conn, state_field
+      type(GriddedComponentDriver), pointer :: dst_own_driver
+      type(MultiState) :: dst_states, p_states
+      type(MAPL_StateItemAllocation) :: alloc
+      logical :: same
+      integer :: status, st(6)
+      type(GraphBuilder) :: gb
+
+      call make_field_per_node_fixture('comp_parent_alias', parent_meta, &
+           src_meta, dst_meta, .false., &
+           MAPL_STATEITEM_ALLOCATION_ACTIVE, legacy, status, &
+           settings=test_settings(mode=GRAPH_MODE_GRAPH, owns=.true.))
+      @assert_that(status, is(0))
+
+      p_states = make_plain_states('p')
+      call gb%populate_state(parent_meta, p_states, st(1))
+      call gb%allocate_activated(src_meta, st(2))
+      call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(parent_meta, .false.)
+      call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(src_meta, .false.)
+      call set_test_graph_mode(dst_meta, GRAPH_MODE_REGISTRY)
+      call set_test_owns_user_states(dst_meta, .false.)
+
+      dst_own_driver => dst_meta%get_user_gc_driver()
+      dst_states = dst_own_driver%get_states()
+      call ESMF_StateGet(dst_states%importState, 'E_conn', state_field, &
+           rc=st(3))
+      call get_node_field(src_meta, ESMF_STATEINTENT_EXPORT, 'E_conn', &
+           node_conn, st(4))
+      same = FieldsAreAliased(state_field, node_conn, rc=st(5))
+      call get_allocation_status(state_field, alloc, st(6))
+      @assertEqual(0, st)
+      @assertTrue(same)
+      @assertTrue(alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_connected_import_aliases_active_producer
 
    ! An import whose producer Field is only created (the connection could
    ! not complete it) is not fed it: the created Field is no producer, so

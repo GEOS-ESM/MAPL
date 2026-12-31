@@ -49,6 +49,16 @@ units, typekind, geom and fill value (`create_members`); the status becomes
 completed without members: the Transform that fills it creates them at
 compute. `payload_is_created` is true for such a bundle (an original, with
 an allocation status in its Info) as for a Field.
+Where the graph fills the user states (switch on, `GRAPH` mode) a
+connection allocates nothing. `ensure_export_payload` and
+`materialize_extension_chain` (`activate_only`) call
+`activate_field_extension` instead: it gives the node an empty `CREATED`
+Field (or memberless bundle) if it has none and marks a created payload
+`ACTIVE`; an allocated payload is left alone. The owner allocates them at
+realize_accepted in `allocate_activated`: declared exports with members,
+then every unnamed ACTIVE node of its own graph (chain links, expression
+results) without members (`for_each_state_item_node`). Completion keeps the
+object, so an import that aliased an ACTIVE producer earlier stays valid.
 `advertise_one` creates the Field at advertise for INTERNAL, EXPORT and
 IMPORT nodes of FIELD class when graph mode is not `REGISTRY`, and the empty
 bundle (`create_bundle_extension`) for every VECTOR item and for a BRACKET

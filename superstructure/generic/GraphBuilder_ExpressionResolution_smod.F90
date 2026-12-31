@@ -518,7 +518,8 @@ contains
          call input_goal(input_desc, values, full_goal, full=.true., _RC)
          ! StateEval finds each input by its field name.
          call materialize_extension_chain(input_desc, full_goal, &
-              intermediates, graph, failure, name=name, _RC)
+              intermediates, graph, failure, name=name, &
+              activate_only=this%graph_populates_user_states(), _RC)
          if (failure /= '') then
             problem = failure
             _RETURN(_SUCCESS)

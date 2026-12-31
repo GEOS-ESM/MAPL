@@ -420,7 +420,8 @@ contains
             end if
             call this_graph%add_dependency(net_id, export_node_id, import_node_id, _RC)
 
-            ! Give the export node a real, allocated field using the same geom/vgrid
+            ! Give the export node a real field (or, where the graph fills
+            ! the user states, mark it ACTIVE) using the same geom/vgrid
             ! resolution as the mismatch branch. Gated on graph mode, not on
             ! materialize_extensions_enabled() (an orthogonal gate).
             call ensure_export_payload(this, src_pt%component_name, effective_source_name(conn, dst_node), &
@@ -475,11 +476,13 @@ contains
          ! items keep their unallocated placeholder payload.
          !
          ! materialize_extension_chain materializes every link in
-         ! intermediate_node_ids from that link's own descriptor.
+         ! intermediate_node_ids from that link's own descriptor; where the
+         ! graph fills the user states, this_graph allocates them later.
          if (this%materialize_extensions_enabled()) then
             call materialize_extension_chain(export_item, import_item, &
                  intermediate_node_ids, this_graph, &
-                 materialization_failure, _RC)
+                 materialization_failure, &
+                 activate_only=this%graph_populates_user_states(), _RC)
             if (materialization_failure /= '') then
                ! Distinguishable from "no matching export" and "unregistered
                ! characteristic" above.
