@@ -26,7 +26,7 @@ volunteer issues (Q-W2 resolved: go): GEOS-ESM/MAPL#5515-#5528.
 was written against `feature/#5286-graph-phase-5` @ `e471ba5a9`; see
 "Observations" for what changed and what the note got wrong.
 
-**Workflow.** Same as `docs/graph/plans/separation-of-concerns.md`
+**Workflow.** Same as `docs/graph/history/separation-of-concerns.md`
 ("Workflow", "Working with the owner", "Review and commit", "Rules for
 every agent prompt"), unless the owner decides otherwise (Owner
 question Q-W1). In short: one task = one commit (or a short series);
