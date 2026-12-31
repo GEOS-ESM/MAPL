@@ -134,6 +134,10 @@ target_sources(MAPL.generic PRIVATE
   containers/CallbackServiceNameIdMap.F90
   callback/CallbackInterfaceRegistry.F90
   callback/CallbackRegistrationLoader.F90
+  callback/CallbackRegistrationLoader_Arguments_smod.F90
+  callback/CallbackRegistrationLoader_Methods_smod.F90
+  callback/CallbackRegistrationLoader_Attributes_smod.F90
+  callback/CallbackRegistrationLoader_ScalarsRules_smod.F90
   containers/CallbackMethodAttachmentMap.F90
   callback/CallbackStateBinding.F90
   callback/CallbackMethodBinding.F90
