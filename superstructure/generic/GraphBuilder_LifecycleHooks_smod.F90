@@ -291,7 +291,7 @@ contains
       _RETURN_IF(unresolved%size() == 0)
 
       msg = 'GraphBuilder: unresolved required import(s) remain once the fixed realize/accept/realize '// &
-           'schedule ends (griddedcomponentdriver-integration-lifecycle design.md "REQ-MTH-011 step (c) convergence")'
+           'schedule ends'
       _FAIL(msg)
    end subroutine assert_converged
 

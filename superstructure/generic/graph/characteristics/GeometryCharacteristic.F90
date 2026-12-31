@@ -81,10 +81,10 @@ module mapl_GeometryCharacteristic_mod
 
    type, extends(ReferenceCharacteristic) :: GeometryCharacteristic
       private
-      ! Moved from the retired mapl_GeomCharacteristic_mod - the opaque
-      ! identity token, carried alongside the inherited
+      ! Opaque identity token carried alongside the inherited
       ! referenced_node_id (same deliberate mix as
-      ! VerticalGridCharacteristic.F90, design.md Risks).
+      ! VerticalGridCharacteristic.F90: NodeId for item-level sharing,
+      ! string token for component-level wiring).
       character(:), allocatable :: geom_id
       type(ESMF_Geom), allocatable :: geom
       type(EsmfRegridderParam), allocatable :: regridder_param
@@ -102,7 +102,6 @@ module mapl_GeometryCharacteristic_mod
       procedure :: wants_harvest => geometry_wants_harvest
       procedure :: is_complete => geometry_is_complete
       procedure :: get_geom_id
-      procedure :: has_geom_id
       procedure :: get_geom
       procedure :: has_geom
       procedure :: get_regridder_param
@@ -488,12 +487,6 @@ contains
 
       geom_id = this%geom_id
    end function get_geom_id
-
-   logical function has_geom_id(this) result(has)
-      class(GeometryCharacteristic), intent(in) :: this
-
-      has = allocated(this%geom_id)
-   end function has_geom_id
 
    function get_geom(this) result(geom)
       class(GeometryCharacteristic), intent(in) :: this
