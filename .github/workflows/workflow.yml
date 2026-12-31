@@ -205,7 +205,7 @@ jobs:
   build_gate:
     name: Build gate
     # Evaluate skipped and failed dependencies rather than silently skipping the required check.
-    if: always() && github.event.action != 'closed'
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     # The matrix result covers every compiler and preserves the reusable workflow's label-based skip.
     needs: [changes, build_gcm]
     runs-on: ubuntu-latest
