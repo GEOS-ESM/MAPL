@@ -2,10 +2,9 @@ module ESMF_TestCase_mod
 
    use ESMF
    use ESMF_TestParameter_mod
-   use pfunit, only: MpiTestCase, MpiContext, anyExceptions, catch
+   use pfunit, only: MpiTestCase, anyExceptions, catch
    use pfunit, only: throw
    use pf_exceptionlist, only: gatherExceptions
-   use mpi, only: MPI_Comm_free, MPI_COMM_NULL
 
    implicit none
 
@@ -13,7 +12,6 @@ module ESMF_TestCase_mod
 
    public :: InternalState
    public :: ESMF_TestCase
-   public :: release_subcontext
 
    type Wrapper
       class (ESMF_TestCase), pointer :: testPtr => null()
@@ -96,30 +94,9 @@ contains
 
       call gatherExceptions(this%parentContext)
 
-      call release_subcontext(this%context, this%parentContext)
-
       call this%clearInternalState(gc, rc=rc)
       if (rc /= ESMF_SUCCESS) call throw('Failure clearing internal state')
    end subroutine runbare_inner
-
-   ! Workaround: pFUnit 4.22 makeSubcontext() creates a communicator that
-   ! nothing frees. Revisit if a later pFUnit frees it, to avoid a double free.
-   subroutine release_subcontext(context, parentContext)
-      type (MpiContext), intent(inout) :: context
-      type (MpiContext), intent(in) :: parentContext
-
-      type (MpiContext) :: inactive_context
-      integer :: comm, parent_comm, ierr
-
-      comm = context%getMpiCommunicator()
-      parent_comm = parentContext%getMpiCommunicator()
-      if (comm /= MPI_COMM_NULL .and. comm /= parent_comm) then
-         call MPI_Comm_free(comm, ierr)
-      end if
-      ! inactive_context holds MPI_COMM_NULL, so no stale handle is left behind.
-      context = inactive_context
-
-   end subroutine release_subcontext
 
    subroutine setInternalState(this, gc, rc)
       class (ESMF_TestCase), target, intent(inout) :: this

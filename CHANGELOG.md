@@ -436,6 +436,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Test harness: removed the temporary `release_subcontext` workaround and its
+  regression test `Test_TestCaseSubcommunicator` (#5675), since pFUnit 4.25.0
+  (Baselibs v8.37.0) fixes the `makeSubcontext` communicator leak
+  (Goddard-Fortran-Ecosystem/pFUnit#614).
 - Removed the stale top-level `udunits2f/` copy; the build uses
   `utils/udunits2f/` (GEOS-ESM/MAPL#5465) (#5466).
 - Removed `GeomFactory%supports_spec`, the factory-side `make_geom`/
