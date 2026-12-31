@@ -30,7 +30,6 @@ on:
           - all
           - gfortran-15
           - gfortran-15-coverage
-          - ifort
           - ifx
       model:
         description: 'CTest dashboard model'
@@ -55,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler: ${{ fromJSON(github.event_name == 'schedule' && '["gfortran-15", "gfortran-15-coverage", "ifort", "ifx"]' || inputs.compiler == 'all' && '["gfortran-15", "gfortran-15-coverage", "ifort", "ifx"]' || format('["{0}"]', inputs.compiler || 'gfortran-15')) }}
+        compiler: ${{ fromJSON(github.event_name == 'schedule' && '["gfortran-15", "gfortran-15-coverage", "ifx"]' || inputs.compiler == 'all' && '["gfortran-15", "gfortran-15-coverage", "ifx"]' || format('["{0}"]', inputs.compiler || 'gfortran-15')) }}
         include:
           - compiler: gfortran-15
             cmake-build-type: ${{ inputs.build_type || 'Debug' }}
@@ -71,11 +70,6 @@ jobs:
             extra-cmake-args: >-
               -DUSE_F2PY=OFF
               -DMPIEXEC_PREFLAGS=--oversubscribe
-          - compiler: ifort
-            cmake-build-type: ${{ inputs.build_type || 'Debug' }}
-            image: gmao/ubuntu24-geos-env:v8.32.0-intelmpi_2021.13-ifort_2021.13
-            fc: ifort
-            extra-cmake-args: -DUSE_F2PY=OFF
           - compiler: ifx
             cmake-build-type: ${{ inputs.build_type || 'Debug' }}
             image: gmao/ubuntu24-geos-env:v8.32.0-intelmpi_2021.17-ifx_2025.3
