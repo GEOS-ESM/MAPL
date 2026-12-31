@@ -202,9 +202,9 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      type(FakeCompute) :: strategy
-
-      allocate(transformer, source=strategy)
+      ! Allocated by type, not copied from a local: ifx Release crashes
+      ! copying a default-initialized local that is never assigned.
+      allocate(FakeCompute :: transformer)
       call transformer%declare_input_port('source_field')
       call transformer%declare_input_port('source_coordinate', required=.true.)
       call transformer%declare_output_port('destination_field')
@@ -331,11 +331,7 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      type(FakeCompute) :: strategy
-
-      ! kludge      
-      strategy%placeholder = 2
-      allocate(transformer, source=strategy)
+      allocate(FakeCompute :: transformer)
       call transformer%declare_input_port('source_field')
       call transformer%declare_output_port('destination_field')
       outcome = BUILD_TRANSFORM_OK
