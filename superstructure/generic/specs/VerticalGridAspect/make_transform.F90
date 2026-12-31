@@ -78,21 +78,23 @@ contains
       call coord_aspects%insert(STANDARD_NAME_ASPECT_ID, StandardNameAspect())
       call coord_aspects%insert(CLASS_ASPECT_ID, FieldClassAspect())
 
-      v_in_field = src%vertical_grid%get_coordinate_field(physical_dimension, coord_aspects, _RC)
       select type (vg => src%vertical_grid)
       type is (ModelVerticalGrid)
          v_in_field = vg%get_coordinate_field_with_coupler(physical_dimension, &
               coord_aspects, coupler=v_in_coupler, _RC)
       class default
+         v_in_field = src%vertical_grid%get_coordinate_field( &
+              physical_dimension, coord_aspects, _RC)
          v_in_coupler => null()
       end select
 
-      v_out_field = dst_%vertical_grid%get_coordinate_field(physical_dimension, coord_aspects, _RC)
       select type (vg => dst_%vertical_grid)
       type is (ModelVerticalGrid)
          v_out_field = vg%get_coordinate_field_with_coupler(physical_dimension, &
               coord_aspects, coupler=v_out_coupler, _RC)
       class default
+         v_out_field = dst_%vertical_grid%get_coordinate_field( &
+              physical_dimension, coord_aspects, _RC)
          v_out_coupler => null()
       end select
 

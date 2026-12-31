@@ -322,12 +322,7 @@ contains
       tmp => this%variables%at(var_name, _RC)
       _ASSERT(associated(tmp), 'can not find the varaible '//trim(var_name))
 
-      select type (tmp)
-      class is (CoordinateVariable)
-         is_coordinate_variable = .true.
-      class default
-         is_coordinate_variable = .false.
-      end select
+      is_coordinate_variable = tmp%is_coordinate()
 
       _RETURN(_SUCCESS)
       _UNUSED_DUMMY(unusable)
