@@ -12,6 +12,8 @@ target_sources(MAPL.geom PRIVATE
   has_mapl_geom.F90
   get_mapl_geom.F90
   add_mapl_geom.F90
+  store_mapl_geom.F90
+  add_external_geom.F90
   find_factory.F90
   make_geom_spec_from_metadata.F90
   make_geom_spec_from_hconfig.F90
