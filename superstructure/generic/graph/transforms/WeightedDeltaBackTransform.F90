@@ -10,9 +10,9 @@
 !   snapshot       c0, on T: the value the Invoker was given
 !   weight_invoker mT, on T: the weight the Invoker was given (weighted only)
 !   weight_owner   mO, on O: the owner's own weight (weighted only)
-!   owner          X,  on O: the owner field before the put
+!   owner_in       X,  on O: the owner field before the put
 ! Output port:
-!   owner          X + dO, on O
+!   owner_out      X + dO, on O
 !
 ! Weighted:   dO = R(mT (c - c0)) / mO
 ! Unweighted: dO = R(c - c0)
@@ -78,7 +78,8 @@ module mapl_WeightedDeltaBackTransform_mod
    character(*), parameter :: SNAPSHOT_PORT = 'snapshot'
    character(*), parameter :: WEIGHT_INVOKER_PORT = 'weight_invoker'
    character(*), parameter :: WEIGHT_OWNER_PORT = 'weight_owner'
-   character(*), parameter :: OWNER_PORT = 'owner'
+   character(*), parameter :: OWNER_IN_PORT = 'owner_in'
+   character(*), parameter :: OWNER_OUT_PORT = 'owner_out'
    integer, parameter :: MAX_PORT_NAME_LEN = len(WEIGHT_INVOKER_PORT)
 
 contains
@@ -103,7 +104,7 @@ contains
       ! Input ports are answered from a fixed name list, not declared in the
       ! base port map: gfortran's polymorphic copy of a TransformGraphNode
       ! leaves a multi-entry gFTL map with dangling internal pointers.
-      call transform%declare_output_port(OWNER_PORT, rc=status)
+      call transform%declare_output_port(OWNER_OUT_PORT, rc=status)
    end function new_WeightedDeltaBackTransform
 
    function input_port_names(this) result(names)
@@ -112,9 +113,10 @@ contains
 
       if (this%weighted) then
          names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, SNAPSHOT_PORT, &
-              WEIGHT_INVOKER_PORT, WEIGHT_OWNER_PORT, OWNER_PORT]
+              WEIGHT_INVOKER_PORT, WEIGHT_OWNER_PORT, OWNER_IN_PORT]
       else
-         names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, SNAPSHOT_PORT, OWNER_PORT]
+         names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, SNAPSHOT_PORT, &
+              OWNER_IN_PORT]
       end if
    end function input_port_names
 
@@ -165,8 +167,8 @@ contains
 
       call get_port_field(inputs, VALUE_PORT, f_value, _RC)
       call get_port_field(inputs, SNAPSHOT_PORT, f_snapshot, _RC)
-      call get_port_field(inputs, OWNER_PORT, f_owner_in, _RC)
-      call get_port_field(outputs, OWNER_PORT, f_owner_out, _RC)
+      call get_port_field(inputs, OWNER_IN_PORT, f_owner_in, _RC)
+      call get_port_field(outputs, OWNER_OUT_PORT, f_owner_out, _RC)
       if (this%weighted) then
          call get_port_field(inputs, WEIGHT_INVOKER_PORT, f_weight_invoker, _RC)
          call get_port_field(inputs, WEIGHT_OWNER_PORT, f_weight_owner, _RC)
@@ -181,8 +183,9 @@ contains
       shape_o = condensed_shape(f_owner_in, _RC)
       call check_port(f_value, VALUE_PORT, geom_t, typekind, shape_t, _RC)
       call check_port(f_snapshot, SNAPSHOT_PORT, geom_t, typekind, shape_t, _RC)
-      call check_port(f_owner_in, OWNER_PORT, geom_o, typekind, shape_o, _RC)
-      call check_port(f_owner_out, OWNER_PORT, geom_o, typekind, shape_o, _RC)
+      call check_port(f_owner_in, OWNER_IN_PORT, geom_o, typekind, shape_o, _RC)
+      call check_port(f_owner_out, OWNER_OUT_PORT, geom_o, typekind, &
+           shape_o, _RC)
       if (this%weighted) then
          call check_port(f_weight_invoker, WEIGHT_INVOKER_PORT, geom_t, typekind, shape_t, _RC)
          call check_port(f_weight_owner, WEIGHT_OWNER_PORT, geom_o, typekind, shape_o, _RC)
