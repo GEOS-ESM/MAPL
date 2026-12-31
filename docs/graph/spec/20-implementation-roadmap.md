@@ -1692,7 +1692,7 @@ structural rebuild.
 
 **[RE-EVALUATED]** On 2026-12-04 the owner decided that SERVICE gets
 temporary, limited graph support before it is retired (plan task
-`C2-service-exports` in `docs/graph/plans/separation-of-concerns.md`,
+`C2-service-exports` in `docs/graph/history/separation-of-concerns.md`,
 #5597). It goes in one isolated `GraphBuilder` submodule with no
 transforms. Retirement in favor of callbacks is unchanged.
 

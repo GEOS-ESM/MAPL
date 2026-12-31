@@ -28,7 +28,7 @@ No openspec change is active. Landed changes were archived as
 read one with `git show graph-phase-5-archive:openspec/changes/archive/<date>-<name>/design.md`
 (`git ls-tree -d graph-phase-5-archive:openspec/changes/archive/` lists the
 names): `characteristic-separation-of-concerns`
-(Phase B of `docs/graph/plans/separation-of-concerns.md`),
+(Phase B of `docs/graph/history/separation-of-concerns.md`),
 `hierarchy-wide-forward-network` (plan task C4, one forward network per
 hierarchy), `hierarchy-wide-component-graph`, and phases 7a/7b/7c and 12.
 Where this skill and the `design.md` of `characteristic-separation-of-concerns`
