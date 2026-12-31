@@ -38,8 +38,10 @@ module mapl_ExtensionResolution_mod
    use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
         BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE, operator(==), &
         operator(/=)
-   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap, &
-        StateItemCharacteristicMapIterator, operator(==), operator(/=)
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
+        StateItemCharacteristicMap, StateItemCharacteristicMapIterator, &
+        AuxiliaryInputRequest, operator(==), operator(/=)
+   use mapl_AuxiliaryInputResolver_mod, only: AuxiliaryInputResolver
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, operator(==)
    use mapl_StateItemDescriptor_mod, only: resolve_characteristics, &
@@ -114,7 +116,11 @@ contains
    ! mismatched_kinds. It is zero-size on the reuse
    ! path (the first call already materialized the links) and truncated to the
    ! links actually built on an early unsupported exit (the failed step's
-   ! orphaned extension node is excluded).
+   ! extension node is never created).
+   !
+   ! An auxiliary input that `resolver` (or a missing resolver) cannot
+   ! resolve makes the step unsupported. Put-leg steps ask for none: their
+   ! return Transform is not the step the requests describe.
    !
    ! `private_chain` (default .false.) builds a chain no other consumer can
    ! find, for a consumer that writes into the final item. `target_node_id`
@@ -129,7 +135,7 @@ contains
    subroutine find_or_build_extension_chain(graph, network_id, export_node_id, &
         export_map, import_map, mismatched_kinds, &
         final_node_id, intermediate_node_ids, unsupported_characteristic, &
-        conflict, private_chain, target_node_id, put_leg, rc)
+        conflict, private_chain, target_node_id, put_leg, resolver, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -143,6 +149,7 @@ contains
       logical, optional, intent(in) :: private_chain
       type(NodeId), optional, intent(in) :: target_node_id
       logical, optional, intent(in) :: put_leg
+      class(AuxiliaryInputResolver), optional, intent(inout) :: resolver
       integer, optional, intent(out) :: rc
 
       integer :: status
@@ -161,7 +168,7 @@ contains
               import_map, mismatched_kinds, final_node_id, &
               intermediate_node_ids, unsupported_characteristic, &
               conflict=conflict, target_node_id=target_node_id, &
-              put_leg=put_leg, _RC)
+              put_leg=put_leg, resolver=resolver, _RC)
          _RETURN(_SUCCESS)
       end if
 
@@ -179,7 +186,7 @@ contains
       call build_chain(graph, network_id, export_node_id, export_map, &
            import_map, mismatched_kinds, final_node_id, &
            intermediate_node_ids, unsupported_characteristic, &
-           conflict=conflict, _RC)
+           conflict=conflict, resolver=resolver, _RC)
 
       if (unsupported_characteristic /= '') then
          _RETURN(_SUCCESS)
@@ -213,7 +220,8 @@ contains
 
    subroutine build_chain(graph, network_id, export_node_id, export_map, import_map, &
         mismatched_kinds, final_node_id, intermediate_node_ids, &
-        unsupported_characteristic, conflict, target_node_id, put_leg, rc)
+        unsupported_characteristic, conflict, target_node_id, put_leg, &
+        resolver, rc)
       class(ComponentGraph), target, intent(inout) :: graph
       type(DependencyNetworkId), intent(in) :: network_id
       type(NodeId), intent(in) :: export_node_id
@@ -226,11 +234,15 @@ contains
       character(:), allocatable, optional, intent(out) :: conflict
       type(NodeId), optional, intent(in) :: target_node_id
       logical, optional, intent(in) :: put_leg
+      class(AuxiliaryInputResolver), optional, intent(inout) :: resolver
       integer, optional, intent(out) :: rc
 
       integer :: status
-      integer :: i
+      integer :: i, j
       integer :: num_built
+      type(AuxiliaryInputRequest), allocatable :: requests(:)
+      type(NodeId), allocatable :: auxiliary_ids(:)
+      character(:), allocatable :: unresolved
       class(StateItemCharacteristic), pointer :: export_characteristic, import_characteristic
       ! TransformBase-declared, not Transform: build_transform's `transformer`
       ! dummy is TransformBase to avoid a circular module dependency through
@@ -309,6 +321,57 @@ contains
          _ASSERT(covers_own_kind, assertion_message)
          done = [done, covered]
 
+         if (is_put_leg) then
+            call export_characteristic%build_return_transform( &
+                 import_characteristic, step_tip, transformer, outcome, &
+                 rc=status)
+         else
+            call export_characteristic%build_transform_for_item( &
+                 import_characteristic, step_tip, transformer, outcome, &
+                 rc=status)
+         end if
+         ! A nonzero status is a failure inside build_transform whose
+         ! exception stays recorded; the pair is still reported unsupported.
+         if (status /= 0 .or. outcome /= BUILD_TRANSFORM_OK) then
+            if (status == 0 .and. outcome == BUILD_TRANSFORM_INCOMPATIBLE &
+                 .and. present(conflict)) then
+               conflict = 'incompatible ' // &
+                    mismatched_kinds(i)%to_string() // ': export ' // &
+                    export_characteristic%get_signature() // &
+                    ', import ' // import_characteristic%get_signature()
+            else
+               unsupported_characteristic = mismatched_kinds(i)%to_string()
+            end if
+            intermediate_node_ids = intermediate_node_ids(1:num_built)
+            _RETURN(_SUCCESS)
+         end if
+
+         ! Resolved before this step adds any node, so an unresolved request
+         ! leaves no orphan.
+         if (is_put_leg) then
+            allocate(requests(0))
+         else
+            call export_characteristic%auxiliary_input_requests( &
+                 import_characteristic, step_tip, requests, _RC)
+         end if
+         if (allocated(auxiliary_ids)) deallocate(auxiliary_ids)
+         allocate(auxiliary_ids(size(requests)))
+         do j = 1, size(requests)
+            if (present(resolver)) then
+               call resolver%resolve(requests(j), auxiliary_ids(j), &
+                    unresolved, _RC)
+            else
+               unresolved = 'no resolver'
+            end if
+            if (unresolved /= '') then
+               unsupported_characteristic = mismatched_kinds(i)%to_string() &
+                    // ': auxiliary input ' // requests(j)%to_string() // &
+                    ' unresolved: ' // unresolved
+               intermediate_node_ids = intermediate_node_ids(1:num_built)
+               _RETURN(_SUCCESS)
+            end if
+         end do
+
          ends_on_target = .false.
          if (present(target_node_id)) then
             ends_on_target = all_done(mismatched_kinds, done)
@@ -334,31 +397,6 @@ contains
             call graph%register_node(extension_node, _RC)
          end if
 
-         if (is_put_leg) then
-            call export_characteristic%build_return_transform( &
-                 import_characteristic, step_tip, transformer, outcome, &
-                 rc=status)
-         else
-            call export_characteristic%build_transform_for_item( &
-                 import_characteristic, step_tip, transformer, outcome, &
-                 rc=status)
-         end if
-         ! A nonzero status is a failure inside build_transform whose
-         ! exception stays recorded; the pair is still reported unsupported.
-         if (status /= 0 .or. outcome /= BUILD_TRANSFORM_OK) then
-            if (status == 0 .and. outcome == BUILD_TRANSFORM_INCOMPATIBLE &
-                 .and. present(conflict)) then
-               conflict = 'incompatible ' // mismatched_kinds(i)%to_string() // ': export ' // &
-                    export_characteristic%get_signature() // ', import ' // import_characteristic%get_signature()
-            else
-               unsupported_characteristic = mismatched_kinds(i)%to_string()
-            end if
-            ! Truncate to the links built before this failure; this step's orphaned
-            ! extension_node_id (created above, never wired) is excluded.
-            intermediate_node_ids = intermediate_node_ids(1:num_built)
-            _RETURN(_SUCCESS)
-         end if
-
          transform_node_id = graph%next_node_id(_RC)
          ! Every build_transform success path allocates a genuine Transform
          ! subclass, but TransformGraphNode needs the full Transform interface, so
@@ -376,6 +414,13 @@ contains
 
          call graph%add_dependency(network_id, current_node_id, transform_node_id, _RC)
          call graph%add_dependency(network_id, transform_node_id, extension_node_id, _RC)
+         do j = 1, size(requests)
+            call graph%bind_port(network_id, transform_node_id, &
+                 requests(j)%get_port_name(), auxiliary_ids(j), _RC)
+            call graph%add_dependency(network_id, auxiliary_ids(j), &
+                 transform_node_id, _RC)
+         end do
+         deallocate(requests)
 
          if (.not. ends_on_target) then
             num_built = num_built + 1

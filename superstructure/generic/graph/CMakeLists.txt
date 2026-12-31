@@ -93,6 +93,7 @@ target_sources(MAPL.generic PRIVATE
   characteristics/StateItemCharacteristicKind.F90
   characteristics/CharacteristicDefaults.F90
   characteristics/StateItemCharacteristic.F90
+  AuxiliaryInputResolver.F90
   characteristics/PhysicalUnitsCharacteristic.F90
   characteristics/TypeKindCharacteristic.F90
   characteristics/GeometryCharacteristic.F90

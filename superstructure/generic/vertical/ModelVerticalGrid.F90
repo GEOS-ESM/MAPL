@@ -53,6 +53,9 @@ module mapl_ModelVerticalGrid_mod
        private
        type(ModelVerticalGridSpec) :: spec
        type(StateRegistry), pointer :: registry => null()
+       ! The component that declared the grid and exports its coordinate
+       ! fields; lets the graph name them without the registry.
+       character(:), allocatable :: component_name
     contains
        procedure :: initialize
        procedure :: get_num_layers
@@ -68,6 +71,8 @@ module mapl_ModelVerticalGrid_mod
        procedure :: add_field
        procedure :: set_registry
        procedure :: get_registry
+       procedure :: set_component_name
+       procedure :: get_component_name
     end type ModelVerticalGrid
 
    ! Factory type
@@ -199,6 +204,24 @@ contains
       type(StateRegistry), pointer :: registry
       registry => this%registry
    end function get_registry
+
+   subroutine set_component_name(this, component_name)
+      class(ModelVerticalGrid), intent(inout) :: this
+      character(*), intent(in) :: component_name
+
+      this%component_name = component_name
+   end subroutine set_component_name
+
+   ! '' when no component declared the grid (built directly, not parsed).
+   function get_component_name(this) result(component_name)
+      class(ModelVerticalGrid), intent(in) :: this
+      character(:), allocatable :: component_name
+
+      component_name = ''
+      if (allocated(this%component_name)) then
+         component_name = this%component_name
+      end if
+   end function get_component_name
 
    function get_coordinate_field(this, physical_dimension, aspects, rc) result(field)
       type(ESMF_Field) :: field

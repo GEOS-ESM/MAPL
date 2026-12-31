@@ -13,12 +13,16 @@ contains
 
    ! Geom subcfg is passed raw to the GeomManager layer.  So little
    ! processing is needed here.
-   module function parse_geometry_spec(mapl_cfg, registry, component_name, rc) result(geometry_spec)
+   ! component_name names the geom. declaring_component (default
+   ! component_name) is the component a vertical grid declared here belongs to.
+   module function parse_geometry_spec(mapl_cfg, registry, component_name, &
+        rc, declaring_component) result(geometry_spec)
       type(GeometrySpec) :: geometry_spec
       type(ESMF_HConfig), intent(in) :: mapl_cfg
       type(StateRegistry), target, intent(in) :: registry
       character(*), intent(in) :: component_name
       integer, optional, intent(out) :: rc
+      character(*), optional, intent(in) :: declaring_component
 
       integer :: status
       logical :: has_geometry_section
@@ -95,7 +99,13 @@ contains
       end if
 
       if (has_vertical_grid) then
-         call parse_vertical_grid(vertical_grid_cfg, registry, vertical_grid, _RC)
+         if (present(declaring_component)) then
+            call parse_vertical_grid(vertical_grid_cfg, registry, &
+                 declaring_component, vertical_grid, _RC)
+         else
+            call parse_vertical_grid(vertical_grid_cfg, registry, &
+                 component_name, vertical_grid, _RC)
+         end if
       end if
       geometry_spec = GeometrySpec(geom_spec=geom_spec, vertical_grid=vertical_grid)
 
@@ -105,9 +115,11 @@ contains
     ! Exposed on the parent module's interface, not private to this
     ! submodule, so another submodule can parse a vertical_grid: the same
     ! way this one does.
-    module subroutine parse_vertical_grid(vertical_grid_cfg, registry, vertical_grid, rc)
+    module subroutine parse_vertical_grid(vertical_grid_cfg, registry, &
+         component_name, vertical_grid, rc)
       type(ESMF_HConfig), intent(in) :: vertical_grid_cfg
       type(StateRegistry), target, intent(in) :: registry
+      character(*), intent(in) :: component_name
       class(VerticalGrid), allocatable, intent(out) :: vertical_grid
       integer, optional, intent(out) :: rc
 
@@ -125,6 +137,7 @@ contains
       select type(vgrid)
       type is(ModelVerticalGrid)
          call vgrid%set_registry(registry)
+         call vgrid%set_component_name(component_name)
       end select
 
       vertical_grid = vgrid
