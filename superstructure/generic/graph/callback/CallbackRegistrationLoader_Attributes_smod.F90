@@ -273,75 +273,162 @@ contains
       _RETURN(_SUCCESS)
    end subroutine read_attribute_allowed
 
-   ! Real and logical attributes pass the string allowed set (unallocated
-   ! unless the file gave one); declare_attribute rejects it for them.
+   ! The components move into local allocatables because ifx does not
+   ! treat an unallocated allocatable component as an absent optional
+   ! argument.
    subroutine declare_attribute_from_fields(iface, name, fields, status)
       type(CallbackInterface), intent(inout) :: iface
       character(*), intent(in) :: name
-      type(AttributeFields), intent(in) :: fields
+      type(AttributeFields), intent(inout) :: fields
       integer, intent(out) :: status
 
+      type(CallbackAttributeScope), allocatable :: scope
+      character(:), allocatable :: host_argument
+      logical, allocatable :: required
+
+      call move_alloc(fields%scope, scope)
+      call move_alloc(fields%host_argument, host_argument)
+      call move_alloc(fields%required, required)
+
       if (fields%value_type == CALLBACK_VALUE_INTEGER) then
-         if (fields%is_list) then
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, &
-                 default_list=fields%default_i_list, &
-                 allowed_values=fields%allowed_i, rc=status)
-         else
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, default=fields%default_i, &
-                 allowed_values=fields%allowed_i, rc=status)
-         end if
+         call declare_integer_attribute(iface, name, fields, scope, &
+              host_argument, required, status)
       else if (fields%value_type == CALLBACK_VALUE_REAL) then
-         if (fields%is_list) then
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, &
-                 default_list=fields%default_r_list, &
-                 allowed_values=fields%allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, default=fields%default_r, &
-                 allowed_values=fields%allowed_s, rc=status)
-         end if
+         call declare_real_attribute(iface, name, fields, scope, &
+              host_argument, required, status)
       else if (fields%value_type == CALLBACK_VALUE_LOGICAL) then
-         if (fields%is_list) then
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, &
-                 default_list=fields%default_l_list, &
-                 allowed_values=fields%allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, default=fields%default_l, &
-                 allowed_values=fields%allowed_s, rc=status)
-         end if
+         call declare_logical_attribute(iface, name, fields, scope, &
+              host_argument, required, status)
       else
-         if (fields%is_list) then
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, &
-                 default_list=fields%default_s_list, &
-                 allowed_values=fields%allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, fields%value_type, &
-                 is_list=fields%is_list, scope=fields%scope, &
-                 host_argument=fields%host_argument, &
-                 required=fields%required, default=fields%default_s, &
-                 allowed_values=fields%allowed_s, rc=status)
-         end if
+         call declare_string_attribute(iface, name, fields, scope, &
+              host_argument, required, status)
       end if
    end subroutine declare_attribute_from_fields
+
+   subroutine declare_integer_attribute(iface, name, fields, scope, &
+        host_argument, required, status)
+      type(CallbackInterface), intent(inout) :: iface
+      character(*), intent(in) :: name
+      type(AttributeFields), intent(inout) :: fields
+      type(CallbackAttributeScope), allocatable, intent(in) :: scope
+      character(:), allocatable, intent(in) :: host_argument
+      logical, allocatable, intent(in) :: required
+      integer, intent(out) :: status
+
+      integer(INT64), allocatable :: default_i, default_i_list(:)
+      integer(INT64), allocatable :: allowed_i(:)
+
+      call move_alloc(fields%default_i, default_i)
+      call move_alloc(fields%default_i_list, default_i_list)
+      call move_alloc(fields%allowed_i, allowed_i)
+
+      if (fields%is_list) then
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default_list=default_i_list, allowed_values=allowed_i, &
+              rc=status)
+      else
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default=default_i, allowed_values=allowed_i, rc=status)
+      end if
+   end subroutine declare_integer_attribute
+
+   ! Real and logical attributes pass the string allowed set (unallocated
+   ! unless the file gave one); declare_attribute rejects it for them.
+   subroutine declare_real_attribute(iface, name, fields, scope, &
+        host_argument, required, status)
+      type(CallbackInterface), intent(inout) :: iface
+      character(*), intent(in) :: name
+      type(AttributeFields), intent(inout) :: fields
+      type(CallbackAttributeScope), allocatable, intent(in) :: scope
+      character(:), allocatable, intent(in) :: host_argument
+      logical, allocatable, intent(in) :: required
+      integer, intent(out) :: status
+
+      real(REAL64), allocatable :: default_r, default_r_list(:)
+      character(ESMF_MAXSTR), allocatable :: allowed_s(:)
+
+      call move_alloc(fields%default_r, default_r)
+      call move_alloc(fields%default_r_list, default_r_list)
+      call move_alloc(fields%allowed_s, allowed_s)
+
+      if (fields%is_list) then
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default_list=default_r_list, allowed_values=allowed_s, &
+              rc=status)
+      else
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default=default_r, allowed_values=allowed_s, rc=status)
+      end if
+   end subroutine declare_real_attribute
+
+   subroutine declare_logical_attribute(iface, name, fields, scope, &
+        host_argument, required, status)
+      type(CallbackInterface), intent(inout) :: iface
+      character(*), intent(in) :: name
+      type(AttributeFields), intent(inout) :: fields
+      type(CallbackAttributeScope), allocatable, intent(in) :: scope
+      character(:), allocatable, intent(in) :: host_argument
+      logical, allocatable, intent(in) :: required
+      integer, intent(out) :: status
+
+      logical, allocatable :: default_l, default_l_list(:)
+      character(ESMF_MAXSTR), allocatable :: allowed_s(:)
+
+      call move_alloc(fields%default_l, default_l)
+      call move_alloc(fields%default_l_list, default_l_list)
+      call move_alloc(fields%allowed_s, allowed_s)
+
+      if (fields%is_list) then
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default_list=default_l_list, allowed_values=allowed_s, &
+              rc=status)
+      else
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default=default_l, allowed_values=allowed_s, rc=status)
+      end if
+   end subroutine declare_logical_attribute
+
+   subroutine declare_string_attribute(iface, name, fields, scope, &
+        host_argument, required, status)
+      type(CallbackInterface), intent(inout) :: iface
+      character(*), intent(in) :: name
+      type(AttributeFields), intent(inout) :: fields
+      type(CallbackAttributeScope), allocatable, intent(in) :: scope
+      character(:), allocatable, intent(in) :: host_argument
+      logical, allocatable, intent(in) :: required
+      integer, intent(out) :: status
+
+      character(:), allocatable :: default_s
+      character(ESMF_MAXSTR), allocatable :: default_s_list(:), allowed_s(:)
+
+      call move_alloc(fields%default_s, default_s)
+      call move_alloc(fields%default_s_list, default_s_list)
+      call move_alloc(fields%allowed_s, allowed_s)
+
+      if (fields%is_list) then
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default_list=default_s_list, allowed_values=allowed_s, &
+              rc=status)
+      else
+         call iface%declare_attribute(name, fields%value_type, &
+              is_list=fields%is_list, scope=scope, &
+              host_argument=host_argument, required=required, &
+              default=default_s, allowed_values=allowed_s, rc=status)
+      end if
+   end subroutine declare_string_attribute
 
 end submodule CallbackRegistrationLoader_Attributes_smod
