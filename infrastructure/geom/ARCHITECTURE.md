@@ -2,7 +2,7 @@
 
 **Audience:** coding agents and developers working on `infrastructure/geom` in MAPL.
 **Describes:** the MAPL3 line, branch `develop`.
-**Verified against:** `MAPL` @ `47e89a375` (2026-11-28).
+**Verified against:** `MAPL` @ `a1ecc6fa5` (2026-12-30).
 **Placement:** as in the GEOSgcm fixture (`components.yaml` @ `56ce4e8`, GEOSgcm `release/MAPL-v3`): key `MAPL`, checked out at `src/Shared/@MAPL`.
 Other fixtures (for example GEOSadas, GEOSldas) may place this repository
 elsewhere; paths inside this repository do not change.
@@ -40,6 +40,7 @@ the routine (for example `GeomManager/get_mapl_geom_from_spec.F90`).
 | `GeomUtilities.F90` | `mapl_GeomUtilities_mod` | `GeomSetId`, `GeomGetId`, `SameGeom`; the id is stored in the `ESMF_Geom` info under key `mapl/geom/id` |
 | `MaplGeom.F90`, `MaplGeom/` | `mapl_MaplGeom_mod` | Cached record: spec, `ESMF_Geom`, id, file metadata, gridded dimensions, variable attributes, vector bases (`get_basis`) |
 | `GeomManager.F90`, `GeomManager/` | `mapl_GeomManager_mod` | Singleton registry and cache (section 5) |
+| `External/` | `mapl_ExternalGeomSpec_mod` | `ExternalGeomSpec`, `make_ExternalGeomSpec`: a spec that holds a caller-built grid geom; registered by `GeomManager%add_external_geom`, not by a factory |
 | `UnownedGeom.F90` | `mapl_UnownedGeom_mod` | `get_unowned_geom`: for a geom that may be owned by an `ESMF_FieldBundle`, return the `GeomManager` geom with the same id and an exactly matching grid, else a new wrapper around the same Grid/Mesh |
 | `GeomFactoryVector.F90`, `GeomSpecVector.F90`, `IntegerMaplGeomMap.F90` | gFTL containers used by the manager | |
 | `CoordinateAxis.F90`, `CoordinateAxis/` | `mapl_CoordinateAxis_mod` | `CoordinateAxis` (centers, corners, extent, tolerance, periodicity), `get_dim_name`, `get_coordinates`, `AxisRanges` |
@@ -153,6 +154,19 @@ Sequence for `get_mapl_geom(hconfig)` (`GeomManager/get_mapl_geom_from_hconfig.F
    above `MAX_ID` = 10000), is written into the `ESMF_Geom` info
    (`MaplGeom/set_id.F90`, `GeomSetId`), and spec, id and geom are stored.
 
+`add_external_geom(geom)` (`GeomManager/add_external_geom.F90`) registers a
+geom the caller built (grids only). It wraps the geom in an
+`ExternalGeomSpec`, whose `equal_to` is true only for another external spec
+whose grid matches under `ESMF_GridMatch` at EXACT (not collective). A match
+returns the existing `MaplGeom`; otherwise it builds the `MaplGeom` directly
+(the spec offers no file metadata, so `make_mapl_geom` is bypassed) and
+stores it through `store_mapl_geom`, the id-and-bookkeeping tail it shares
+with `add_mapl_geom`. A geom that already carries an id of this manager and
+a matching grid is returned as it is, without a second id. No code here
+destroys the caller's grid; the spec and the `MaplGeom` hold only handles.
+`make_file_metadata`, `make_gridded_dims`, `make_variable_attributes` and
+`get_horz_ij_index` of the external spec fail with a named error.
+
 Other entry points: `get_mapl_geom(metadata)` follows the same path with
 file metadata; `get_mapl_geom(id)` returns by id; the free function
 `get_mapl_geom(esmf_geom)` reads the id from the `ESMF_Geom` info
@@ -185,7 +199,7 @@ generic layer (see the generic-layer documents in `docs/`).
 (`Test_LatLonDistribution.pf` exists in the directory but is not in the
 `TEST_SRCS` list), `Test_CubedSphereGeom{Spec,Factory}`, `Test_GridGet`,
 `Test_HorzIJIndex`, `Test_LocStream*`, `Test_Mesh*`, `Test_XYGeom*`,
-`Test_EASEGeom*`, with helpers `LatLonTestHelper.F90`, `MeshTestHelper.F90`,
+`Test_EASEGeom*`, `Test_ExternalGeom`, with helpers `LatLonTestHelper.F90`, `MeshTestHelper.F90`,
 `XYTestHelper.F90`.
 
 ## 7. Known traps
@@ -226,4 +240,9 @@ generic layer (see the generic-layer documents in `docs/`).
 - `mapl_GeomGetHorzIJIndex` and `GeomGet` share the module
   `mapl_GeomAccessors_mod` whose source file is `GeomGet.F90`; the grid
   accessor module `mapl_GridAccessors_mod` is in `GridGet.F90`.
+- An external geom registered with `add_external_geom` has an empty
+  `MaplGeom%get_file_metadata()`, because `ExternalGeomSpec` cannot describe
+  the caller's grid. `bundle_to_metadata` (`infrastructure/geom_io/SharedIO.F90`)
+  reads that without checking, so writing a bundle on such a geom would
+  produce a file without horizontal coordinates instead of an error.
 - Open question: none.

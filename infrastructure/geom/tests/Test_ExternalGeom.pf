@@ -1,0 +1,342 @@
+#include "MAPL_TestErr.h"
+module Test_ExternalGeom
+   use pfunit
+   use mapl_geom_api
+   use mapl_GeomId_mod, only: GeomId, operator(==), operator(/=)
+   use mapl_ExternalGeomSpec_mod, only: ExternalGeomSpec
+   use pfio, only: FileMetadata
+   use esmf_TestMethod_mod ! mapl
+   use esmf
+   use, intrinsic :: iso_fortran_env, only: REAL64
+   implicit none
+
+contains
+
+   ! A lat-lon grid built directly with ESMF, the way an embedding
+   ! application would hand one over.
+   function make_grid(im, jm, rc) result(grid)
+      type(ESMF_Grid) :: grid
+      integer, intent(in) :: im, jm
+      integer, intent(out) :: rc
+
+      real(ESMF_KIND_R8), pointer :: lon(:,:), lat(:,:)
+      integer :: i, j, lb(2), ub(2)
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[im, jm], &
+           coordSys=ESMF_COORDSYS_SPH_DEG, rc=rc)
+      if (rc /= 0) return
+      call ESMF_GridAddCoord(grid, staggerloc=ESMF_STAGGERLOC_CENTER, rc=rc)
+      if (rc /= 0) return
+      call ESMF_GridGetCoord(grid, coordDim=1, farrayPtr=lon, rc=rc)
+      if (rc /= 0) return
+      call ESMF_GridGetCoord(grid, coordDim=2, farrayPtr=lat, rc=rc)
+      if (rc /= 0) return
+      lb = lbound(lon)
+      ub = ubound(lon)
+      do j = lb(2), ub(2)
+         do i = lb(1), ub(1)
+            lon(i,j) = -180.d0 + (i - 0.5d0) * 360.d0 / im
+            lat(i,j) = -90.d0 + (j - 0.5d0) * 180.d0 / jm
+         end do
+      end do
+   end function make_grid
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   ! The registered MaplGeom holds the caller's grid, and its id is
+   ! stamped in the geom info like any other geom.
+   subroutine test_register_holds_same_grid(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid, held_grid
+      type(ESMF_Geom) :: geom, held_geom
+      type(mapl_MaplGeom), pointer :: mapl_geom, by_id
+      type(GeomId) :: id, stamped_id
+      type(ESMF_GridMatch_Flag) :: match
+      integer :: status
+
+      grid = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      geom = ESMF_GeomCreate(grid=grid, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_geom => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+
+      held_geom = mapl_geom%get_geom()
+      call ESMF_GeomGet(held_geom, grid=held_grid, rc=status)
+      @assert_that(status, is(0))
+      match = ESMF_GridMatch(grid, held_grid, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(match >= ESMF_GRIDMATCH_EXACT)
+
+      id = mapl_geom%get_id()
+      @assertTrue(id%is_assigned())
+      stamped_id = mapl_GeomGetId(held_geom, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(stamped_id == id)
+      @assertTrue(geom_manager%has_mapl_geom(id))
+      by_id => geom_manager%get_mapl_geom(id, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(associated(by_id, mapl_geom))
+
+      call ESMF_GeomDestroy(geom, rc=status)
+      @assert_that(status, is(0))
+      call ESMF_GridDestroy(grid, rc=status)
+      @assert_that(status, is(0))
+   end subroutine test_register_holds_same_grid
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   ! One grid is one geom, whether the same geom handle or a second
+   ! wrapper around the grid is registered, and no id is used up.
+   subroutine test_same_grid_same_id(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid, other_grid
+      type(ESMF_Geom) :: geom, wrapper, other_geom
+      type(mapl_MaplGeom), pointer :: geom_a, geom_b, geom_c, geom_d
+      type(GeomId) :: id_a, id_d
+      integer :: status
+
+      grid = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      geom = ESMF_GeomCreate(grid=grid, rc=status)
+      @assert_that(status, is(0))
+      wrapper = ESMF_GeomCreate(grid=grid, rc=status)
+      @assert_that(status, is(0))
+      other_grid = make_grid(10, 13, status)
+      @assert_that(status, is(0))
+      other_geom = ESMF_GeomCreate(grid=other_grid, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      geom_a => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+      geom_b => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+      geom_c => geom_manager%add_external_geom(wrapper, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(associated(geom_a, geom_b))
+      @assertTrue(associated(geom_a, geom_c))
+
+      geom_d => geom_manager%add_external_geom(other_geom, rc=status)
+      @assert_that(status, is(0))
+      id_a = geom_a%get_id()
+      id_d = geom_d%get_id()
+      @assert_that(id_d%get_value(), is(id_a%get_value() + 1))
+   end subroutine test_same_grid_same_id
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   ! Two grids the caller built separately but identically are
+   ! interchangeable: ESMF_GridMatch reports EXACT, so they share one geom.
+   ! This is the path that does not rely on an id already being stamped.
+   subroutine test_identical_grids_share_geom(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid_a, grid_b
+      type(ESMF_Geom) :: geom_a, geom_b
+      type(mapl_MaplGeom), pointer :: mapl_a, mapl_b
+      type(GeomId) :: id_a, id_b
+      integer :: status
+
+      grid_a = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      grid_b = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      geom_a = ESMF_GeomCreate(grid=grid_a, rc=status)
+      @assert_that(status, is(0))
+      geom_b = ESMF_GeomCreate(grid=grid_b, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_a => geom_manager%add_external_geom(geom_a, rc=status)
+      @assert_that(status, is(0))
+      mapl_b => geom_manager%add_external_geom(geom_b, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(associated(mapl_a, mapl_b))
+
+      ! The second geom is stamped with the shared id too.
+      id_b = mapl_GeomGetId(geom_b, rc=status)
+      @assert_that(status, is(0))
+      id_a = mapl_a%get_id()
+      @assertTrue(id_b == id_a)
+   end subroutine test_identical_grids_share_geom
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   ! Different grids are different geoms, each with its own id.
+   subroutine test_different_grid_new_id(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid_a, grid_b
+      type(ESMF_Geom) :: geom_a, geom_b, held
+      type(mapl_MaplGeom), pointer :: mapl_a, mapl_b
+      type(ESMF_Grid) :: held_grid
+      type(ESMF_GridMatch_Flag) :: match
+      integer :: status
+
+      grid_a = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      grid_b = make_grid(10, 13, status)
+      @assert_that(status, is(0))
+      geom_a = ESMF_GeomCreate(grid=grid_a, rc=status)
+      @assert_that(status, is(0))
+      geom_b = ESMF_GeomCreate(grid=grid_b, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_a => geom_manager%add_external_geom(geom_a, rc=status)
+      @assert_that(status, is(0))
+      mapl_b => geom_manager%add_external_geom(geom_b, rc=status)
+      @assert_that(status, is(0))
+
+      @assertFalse(associated(mapl_a, mapl_b))
+      @assertTrue(mapl_a%get_id() /= mapl_b%get_id())
+
+      held = mapl_b%get_geom()
+      call ESMF_GeomGet(held, grid=held_grid, rc=status)
+      @assert_that(status, is(0))
+      match = ESMF_GridMatch(grid_b, held_grid, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(match >= ESMF_GRIDMATCH_EXACT)
+   end subroutine test_different_grid_new_id
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! A geom the manager made keeps its id and its MaplGeom; registering
+   ! it as external must not stamp a second id on it.
+   subroutine test_manager_geom_keeps_id(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_HConfig) :: hconfig
+      type(mapl_MaplGeom), pointer :: made, registered
+      type(ESMF_Geom) :: geom
+      type(GeomId) :: id_before, stamped
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content= &
+           "{class: latlon, im_world: 12, jm_world: 13, pole: PC, " // &
+           "dateline: DC, nx: 1, ny: 1}", rc=status)
+      @assert_that(status, is(0))
+      geom_manager = mapl_GeomManager()
+      made => geom_manager%get_mapl_geom(hconfig, rc=status)
+      @assert_that(status, is(0))
+      id_before = made%get_id()
+      geom = made%get_geom()
+
+      registered => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(associated(made, registered))
+      stamped = mapl_GeomGetId(geom, rc=status)
+      @assert_that(status, is(0))
+      @assertTrue(stamped == id_before)
+
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      @assert_that(status, is(0))
+   end subroutine test_manager_geom_keeps_id
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! An uninitialized geom fails with a return code and registers nothing.
+   subroutine test_uninitialized_geom_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Geom) :: geom
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      integer :: status
+
+      geom_manager = mapl_GeomManager()
+      mapl_geom => geom_manager%add_external_geom(geom, rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+      @assertFalse(associated(mapl_geom))
+      @assertFalse(geom_manager%has_mapl_geom(mapl_new_GeomId(1)))
+   end subroutine test_uninitialized_geom_fails
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! Only grids are accepted; a locstream fails and registers nothing.
+   subroutine test_locstream_geom_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_LocStream) :: locstream
+      type(ESMF_Geom) :: geom
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      integer :: status
+
+      locstream = ESMF_LocStreamCreate(minIndex=1, maxIndex=4, rc=status)
+      @assert_that(status, is(0))
+      geom = ESMF_GeomCreate(locstream=locstream, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_geom => geom_manager%add_external_geom(geom, rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+      @assertFalse(associated(mapl_geom))
+      @assertFalse(geom_manager%has_mapl_geom(mapl_new_GeomId(1)))
+   end subroutine test_locstream_geom_fails
+
+   @test(type=ESMF_TestMethod, npes=[1])
+   ! File metadata is not available for an external geom; the spec says
+   ! so with a nonzero return code instead of returning a guess.
+   subroutine test_file_metadata_refused(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      class(mapl_GeomSpec), allocatable :: spec
+      type(FileMetadata) :: metadata
+      integer :: status
+
+      grid = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      geom = ESMF_GeomCreate(grid=grid, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_geom => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+
+      allocate(spec, source=mapl_geom%get_spec())
+      metadata = spec%make_file_metadata(rc=status)
+      @assertExceptionRaised()
+      @assertTrue(status /= 0)
+   end subroutine test_file_metadata_refused
+
+   @test(type=ESMF_TestMethod, npes=[1,4])
+   ! The manager only holds a handle: dropping the geom from the manager
+   ! leaves the caller's grid usable.
+   subroutine test_grid_survives_delete(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(mapl_GeomManager), target :: geom_manager
+      type(ESMF_Grid) :: grid
+      type(ESMF_Geom) :: geom
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      class(mapl_GeomSpec), allocatable :: spec
+      integer :: status, dim_count
+
+      grid = make_grid(12, 13, status)
+      @assert_that(status, is(0))
+      geom = ESMF_GeomCreate(grid=grid, rc=status)
+      @assert_that(status, is(0))
+
+      geom_manager = mapl_GeomManager()
+      mapl_geom => geom_manager%add_external_geom(geom, rc=status)
+      @assert_that(status, is(0))
+      allocate(spec, source=mapl_geom%get_spec())
+      call geom_manager%delete_mapl_geom(spec, rc=status)
+      @assert_that(status, is(0))
+
+      call ESMF_GridGet(grid, dimCount=dim_count, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(dim_count, is(2))
+   end subroutine test_grid_survives_delete
+
+end module Test_ExternalGeom

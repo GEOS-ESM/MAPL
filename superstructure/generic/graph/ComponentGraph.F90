@@ -47,6 +47,7 @@ module mapl_ComponentGraph_mod
    use mapl_PortId_mod
    use mapl_HierarchyId_mod, only: HierarchyId
    use mapl_HierarchyResources_mod, only: HierarchyResources
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_HierarchyRegistry_mod, only: request_new_hierarchy, get_hierarchy_resources
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -101,6 +102,8 @@ module mapl_ComponentGraph_mod
       type(StateItemMemberMap) :: resource_index
       integer :: lifecycle_status = GRAPH_LIFECYCLE_MUTABLE
    contains
+      ! the hierarchy-wide graph; fetch it where needed, never store it
+      procedure :: get_hierarchy_graph => graph_get_hierarchy_graph
       ! -- node registry --------------------------------------------------
       procedure :: next_node_id => graph_next_node_id
       procedure :: register_node => graph_register_node
@@ -177,6 +180,17 @@ contains
          graph%hierarchy_id = request_new_hierarchy()
       end if
    end function new_ComponentGraph
+
+   function graph_get_hierarchy_graph(this) result(hierarchy_graph)
+      class(ComponentGraph), intent(in) :: this
+      type(HierarchyGraph), pointer :: hierarchy_graph
+
+      type(HierarchyResources), pointer :: resources
+
+      hierarchy_graph => null()
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      if (associated(resources)) hierarchy_graph => resources%graph
+   end function graph_get_hierarchy_graph
 
    ! -- node registry -------------------------------------------------------
 

@@ -54,6 +54,7 @@ add_subdirectory (LocStream)
 add_subdirectory (Mesh)
 add_subdirectory (XY)
 add_subdirectory (EASE)
+add_subdirectory (External)
 
 if (PFUNIT_FOUND)
   add_subdirectory (tests EXCLUDE_FROM_ALL)
