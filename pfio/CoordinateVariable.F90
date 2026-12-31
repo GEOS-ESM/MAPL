@@ -42,6 +42,7 @@ module pFIO_CoordinateVariableMod
       private
       class(*), allocatable :: coordinate_data(:)
    contains
+      procedure :: is_coordinate => is_coordinate_c
       procedure :: set_coordinate_data
       procedure :: get_coordinate_data
       procedure :: replace_coordinate_data
@@ -78,6 +79,13 @@ contains
       call coordinate_variable%set_coordinate_data(coordinate_data)
       _RETURN(_SUCCESS)
    end function new_CoordinateVariable
+
+   logical function is_coordinate_c(this)
+      class (CoordinateVariable), intent(in) :: this
+
+      is_coordinate_c = .true.
+      _UNUSED_DUMMY(this)
+   end function is_coordinate_c
 
    subroutine set_coordinate_data(this, coordinate_data, rc)
       class (CoordinateVariable), intent(inout) :: this

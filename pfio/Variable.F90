@@ -37,6 +37,7 @@ module pFIO_VariableMod
       integer, allocatable :: chunksizes(:)
    contains
       procedure :: get_type
+      procedure :: is_coordinate
       procedure :: get_ith_dimension
       procedure :: get_dimensions
       procedure :: get_attributes
@@ -159,6 +160,13 @@ contains
 
       type = this%type
    end function get_type
+
+   logical function is_coordinate(this)
+      class (Variable), intent(in) :: this
+
+      is_coordinate = .false.
+      _UNUSED_DUMMY(this)
+   end function is_coordinate
 
    function get_ith_dimension(this, i, unusable, rc) result(dimension_name)
       character(len=:), pointer :: dimension_name

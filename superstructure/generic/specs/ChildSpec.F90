@@ -131,12 +131,7 @@ contains
          return
       end if
 
-      select type (q => x%user_setservices)
-      type is (Dsosetservices)
-         print*,__FILE__,__LINE__, q%sharedObj, '::', q%userRoutine
-      class default
-         print*,__FILE__,__LINE__, '<procedure>'
-      end select
+      write(*,'(DT)') x%user_setservices
    end subroutine dump
 
    subroutine write_formatted(this, unit, iotype, v_list, iostat, iomsg)
