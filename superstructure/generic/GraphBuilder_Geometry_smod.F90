@@ -3,6 +3,7 @@
 ! Horizontal geometry as a graph node, and its parent/child wiring.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_Geometry_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind
    use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, find_or_build_extension_chain
    use mapl_ExtensionMaterialization_mod, only: is_passthrough_node
@@ -411,6 +412,7 @@ contains
       type(ComponentGraph), pointer :: this_graph
       type(ComponentGraph), pointer :: child_graph
       type(ComponentGraph), pointer :: owner_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
       type(NodeId), pointer :: existing
       type(NodeId) :: this_own_id
@@ -471,7 +473,9 @@ contains
          dest_id = child_own_id
          dest_map => child_map
       end if
-      net_id = owner_graph%get_forward_network_id(_RC)
+      hierarchy_graph => owner_graph%get_hierarchy_graph()
+      _ASSERT(associated(hierarchy_graph), 'ComponentGraph: get_forward_network_id - hierarchy not found')
+      net_id = hierarchy_graph%get_forward_network_id()
 
       ! Same dispatch shape as resolve_one: direct edge on
       ! exact match, else extension chain. A mismatch should be

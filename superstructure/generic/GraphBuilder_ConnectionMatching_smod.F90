@@ -11,6 +11,7 @@
 ! procedures declared in mapl_GraphBuilder_mod's own interface block, not
 ! reached through submodule nesting.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionMatching_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_ExtensionMaterialization_mod, only: is_passthrough_node
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
@@ -217,6 +218,7 @@ contains
       type(OuterMetaComponent), pointer :: dst_meta
       type(ComponentGraph), pointer :: dst_graph
       type(ComponentGraph), pointer :: this_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
 
       src_pt = conn%get_source()
@@ -228,7 +230,9 @@ contains
       dst_graph => dst_meta%get_component_graph()
 
       this_graph => this%get_component_graph()
-      net_id = this_graph%get_forward_network_id(_RC)
+      hierarchy_graph => this_graph%get_hierarchy_graph()
+      _ASSERT(associated(hierarchy_graph), 'ComponentGraph: get_forward_network_id - hierarchy not found')
+      net_id = hierarchy_graph%get_forward_network_id()
 
       call for_each_matching_import(dst_graph, dst_pt, resolve_one, _RC)
 
@@ -555,6 +559,7 @@ contains
 
       integer :: status
       type(ComponentGraph), pointer :: child_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(PortIdNodeIdMap), target :: import_ports
       type(PortIdNodeIdMapIterator) :: port_iter
       type(NodeId) :: node_id
@@ -567,13 +572,14 @@ contains
       allocate(unresolved(0))
       child_graph => child_meta%get_component_graph()
       import_ports = child_graph%get_import_ports()
+      hierarchy_graph => child_graph%get_hierarchy_graph()
 
       associate (e => import_ports%ftn_end())
          port_iter = import_ports%ftn_begin()
          do while (port_iter /= e)
             call port_iter%next()
             node_id = port_iter%second()
-            generic_node => child_graph%get_node(node_id)
+            generic_node => hierarchy_graph%get_node(node_id)
             _ASSERT(associated(generic_node), 'GraphBuilder: unresolved_import_node_ids - import port NodeId not found')
             select type (generic_node)
             class is (StateItemNode)
@@ -682,15 +688,17 @@ contains
       type(PortIdNodeIdMapIterator) :: iter
       type(NodeId) :: node_id
       class(GraphNode), pointer :: generic_node
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       import_ports = dst_graph%get_import_ports()
+      hierarchy_graph => dst_graph%get_hierarchy_graph()
 
       associate (e => import_ports%ftn_end())
          iter = import_ports%ftn_begin()
          do while (iter /= e)
             call iter%next()
             node_id = iter%second()
-            generic_node => dst_graph%get_node(node_id)
+            generic_node => hierarchy_graph%get_node(node_id)
             _ASSERT(associated(generic_node), 'GraphBuilder: for_each_matching_import - import port NodeId not found')
             select type (generic_node)
             class is (StateItemNode)

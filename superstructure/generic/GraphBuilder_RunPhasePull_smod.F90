@@ -6,6 +6,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_RunPhasePull_smod
    use esmf, only: operator(==)
    use mapl_GraphMode_mod, only: GRAPH_MODE_GRAPH
    use mapl_GraphNode_mod, only: GraphNode
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_VariableSpecVector_mod, only: VariableSpecVectorIterator, operator(/=)
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -67,10 +68,12 @@ contains
       type(VariableSpec), pointer :: var_spec
       type(NodeId), pointer :: export_id
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       _RETURN_IF(this%graph_mode() /= GRAPH_MODE_GRAPH)
 
       graph => this%get_component_graph()
+      hierarchy_graph => graph%get_hierarchy_graph()
       spec => this%get_component_spec()
       associate (e => spec%var_specs%ftn_end())
          iter = spec%var_specs%ftn_begin()
@@ -80,7 +83,7 @@ contains
             if (.not. (var_spec%state_intent == ESMF_STATEINTENT_EXPORT)) cycle
             export_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, var_spec%short_name))
             if (.not. associated(export_id)) cycle
-            node => graph%get_node(export_id)
+            node => hierarchy_graph%get_node(export_id)
             if (.not. associated(node)) cycle
             select type (node)
             class is (StateItemNode)

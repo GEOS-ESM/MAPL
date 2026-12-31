@@ -21,6 +21,7 @@
 ! characteristics are read off each already-advertised StateItemNode, never
 ! re-derived from a VariableSpec.
 submodule (mapl_GraphBuilder_mod) GraphBuilder_ConnectionResolution_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: ESMF_StateCreate, ESMF_StateGet, &
         ESMF_FieldDestroy, &
         ESMF_STATEITEM_NOTFOUND, ESMF_STATEITEM_FIELD, &
@@ -285,6 +286,7 @@ contains
       class(StateItemNode), pointer :: export_node
 
       type(ComponentGraph), pointer :: src_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       class(GraphNode), pointer :: node
 
@@ -293,7 +295,8 @@ contains
       src_graph => src_meta%get_component_graph()
       if (.not. src_graph%find_export_port(short_name, node_id)) return
 
-      node => src_graph%get_node(node_id)
+      hierarchy_graph => src_graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       if (.not. associated(node)) return
       select type (node)
       class is (StateItemNode)
@@ -401,9 +404,11 @@ contains
       type(StateItemDescriptor), pointer :: descriptor
 
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       descriptor => null()
-      node => graph%get_node(node_id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'GraphBuilder: mutable_descriptor - NodeId not found')
       select type (node)
       class is (StateItemNode)

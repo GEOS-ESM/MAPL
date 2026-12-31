@@ -4,6 +4,7 @@
 ! on graph-layer modules, never on OuterMetaComponent or StateRegistry.
 module mapl_StateItemNodeWalk_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
@@ -40,13 +41,15 @@ contains
       type(NodeIdSet), target :: node_ids
       type(NodeIdSetIterator) :: iter
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
+      hierarchy_graph => graph%get_hierarchy_graph()
       node_ids = graph%get_node_ids()
       associate (e => node_ids%ftn_end())
          iter = node_ids%ftn_begin()
          do while (iter /= e)
             call iter%next()
-            node => graph%get_node(iter%of())
+            node => hierarchy_graph%get_node(iter%of())
             if (.not. associated(node)) cycle
             select type (node)
             class is (StateItemNode)

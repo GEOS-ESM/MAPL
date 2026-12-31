@@ -3,6 +3,7 @@
 ! Advertising: one StateItemNode per declared import/export/internal item.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_Advertising_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: operator(==), operator(/=), ESMF_STATEINTENT_INTERNAL
    use mapl_CompositeStateMaterialization_mod, only: materialize_composite
    use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
@@ -162,6 +163,7 @@ contains
       type(PortId) :: port_id
       type(StringVector) :: member_names
       class(GraphNode), pointer :: registered_node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(StateItemDescriptor), pointer :: descriptor
 
       key = item_key(var_spec%state_intent, var_spec%short_name)
@@ -198,7 +200,8 @@ contains
       ! fields: materialize_composite builds its top-level node without
       ! them, so a composite import/export would otherwise be invisible
       ! to for_each_matching_import. Harmless repeat for the flat branch.
-      registered_node => graph%get_node(id)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      registered_node => hierarchy_graph%get_node(id)
       _ASSERT(associated(registered_node), 'GraphBuilder: advertise_single - newly-registered node not found')
       select type (registered_node)
       class is (StateItemNode)
