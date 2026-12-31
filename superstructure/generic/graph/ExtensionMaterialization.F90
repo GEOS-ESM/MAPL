@@ -532,8 +532,7 @@ contains
 
       hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
-      _ASSERT(associated(node), &
-           'ExtensionMaterialization: NodeId not found in graph')
+      _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
 
       select type (node)
       class is (StateItemNode)
