@@ -439,15 +439,17 @@ contains
    ! With `activate_only` a link is only marked ACTIVE; graph's
    ! allocate_activated allocates it.
    module subroutine materialize_extension_chain(export_item, import_item, &
-        intermediate_node_ids, graph, failure_reason, rc, name, activate_only)
+        intermediate_node_ids, graph, failure_reason, unusable, name, &
+        activate_only, rc)
       type(StateItemDescriptor), intent(in) :: export_item
       type(StateItemDescriptor), intent(in) :: import_item
       type(NodeId), intent(in) :: intermediate_node_ids(:)
       type(ComponentGraph), target, intent(inout) :: graph
       character(:), allocatable, intent(out) :: failure_reason
-      integer, optional, intent(out) :: rc
+      class(KE), optional, intent(in) :: unusable
       character(*), optional, intent(in) :: name
       logical, optional, intent(in) :: activate_only
+      integer, optional, intent(out) :: rc
 
       integer :: status
       integer :: i
@@ -490,6 +492,7 @@ contains
       end do
 
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(unusable)
    end subroutine materialize_extension_chain
 
 end submodule GraphBuilder_PayloadMaterialization_smod
