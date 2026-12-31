@@ -95,17 +95,21 @@ module mapl_ComponentSpecParser_mod
          integer, optional, intent(out) :: rc
       end subroutine parse_component_spec
 
-      module function parse_geometry_spec(mapl_cfg, registry, component_name, rc) result(geometry_spec)
+      module function parse_geometry_spec(mapl_cfg, registry, component_name, &
+           rc, declaring_component) result(geometry_spec)
          type(GeometrySpec) :: geometry_spec
          type(ESMF_HConfig), intent(in) :: mapl_cfg
          type(StateRegistry), target, intent(in) :: registry
          character(*), intent(in) :: component_name
          integer, optional, intent(out) :: rc
+         character(*), optional, intent(in) :: declaring_component
       end function parse_geometry_spec
 
-      module subroutine parse_vertical_grid(vertical_grid_cfg, registry, vertical_grid, rc)
+      module subroutine parse_vertical_grid(vertical_grid_cfg, registry, &
+           component_name, vertical_grid, rc)
          type(ESMF_HConfig), intent(in) :: vertical_grid_cfg
          type(StateRegistry), target, intent(in) :: registry
+         character(*), intent(in) :: component_name
          class(VerticalGrid), allocatable, intent(out) :: vertical_grid
          integer, optional, intent(out) :: rc
       end subroutine parse_vertical_grid

@@ -2,7 +2,7 @@
 
 Rules for anyone (human or agent) editing `superstructure/generic/graph/`
 and `superstructure/generic/GraphBuilder*.F90`. Where this file and
-`docs/graph/plans/separation-of-concerns.md` disagree, this file wins
+`docs/graph/history/separation-of-concerns.md` disagree, this file wins
 once it exists. Root `AGENTS.md` carries the build/test procedure.
 
 ## 1. Source comments
@@ -72,6 +72,8 @@ must show only those base names. Do not add new references.
   `container%at(k)` / iterator pointers over assigning a populated
   container, because deep defined-assignment can break compilers. Treat
   problems as exceptional; do not add speculative workarounds.
+- Fix issues as needed rather than adding speculative completeness (for
+  example, extend `MAPL_StateSet` when a task needs it, not before).
 - **Long `_ASSERT`/`_FAIL` messages.** Build the message in a local
   `character(:), allocatable` variable first. A macro argument cannot be
   split across lines: gfortran's preprocessor does not accept `&`
@@ -117,11 +119,21 @@ read-only through a helper with exported key constants.
   that holds a gFTL container. Use a subroutine with an `intent(out)`
   argument.
 
+## 5c. Extending the public API
+
+- Prefer overloading an existing MAPL generic name (`MAPL_FieldGet`,
+  `MAPL_StateGet`, ...) over inventing a new procedure name, when the
+  compilers accept the overload.
+
 ## 6. Tests
 
 - `ctest -L ESSENTIAL` must be green on NAG 7.2.41 and on gfortran
   before every commit. NAG must be exactly 7.2.41: newer NAG releases
-  have a compiler bug that breaks MAPL.
+  have a compiler bug that breaks MAPL. Every local compiler
+  verification build is Debug, on every compiler.
+- Do not add a permanent grep/lint-style test for a "must not contain"
+  rule unless the risk is subtle and likely to regress; check such a
+  rule once as part of the work and rely on review afterwards.
 - Pending or expected-fail work is gated by an explicit toggle, never by
   a red test.
 - A `build_transform` with no Transform for a pair yet (a stub axis, or
@@ -184,19 +196,14 @@ read-only through a helper with exported key constants.
 
 ## 7. Commits and workflow
 
-- One plan task = one commit (or a short series). The message ends with
-  a trailer naming the task: `Plan-Task: <label>`.
 - The body contains both `ctest -L ESSENTIAL` summary lines (NAG and
   gfortran).
 - Commit only locally. Never push; never rewrite commits that are not
   your task's. Do not commit files you did not create.
 - Build and test each commit with gfortran and ifx; NAG runs from a
   clean sandbox.
-- Do not record commit hashes in docs; the trailer is the reference
-  (`git log --grep='^Plan-Task: B3-Units' -p`).
 - On an ICE, a nondeterministic segfault, or a gFTL copy crash: stop and
   report. Do not invent workarounds.
-- If the plan and the source disagree: stop and report.
 
 ## 7a. CHANGELOG.md entries
 

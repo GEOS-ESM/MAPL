@@ -57,36 +57,18 @@ module mapl_CallbackRegistrationLoader_mod
    use mapl_CallbackInterfaceRegistry_mod, only: mark_callback_registry_file_loaded
    use mapl_CallbackInterfaceRegistry_mod, only: list_callback_interface_names
    use mapl_CallbackInterfaceId_mod, only: CallbackInterfaceId
-   use mapl_CallbackValueType_mod, only: CallbackValueType, operator(==)
+   use mapl_CallbackValueType_mod, only: CallbackValueType
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_INTEGER
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_REAL
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_LOGICAL
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_STRING
-   use mapl_CallbackAttributeSpec_mod, only: CallbackAttributeScope
-   use mapl_CallbackAttributeSpec_mod, only: CALLBACK_SCOPE_MEMBER
-   use mapl_CallbackAttributeSpec_mod, only: CALLBACK_SCOPE_STATE
-   use mapl_CallbackCallScalarSpec_mod, only: CallbackCallScalarWriter
-   use mapl_CallbackCallScalarSpec_mod, only: CALLBACK_WRITER_INVOKER
-   use mapl_CallbackCallScalarSpec_mod, only: CALLBACK_WRITER_HANDLER
-   use mapl_CallbackArgumentOptions_mod, only: CallbackArgumentOptions
-   use mapl_AccessSpec_mod, only: AccessSpec
-   use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT, MAPL_ACCESS_INOUT
-   use mapl_CallbackArgumentSpec_mod, only: is_legal_dims, DIMS_LEGAL_VALUES
-   use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
-   use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELD
-   use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELDBUNDLE
-   use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_STATE
    use ESMF, only: ESMF_HConfig, ESMF_HConfigCreate, ESMF_HConfigDestroy
    use ESMF, only: ESMF_HConfigIsDefined, ESMF_HConfigCreateAt, ESMF_HConfigCreateAtMapVal
    use ESMF, only: ESMF_HConfigIter, ESMF_HConfigIterBegin, ESMF_HConfigIterEnd
    use ESMF, only: ESMF_HConfigIterLoop, ESMF_HConfigAsStringMapKey, ESMF_HConfigGetSize
    use ESMF, only: ESMF_HConfigIsScalar
-   use ESMF, only: ESMF_HConfigAsString, ESMF_HConfigAsLogical, ESMF_HConfigAsI4
-   use ESMF, only: ESMF_HConfigAsI8, ESMF_HConfigAsR8, ESMF_HConfigGetTag
-   use ESMF, only: ESMF_HConfigAsStringSeq, ESMF_HConfigAsI8Seq
-   use ESMF, only: ESMF_HConfigAsR8Seq, ESMF_HConfigAsLogicalSeq
-   use ESMF, only: ESMF_MAXSTR
-   use, intrinsic :: iso_fortran_env, only: INT32, INT64, REAL64
+   use ESMF, only: ESMF_HConfigAsString, ESMF_HConfigAsI4
+   use, intrinsic :: iso_fortran_env, only: INT32
    use mapl_CRC32_mod, only: CRC32File, CRC32Hex
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -94,6 +76,11 @@ module mapl_CallbackRegistrationLoader_mod
 
    public :: load_callback_registration_file
    public :: load_configured_callback_registration_file
+
+   ! gfortran: undefined reference at link if private and used by a submodule.
+   public :: check_no_unknown_keys
+   public :: require_key
+   public :: parse_value_type
 
    ! Key in the framework (mapl:) configuration naming the registration file.
    character(*), parameter :: CALLBACK_INTERFACES_KEY = 'callback_interfaces'
@@ -139,6 +126,44 @@ module mapl_CallbackRegistrationLoader_mod
       character(:), allocatable :: name
       type(CallbackInterface) :: iface
    end type NamedCallbackInterface
+
+   interface
+      module subroutine load_arguments(entry_cfg, iface, path, iface_name, rc)
+         type(ESMF_HConfig), intent(in) :: entry_cfg
+         type(CallbackInterface), intent(inout) :: iface
+         character(*), intent(in) :: path, iface_name
+         integer, optional, intent(out) :: rc
+      end subroutine load_arguments
+
+      module subroutine load_methods(entry_cfg, iface, path, iface_name, rc)
+         type(ESMF_HConfig), intent(in) :: entry_cfg
+         type(CallbackInterface), intent(inout) :: iface
+         character(*), intent(in) :: path, iface_name
+         integer, optional, intent(out) :: rc
+      end subroutine load_methods
+
+      module subroutine load_attributes(entry_cfg, iface, path, iface_name, rc)
+         type(ESMF_HConfig), intent(in) :: entry_cfg
+         type(CallbackInterface), intent(inout) :: iface
+         character(*), intent(in) :: path, iface_name
+         integer, optional, intent(out) :: rc
+      end subroutine load_attributes
+
+      module subroutine load_call_scalars(entry_cfg, iface, path, &
+           iface_name, rc)
+         type(ESMF_HConfig), intent(in) :: entry_cfg
+         type(CallbackInterface), intent(inout) :: iface
+         character(*), intent(in) :: path, iface_name
+         integer, optional, intent(out) :: rc
+      end subroutine load_call_scalars
+
+      module subroutine load_rules(entry_cfg, iface, path, iface_name, rc)
+         type(ESMF_HConfig), intent(in) :: entry_cfg
+         type(CallbackInterface), intent(inout) :: iface
+         character(*), intent(in) :: path, iface_name
+         integer, optional, intent(out) :: rc
+      end subroutine load_rules
+   end interface
 
 contains
 
@@ -424,364 +449,6 @@ contains
       _RETURN(_SUCCESS)
    end subroutine require_key
 
-   !--------------------------------------------------------------------
-   ! Arguments
-   !--------------------------------------------------------------------
-
-   subroutine load_arguments(entry_cfg, iface, path, iface_name, rc)
-      type(ESMF_HConfig), intent(in) :: entry_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfig) :: args_cfg
-      integer :: status
-
-      call require_key(entry_cfg, 'arguments', path, iface_name, _RC)
-
-      args_cfg = ESMF_HConfigCreateAt(entry_cfg, keyString='arguments', _RC)
-
-      ! Pass 1: arguments without weight_for; pass 2: arguments with
-      ! weight_for, so the argument a weight names is always already
-      ! declared, regardless of the order the file gives them in.
-      call declare_arguments_pass(args_cfg, iface, path, iface_name, &
-           .false., _RC)
-
-      call declare_arguments_pass(args_cfg, iface, path, iface_name, &
-           .true., _RC)
-
-      call ESMF_HConfigDestroy(args_cfg, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine load_arguments
-
-   subroutine declare_arguments_pass(args_cfg, iface, path, iface_name, &
-        weights_only, rc)
-      type(ESMF_HConfig), intent(in) :: args_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      logical, intent(in) :: weights_only
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfigIter) :: iter, b, e
-      type(ESMF_HConfig) :: one_cfg
-      character(:), allocatable :: name
-      logical :: has_weight
-      integer :: status
-
-      b = ESMF_HConfigIterBegin(args_cfg, _RC)
-      e = ESMF_HConfigIterEnd(args_cfg, _RC)
-      iter = b
-      do while (ESMF_HConfigIterLoop(iter, b, e, rc=status))
-         _VERIFY(status)
-         name = ESMF_HConfigAsStringMapKey(iter, _RC)
-         one_cfg = ESMF_HConfigCreateAtMapVal(iter, _RC)
-         has_weight = ESMF_HConfigIsDefined(one_cfg, keyString='weight_for', &
-              _RC)
-
-         if (has_weight .eqv. weights_only) then
-            call declare_one_argument(one_cfg, iface, path, iface_name, &
-                 name, _RC)
-         end if
-
-         call ESMF_HConfigDestroy(one_cfg, _RC)
-      end do
-
-      _RETURN(_SUCCESS)
-   end subroutine declare_arguments_pass
-
-   subroutine declare_one_argument(one_cfg, iface, path, iface_name, name, rc)
-      type(ESMF_HConfig), intent(in) :: one_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name, name
-      integer, optional, intent(out) :: rc
-
-      type(MAPL_StateItem_Flag) :: expected_kind
-      character(:), allocatable :: kind_text, dims, weight_for, units, msg
-      logical, allocatable :: optional_value, extensive_value
-      logical :: kind_legal, is_defined
-      integer :: status
-
-      call check_no_unknown_keys(one_cfg, ARGUMENT_LEGAL_KEYS, path, &
-           iface_name, 'argument ' // name, _RC)
-
-      kind_text = 'field'
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='kind', _RC)
-      if (is_defined) then
-         kind_text = ESMF_HConfigAsString(one_cfg, keyString='kind', _RC)
-      end if
-      call parse_argument_kind(kind_text, expected_kind, kind_legal)
-      if (.not. kind_legal) then
-         msg = trim(path) // ': interface ' // iface_name // &
-              ': argument ' // name // ': unknown kind ' // kind_text // &
-              '; legal kinds: ' // KIND_LEGAL_VALUES
-         _FAIL(msg)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='dims', _RC)
-      if (is_defined) then
-         dims = ESMF_HConfigAsString(one_cfg, keyString='dims', _RC)
-         if (.not. is_legal_dims(dims)) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': argument ' // name // ': unknown dims ' // dims // &
-                 '; legal dims: ' // DIMS_LEGAL_VALUES
-            _FAIL(msg)
-         end if
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='optional', _RC)
-      if (is_defined) then
-         allocate(optional_value)
-         optional_value = ESMF_HConfigAsLogical(one_cfg, &
-              keyString='optional', _RC)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='extensive', _RC)
-      if (is_defined) then
-         allocate(extensive_value)
-         extensive_value = ESMF_HConfigAsLogical(one_cfg, &
-              keyString='extensive', _RC)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='weight_for', &
-           _RC)
-      if (is_defined) then
-         weight_for = ESMF_HConfigAsString(one_cfg, keyString='weight_for', &
-              _RC)
-      end if
-
-      ! Interface units: is always scalar; a leading '$' names a placeholder.
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='units', _RC)
-      if (is_defined) then
-         units = ESMF_HConfigAsString(one_cfg, keyString='units', _RC)
-      end if
-
-      call iface%declare_argument(name, expected_kind, dims=dims, &
-           optional=optional_value, extensive=extensive_value, &
-           weight_for=weight_for, units=units, rc=status)
-      if (status /= 0) then
-         msg = trim(path) // ': interface ' // iface_name // &
-              ': could not declare argument ' // name
-         _FAIL(msg)
-      end if
-
-      _RETURN(_SUCCESS)
-   end subroutine declare_one_argument
-
-   subroutine parse_argument_kind(kind_text, expected_kind, legal)
-      character(*), intent(in) :: kind_text
-      type(MAPL_StateItem_Flag), intent(out) :: expected_kind
-      logical, intent(out) :: legal
-
-      legal = .true.
-      select case (trim(kind_text))
-      case ('field')
-         expected_kind = MAPL_STATEITEM_FIELD
-      case ('bundle')
-         expected_kind = MAPL_STATEITEM_FIELDBUNDLE
-      case ('state')
-         expected_kind = MAPL_STATEITEM_STATE
-      case default
-         legal = .false.
-      end select
-   end subroutine parse_argument_kind
-
-   !--------------------------------------------------------------------
-   ! Methods
-   !--------------------------------------------------------------------
-
-   subroutine load_methods(entry_cfg, iface, path, iface_name, rc)
-      type(ESMF_HConfig), intent(in) :: entry_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfig) :: methods_cfg, method_cfg
-      type(ESMF_HConfigIter) :: iter, b, e
-      character(:), allocatable :: method_name, msg
-      integer :: status, n
-
-      call require_key(entry_cfg, 'methods', path, iface_name, _RC)
-
-      methods_cfg = ESMF_HConfigCreateAt(entry_cfg, keyString='methods', _RC)
-      n = ESMF_HConfigGetSize(methods_cfg, _RC)
-      if (n < 1) then
-         msg = trim(path) // ': interface ' // iface_name // &
-              ': methods must declare at least one method'
-         _FAIL(msg)
-      end if
-
-      b = ESMF_HConfigIterBegin(methods_cfg, _RC)
-      e = ESMF_HConfigIterEnd(methods_cfg, _RC)
-      iter = b
-      do while (ESMF_HConfigIterLoop(iter, b, e, rc=status))
-         _VERIFY(status)
-         method_name = ESMF_HConfigAsStringMapKey(iter, _RC)
-         method_cfg = ESMF_HConfigCreateAtMapVal(iter, _RC)
-
-         call iface%declare_method(method_name, rc=status)
-         if (status /= 0) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': could not declare method ' // method_name
-            _FAIL(msg)
-         end if
-
-         call load_method_arguments(method_cfg, iface, path, iface_name, &
-              method_name, _RC)
-
-         call ESMF_HConfigDestroy(method_cfg, _RC)
-      end do
-
-      call ESMF_HConfigDestroy(methods_cfg, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine load_methods
-
-   subroutine load_method_arguments(method_cfg, iface, path, iface_name, &
-        method_name, rc)
-      type(ESMF_HConfig), intent(in) :: method_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name, method_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfigIter) :: iter, b, e
-      type(ESMF_HConfig) :: val_cfg
-      type(AccessSpec) :: access
-      type(CallbackArgumentOptions) :: options
-      character(:), allocatable :: arg_name, access_text, put_flavour_text, msg
-      logical :: is_scalar, access_legal, has_options, has_put_flavour
-      integer :: status
-
-      b = ESMF_HConfigIterBegin(method_cfg, _RC)
-      e = ESMF_HConfigIterEnd(method_cfg, _RC)
-      iter = b
-      do while (ESMF_HConfigIterLoop(iter, b, e, rc=status))
-         _VERIFY(status)
-         arg_name = ESMF_HConfigAsStringMapKey(iter, _RC)
-         val_cfg = ESMF_HConfigCreateAtMapVal(iter, _RC)
-         is_scalar = ESMF_HConfigIsScalar(val_cfg, _RC)
-         has_options = .false.
-
-         if (is_scalar) then
-            access_text = ESMF_HConfigAsString(val_cfg, _RC)
-         else
-            call check_no_unknown_keys(val_cfg, METHOD_ARG_LEGAL_KEYS, &
-                 path, iface_name, &
-                 'method ' // method_name // ' argument ' // arg_name, &
-                 _RC)
-
-            call require_key(val_cfg, 'access', path, iface_name, &
-                 context='method ' // method_name // ' argument ' // &
-                 arg_name, _RC)
-            access_text = ESMF_HConfigAsString(val_cfg, keyString='access', &
-                 _RC)
-
-            has_put_flavour = ESMF_HConfigIsDefined(val_cfg, &
-                 keyString='put_flavour', _RC)
-            if (has_put_flavour) then
-               put_flavour_text = ESMF_HConfigAsString(val_cfg, &
-                    keyString='put_flavour', _RC)
-               call options%set_option('put_flavour', put_flavour_text, &
-                    rc=status)
-               if (status /= 0) then
-                  msg = trim(path) // ': interface ' // iface_name // &
-                       ': method ' // method_name // ': argument ' // &
-                       arg_name // ': could not set put_flavour ' // &
-                       put_flavour_text
-                  _FAIL(msg)
-               end if
-               has_options = .true.
-            end if
-         end if
-
-         call parse_access(access_text, access, access_legal)
-         if (.not. access_legal) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': method ' // method_name // ': argument ' // arg_name // &
-                 ': unknown access ' // access_text // &
-                 '; legal access modes: ' // ACCESS_LEGAL_VALUES
-            _FAIL(msg)
-         end if
-
-         if (has_options) then
-            call iface%set_method_argument_access(method_name, arg_name, &
-                 access, options=options, rc=status)
-         else
-            call iface%set_method_argument_access(method_name, arg_name, &
-                 access, rc=status)
-         end if
-         if (status /= 0) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': method ' // method_name // &
-                 ': could not set access for argument ' // arg_name
-            _FAIL(msg)
-         end if
-
-         call ESMF_HConfigDestroy(val_cfg, _RC)
-      end do
-
-      _RETURN(_SUCCESS)
-   end subroutine load_method_arguments
-
-   subroutine parse_access(text, access, legal)
-      character(*), intent(in) :: text
-      type(AccessSpec), intent(out) :: access
-      logical, intent(out) :: legal
-
-      legal = .true.
-      select case (trim(text))
-      case ('in')
-         access = MAPL_ACCESS_IN
-      case ('out')
-         access = MAPL_ACCESS_OUT
-      case ('inout')
-         access = MAPL_ACCESS_INOUT
-      case default
-         legal = .false.
-      end select
-   end subroutine parse_access
-
-   !--------------------------------------------------------------------
-   ! Attributes
-   !--------------------------------------------------------------------
-
-   subroutine load_attributes(entry_cfg, iface, path, iface_name, rc)
-      type(ESMF_HConfig), intent(in) :: entry_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfig) :: attrs_cfg, one_cfg
-      type(ESMF_HConfigIter) :: iter, b, e
-      character(:), allocatable :: name
-      logical :: has_attributes
-      integer :: status
-
-      has_attributes = ESMF_HConfigIsDefined(entry_cfg, &
-           keyString='attributes', _RC)
-      _RETURN_UNLESS(has_attributes)
-
-      attrs_cfg = ESMF_HConfigCreateAt(entry_cfg, keyString='attributes', _RC)
-
-      b = ESMF_HConfigIterBegin(attrs_cfg, _RC)
-      e = ESMF_HConfigIterEnd(attrs_cfg, _RC)
-      iter = b
-      do while (ESMF_HConfigIterLoop(iter, b, e, rc=status))
-         _VERIFY(status)
-         name = ESMF_HConfigAsStringMapKey(iter, _RC)
-         one_cfg = ESMF_HConfigCreateAtMapVal(iter, _RC)
-
-         call declare_one_attribute(one_cfg, iface, path, iface_name, name, &
-              _RC)
-
-         call ESMF_HConfigDestroy(one_cfg, _RC)
-      end do
-
-      call ESMF_HConfigDestroy(attrs_cfg, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine load_attributes
-
    ! type (integer|real|logical|string, optionally "list of <type>") and
    ! legal is .false. for anything else.
    subroutine parse_value_type(type_text, value_type, is_list, legal)
@@ -816,364 +483,5 @@ contains
          legal = .false.
       end select
    end subroutine parse_value_type
-
-   subroutine declare_one_attribute(one_cfg, iface, path, iface_name, name, &
-        rc)
-      type(ESMF_HConfig), intent(in) :: one_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name, name
-      integer, optional, intent(out) :: rc
-
-      type(CallbackValueType) :: value_type
-      type(CallbackAttributeScope), allocatable :: scope
-      character(:), allocatable :: type_text, scope_text, host_argument, msg
-      logical :: is_list, type_legal, is_defined
-      logical, allocatable :: required
-      integer :: status
-
-      integer(INT64), allocatable :: default_i, default_i_list(:), &
-           allowed_i(:)
-      real(REAL64), allocatable :: default_r, default_r_list(:)
-      logical, allocatable :: default_l, default_l_list(:)
-      character(:), allocatable :: default_s
-      character(ESMF_MAXSTR), allocatable :: default_s_list(:), allowed_s(:)
-
-      call check_no_unknown_keys(one_cfg, ATTRIBUTE_LEGAL_KEYS, path, &
-           iface_name, 'attribute ' // name, _RC)
-
-      call require_key(one_cfg, 'type', path, iface_name, &
-           context='attribute ' // name, _RC)
-      type_text = ESMF_HConfigAsString(one_cfg, keyString='type', _RC)
-      call parse_value_type(type_text, value_type, is_list, type_legal)
-      if (.not. type_legal) then
-         msg = trim(path) // ': interface ' // iface_name // &
-              ': attribute ' // name // ': unknown type ' // type_text // &
-              '; legal types: ' // VALUE_TYPE_LEGAL_VALUES
-         _FAIL(msg)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='scope', _RC)
-      if (is_defined) then
-         scope_text = ESMF_HConfigAsString(one_cfg, keyString='scope', _RC)
-         select case (trim(scope_text))
-         case ('member')
-            allocate(scope, source=CALLBACK_SCOPE_MEMBER)
-         case ('state')
-            allocate(scope, source=CALLBACK_SCOPE_STATE)
-         case default
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': attribute ' // name // ': unknown scope ' // &
-                 scope_text // '; legal scopes: ' // SCOPE_LEGAL_VALUES
-            _FAIL(msg)
-         end select
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='host_argument', &
-           _RC)
-      if (is_defined) then
-         host_argument = ESMF_HConfigAsString(one_cfg, &
-              keyString='host_argument', _RC)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='required', _RC)
-      if (is_defined) then
-         allocate(required)
-         required = ESMF_HConfigAsLogical(one_cfg, keyString='required', &
-              _RC)
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='default', _RC)
-      if (is_defined) then
-         if (is_list) then
-            if (value_type == CALLBACK_VALUE_INTEGER) then
-               default_i_list = ESMF_HConfigAsI8Seq(one_cfg, &
-                    keyString='default', _RC)
-            else if (value_type == CALLBACK_VALUE_REAL) then
-               default_r_list = ESMF_HConfigAsR8Seq(one_cfg, &
-                    keyString='default', _RC)
-            else if (value_type == CALLBACK_VALUE_LOGICAL) then
-               default_l_list = ESMF_HConfigAsLogicalSeq(one_cfg, &
-                    keyString='default', _RC)
-            else
-               default_s_list = ESMF_HConfigAsStringSeq(one_cfg, &
-                    ESMF_MAXSTR, keyString='default', _RC)
-            end if
-         else
-            if (value_type == CALLBACK_VALUE_INTEGER) then
-               allocate(default_i)
-               default_i = ESMF_HConfigAsI8(one_cfg, keyString='default', &
-                    _RC)
-            else if (value_type == CALLBACK_VALUE_REAL) then
-               allocate(default_r)
-               default_r = ESMF_HConfigAsR8(one_cfg, keyString='default', &
-                    _RC)
-            else if (value_type == CALLBACK_VALUE_LOGICAL) then
-               allocate(default_l)
-               default_l = ESMF_HConfigAsLogical(one_cfg, &
-                    keyString='default', _RC)
-            else
-               default_s = ESMF_HConfigAsString(one_cfg, &
-                    keyString='default', _RC)
-            end if
-         end if
-      end if
-
-      is_defined = ESMF_HConfigIsDefined(one_cfg, keyString='allowed', _RC)
-      if (is_defined) then
-         if (value_type == CALLBACK_VALUE_INTEGER) then
-            allowed_i = ESMF_HConfigAsI8Seq(one_cfg, keyString='allowed', &
-                 _RC)
-         else
-            allowed_s = ESMF_HConfigAsStringSeq(one_cfg, ESMF_MAXSTR, &
-                 keyString='allowed', _RC)
-         end if
-      end if
-
-      if (value_type == CALLBACK_VALUE_INTEGER) then
-         if (is_list) then
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default_list=default_i_list, &
-                 allowed_values=allowed_i, rc=status)
-         else
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default=default_i, &
-                 allowed_values=allowed_i, rc=status)
-         end if
-      else if (value_type == CALLBACK_VALUE_REAL) then
-         if (is_list) then
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default_list=default_r_list, &
-                 allowed_values=allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default=default_r, &
-                 allowed_values=allowed_s, rc=status)
-         end if
-      else if (value_type == CALLBACK_VALUE_LOGICAL) then
-         if (is_list) then
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default_list=default_l_list, &
-                 allowed_values=allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default=default_l, &
-                 allowed_values=allowed_s, rc=status)
-         end if
-      else
-         if (is_list) then
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default_list=default_s_list, &
-                 allowed_values=allowed_s, rc=status)
-         else
-            call iface%declare_attribute(name, value_type, is_list=is_list, &
-                 scope=scope, host_argument=host_argument, &
-                 required=required, default=default_s, &
-                 allowed_values=allowed_s, rc=status)
-         end if
-      end if
-      if (status /= 0) then
-         msg = trim(path) // ': interface ' // iface_name // &
-              ': could not declare attribute ' // name
-         _FAIL(msg)
-      end if
-
-      _RETURN(_SUCCESS)
-   end subroutine declare_one_attribute
-
-   !--------------------------------------------------------------------
-   ! Call scalars
-   !--------------------------------------------------------------------
-
-   subroutine load_call_scalars(entry_cfg, iface, path, iface_name, rc)
-      type(ESMF_HConfig), intent(in) :: entry_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfig) :: cs_cfg, one_cfg
-      type(ESMF_HConfigIter) :: iter, b, e
-      type(CallbackValueType) :: value_type
-      type(CallbackCallScalarWriter) :: writer
-      character(:), allocatable :: name, type_text, writer_text, msg
-      logical :: has_call_scalars, is_list, type_legal, writer_legal
-      integer :: status
-
-      has_call_scalars = ESMF_HConfigIsDefined(entry_cfg, &
-           keyString='call_scalars', _RC)
-      _RETURN_UNLESS(has_call_scalars)
-
-      cs_cfg = ESMF_HConfigCreateAt(entry_cfg, keyString='call_scalars', _RC)
-
-      b = ESMF_HConfigIterBegin(cs_cfg, _RC)
-      e = ESMF_HConfigIterEnd(cs_cfg, _RC)
-      iter = b
-      do while (ESMF_HConfigIterLoop(iter, b, e, rc=status))
-         _VERIFY(status)
-         name = ESMF_HConfigAsStringMapKey(iter, _RC)
-         one_cfg = ESMF_HConfigCreateAtMapVal(iter, _RC)
-
-         call check_no_unknown_keys(one_cfg, CALL_SCALAR_LEGAL_KEYS, path, &
-              iface_name, 'call scalar ' // name, _RC)
-
-         call require_key(one_cfg, 'type', path, iface_name, &
-              context='call scalar ' // name, _RC)
-         type_text = ESMF_HConfigAsString(one_cfg, keyString='type', _RC)
-         call parse_value_type(type_text, value_type, is_list, type_legal)
-         if (.not. type_legal .or. is_list) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': call scalar ' // name // ': unsupported type ' // &
-                 type_text // '; legal types: ' // &
-                 CALL_SCALAR_TYPE_LEGAL_VALUES
-            _FAIL(msg)
-         end if
-
-         call require_key(one_cfg, 'written_by', path, iface_name, &
-              context='call scalar ' // name, _RC)
-         writer_text = ESMF_HConfigAsString(one_cfg, keyString='written_by', &
-              _RC)
-         writer_legal = .true.
-         select case (trim(writer_text))
-         case ('invoker')
-            writer = CALLBACK_WRITER_INVOKER
-         case ('handler')
-            writer = CALLBACK_WRITER_HANDLER
-         case default
-            writer_legal = .false.
-         end select
-         if (.not. writer_legal) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': call scalar ' // name // ': unknown written_by ' // &
-                 writer_text // '; legal values: ' // WRITER_LEGAL_VALUES
-            _FAIL(msg)
-         end if
-
-         call iface%declare_call_scalar(name, value_type, writer, &
-              rc=status)
-         if (status /= 0) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': could not declare call scalar ' // name
-            _FAIL(msg)
-         end if
-
-         call ESMF_HConfigDestroy(one_cfg, _RC)
-      end do
-
-      call ESMF_HConfigDestroy(cs_cfg, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine load_call_scalars
-
-   !--------------------------------------------------------------------
-   ! Rules
-   !--------------------------------------------------------------------
-
-   subroutine load_rules(entry_cfg, iface, path, iface_name, rc)
-      type(ESMF_HConfig), intent(in) :: entry_cfg
-      type(CallbackInterface), intent(inout) :: iface
-      character(*), intent(in) :: path, iface_name
-      integer, optional, intent(out) :: rc
-
-      type(ESMF_HConfig) :: rules_cfg, rule_cfg, when_cfg, value_cfg
-      type(ESMF_HConfigIter) :: when_iter, wb, we
-      character(:), allocatable :: attribute_name, value_text, msg
-      character(ESMF_MAXSTR), allocatable :: requires(:)
-      logical :: has_rules, looped
-      integer :: n, i, when_size, status
-
-      has_rules = ESMF_HConfigIsDefined(entry_cfg, keyString='rules', _RC)
-      _RETURN_UNLESS(has_rules)
-
-      rules_cfg = ESMF_HConfigCreateAt(entry_cfg, keyString='rules', _RC)
-      n = ESMF_HConfigGetSize(rules_cfg, _RC)
-
-      do i = 1, n
-         rule_cfg = ESMF_HConfigCreateAt(rules_cfg, index=i, _RC)
-
-         call check_no_unknown_keys(rule_cfg, RULE_LEGAL_KEYS, path, &
-              iface_name, 'rule', _RC)
-
-         call require_key(rule_cfg, 'when', path, iface_name, &
-              context='rule', _RC)
-         when_cfg = ESMF_HConfigCreateAt(rule_cfg, keyString='when', _RC)
-         when_size = ESMF_HConfigGetSize(when_cfg, _RC)
-         if (when_size /= 1) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': rule: when must have exactly one entry'
-            _FAIL(msg)
-         end if
-
-         ! when_size == 1 above already guarantees the loop below finds
-         ! exactly one entry; its status is still checked.
-         wb = ESMF_HConfigIterBegin(when_cfg, _RC)
-         we = ESMF_HConfigIterEnd(when_cfg, _RC)
-         when_iter = wb
-         looped = ESMF_HConfigIterLoop(when_iter, wb, we, rc=status)
-         _VERIFY(status)
-         attribute_name = ESMF_HConfigAsStringMapKey(when_iter, _RC)
-         value_cfg = ESMF_HConfigCreateAtMapVal(when_iter, _RC)
-         value_text = normalize_rule_value(value_cfg, _RC)
-         call ESMF_HConfigDestroy(value_cfg, _RC)
-         call ESMF_HConfigDestroy(when_cfg, _RC)
-
-         call require_key(rule_cfg, 'requires', path, iface_name, &
-              context='rule', _RC)
-         requires = ESMF_HConfigAsStringSeq(rule_cfg, ESMF_MAXSTR, &
-              keyString='requires', _RC)
-
-         call iface%declare_rule(attribute_name, value_text, requires, &
-              rc=status)
-         if (status /= 0) then
-            msg = trim(path) // ': interface ' // iface_name // &
-                 ': could not declare rule on ' // attribute_name
-            _FAIL(msg)
-         end if
-
-         call ESMF_HConfigDestroy(rule_cfg, _RC)
-      end do
-
-      call ESMF_HConfigDestroy(rules_cfg, _RC)
-
-      _RETURN(_SUCCESS)
-   end subroutine load_rules
-
-   ! The rule trigger value as the YAML source text, unchanged, except
-   ! logical, which is normalized to the literal lowercase true/false
-   ! declare_rule expects (the HConfig bool tag can come from
-   ! yes/no/True/on/... spellings). A canonical textual form for
-   ! numeric comparison at rule-matching time (not yet built) is left
-   ! for whoever builds that; it is not decided here.
-   function normalize_rule_value(value_cfg, rc) result(text)
-      type(ESMF_HConfig), intent(in) :: value_cfg
-      integer, optional, intent(out) :: rc
-      character(:), allocatable :: text
-
-      character(:), allocatable :: tag
-      logical :: as_logical
-      integer :: status
-
-      text = ''
-      tag = ESMF_HConfigGetTag(value_cfg, _RC)
-
-      select case (tag)
-      case (TAG_BOOL)
-         as_logical = ESMF_HConfigAsLogical(value_cfg, _RC)
-         if (as_logical) then
-            text = 'true'
-         else
-            text = 'false'
-         end if
-      case default
-         text = ESMF_HConfigAsString(value_cfg, _RC)
-      end select
-
-      _RETURN(_SUCCESS)
-   end function normalize_rule_value
 
 end module mapl_CallbackRegistrationLoader_mod

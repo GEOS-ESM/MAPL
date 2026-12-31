@@ -32,6 +32,10 @@ module Test_ExtensionResolution
    use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
         BUILD_TRANSFORM_OK
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap
+   use mapl_StateItemCharacteristic_mod, only: AuxiliaryInputRequest
+   use mapl_AuxiliaryInputResolver_mod, only: AuxiliaryInputResolver
+   use mapl_StateItemMemberMap_mod, only: StateItemMemberMap
+   use mapl_GraphExport_mod, only: export_graph_dot, export_graph_json
    use mapl_StateItemCharacteristicKind_mod, only: StateItemCharacteristicKind, PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
         VERTICAL_GRID_CHARACTERISTIC_KIND, MOCK_CHARACTERISTIC_KIND, operator(==)
    use mapl_PhysicalUnitsCharacteristic_mod, only: PhysicalUnitsCharacteristic
@@ -133,6 +137,31 @@ module Test_ExtensionResolution
       module procedure new_FakeCharacteristicB
    end interface FakeCharacteristicB
 
+   ! A step that also reads DYN's PLE in hPa on port source_coordinate.
+   type, extends(FakeCharacteristic) :: FakeAuxCharacteristic
+   contains
+      procedure :: build_transform => fake_aux_build_transform
+      procedure :: build_return_transform => fake_aux_build_return_transform
+      procedure :: auxiliary_input_requests => fake_aux_requests
+   end type FakeAuxCharacteristic
+
+   interface FakeAuxCharacteristic
+      module procedure new_FakeAuxCharacteristic
+   end interface FakeAuxCharacteristic
+
+   ! Answers every request with `answer`, or with `reason` when set.
+   type, extends(AuxiliaryInputResolver) :: FakeResolver
+      type(NodeId) :: answer
+      character(:), allocatable :: reason
+      integer :: num_calls = 0
+      character(:), allocatable :: last_request
+   contains
+      procedure :: resolve => fake_resolve
+   end type FakeResolver
+
+   character(*), parameter :: AUX_REQUEST_TEXT = &
+        'port source_coordinate <- DYN/PLE {units=hPa}'
+
 contains
 
    function new_FakeCharacteristic(value, covers_units, omits_own_kind) &
@@ -157,6 +186,82 @@ contains
       characteristic%value = value
       call characteristic%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
    end function new_FakeCharacteristicB
+
+   function new_FakeAuxCharacteristic(value) result(characteristic)
+      character(*), intent(in) :: value
+      type(FakeAuxCharacteristic) :: characteristic
+
+      characteristic%value = value
+      call characteristic%set_status(CHARACTERISTIC_STATUS_SPECIFIED)
+   end function new_FakeAuxCharacteristic
+
+   subroutine fake_aux_build_transform(this, goal, transformer, outcome, rc)
+      class(FakeAuxCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
+      integer, optional, intent(out) :: rc
+
+      ! Allocated by type, not copied from a local: ifx Release crashes
+      ! copying a default-initialized local that is never assigned.
+      allocate(FakeCompute :: transformer)
+      call transformer%declare_input_port('source_field')
+      call transformer%declare_input_port('source_coordinate', required=.true.)
+      call transformer%declare_output_port('destination_field')
+      outcome = BUILD_TRANSFORM_OK
+      if (present(rc)) rc = 0
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
+   end subroutine fake_aux_build_transform
+
+   ! The return step reads only the two ordinary ports.
+   subroutine fake_aux_build_return_transform(this, goal, tip, transformer, &
+        outcome, rc)
+      class(FakeAuxCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
+      integer, optional, intent(out) :: rc
+
+      call fake_build_transform(this, goal, transformer, outcome, rc)
+      _UNUSED_DUMMY(tip)
+   end subroutine fake_aux_build_return_transform
+
+   subroutine fake_aux_requests(this, goal, tip, requests, rc)
+      class(FakeAuxCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      type(AuxiliaryInputRequest), allocatable, intent(out) :: requests(:)
+      integer, optional, intent(out) :: rc
+
+      type(StateItemCharacteristicMap) :: coordinate_goal
+
+      call coordinate_goal%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('hPa'))
+      allocate(requests(1))
+      call requests(1)%initialize('source_coordinate', 'DYN', 'PLE', &
+           coordinate_goal)
+      if (present(rc)) rc = 0
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
+      _UNUSED_DUMMY(tip)
+   end subroutine fake_aux_requests
+
+   subroutine fake_resolve(this, request, node_id, reason, rc)
+      class(FakeResolver), intent(inout) :: this
+      type(AuxiliaryInputRequest), intent(in) :: request
+      type(NodeId), intent(out) :: node_id
+      character(:), allocatable, intent(out) :: reason
+      integer, optional, intent(out) :: rc
+
+      this%num_calls = this%num_calls + 1
+      this%last_request = request%to_string()
+      node_id = this%answer
+      reason = ''
+      if (allocated(this%reason)) reason = this%reason
+      if (present(rc)) rc = 0
+   end subroutine fake_resolve
 
    function fake_b_get_kind() result(kind)
       type(StateItemCharacteristicKind) :: kind
@@ -226,11 +331,7 @@ contains
       type(BuildTransformOutcome), intent(out) :: outcome
       integer, optional, intent(out) :: rc
 
-      type(FakeCompute) :: strategy
-
-      ! kludge      
-      strategy%placeholder = 2
-      allocate(transformer, source=strategy)
+      allocate(FakeCompute :: transformer)
       call transformer%declare_input_port('source_field')
       call transformer%declare_output_port('destination_field')
       outcome = BUILD_TRANSFORM_OK
@@ -2277,6 +2378,331 @@ contains
            unsupported, rc=status, target_node_id=target_id)
       @assertTrue(status /= 0)
    end subroutine test_chain_with_target_needs_a_step
+
+   ! -- auxiliary inputs ---------------------------------------------------
+
+   @test
+   subroutine test_auxiliary_input_bound_with_edge()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id, coordinate_id, transform_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(FakeResolver) :: resolver
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
+      type(NodeId), pointer :: bound
+      integer :: status
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call add_plain_item(graph, coordinate_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      resolver%answer = coordinate_id
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, resolver=resolver, rc=status)
+
+      @assertEqual(0, status)
+      @assertEqual('', unsupported)
+      @assertEqual(1, size(intermediate_ids))
+      @assertEqual(1, resolver%num_calls)
+      @assertEqual(AUX_REQUEST_TEXT, resolver%last_request)
+
+      net => graph%get_network(net_id)
+      preds = net%get_predecessors(final_id)
+      @assertEqual(1, preds%size())
+      iter = preds%ftn_begin()
+      call iter%next()
+      transform_id = iter%of()
+      preds = net%get_predecessors(transform_id)
+      @assertEqual(2, preds%size())
+      @assertTrue(preds%count(export_id) == 1)
+      @assertTrue(preds%count(coordinate_id) == 1)
+
+      bound => graph%get_port_binding(net_id, transform_id, &
+           'source_coordinate')
+      @assertTrue(associated(bound))
+      @assertTrue(bound == coordinate_id)
+      bound => graph%get_port_binding(net_id, transform_id, 'source_field')
+      @assertTrue(associated(bound))
+      @assertTrue(bound == export_id)
+   end subroutine test_auxiliary_input_bound_with_edge
+
+   @test
+   subroutine test_unresolved_auxiliary_input_is_unsupported()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(FakeResolver) :: resolver
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet) :: ids, succs
+      integer :: status, num_nodes
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      resolver%reason = 'DYN has no export PLE'
+      ids = graph%get_node_ids()
+      num_nodes = int(ids%size())
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, resolver=resolver, rc=status)
+
+      @assertEqual(0, status)
+      @assertTrue(index(unsupported, AUX_REQUEST_TEXT) > 0)
+      @assertTrue(index(unsupported, 'DYN has no export PLE') > 0)
+      @assertEqual(0, size(intermediate_ids))
+      ids = graph%get_node_ids()
+      @assertEqual(num_nodes, int(ids%size()))
+      net => graph%get_network(net_id)
+      succs = net%get_successors(export_id)
+      @assertEqual(0, succs%size())
+   end subroutine test_unresolved_auxiliary_input_is_unsupported
+
+   ! The chain freezes, and both exports list the auxiliary edge with its port.
+   @test
+   subroutine test_auxiliary_edge_freezes_and_is_exported()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id, coordinate_id, transform_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported, text, expected
+      type(FakeResolver) :: resolver
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
+      integer :: status
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call add_plain_item(graph, coordinate_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      resolver%answer = coordinate_id
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, resolver=resolver, rc=status)
+      @assertEqual(0, status)
+      @assertEqual('', unsupported)
+      net => graph%get_network(net_id)
+      preds = net%get_predecessors(final_id)
+      iter = preds%ftn_begin()
+      call iter%next()
+      transform_id = iter%of()
+
+      text = export_graph_json(graph, rc=status)
+      @assertEqual(0, status)
+      expected = '{"source": "' // coordinate_id%to_string() // &
+           '", "target": "' // transform_id%to_string() // &
+           '", "network": "' // net_id%to_string() // &
+           '", "port": "source_coordinate"}'
+      @assertTrue(index(text, expected) > 0)
+
+      text = export_graph_dot(graph, rc=status)
+      @assertEqual(0, status)
+      expected = '"' // coordinate_id%to_string() // '" -> "' // &
+           transform_id%to_string() // '" [network="' // &
+           net_id%to_string() // '", label="source_coordinate"];'
+      @assertTrue(index(text, expected) > 0)
+
+      call graph%freeze_forward_network(rc=status)
+      @assertEqual(0, status)
+   end subroutine test_auxiliary_edge_freezes_and_is_exported
+
+   ! A step whose build_transform fails adds no node.
+   @test
+   subroutine test_failed_build_transform_adds_no_node()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(NodeIdSet) :: ids
+      integer :: status, num_nodes
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call export_map%insert(VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+           VerticalStaggerCharacteristic(VERTICAL_STAGGER_CENTER))
+      call import_map%insert(VERTICAL_STAGGER_CHARACTERISTIC_KIND, &
+           VerticalStaggerCharacteristic(VERTICAL_STAGGER_EDGE))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      @assertEqual(1, size(mismatched))
+      ids = graph%get_node_ids()
+      num_nodes = int(ids%size())
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
+
+      @assertEqual(0, status)
+      @assertEqual('VERTICAL_STAGGER', unsupported)
+      @assertEqual(0, size(intermediate_ids))
+      ids = graph%get_node_ids()
+      @assertEqual(num_nodes, int(ids%size()))
+   end subroutine test_failed_build_transform_adds_no_node
+
+   ! A put-leg step never asks for auxiliary inputs, even from a
+   ! characteristic whose forward step would.
+   @test
+   subroutine test_put_leg_asks_for_no_auxiliary_inputs()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id, coordinate_id, transform_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(FakeResolver) :: resolver
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
+      integer :: status
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call add_plain_item(graph, coordinate_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      resolver%answer = coordinate_id
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, put_leg=.true., resolver=resolver, rc=status)
+
+      @assertEqual(0, status)
+      @assertEqual('', unsupported)
+      @assertEqual(0, resolver%num_calls)
+      net => graph%get_network(net_id)
+      preds = net%get_predecessors(final_id)
+      @assertEqual(1, preds%size())
+      iter = preds%ftn_begin()
+      call iter%next()
+      transform_id = iter%of()
+      preds = net%get_predecessors(transform_id)
+      @assertEqual(1, preds%size())
+      @assertTrue(preds%count(export_id) == 1)
+   end subroutine test_put_leg_asks_for_no_auxiliary_inputs
+
+   ! A request with nobody to resolve it cannot be met.
+   @test
+   subroutine test_auxiliary_input_without_resolver_is_unsupported()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(NodeIdSet) :: ids
+      integer :: status, num_nodes
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, &
+           FakeAuxCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      ids = graph%get_node_ids()
+      num_nodes = int(ids%size())
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, rc=status)
+
+      @assertEqual(0, status)
+      @assertTrue(index(unsupported, AUX_REQUEST_TEXT) > 0)
+      @assertTrue(index(unsupported, 'no resolver') > 0)
+      ids = graph%get_node_ids()
+      @assertEqual(num_nodes, int(ids%size()))
+   end subroutine test_auxiliary_input_without_resolver_is_unsupported
+
+   ! A step that asks for nothing never calls the resolver and keeps its
+   ! two ports and edges.
+   @test
+   subroutine test_step_without_auxiliary_inputs_is_unchanged()
+      type(ComponentGraph), target :: graph
+      type(DependencyNetworkId) :: net_id
+      type(NodeId) :: export_id, transform_id
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      type(NodeId) :: final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      character(:), allocatable :: unsupported
+      type(FakeResolver) :: resolver
+      type(DependencyNetwork), pointer :: net
+      type(NodeIdSet), target :: preds
+      type(NodeIdSetIterator) :: iter
+      type(StateItemMemberMap) :: bindings
+      integer :: status
+
+      graph = ComponentGraph()
+      net_id = graph%get_forward_network_id()
+      call add_plain_item(graph, export_id)
+      call export_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('a'))
+      call import_map%insert(MOCK_CHARACTERISTIC_KIND, FakeCharacteristic('b'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+
+      call find_or_build_extension_chain(graph, net_id, export_id, &
+           export_map, import_map, mismatched, final_id, intermediate_ids, &
+           unsupported, resolver=resolver, rc=status)
+
+      @assertEqual(0, status)
+      @assertEqual('', unsupported)
+      @assertEqual(0, resolver%num_calls)
+      net => graph%get_network(net_id)
+      preds = net%get_predecessors(final_id)
+      @assertEqual(1, preds%size())
+      iter = preds%ftn_begin()
+      call iter%next()
+      transform_id = iter%of()
+      preds = net%get_predecessors(transform_id)
+      @assertEqual(1, preds%size())
+      @assertTrue(preds%count(export_id) == 1)
+      bindings = graph%get_port_bindings(net_id, transform_id)
+      @assertEqual(2, int(bindings%size()))
+   end subroutine test_step_without_auxiliary_inputs_is_unchanged
 
    subroutine add_plain_item(graph, id)
       type(ComponentGraph), intent(inout) :: graph

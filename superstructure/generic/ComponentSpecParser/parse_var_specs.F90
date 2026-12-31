@@ -240,7 +240,9 @@ contains
 
             dependencies = to_dependencies(attributes, _RC)
 
-             geometry_spec = parse_geometry_spec(attributes, registry, component_name//"::"//short_name, _RC)
+             geometry_spec = parse_geometry_spec(attributes, registry, &
+                  component_name//"::"//short_name, &
+                  declaring_component=component_name, _RC)
              geom_id = geometry_spec%geom_id
              if (allocated(geometry_spec%geom_spec)) then
                 geom_mgr => mapl_get_geom_manager()
@@ -473,7 +475,8 @@ contains
             if (has_member_vertical_grid) then
                member_vertical_grid_cfg = ESMF_HConfigCreateAt(member_cfg, &
                     keyString=COMPONENT_VERTICAL_GRID_SECTION, _RC)
-               call parse_vertical_grid(member_vertical_grid_cfg, registry, member_vertical_grid, _RC)
+               call parse_vertical_grid(member_vertical_grid_cfg, registry, &
+                    component_name, member_vertical_grid, _RC)
                call ESMF_HConfigDestroy(member_vertical_grid_cfg, _RC)
             end if
 

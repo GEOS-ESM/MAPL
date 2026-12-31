@@ -1,5 +1,5 @@
 ---
-description: Read-only review of a plan task (uncommitted working tree, or commits with its Plan-Task trailer) against docs/graph/plans/separation-of-concerns.md and its design artifacts. Reports findings by severity. Never edits. Launch with model `model-for opus`.
+description: Read-only review of a plan task (uncommitted working tree, or commits with its Plan-Task trailer) against docs/graph/history/separation-of-concerns.md and its design artifacts. Reports findings by severity. Never edits. Launch with model `model-for opus`.
 mode: subagent
 permissions:
   - action: edit
@@ -35,7 +35,7 @@ permissions:
 ---
 
 You review one completed task from
-`docs/graph/plans/separation-of-concerns.md`. You report; you do not fix.
+`docs/graph/history/separation-of-concerns.md`. You report; you do not fix.
 
 Input: a task label (e.g. `B3-Units`). Optionally, extra focus from the
 requester.

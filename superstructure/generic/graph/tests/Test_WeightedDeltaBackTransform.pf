@@ -111,8 +111,7 @@ contains
       call ports%insert(port, item)
    end subroutine bind
 
-   ! Runs the transform once with the owner field bound to both owner
-   ! ports, so it is updated in place, and returns the owner change.
+   ! The owner field is bound to both owner_in and owner_out: updated in place.
    function run_delta_back(transform, d_odd, d_even, m_t, m_o) result(delta)
       type(WeightedDeltaBackTransform), intent(inout) :: transform
       real(R8), intent(in) :: d_odd, d_even
@@ -133,8 +132,8 @@ contains
 
       call bind(inputs, 'value', f_value)
       call bind(inputs, 'snapshot', f_snapshot)
-      call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(inputs, 'owner_in', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
       if (present(m_t)) call bind(inputs, 'weight_invoker', make_field(geom_t, m_t(1), m_t(2)))
       if (present(m_o)) call bind(inputs, 'weight_owner', make_field(geom_o, m_o, m_o))
 
@@ -153,8 +152,10 @@ contains
       @assertTrue(transform%is_input_port('snapshot'))
       @assertTrue(transform%is_input_port('weight_invoker'))
       @assertTrue(transform%is_input_port('weight_owner'))
-      @assertTrue(transform%is_input_port('owner'))
-      @assertTrue(transform%is_output_port('owner'))
+      @assertTrue(transform%is_input_port('owner_in'))
+      @assertFalse(transform%is_input_port('owner_out'))
+      @assertTrue(transform%is_output_port('owner_out'))
+      @assertFalse(transform%is_output_port('owner_in'))
       @assertFalse(transform%is_output_port('value'))
       ports = transform%get_input_ports()
       @assertEqual(5, ports%size())
@@ -162,7 +163,7 @@ contains
       transform = WeightedDeltaBackTransform(weighted=.false.)
       @assertTrue(transform%is_input_port('value'))
       @assertTrue(transform%is_input_port('snapshot'))
-      @assertTrue(transform%is_input_port('owner'))
+      @assertTrue(transform%is_input_port('owner_in'))
       @assertFalse(transform%is_input_port('weight_invoker'))
       @assertFalse(transform%is_input_port('weight_owner'))
       ports = transform%get_input_ports()
@@ -229,8 +230,8 @@ contains
       call bind(inputs, 'snapshot', make_field(geom_t, C0, C0, typekind=ESMF_TYPEKIND_R4))
       call bind(inputs, 'weight_invoker', make_field(geom_t, 10.0_R8, 30.0_R8, typekind=ESMF_TYPEKIND_R4))
       call bind(inputs, 'weight_owner', make_field(geom_o, 20.0_R8, 20.0_R8, typekind=ESMF_TYPEKIND_R4))
-      call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(inputs, 'owner_in', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
 
       transform = WeightedDeltaBackTransform(weighted=.true.)
       call transform%compute(inputs, outputs, status)
@@ -259,8 +260,8 @@ contains
       call bind(inputs, 'snapshot', make_field(geom_t, C0, C0))
       call bind(inputs, 'weight_invoker', make_field(geom_t, 10.0_R8, 30.0_R8))
       call bind(inputs, 'weight_owner', make_field(geom_o, 20.0_R8, 20.0_R8, typekind=ESMF_TYPEKIND_R4))
-      call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(inputs, 'owner_in', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
 
       transform = WeightedDeltaBackTransform(weighted=.true.)
       call transform%compute(inputs, outputs, status)
@@ -284,8 +285,8 @@ contains
       call bind(inputs, 'snapshot', make_field(geom, C0, C0))
       call bind(inputs, 'weight_invoker', make_field(geom, 10.0_R8, 30.0_R8))
       call bind(inputs, 'weight_owner', make_field(geom, 20.0_R8, 15.0_R8))
-      call bind(inputs, 'owner', f_owner_in)
-      call bind(outputs, 'owner', f_owner_out)
+      call bind(inputs, 'owner_in', f_owner_in)
+      call bind(outputs, 'owner_out', f_owner_out)
 
       transform = WeightedDeltaBackTransform(weighted=.true.)
       call transform%compute(inputs, outputs, status)
@@ -314,8 +315,8 @@ contains
       call bind(inputs, 'snapshot', make_field(geom_t, C0, C0))
       call bind(inputs, 'weight_invoker', make_field(geom_t, 1.0_R8, 1.0_R8))
       call bind(inputs, 'weight_owner', make_field(geom_t, 1.0_R8, 1.0_R8))
-      call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(inputs, 'owner_in', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
 
       transform = WeightedDeltaBackTransform(weighted=.true.)
       call transform%compute(inputs, outputs, status)
@@ -335,8 +336,8 @@ contains
       f_owner = make_field(geom_o, X0, X0)
       call bind(inputs, 'value', make_field(geom_t, C0, C0))
       call bind(inputs, 'snapshot', make_field(geom_t, C0, C0))
-      call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(inputs, 'owner_in', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
 
       transform = WeightedDeltaBackTransform(weighted=.true.)
       call transform%compute(inputs, outputs, status)

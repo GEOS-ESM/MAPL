@@ -23,10 +23,12 @@ module Test_CallbackRegistrationLoader
    use mapl_CallbackMethodSpecMap_mod, only: CallbackMethodSpecMap
    use mapl_CallbackAttributeSpec_mod, only: CallbackAttributeSpec
    use mapl_CallbackAttributeSpec_mod, only: CALLBACK_SCOPE_STATE
+   use mapl_CallbackAttributeSpec_mod, only: CALLBACK_SCOPE_MEMBER
    use mapl_CallbackAttributeSpec_mod, only: operator(==)
    use mapl_CallbackAttributeSpecMap_mod, only: CallbackAttributeSpecMap
    use mapl_CallbackValueType_mod, only: CALLBACK_VALUE_STRING, &
-        CALLBACK_VALUE_REAL, operator(==)
+        CALLBACK_VALUE_REAL, CALLBACK_VALUE_INTEGER, &
+        CALLBACK_VALUE_LOGICAL, operator(==)
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELD, operator(==)
    use mapl_AccessSpec_mod, only: MAPL_ACCESS_IN, MAPL_ACCESS_OUT, operator(==)
    use mapl_AccessSpecMap_mod, only: AccessSpecMap
@@ -57,6 +59,40 @@ contains
       open(newunit=unit, file=filename, form='formatted', status='old')
       close(unit, status='delete')
    end subroutine delete_file
+
+   function toy_with_attributes(attributes_text) result(content)
+      character(*), intent(in) :: attributes_text
+      character(len=:), allocatable :: content
+
+      character(len=*), parameter :: NL = new_line('a')
+
+      content = &
+           'toy:' // NL // &
+           '  version: 1' // NL // &
+           '  summary: toy callback interface' // NL // &
+           '  arguments:' // NL // &
+           '    quantity:' // NL // &
+           '      kind: field' // NL // &
+           '      dims: xyz' // NL // &
+           '  methods:' // NL // &
+           '    get:' // NL // &
+           '      quantity: out' // NL // &
+           '  attributes:' // NL // &
+           attributes_text
+   end function toy_with_attributes
+
+   subroutine load_toy_attributes(filename, attributes_text, status)
+      character(*), intent(in) :: filename
+      character(*), intent(in) :: attributes_text
+      integer, intent(out) :: status
+
+      logical :: found
+
+      call reset_callback_registry_for_testing()
+      call write_file(filename, toy_with_attributes(attributes_text))
+      call load_callback_registration_file(filename, found, rc=status)
+      call delete_file(filename)
+   end subroutine load_toy_attributes
 
    @test
    subroutine test_toy_scaling_loads()
@@ -1235,5 +1271,193 @@ contains
       call ESMF_HConfigDestroy(mapl_hconfig, rc=status)
       @assertEqual(0, status)
    end subroutine test_configured_path_must_be_a_string
+
+   @test
+   subroutine test_attribute_unknown_key()
+      character(len=*), parameter :: FILENAME = &
+           'toy_attribute_unknown_key.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=*), parameter :: LEGAL = 'type, scope, host_argument, ' // &
+           'required, default, allowed, description'
+      character(len=:), allocatable :: expected
+      integer :: status
+
+      call load_toy_attributes(FILENAME, &
+           '    mode:' // NL // &
+           '      type: string' // NL // &
+           '      defalt: scale' // NL, status)
+      expected = FILENAME // ': interface toy: attribute mode: ' // &
+           'unknown key defalt; legal keys: ' // LEGAL
+      @assertExceptionRaised(expected)
+      @assertTrue(status /= 0)
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_attribute_unknown_key
+
+   @test
+   subroutine test_attribute_missing_type()
+      character(len=*), parameter :: FILENAME = &
+           'toy_attribute_missing_type.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: expected
+      integer :: status
+
+      call load_toy_attributes(FILENAME, &
+           '    mode:' // NL // &
+           '      required: true' // NL, status)
+      expected = FILENAME // ': interface toy: attribute mode: ' // &
+           'missing required key type'
+      @assertExceptionRaised(expected)
+      @assertTrue(status /= 0)
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_attribute_missing_type
+
+   @test
+   subroutine test_attribute_unknown_type()
+      character(len=*), parameter :: FILENAME = &
+           'toy_attribute_unknown_type.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: expected
+      integer :: status
+
+      call load_toy_attributes(FILENAME, &
+           '    mode:' // NL // &
+           '      type: float' // NL, status)
+      expected = FILENAME // ': interface toy: attribute mode: ' // &
+           'unknown type float; legal types: integer, real, logical, ' // &
+           'string (optionally prefixed with "list of ")'
+      @assertExceptionRaised(expected)
+      @assertTrue(status /= 0)
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_attribute_unknown_type
+
+   @test
+   subroutine test_attribute_unknown_scope()
+      character(len=*), parameter :: FILENAME = &
+           'toy_attribute_unknown_scope.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: expected
+      integer :: status
+
+      call load_toy_attributes(FILENAME, &
+           '    mode:' // NL // &
+           '      type: string' // NL // &
+           '      scope: global' // NL, status)
+      expected = FILENAME // ': interface toy: attribute mode: ' // &
+           'unknown scope global; legal scopes: member, state'
+      @assertExceptionRaised(expected)
+      @assertTrue(status /= 0)
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_attribute_unknown_scope
+
+   @test
+   subroutine test_attribute_declare_failure_names_file()
+      character(len=*), parameter :: FILENAME = &
+           'toy_attribute_declare_failure.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      character(len=:), allocatable :: expected_spec, expected_file
+      integer :: status
+
+      call load_toy_attributes(FILENAME, &
+           '    mode:' // NL // &
+           '      type: string' // NL // &
+           '      scope: state' // NL // &
+           '      required: true' // NL // &
+           '      default: scale' // NL, status)
+      expected_spec = 'CallbackAttributeSpec: ' // &
+           'a required attribute has no default: mode'
+      expected_file = FILENAME // &
+           ': interface toy: could not declare attribute mode'
+      @assertExceptionRaised(expected_spec)
+      @assertExceptionRaised(expected_file)
+      @assertTrue(status /= 0)
+      @assertEqual(0, size(list_callback_interface_names()), &
+           'a file that fails to load registers nothing')
+   end subroutine test_attribute_declare_failure_names_file
+
+   @test
+   subroutine test_attribute_types_and_defaults_load()
+      character(len=*), parameter :: FILENAME = 'toy_attribute_types.yaml'
+      character(len=*), parameter :: NL = new_line('a')
+      type(CallbackInterface) :: iface
+      type(CallbackAttributeSpec) :: spec
+      type(StringVector) :: strings
+      integer(kind=selected_int_kind(18)), allocatable :: integers(:)
+      real(kind=selected_real_kind(15)), allocatable :: reals(:)
+      logical :: found
+      integer :: status
+
+      call reset_callback_registry_for_testing()
+      call write_file(FILENAME, toy_with_attributes( &
+           '    mode:' // NL // &
+           '      type: integer' // NL // &
+           '      scope: state' // NL // &
+           '      default: 2' // NL // &
+           '      allowed: [1, 2, 3]' // NL // &
+           '    flag:' // NL // &
+           '      type: logical' // NL // &
+           '      scope: state' // NL // &
+           '      default: yes' // NL // &
+           '    steps:' // NL // &
+           '      type: list of integer' // NL // &
+           '      scope: state' // NL // &
+           '      default: [4, 5]' // NL // &
+           '    weights:' // NL // &
+           '      type: list of real' // NL // &
+           '      scope: state' // NL // &
+           '      default: [0.5, 1.5]' // NL // &
+           '    names:' // NL // &
+           '      type: list of string' // NL // &
+           '      scope: state' // NL // &
+           '      default: [a, b]' // NL // &
+           '    host:' // NL // &
+           '      type: string' // NL // &
+           '      scope: member' // NL // &
+           '      host_argument: quantity' // NL // &
+           '      required: true' // NL))
+      call load_callback_registration_file(FILENAME, found, rc=status)
+      @assertEqual(0, status)
+      call delete_file(FILENAME)
+
+      iface = get_callback_interface_by_name('toy', rc=status)
+      @assertEqual(0, status)
+
+      spec = iface%get_attribute('mode', rc=status)
+      @assertTrue(spec%get_value_type() == CALLBACK_VALUE_INTEGER)
+      @assertFalse(spec%is_list())
+      @assertEqual(2, int(spec%get_default_integer(rc=status)))
+      integers = spec%get_allowed_integers(rc=status)
+      @assertEqual([1, 2, 3], int(integers))
+
+      spec = iface%get_attribute('flag', rc=status)
+      @assertTrue(spec%get_value_type() == CALLBACK_VALUE_LOGICAL)
+      @assertTrue(spec%get_default_logical(rc=status))
+
+      spec = iface%get_attribute('steps', rc=status)
+      @assertTrue(spec%is_list())
+      integers = spec%get_default_integers(rc=status)
+      @assertEqual([4, 5], int(integers))
+
+      spec = iface%get_attribute('weights', rc=status)
+      @assertTrue(spec%is_list())
+      reals = spec%get_default_reals(rc=status)
+      @assertEqual([0.5d0, 1.5d0], reals, tolerance=1.0d-12)
+
+      spec = iface%get_attribute('names', rc=status)
+      @assertTrue(spec%is_list())
+      strings = spec%get_default_strings(rc=status)
+      @assertEqual(2, strings%size())
+      @assertEqual('a', strings%of(1))
+      @assertEqual('b', strings%of(2))
+
+      spec = iface%get_attribute('host', rc=status)
+      @assertTrue(spec%get_scope() == CALLBACK_SCOPE_MEMBER)
+      @assertTrue(spec%has_host_argument())
+      @assertEqual('quantity', spec%get_host_argument())
+      @assertTrue(spec%is_required())
+   end subroutine test_attribute_types_and_defaults_load
 
 end module Test_CallbackRegistrationLoader
