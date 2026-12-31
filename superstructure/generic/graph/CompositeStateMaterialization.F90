@@ -45,7 +45,6 @@ module mapl_CompositeStateMaterialization_mod
    private
 
    public :: materialize_composite
-   public :: materialize_member
 
 contains
 

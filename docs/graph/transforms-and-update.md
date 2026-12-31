@@ -50,7 +50,7 @@ rediscovered by whatever wires an instance into a graph.
 `TransformGraphNode.F90:1`. Holds one `Transform`, delegates every
 port-query method to it unchanged. Adds only: NodeId/lifecycle
 (inherited) and execution-history bookkeeping —
-`has_run()`/`needs_execution()`/`record_run()` — for the demand-driven
+`needs_execution()`/`record_run()` — for the demand-driven
 algorithm below.
 
 ## Port bindings: external, not on-node (REQ-XFORM-005)

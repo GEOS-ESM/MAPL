@@ -32,7 +32,6 @@ module mapl_CallbackRule_mod
       procedure :: get_attribute => rule_get_attribute
       procedure :: get_value => rule_get_value
       procedure :: get_required_arguments => rule_get_required_arguments
-      procedure :: num_required_arguments => rule_num_required_arguments
    end type CallbackRule
 
    interface CallbackRule
@@ -125,11 +124,5 @@ contains
 
       names = this%required_arguments
    end function rule_get_required_arguments
-
-   integer function rule_num_required_arguments(this) result(n)
-      class(CallbackRule), intent(in) :: this
-
-      n = this%required_arguments%size()
-   end function rule_num_required_arguments
 
 end module mapl_CallbackRule_mod

@@ -109,7 +109,7 @@ module Test_GraphBuilderMaterializeGate
    implicit none(type, external)
 
    type :: AdvertisePopulationSnapshot
-      logical :: z_created = .false., e_created = .false., i_created = .false.
+      logical :: z_active = .false., e_created = .false., i_created = .false.
       logical :: e_is_node_field = .false.
       character(:), allocatable :: e_units, e_standard_name, e_long_name
       character(:), allocatable :: i_units, x_units
@@ -1740,6 +1740,9 @@ contains
       @assert_that(status, is(0))
       call gb%populate_state(src_meta, src_states, status)
       @assert_that(status, is(0))
+      ! INIT_REALIZE_ACCEPTED: the ACTIVE internal is allocated.
+      call gb%allocate_activated(src_meta, status)
+      @assert_that(status, is(0))
       call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(parent_meta, .false.)
       call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
@@ -1780,7 +1783,7 @@ contains
       @assertEqual(0, status_u)
       @assertEqual(0, status_c)
 
-      ! (a) INTERNAL: allocated.
+      ! (a) INTERNAL: allocated at realize-accepted.
       @assertTrue(z_alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
       @assertTrue(z_fstatus == ESMF_FIELDSTATUS_COMPLETE)
       ! (b) unconnected EXPORT: created, not allocated.
@@ -1917,6 +1920,9 @@ contains
            long_name='raw long name', rc=status)
       @assert_that(status, is(0))
       call gb%populate_state(parent_meta, parent_states, status)
+      @assert_that(status, is(0))
+      ! The re-exported internal PZ is allocated at realize-accepted.
+      call gb%allocate_activated(parent_meta, status)
       call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(parent_meta, .false.)
       call set_test_graph_mode(src_meta, GRAPH_MODE_REGISTRY)
@@ -2658,7 +2664,7 @@ contains
       call get_allocation_status(z_field, z_alloc, st(1))
       call get_allocation_status(e_field, e_alloc, st(2))
       call get_allocation_status(i_field, i_alloc, st(3))
-      snapshot%z_created = (z_alloc == MAPL_STATEITEM_ALLOCATION_CREATED)
+      snapshot%z_active = (z_alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE)
       snapshot%e_created = (e_alloc == MAPL_STATEITEM_ALLOCATION_CREATED)
       snapshot%i_created = (i_alloc == MAPL_STATEITEM_ALLOCATION_CREATED)
       call MAPL_FieldGet(e_field, units=snapshot%e_units, &
@@ -2675,7 +2681,7 @@ contains
 
    ! GRAPH mode, switch on: the own-only populate at advertise puts the own
    ! created Field of each declared item in the user states, before any
-   ! connection: the internal created and not allocated, the export created
+   ! connection: the internal ACTIVE and not allocated, the export created
    ! with units, standard name and long name readable, the import its own
    ! created Field, and the qualified import A/X as X in substate A. A later
    ! full populate (the accept_transfer one) leaves the item counts and the
@@ -2712,7 +2718,7 @@ contains
 
       @assertEqual(0, status_early)
       @assertEqual(0, status_late)
-      @assertTrue(early%z_created)
+      @assertTrue(early%z_active)
       @assertTrue(early%e_created)
       @assertTrue(early%i_created)
       @assertEqual('K', early%e_units)
@@ -2727,7 +2733,7 @@ contains
       @assertTrue(early%e_is_node_field)
 
       ! Repeating at accept_transfer: same export Field, same units, same
-      ! counts. The internal is now completed, so it is no longer created.
+      ! counts. The internal stays ACTIVE: allocate_activated allocates it.
       @assertTrue(late%e_is_node_field)
       @assertEqual('K', late%e_units)
       @assertEqual('air_temperature', late%e_standard_name)
@@ -2737,7 +2743,7 @@ contains
       @assertEqual(early%import_count, late%import_count)
       @assertEqual(early%export_count, late%export_count)
       @assertEqual(early%a_count, late%a_count)
-      @assertFalse(late%z_created)
+      @assertTrue(late%z_active)
 
       _UNUSED_DUMMY(this)
    end subroutine test_populate_state_own_only_at_advertise
@@ -3718,7 +3724,14 @@ contains
       call gb%populate_state(meta, states, status, own_only=.true.)
       @assertEqual(0, status)
 
-      call gb%allocate_default_activated(meta, rc=status)
+      ! Default activation is recorded at advertise.
+      call ESMF_StateGet(states%exportState, 'E', field, rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldGet(field, allocation_status=alloc, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(activate .eqv. (alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE))
+
+      call gb%allocate_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -3802,7 +3815,14 @@ contains
       call gb%populate_state(meta, states, status, own_only=.true.)
       @assertEqual(0, status)
 
-      call gb%allocate_default_activated(meta, rc=status)
+      ! Default activation is recorded at advertise.
+      call ESMF_StateGet(states%importState, 'I', field, rc=status)
+      @assertEqual(0, status)
+      call MAPL_FieldGet(field, allocation_status=alloc, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(activate .eqv. (alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE))
+
+      call gb%allocate_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -3901,7 +3921,7 @@ contains
 
       call gb%advertise(meta, _RC)
       call gb%resolve_connections(meta, _RC)
-      call gb%allocate_default_activated(meta, rc=status)
+      call gb%allocate_activated(meta, rc=status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(meta, .false.)
       @assertEqual(0, status)
@@ -4299,9 +4319,9 @@ contains
    ! GRAPH mode, switch on, an unconnected VECTOR import VI and a VECTOR
    ! internal VN (both with a geom): the import keeps its own created bundle
    ! in the import state, without members, as an unconnected Field import
-   ! does; allocate_default_activated completes the internal bundle with
+   ! does; allocate_activated completes the internal bundle with
    ! its two members and the full populate puts it in the internal state.
-   ! Seeded to fail: with the bundle branch of allocate_default_activated
+   ! Seeded to fail: with the bundle branch of allocate_activated
    ! off, VN has no members; with the import fallback off, VI is absent.
    @Test(type=ESMF_TestMethod, npes=[1])
    subroutine test_populate_state_vector_import_and_internal(this)
@@ -4344,7 +4364,7 @@ contains
       call gb%advertise(meta, _RC)
       states = make_plain_states('vi')
 
-      call gb%allocate_default_activated(meta, status)
+      call gb%allocate_activated(meta, status)
       @assertEqual(0, status)
       call gb%populate_state(meta, states, status)
       call set_test_graph_mode(meta, GRAPH_MODE_REGISTRY)
@@ -6400,10 +6420,10 @@ contains
    end subroutine test_legacy_field_marked_created_is_not_graph_created
 
    ! At REALIZE_ACCEPTED (switch ON) an INTERNAL Field whose descriptor is
-   ! complete is allocated; one still incomplete stays created. Seeded to
-   ! fail: with the hook a no-op Z stays CREATED.
+   ! complete is allocated; one still incomplete stays ACTIVE. Seeded to
+   ! fail: with the hook a no-op Z stays ACTIVE.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_allocate_default_activated_hook_completes_only_complete(this)
+   subroutine test_allocate_activated_hook_completes_only_complete(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: parent_meta, src_meta, dst_meta
@@ -6439,7 +6459,7 @@ contains
       @assert_that(status, is(0))
       @assertTrue(size(descriptor%get_incomplete_kinds()) > 0)
 
-      call gb%allocate_default_activated(src_meta, status)
+      call gb%allocate_activated(src_meta, status)
       @assert_that(status, is(0))
       call set_test_graph_mode(parent_meta, GRAPH_MODE_REGISTRY)
       call set_test_owns_user_states(parent_meta, .false.)
@@ -6459,12 +6479,12 @@ contains
       @assertEqual(0, st_za)
       @assertEqual(0, st_da)
       @assertTrue(z_alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
-      @assertTrue(zdef_alloc == MAPL_STATEITEM_ALLOCATION_CREATED)
+      @assertTrue(zdef_alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE)
 
       _UNUSED_DUMMY(this)
       _UNUSED_DUMMY(parent_meta)
       _UNUSED_DUMMY(dst_meta)
-   end subroutine test_allocate_default_activated_hook_completes_only_complete
+   end subroutine test_allocate_activated_hook_completes_only_complete
 
    ! An import with a producer is fed the producer Field; its own Field made
    ! at advertise stays on its node, created and in no state.

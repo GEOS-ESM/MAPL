@@ -231,7 +231,6 @@ contains
       node = TransformGraphNode(gen%next(), strategy)
 
       @assertEqual(0, counter)
-      @assertFalse(node%has_run())
    end subroutine test_construction_does_not_execute
 
    ! Never-run reports stale regardless of input
@@ -306,8 +305,6 @@ contains
 
       call node%record_run(revisions, rc=status)
       @assertEqual(0, status)
-      @assertTrue(node%has_run())
-
       @assertFalse(node%needs_execution(revisions))
    end subroutine test_record_run_then_unchanged_inputs_not_stale
 

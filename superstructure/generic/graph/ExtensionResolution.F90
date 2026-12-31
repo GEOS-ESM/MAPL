@@ -18,7 +18,8 @@
 ! StateItemCharacteristic%build_transform, an ordinary deferred method with
 ! no provider registry. A characteristic with no real conversion yet reports
 ! BUILD_TRANSFORM_UNSUPPORTED (e.g. VerticalStaggerCharacteristic); one whose
-! pair can never connect reports BUILD_TRANSFORM_INCOMPATIBLE. Neither raises.
+! pair can never connect reports BUILD_TRANSFORM_INCOMPATIBLE. Both come back
+! through build_transform's `outcome` with rc = _SUCCESS, and neither raises.
 !
 ! Reuse search (find_or_build_extension_chain) is keyed through the
 ! hierarchy-wide ComponentGraph%add_reuse_entry/get_reuse_entry, so a chain
@@ -34,8 +35,11 @@
 ! is narrower than legacy's incremental ExtensionFamily%find_closest_spec
 ! search and gives the same outcome for any single-characteristic mismatch.
 module mapl_ExtensionResolution_mod
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_INCOMPATIBLE, operator(==), &
+        operator(/=)
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, StateItemCharacteristicMap, &
-        StateItemCharacteristicMapIterator, BUILD_TRANSFORM_INCOMPATIBLE, operator(==), operator(/=)
+        StateItemCharacteristicMapIterator, operator(==), operator(/=)
    use mapl_StateItemCharacteristicKind_mod, only: &
         StateItemCharacteristicKind, operator(==)
    use mapl_StateItemDescriptor_mod, only: resolve_characteristics, &
@@ -234,6 +238,7 @@ contains
       ! `select type` below; there is no implicit downcast of a polymorphic
       ! allocatable.
       class(TransformBase), allocatable :: transformer
+      type(BuildTransformOutcome) :: outcome
       type(NodeId) :: current_node_id
       type(NodeId) :: extension_node_id
       type(NodeId) :: transform_node_id
@@ -331,13 +336,18 @@ contains
 
          if (is_put_leg) then
             call export_characteristic%build_return_transform( &
-                 import_characteristic, step_tip, transformer, status)
+                 import_characteristic, step_tip, transformer, outcome, &
+                 rc=status)
          else
             call export_characteristic%build_transform_for_item( &
-                 import_characteristic, step_tip, transformer, status)
+                 import_characteristic, step_tip, transformer, outcome, &
+                 rc=status)
          end if
-         if (status /= 0) then
-            if (status == BUILD_TRANSFORM_INCOMPATIBLE .and. present(conflict)) then
+         ! A nonzero status is a failure inside build_transform whose
+         ! exception stays recorded; the pair is still reported unsupported.
+         if (status /= 0 .or. outcome /= BUILD_TRANSFORM_OK) then
+            if (status == 0 .and. outcome == BUILD_TRANSFORM_INCOMPATIBLE &
+                 .and. present(conflict)) then
                conflict = 'incompatible ' // mismatched_kinds(i)%to_string() // ': export ' // &
                     export_characteristic%get_signature() // ', import ' // import_characteristic%get_signature()
             else

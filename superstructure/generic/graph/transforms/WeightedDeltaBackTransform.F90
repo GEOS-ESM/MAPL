@@ -66,7 +66,6 @@ module mapl_WeightedDeltaBackTransform_mod
       procedure :: is_input_port => delta_back_is_input_port
       procedure :: get_input_port => delta_back_get_input_port
       procedure :: get_input_ports => delta_back_get_input_ports
-      procedure :: is_weighted
       procedure, private :: update_regridder_for
       procedure, private :: input_port_names
    end type WeightedDeltaBackTransform
@@ -106,11 +105,6 @@ contains
       ! leaves a multi-entry gFTL map with dangling internal pointers.
       call transform%declare_output_port(OWNER_PORT, rc=status)
    end function new_WeightedDeltaBackTransform
-
-   logical function is_weighted(this)
-      class(WeightedDeltaBackTransform), intent(in) :: this
-      is_weighted = this%weighted
-   end function is_weighted
 
    function input_port_names(this) result(names)
       class(WeightedDeltaBackTransform), intent(in) :: this

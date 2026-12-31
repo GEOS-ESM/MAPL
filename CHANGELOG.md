@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MAPL3G graph mode: default activation (`INTERNAL`, `activate_all_exports`, `activate_all_imports`) is now recorded as `ACTIVE` at advertise, and a single `graphbuilder_allocate_activated` pass (renamed from `graphbuilder_allocate_default_activated`) allocates every `ACTIVE` item at realize-accepted; `populate_state` no longer allocates `INTERNAL` items (#5682).
 - Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
 
 ### Added
@@ -157,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The default pflogger configuration is now the readable `default_logging.yaml`,
+  compiled into MAPL and installed to `etc/` as a template for a
+  `pflogger_cfg_file`; the logging behavior is unchanged, and the minimum
+  pFlogger is now 1.18.1 (#5686).
 - Field-dictionary and standard-name warnings now go to the logger
   `MAPL.field_dictionary`, which the default pflogger configuration filters to
   rank 0, so a mismatch is printed once instead of once per PE. A user
@@ -286,6 +291,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MAPL_get_abort_handler` is now a subroutine returning the handler through its argument, to work around a NAG 7.2 internal compiler error and module-file corruption with a procedure-pointer function result (#5692).
 - Benchmark, profiler-example, `raster_to_mesh` and `noleap_calendar` drivers
   now call `MAPL_initialize_error_handling()` after initializing MPI or ESMF,
   so a failed `_VERIFY` aborts all ranks through `MPI_Abort` instead of

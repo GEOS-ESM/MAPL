@@ -144,6 +144,7 @@ contains
       integer :: status, i
       character(:), allocatable :: labels(:)
 
+      text = ''
       call ESMF_MethodGet(state, labelList=labels, _RC)
       if (size(labels) == 0) then
          text = 'no method is attached'

@@ -15,7 +15,7 @@
 ! NodeId/lifecycle (inherited via OperationGraphNode/BaseGraphNode) and,
 ! here, the staleness/baseline bookkeeping the demand-driven update
 ! algorithm needs (spec/11-revision-and-update.md):
-! has_run()/needs_execution()/record_run(), exposed as methods per
+! needs_execution()/record_run(), exposed as methods per
 ! the "expose via methods, not raw field access" pattern,
 ! already established by StateItemNode's own revision accessors.
 ! ComponentGraph%update() (mapl_HierarchyGraph_DemandDrivenUpdate_smod)
@@ -71,7 +71,6 @@ module mapl_TransformGraphNode_mod
       procedure :: get_output_ports => node_get_output_ports
       procedure :: get_transformer => node_get_transformer
       ! -- staleness / execution bookkeeping -----------
-      procedure :: has_run => node_has_run
       procedure :: needs_execution => node_needs_execution
       procedure :: record_run => node_record_run
       procedure :: execute => node_execute
@@ -172,12 +171,6 @@ contains
    end function node_get_output_ports
 
    ! -- staleness / execution bookkeeping ----------------
-
-   logical function node_has_run(this) result(has_run)
-      class(TransformGraphNode), intent(in) :: this
-
-      has_run = this%has_run_flag
-   end function node_has_run
 
    ! Stale if never run, or if any current
    ! declared-input revision differs from (or is absent from) the

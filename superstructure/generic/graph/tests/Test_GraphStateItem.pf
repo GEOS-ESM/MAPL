@@ -8,8 +8,7 @@ module Test_GraphStateItem
    use StateItemTestSupport_mod, only: make_test_field, make_test_field_bundle, &
                                         make_test_state, make_test_route_handle
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator
-   use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_State, ESMF_RouteHandle, &
-                   ESMF_RouteHandleIsCreated
+   use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_State, ESMF_RouteHandle
    use ESMF, only: ESMF_StateItem_Flag, ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
                    ESMF_STATEITEM_STATE, ESMF_STATEITEM_NOTFOUND
    use funit
@@ -210,29 +209,6 @@ contains
       @assertTrue(item%variant(rc=status) == MAPL_STATEITEM_ROUTEHANDLE)
       @assertEqual(0, status)
    end subroutine test_variant_is_route_handle_for_route_handle_wrapper
-
-   ! The route handle is resolved out of the wrapper's
-   ! sole member via get_route_handle(), gated on variant() rather than
-   ! itemType().
-   @test
-   subroutine test_get_route_handle_resolves_from_wrapper()
-      type(GraphStateItem) :: item
-      type(ESMF_RouteHandle) :: rh, rh_out
-      integer :: status
-      logical :: is_created
-
-      rh = make_test_route_handle(rc=status)
-      @assertEqual(0, status)
-      call item%set(rh, rc=status)
-      @assertEqual(0, status)
-
-      rh_out = item%get_route_handle(rc=status)
-      @assertEqual(0, status)
-
-      is_created = ESMF_RouteHandleIsCreated(rh_out, rc=status)
-      @assertEqual(0, status)
-      @assertTrue(is_created)
-   end subroutine test_get_route_handle_resolves_from_wrapper
 
    ! state_members is rejected for the route-handle-wrapper
    ! role even though itemType() reports STATE for it - the wrapper's

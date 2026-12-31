@@ -22,7 +22,6 @@ contains
 
       @assertEqual('operation', rule%get_attribute())
       @assertEqual('offset', rule%get_value())
-      @assertEqual(1, rule%num_required_arguments())
       required = rule%get_required_arguments()
       @assertEqual(1, required%size())
       @assertEqual('offset_value', required%of(1))
@@ -39,8 +38,8 @@ contains
            'offset '], rc=status)
       @assertEqual(0, status)
 
-      @assertEqual(3, rule%num_required_arguments())
       required = rule%get_required_arguments()
+      @assertEqual(3, required%size())
       @assertEqual('weight', required%of(1))
       @assertEqual('other', required%of(2))
       @assertEqual('offset', required%of(3))
@@ -113,11 +112,13 @@ contains
    @test
    subroutine test_duplicate_argument_names_kept()
       type(CallbackRule) :: rule
+      type(StringVector) :: required
       integer :: status
 
       rule = make_CallbackRule('operation', 'offset', ['dup', 'dup'], rc=status)
       @assertEqual(0, status)
-      @assertEqual(2, rule%num_required_arguments())
+      required = rule%get_required_arguments()
+      @assertEqual(2, required%size())
    end subroutine test_duplicate_argument_names_kept
 
    ! A rule that requires nothing says nothing.
@@ -157,11 +158,13 @@ contains
    @test
    subroutine test_structure_constructor_does_not_validate()
       type(CallbackRule) :: rule
+      type(StringVector) :: required
       character(len=1) :: none(0)
 
       rule = CallbackRule('', 'offset', none)
       @assertEqual(0, len(rule%get_attribute()))
-      @assertEqual(0, rule%num_required_arguments())
+      required = rule%get_required_arguments()
+      @assertEqual(0, required%size())
    end subroutine test_structure_constructor_does_not_validate
 
    ! Rules collect in a vector in declaration order.
