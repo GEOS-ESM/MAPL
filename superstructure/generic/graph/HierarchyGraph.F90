@@ -33,6 +33,8 @@
 !------------------------------------------------------------------------------
 module mapl_HierarchyGraph_mod
    use mapl_NodeId_mod, only: NodeId, NodeIdGenerator
+   use mapl_ComponentId_mod, only: ComponentId, ComponentIdGenerator, &
+        operator(==)
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId, DependencyNetworkIdGenerator, operator(==)
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_StateItemNode_mod, only: StateItemNode
@@ -48,6 +50,8 @@ module mapl_HierarchyGraph_mod
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_NodeIdGraphNodeMap_mod, only: NodeIdGraphNodeMap
+   use mapl_NodeIdComponentIdMap_mod, only: NodeIdComponentIdMap, &
+        NodeIdComponentIdMapIterator, operator(/=)
    use mapl_DependencyNetworkIdNetworkMap_mod, only: &
         DependencyNetworkIdNetworkMap
    use mapl_PortBindingTable_mod, only: PortBindingTable
@@ -63,7 +67,11 @@ module mapl_HierarchyGraph_mod
       private
       type(NodeIdGraphNodeMap) :: nodes
       type(DependencyNetworkIdNetworkMap) :: networks
+      ! Held here, not per ComponentGraph, so ownership stays correct when a
+      ! ComponentGraph value is copied.
+      type(NodeIdComponentIdMap) :: node_owners
       type(NodeIdGenerator) :: node_generator
+      type(ComponentIdGenerator) :: component_generator
       type(DependencyNetworkIdGenerator) :: network_generator
       type(DependencyNetworkId) :: forward_network_id
       type(PortBindingTable) :: port_bindings
@@ -75,8 +83,11 @@ module mapl_HierarchyGraph_mod
       procedure :: add_reuse_entry => hgraph_add_reuse_entry
       procedure :: get_reuse_entry => hgraph_get_reuse_entry
       procedure :: next_node_id => hgraph_next_node_id
+      procedure :: next_component_id => hgraph_next_component_id
       procedure :: register_node => hgraph_register_node
       procedure :: get_node => hgraph_get_node
+      procedure :: owns_node => hgraph_owns_node
+      procedure :: get_node_ids => hgraph_get_node_ids
       procedure :: next_network_id => hgraph_next_network_id
       procedure :: register_network => hgraph_register_network
       procedure :: get_network => hgraph_get_network
@@ -178,11 +189,27 @@ contains
       _RETURN(_SUCCESS)
    end function hgraph_next_node_id
 
+   ! Same single-counter guarantee as next_node_id, for component identities.
+   function hgraph_next_component_id(this, rc) result(id)
+      class(HierarchyGraph), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+      type(ComponentId) :: id
+
+      integer :: status
+
+      id = this%component_generator%next(status)
+      _ASSERT(status == 0, 'HierarchyGraph: ComponentId generator exhausted')
+
+      _RETURN(_SUCCESS)
+   end function hgraph_next_component_id
+
    ! No second node silently replaces one registered under the same NodeId,
-   ! anywhere in the hierarchy.
-   subroutine hgraph_register_node(this, node, rc)
+   ! anywhere in the hierarchy. owner_id records which component registered
+   ! the node.
+   subroutine hgraph_register_node(this, node, owner_id, rc)
       class(HierarchyGraph), intent(inout) :: this
       class(GraphNode), target, intent(in) :: node
+      type(ComponentId), intent(in) :: owner_id
       integer, optional, intent(out) :: rc
 
       type(NodeId) :: id
@@ -190,6 +217,7 @@ contains
 
       id = node%get_node_id()
       _ASSERT(id%is_valid(), 'HierarchyGraph: register_node requires a NodeId obtained via next_node_id()')
+      _ASSERT(owner_id%is_valid(), 'HierarchyGraph: owner_id is not valid')
       _ASSERT(this%nodes%count(id) == 0, 'HierarchyGraph: register_node - NodeId is already registered')
 
       select type (node)
@@ -200,6 +228,7 @@ contains
       class default
          call this%nodes%insert(id, node)
       end select
+      call this%node_owners%insert(id, owner_id)
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_register_node
@@ -265,6 +294,43 @@ contains
 
       node => this%nodes%at(id)
    end function hgraph_get_node
+
+   ! The ownership-scoped query: true only for the component that registered
+   ! the node.
+   logical function hgraph_owns_node(this, owner_id, id) result(owns)
+      class(HierarchyGraph), target, intent(in) :: this
+      type(ComponentId), intent(in) :: owner_id
+      type(NodeId), intent(in) :: id
+
+      type(ComponentId), pointer :: registered_by
+
+      registered_by => this%node_owners%at(id)
+      owns = associated(registered_by)
+      if (owns) owns = (registered_by == owner_id)
+   end function hgraph_owns_node
+
+   ! Every node the component registered. Scans the owner map, so it is for
+   ! whole-graph walks, not hot paths. A subroutine so the set is filled in
+   ! the caller's variable, never copied out of a function result.
+   subroutine hgraph_get_node_ids(this, owner_id, ids)
+      class(HierarchyGraph), target, intent(in) :: this
+      type(ComponentId), intent(in) :: owner_id
+      type(NodeIdSet), intent(out) :: ids
+
+      type(NodeIdComponentIdMapIterator) :: iter
+      type(ComponentId), pointer :: registered_by
+      type(NodeId), pointer :: id
+
+      iter = this%node_owners%ftn_begin()
+      do while (iter /= this%node_owners%ftn_end())
+         call iter%next()
+         registered_by => iter%second()
+         if (registered_by == owner_id) then
+            id => iter%first()
+            call ids%insert(id)
+         end if
+      end do
+   end subroutine hgraph_get_node_ids
 
    function hgraph_next_network_id(this, rc) result(id)
       class(HierarchyGraph), intent(inout) :: this

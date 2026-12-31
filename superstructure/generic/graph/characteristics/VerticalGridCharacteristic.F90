@@ -76,12 +76,8 @@ module mapl_VerticalGridCharacteristic_mod
    private
 
    public :: VerticalGridCharacteristic
-   public :: classify_dimension_overlap
    public :: get_recorded_vgrid
    public :: recorded_no_vertical_dim
-   public :: DIMENSION_OVERLAP_SINGLE
-   public :: DIMENSION_OVERLAP_INCOMPATIBLE
-   public :: DIMENSION_OVERLAP_AMBIGUOUS
 
    integer, parameter :: DIMENSION_OVERLAP_SINGLE = 1
    integer, parameter :: DIMENSION_OVERLAP_INCOMPATIBLE = 2
@@ -111,7 +107,6 @@ module mapl_VerticalGridCharacteristic_mod
       procedure :: get_vgrid
       procedure :: has_vgrid
       procedure :: get_grid_id
-      procedure :: has_grid_id
       procedure :: get_dimensions
    end type VerticalGridCharacteristic
 
@@ -402,12 +397,6 @@ contains
 
       grid_id = this%grid_id
    end function get_grid_id
-
-   logical function has_grid_id(this) result(has)
-      class(VerticalGridCharacteristic), intent(in) :: this
-
-      has = allocated(this%grid_id)
-   end function has_grid_id
 
    function get_dimensions(this) result(dimensions)
       class(VerticalGridCharacteristic), intent(in) :: this

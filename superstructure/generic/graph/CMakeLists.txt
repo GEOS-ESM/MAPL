@@ -5,6 +5,7 @@ target_sources(MAPL.generic PRIVATE
   id_types/DependencyNetworkId.F90
   id_types/PortId.F90
   id_types/CallbackInterfaceId.F90
+  id_types/ComponentId.F90
 
   GraphNode.F90
   BaseGraphNode.F90
@@ -45,6 +46,7 @@ target_sources(MAPL.generic PRIVATE
   PortBindingTable.F90
 
   containers/NodeIdSet.F90
+  containers/NodeIdComponentIdMap.F90
   containers/NodeId_NodeIdSet_Map.F90
   containers/NodeIdGraphNodeMap.F90
   containers/PortIdNodeIdMap.F90
