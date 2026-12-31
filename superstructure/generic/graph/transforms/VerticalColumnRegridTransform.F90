@@ -4,7 +4,8 @@
 ! VerticalColumnRegridTransform: regrids a field from the input field's
 ! vertical grid to the output field's, column by column. A Field, or a
 ! VECTOR bundle whose members are regridded one by one; linear only. Both
-! fields have the same typekind, R4 or R8.
+! fields have the same typekind, R4 or R8. A VerticalRegridParam sets the
+! coordinate function and the out-of-range treatment.
 !
 ! Each field carries its vertical grid, stagger, and alignment (read with
 ! FieldGet at compute). The weights are built at the first compute and again
@@ -12,8 +13,7 @@
 ! since only grids whose levels are the same in every column are supported.
 ! The members of a bundle share one grid pair, so the weights are built for
 ! the first member and reused for the rest. The level values are R4, so
-! they are widened before any arithmetic; R8 fields get R8 weights, R4
-! fields R4 weights.
+! they are widened before any arithmetic; the weights are R8.
 !
 ! Each side's level values are put in that field's own storage order
 ! (reversed when its alignment is opposite to its grid's direction), so the
@@ -27,8 +27,10 @@
 ! - otherwise both grids must supply level values
 !   (VerticalGrid%get_column_coordinate) in a shared physical dimension;
 !   the export levels are converted to the import's units if needed. Both
-!   fields must be at level centers. Import levels outside the export range
-!   take the nearest end value, and a warning is logged.
+!   fields must be at level centers. The unset parts of the parameter take
+!   their defaults (log in pressure, undefined out of range). Import levels
+!   outside the export range are undefined, or with nearest take the end
+!   value and log one warning per weight build.
 !
 ! Independent of the legacy layer: must not use the legacy Aspects (specs/),
 ! registry/, or the legacy transforms/.
@@ -56,13 +58,14 @@ module mapl_VerticalColumnRegridTransform_mod
    use mapl_VerticalCoordinateDirection_mod, only: VCOORD_DIRECTION_DOWN
    use mapl_VerticalCoordinateDirection_mod, only: VCOORD_DIRECTION_INVALID
    use mapl_VerticalCoordinateDirection_mod, only: operator(==)
-   use mapl_VerticalRegridMethod_mod, only: VerticalRegridMethod
-   use mapl_VerticalRegridMethod_mod, only: VERTICAL_REGRID_LINEAR
-   use mapl_VerticalRegridMethod_mod, only: operator(==), operator(/=)
-   use mapl_VerticalLinearMap_mod, only: compute_linear_map
-   use mapl_CSR_SparseMatrix_mod, only: SparseMatrix_sp => CSR_SparseMatrix_sp
-   use mapl_CSR_SparseMatrix_mod, only: SparseMatrix_dp => CSR_SparseMatrix_dp
-   use mapl_CSR_SparseMatrix_mod, only: matmul, shape
+   use mapl_VerticalRegridParam_mod, only: VerticalRegridParam
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_METHOD_LINEAR
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_COORDINATE_LOG
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_EXTRAPOLATION_NEAREST
+   use mapl_VerticalColumnKernels_mod, only: compute_linear_weights
+   use mapl_VerticalColumnKernels_mod, only: apply_linear_weights
+   use mapl_VerticalColumnKernels_mod, only: vertical_kernel_message
+   use mapl_VerticalColumnKernels_mod, only: VERTICAL_KERNEL_SUCCESS
    use udunits2f, only: UDUNITS_Converter => Converter
    use udunits2f, only: UDUNITS_GetConverter => get_converter
    use gftl2_StringVector, only: StringVector
@@ -81,7 +84,7 @@ module mapl_VerticalColumnRegridTransform_mod
 
    type, extends(Transform) :: VerticalColumnRegridTransform
       private
-      type(VerticalRegridMethod) :: method = VERTICAL_REGRID_LINEAR
+      type(VerticalRegridParam) :: param
       logical :: ready = .false.
       ! What the current weights were built for.
       integer :: vgrid_id_in = -1
@@ -94,9 +97,10 @@ module mapl_VerticalColumnRegridTransform_mod
       ! Copy (flip or not) instead of weights.
       logical :: copy_only = .false.
       logical :: flip = .false.
-      ! Only the one for the typekind above is current.
-      type(SparseMatrix_sp) :: matrix_sp
-      type(SparseMatrix_dp) :: matrix_dp
+      ! Destination level j = sum over i of w(i,j) * source(idx(i,j)).
+      integer, allocatable :: idx(:,:)
+      real(REAL64), allocatable :: w(:,:)
+      integer :: num_source_levels = 0
       integer :: num_out_of_range = 0
       integer :: num_builds = 0
    contains
@@ -114,22 +118,16 @@ module mapl_VerticalColumnRegridTransform_mod
    character(*), parameter :: INPUT_PORT_NAME = 'source_field'
    character(*), parameter :: OUTPUT_PORT_NAME = 'destination_field'
    character(*), parameter :: WHO = 'VerticalColumnRegridTransform'
-   real(REAL64), parameter :: RANGE_TOL = 1.0d-5
-
-   interface apply_weights
-      procedure apply_weights_sp
-      procedure apply_weights_dp
-   end interface apply_weights
 
 contains
 
-   function new_VerticalColumnRegridTransform(method) result(transform)
-      type(VerticalRegridMethod), optional, intent(in) :: method
+   function new_VerticalColumnRegridTransform(param) result(transform)
+      type(VerticalRegridParam), optional, intent(in) :: param
       type(VerticalColumnRegridTransform) :: transform
 
       integer :: status
 
-      if (present(method)) transform%method = method
+      if (present(param)) transform%param = param
       call transform%declare_input_port(INPUT_PORT_NAME, rc=status)
       call transform%declare_output_port(OUTPUT_PORT_NAME, rc=status)
    end function new_VerticalColumnRegridTransform
@@ -157,7 +155,8 @@ contains
       call port_is_bundle(inputs, INPUT_PORT_NAME, is_bundle, _RC)
       if (is_bundle) then
          call get_vertical_port_bundle(inputs, INPUT_PORT_NAME, WHO, fb_in, _RC)
-         call get_vertical_port_bundle(outputs, OUTPUT_PORT_NAME, WHO, fb_out, _RC)
+         call get_vertical_port_bundle(outputs, OUTPUT_PORT_NAME, WHO, &
+              fb_out, _RC)
          call ensure_vertical_output_members(fb_in, fb_out, _RC)
          call copy_bundle_attributes(fb_in, fb_out, _RC)
          call MAPL_FieldBundleGet(fb_in, fieldList=members_in, _RC)
@@ -199,9 +198,11 @@ contains
       if (this%copy_only) then
          call copy_vertical_column(f_in, f_out, this%flip, _RC)
       else if (tk_in == ESMF_TYPEKIND_R8) then
-         call apply_weights(this%matrix_dp, f_in, f_out, name, _RC)
+         call apply_weights_r8(this%idx, this%w, this%num_source_levels, &
+              f_in, f_out, name, _RC)
       else
-         call apply_weights(this%matrix_sp, f_in, f_out, name, _RC)
+         call apply_weights_r4(this%idx, this%w, this%num_source_levels, &
+              f_in, f_out, name, _RC)
       end if
 
       _RETURN(_SUCCESS)
@@ -264,12 +265,9 @@ contains
          this%num_out_of_range = 0
       else
          ! A copy or flip needs no method, so only a real regrid checks it.
-         if (this%method /= VERTICAL_REGRID_LINEAR) then
-            _FAIL(msg(name, 'only linear is supported'))
-         end if
          call build_weights(vgrid_in, stagger_in, dir_in, vgrid_out, &
-              stagger_out, dir_out, typekind, name, this%matrix_sp, &
-              this%matrix_dp, this%num_out_of_range, _RC)
+              stagger_out, dir_out, this%param, name, this%idx, this%w, &
+              this%num_source_levels, this%num_out_of_range, _RC)
          this%copy_only = .false.
          this%flip = .false.
       end if
@@ -296,15 +294,16 @@ contains
    end function opposite
 
    subroutine build_weights(vgrid_in, stagger_in, dir_in, vgrid_out, &
-        stagger_out, dir_out, typekind, name, matrix_sp, matrix_dp, &
+        stagger_out, dir_out, param, name, idx, w, num_source_levels, &
         num_out_of_range, rc)
       class(VerticalGrid), intent(in) :: vgrid_in, vgrid_out
       type(VerticalStaggerLoc), intent(in) :: stagger_in, stagger_out
       type(VerticalCoordinateDirection), intent(in) :: dir_in, dir_out
-      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      type(VerticalRegridParam), intent(in) :: param
       character(*), intent(in) :: name
-      type(SparseMatrix_sp), intent(out) :: matrix_sp
-      type(SparseMatrix_dp), intent(out) :: matrix_dp
+      integer, allocatable, intent(inout) :: idx(:,:)
+      real(REAL64), allocatable, intent(inout) :: w(:,:)
+      integer, intent(out) :: num_source_levels
       integer, intent(out) :: num_out_of_range
       integer, optional, intent(out) :: rc
 
@@ -313,11 +312,13 @@ contains
       character(:), allocatable :: text
       real(REAL64), allocatable :: levels_in(:), levels_out(:)
       type(UDUNITS_Converter) :: converter
+      type(VerticalRegridParam) :: resolved
       class(Logger), pointer :: lgr
       character(16) :: buf
-      real(REAL64) :: tol
+      logical :: nearest
 
       num_out_of_range = 0
+      num_source_levels = 0
       write(buf, '(i0," and ",i0)') vgrid_in%get_id(), vgrid_out%get_id()
       grids = 'vertical grids ' // trim(buf)
 
@@ -330,6 +331,15 @@ contains
       if (.not. allocated(dimension)) then
          _FAIL(msg(name, grids // ' share no physical dimension'))
       end if
+
+      resolved = param%resolve(dimension)
+      if (.not. resolved%is_valid()) then
+         _FAIL(msg(name, 'invalid ' // resolved%to_string()))
+      end if
+      if (resolved%get_method() /= VERTICAL_METHOD_LINEAR) then
+         _FAIL(msg(name, 'only linear is supported between fixed levels'))
+      end if
+      nearest = resolved%get_extrapolation() == VERTICAL_EXTRAPOLATION_NEAREST
 
       call get_levels(vgrid_in, vgrid_out, 'source', dimension, name, &
            levels_in, _RC)
@@ -358,26 +368,23 @@ contains
          levels_out = levels_out(size(levels_out):1:-1)
       end if
 
-      ! Tolerance so levels equal up to rounding (e.g. after a units
-      ! conversion) are not reported.
-      tol = RANGE_TOL * maxval(abs(levels_in))
-      num_out_of_range = count(levels_out < minval(levels_in) - tol &
-           .or. levels_out > maxval(levels_in) + tol)
-      if (num_out_of_range > 0) then
+      num_source_levels = size(levels_in)
+      if (allocated(idx)) deallocate(idx)
+      if (allocated(w)) deallocate(w)
+      allocate(idx(2, size(levels_out)), w(2, size(levels_out)))
+      call compute_linear_weights(levels_in, levels_out, &
+           resolved%get_coordinate() == VERTICAL_COORDINATE_LOG, nearest, &
+           idx, w, num_out_of_range, status)
+      if (status /= VERTICAL_KERNEL_SUCCESS) then
+         _FAIL(msg(name, grids // ': ' // vertical_kernel_message(status)))
+      end if
+
+      if (nearest .and. num_out_of_range > 0) then
          write(buf, '(i0)') num_out_of_range
          lgr => logging%get_logger('mapl.generic')
          text = grids // ': ' // trim(buf) // ' destination levels' // &
               ' outside the source range take the end value'
          call lgr%warning(msg(name, text))
-      end if
-
-      if (typekind == ESMF_TYPEKIND_R8) then
-         call compute_linear_map(levels_in, levels_out, matrix_dp, &
-              allow_out_of_range=.true., _RC)
-      else
-         call compute_linear_map(real(levels_in, ESMF_KIND_R4), &
-              real(levels_out, ESMF_KIND_R4), matrix_sp, &
-              allow_out_of_range=.true., _RC)
       end if
 
       _RETURN(_SUCCESS)
@@ -429,59 +436,74 @@ contains
       end do
    end subroutine find_common_dimension
 
-   subroutine apply_weights_sp(matrix, f_in, f_out, name, rc)
-      type(SparseMatrix_sp), intent(in) :: matrix
+   subroutine apply_weights_r4(idx, w, n_src, f_in, f_out, name, rc)
+      integer, intent(in) :: idx(:,:)
+      real(REAL64), intent(in) :: w(:,:)
+      integer, intent(in) :: n_src
       type(ESMF_Field), intent(inout) :: f_in, f_out
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status, horz, ungrd
       real(kind=ESMF_KIND_R4), pointer :: x_in(:,:,:), x_out(:,:,:)
-      integer :: s_in(3), s_out(3), m(2)
+      integer :: s_in(3), s_out(3)
 
       call assign_fptr_condensed_array(f_in, x_in, _RC)
       call assign_fptr_condensed_array(f_out, x_out, _RC)
       s_in = shape(x_in)
       s_out = shape(x_out)
-      m = shape(matrix)
-      _ASSERT(s_in(1) == s_out(1), msg(name, 'horizontal sizes differ'))
-      _ASSERT(s_in(3) == s_out(3), msg(name, 'ungridded sizes differ'))
-      _ASSERT(s_in(2) == m(2), msg(name, 'source levels do not fit grid'))
-      _ASSERT(s_out(2) == m(1), msg(name, 'destination levels do not fit grid'))
+      call check_shapes(s_in, s_out, n_src, size(idx, 2), name, _RC)
 
       do concurrent (horz=1:s_in(1), ungrd=1:s_in(3))
-         x_out(horz, :, ungrd) = matmul(matrix, x_in(horz, :, ungrd))
+         call apply_linear_weights(idx, w, x_in(horz, :, ungrd), &
+              x_out(horz, :, ungrd))
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine apply_weights_sp
+   end subroutine apply_weights_r4
 
-   subroutine apply_weights_dp(matrix, f_in, f_out, name, rc)
-      type(SparseMatrix_dp), intent(in) :: matrix
+   subroutine apply_weights_r8(idx, w, n_src, f_in, f_out, name, rc)
+      integer, intent(in) :: idx(:,:)
+      real(REAL64), intent(in) :: w(:,:)
+      integer, intent(in) :: n_src
       type(ESMF_Field), intent(inout) :: f_in, f_out
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status, horz, ungrd
       real(kind=ESMF_KIND_R8), pointer :: x_in(:,:,:), x_out(:,:,:)
-      integer :: s_in(3), s_out(3), m(2)
+      integer :: s_in(3), s_out(3)
 
       call assign_fptr_condensed_array(f_in, x_in, _RC)
       call assign_fptr_condensed_array(f_out, x_out, _RC)
       s_in = shape(x_in)
       s_out = shape(x_out)
-      m = shape(matrix)
-      _ASSERT(s_in(1) == s_out(1), msg(name, 'horizontal sizes differ'))
-      _ASSERT(s_in(3) == s_out(3), msg(name, 'ungridded sizes differ'))
-      _ASSERT(s_in(2) == m(2), msg(name, 'source levels do not fit grid'))
-      _ASSERT(s_out(2) == m(1), msg(name, 'destination levels do not fit grid'))
+      call check_shapes(s_in, s_out, n_src, size(idx, 2), name, _RC)
 
       do concurrent (horz=1:s_in(1), ungrd=1:s_in(3))
-         x_out(horz, :, ungrd) = matmul(matrix, x_in(horz, :, ungrd))
+         call apply_linear_weights(idx, w, x_in(horz, :, ungrd), &
+              x_out(horz, :, ungrd))
       end do
 
       _RETURN(_SUCCESS)
-   end subroutine apply_weights_dp
+   end subroutine apply_weights_r8
+
+   subroutine check_shapes(s_in, s_out, n_src, n_dst, name, rc)
+      integer, intent(in) :: s_in(3), s_out(3)
+      integer, intent(in) :: n_src, n_dst
+      character(*), intent(in) :: name
+      integer, optional, intent(out) :: rc
+
+      character(:), allocatable :: text
+
+      _ASSERT(s_in(1) == s_out(1), msg(name, 'horizontal sizes differ'))
+      _ASSERT(s_in(3) == s_out(3), msg(name, 'ungridded sizes differ'))
+      _ASSERT(s_in(2) == n_src, msg(name, 'source levels do not fit grid'))
+      text = msg(name, 'destination levels do not fit grid')
+      _ASSERT(s_out(2) == n_dst, text)
+
+      _RETURN(_SUCCESS)
+   end subroutine check_shapes
 
    subroutine get_field_name(field, name, rc)
       type(ESMF_Field), intent(in) :: field
