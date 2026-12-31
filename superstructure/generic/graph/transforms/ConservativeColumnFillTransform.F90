@@ -9,7 +9,7 @@
 !   owner        X,  on O: the owner field after the delta
 !   weight_owner mO, on O: the owner's own weight
 ! Output ports:
-!   owner        X filled, on O
+!   owner_out    X filled, on O
 !   fill         X filled - X, on O: the fill diagnostic
 !
 ! A column is one horizontal point and one ungridded index of the condensed
@@ -65,6 +65,7 @@ module mapl_ConservativeColumnFillTransform_mod
    end interface ConservativeColumnFillTransform
 
    character(*), parameter :: OWNER_PORT = 'owner'
+   character(*), parameter :: OWNER_OUT_PORT = 'owner_out'
    character(*), parameter :: WEIGHT_OWNER_PORT = 'weight_owner'
    character(*), parameter :: FILL_PORT = 'fill'
    integer, parameter :: MAX_PORT_NAME_LEN = len(WEIGHT_OWNER_PORT)
@@ -91,7 +92,7 @@ contains
 
    function output_port_names() result(names)
       character(len=MAX_PORT_NAME_LEN), allocatable :: names(:)
-      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_PORT, FILL_PORT]
+      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_OUT_PORT, FILL_PORT]
    end function output_port_names
 
    logical function fill_is_input_port(this, name) result(is_port)
@@ -175,7 +176,7 @@ contains
 
       call get_port_field(inputs, OWNER_PORT, f_owner_in, _RC)
       call get_port_field(inputs, WEIGHT_OWNER_PORT, f_weight, _RC)
-      call get_port_field(outputs, OWNER_PORT, f_owner_out, _RC)
+      call get_port_field(outputs, OWNER_OUT_PORT, f_owner_out, _RC)
       call get_port_field(outputs, FILL_PORT, f_fill, _RC)
 
       call ESMF_FieldGet(f_owner_in, geom=geom, typekind=typekind, name=field_name, _RC)
@@ -183,7 +184,7 @@ contains
       _ASSERT(supported, 'ConservativeColumnFillTransform: unsupported typekind')
       fshape = condensed_shape(f_owner_in, _RC)
       call check_port(f_weight, WEIGHT_OWNER_PORT, geom, typekind, fshape, _RC)
-      call check_port(f_owner_out, OWNER_PORT, geom, typekind, fshape, _RC)
+      call check_port(f_owner_out, OWNER_OUT_PORT, geom, typekind, fshape, _RC)
       call check_port(f_fill, FILL_PORT, geom, typekind, fshape, _RC)
 
       if (typekind == ESMF_TYPEKIND_R4) then

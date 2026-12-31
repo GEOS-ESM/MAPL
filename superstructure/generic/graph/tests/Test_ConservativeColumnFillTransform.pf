@@ -176,7 +176,9 @@ contains
       @assertTrue(transform%is_input_port('owner'))
       @assertTrue(transform%is_input_port('weight_owner'))
       @assertFalse(transform%is_input_port('fill'))
-      @assertTrue(transform%is_output_port('owner'))
+      @assertFalse(transform%is_input_port('owner_out'))
+      @assertTrue(transform%is_output_port('owner_out'))
+      @assertFalse(transform%is_output_port('owner'))
       @assertTrue(transform%is_output_port('fill'))
       @assertFalse(transform%is_output_port('weight_owner'))
       ports = transform%get_input_ports()
@@ -213,7 +215,7 @@ contains
       call bind(inputs, 'weight_invoker', make_field(geom_t, reshape(M_INVOKER, [LM, 1])))
       call bind(inputs, 'weight_owner', f_weight_owner)
       call bind(inputs, 'owner', f_owner)
-      call bind(outputs, 'owner', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
       delta_back = WeightedDeltaBackTransform(weighted=.true.)
       call delta_back%compute(inputs, outputs, status)
       @assertEqual(0, status)
@@ -237,7 +239,7 @@ contains
       f_fill = make_field(geom_o, reshape([-99.0_R8, -99.0_R8, -99.0_R8], [LM, 1]))
       call bind(fill_inputs, 'owner', f_owner)
       call bind(fill_inputs, 'weight_owner', f_weight_owner)
-      call bind(fill_outputs, 'owner', f_owner)
+      call bind(fill_outputs, 'owner_out', f_owner)
       call bind(fill_outputs, 'fill', f_fill)
       fill = ConservativeColumnFillTransform()
       call fill%compute(fill_inputs, fill_outputs, status)
@@ -274,6 +276,7 @@ contains
       type(ESMF_Field) :: f_in, f_out, f_fill
       real(R8) :: pre_fill(LM, 4)
       real(R4), pointer :: x(:,:,:), d(:,:,:), x_in(:,:,:)
+      real(R4), allocatable :: x_in_before(:,:,:)
       integer :: status
 
       pre_fill = C_OWNER
@@ -283,9 +286,12 @@ contains
       f_in = make_field(geom_o, pre_fill, typekind=ESMF_TYPEKIND_R4)
       f_out = make_field(geom_o, reshape([0.0_R8, 0.0_R8, 0.0_R8], [LM, 1]), typekind=ESMF_TYPEKIND_R4)
       f_fill = make_field(geom_o, reshape([0.0_R8, 0.0_R8, 0.0_R8], [LM, 1]), typekind=ESMF_TYPEKIND_R4)
+      call ESMF_FieldGet(f_in, farrayPtr=x_in, rc=status)
+      @assertEqual(0, status)
+      x_in_before = x_in
       call bind(inputs, 'owner', f_in)
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER, typekind=ESMF_TYPEKIND_R4))
-      call bind(outputs, 'owner', f_out)
+      call bind(outputs, 'owner_out', f_out)
       call bind(outputs, 'fill', f_fill)
 
       fill = ConservativeColumnFillTransform()
@@ -296,15 +302,13 @@ contains
       @assertEqual(0, status)
       call ESMF_FieldGet(f_fill, farrayPtr=d, rc=status)
       @assertEqual(0, status)
-      call ESMF_FieldGet(f_in, farrayPtr=x_in, rc=status)
-      @assertEqual(0, status)
       @assertTrue(all(x >= 0))
       @assertEqual(real(column_totals(real(x_in, R8)), R4), real(column_totals(real(x, R8)), R4), TOL_R4)
       @assertEqual(0.0_R4, d(2::4, :, :), 0.0_R4)
       @assertEqual(0.0_R4, d(4::4, :, :), 0.0_R4)
       @assertEqual(2.0_R4, d(1::4, :, 3), TOL_R4)
       @assertEqual(2.0_R4, d(3::4, :, 3), TOL_R4)
-      @assertEqual(real(pre_fill(LM, 1), R4), x_in(1, 1, LM), TOL_R4)
+      @assertEqual(x_in_before, x_in, 0.0_R4)
    end subroutine test_m4_fill_r4
 
    ! Position 1 holds (2, 1, -2), fillable, and position 3 holds (1, 0, -5)
@@ -330,7 +334,7 @@ contains
       f_fill = make_field(geom_o, reshape([7.0_R8, 7.0_R8, 7.0_R8], [LM, 1]))
       call bind(inputs, 'owner', f_in)
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER))
-      call bind(outputs, 'owner', f_out)
+      call bind(outputs, 'owner_out', f_out)
       call bind(outputs, 'fill', f_fill)
 
       fill = ConservativeColumnFillTransform()
@@ -397,7 +401,7 @@ contains
       f_fill = make_field(geom_o, reshape([7.0_R8, 7.0_R8, 7.0_R8], [LM, 1]), typekind=ESMF_TYPEKIND_R4)
       call bind(inputs, 'owner', make_field(geom_o, profiles, typekind=ESMF_TYPEKIND_R4))
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER, typekind=ESMF_TYPEKIND_R4))
-      call bind(outputs, 'owner', f_out)
+      call bind(outputs, 'owner_out', f_out)
       call bind(outputs, 'fill', f_fill)
 
       fill = ConservativeColumnFillTransform()
@@ -446,7 +450,7 @@ contains
       f_fill = make_field(geom_o, reshape([7.0_R8, 7.0_R8, 7.0_R8], [LM, 1]))
       call bind(inputs, 'owner', make_field(geom_o, profiles))
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER))
-      call bind(outputs, 'owner', f_out)
+      call bind(outputs, 'owner_out', f_out)
       call bind(outputs, 'fill', f_fill)
 
       fill = ConservativeColumnFillTransform()
@@ -472,7 +476,7 @@ contains
       f_fill = make_field(geom_o, reshape([7.0_R8, 7.0_R8, 7.0_R8], [LM, 1]))
       call bind(inputs, 'owner', make_field(geom_o, profiles))
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER))
-      call bind(outputs, 'owner', f_out)
+      call bind(outputs, 'owner_out', f_out)
       call bind(outputs, 'fill', f_fill)
 
       fill = ConservativeColumnFillTransform()
@@ -496,7 +500,7 @@ contains
       f_owner = make_field(geom_o, C_OWNER)
       call bind(inputs, 'owner', f_owner)
       call bind(inputs, 'weight_owner', make_field(geom_t, reshape(M_INVOKER, [LM, 1])))
-      call bind(outputs, 'owner', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
       call bind(outputs, 'fill', make_field(geom_o, C_OWNER))
 
       fill = ConservativeColumnFillTransform()
@@ -516,7 +520,7 @@ contains
       f_owner = make_field(geom_o, C_OWNER)
       call bind(inputs, 'owner', f_owner)
       call bind(inputs, 'weight_owner', make_field(geom_o, M_OWNER))
-      call bind(outputs, 'owner', f_owner)
+      call bind(outputs, 'owner_out', f_owner)
 
       fill = ConservativeColumnFillTransform()
       call fill%compute(inputs, outputs, status)
