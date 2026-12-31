@@ -24,7 +24,13 @@ module Test_ComponentHierarchyGraph
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_NodeRevision_mod, only: NodeRevision
    use mapl_NodeId_mod, only: NodeId, operator(==)
-   use mapl_NodeIdSet_mod, only: NodeIdSet
+   use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, operator(/=)
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristicMap
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        StateItemCharacteristicKind, PHYSICAL_UNITS_CHARACTERISTIC_KIND
+   use mapl_PhysicalUnitsCharacteristic_mod, only: PhysicalUnitsCharacteristic
+   use mapl_ExtensionResolution_mod, only: find_mismatched_characteristics, &
+        find_or_build_extension_chain
    use mapl_PortId_mod, only: PortId
    use mapl_PortIdNodeIdMap_mod, only: PortIdNodeIdMap
    use GraphBuilderTestSupport_mod, only: make_outer_meta
@@ -336,6 +342,102 @@ contains
 
       _UNUSED_DUMMY(this)
    end subroutine test_add_child_rejects_cross_branch_cousin_collision
+
+   ! Node ownership partitions the shared HierarchyGraph: each node is owned
+   ! by exactly the component that registered it, including the nodes of an
+   ! extension chain the parent builds. get_node_ids splits all registered
+   ! nodes with no overlap, and finalizing one component does not touch the
+   ! other's ownership.
+   @test(npes=[0])
+   subroutine test_node_ownership_partitions_parent_and_child(this)
+      class(MpiTestMethod), intent(inout) :: this
+
+      type(ESMF_GridComp) :: parent_gc, child_gc
+      type(OuterMetaComponent), pointer :: parent_meta, child_meta
+      type(ComponentGraph), pointer :: parent_graph, child_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
+      type(GriddedComponentDriver) :: child_driver
+      type(ChildSpec) :: child_spec
+      type(NodeId) :: parent_id, child_id1, child_id2, final_id
+      type(NodeId), allocatable :: intermediate_ids(:)
+      type(NodeIdSet) :: parent_ids, child_ids
+      type(NodeIdSetIterator) :: iter
+      type(StateItemCharacteristicMap) :: export_map, import_map
+      type(StateItemCharacteristicKind), allocatable :: mismatched(:)
+      character(:), allocatable :: unsupported
+      integer :: status
+
+      call make_outer_meta('comp_own', parent_gc, parent_meta, _RC)
+      child_spec = ChildSpec()
+      call parent_meta%add_child('child', child_spec, _RC)
+      child_driver = parent_meta%get_child('child', _RC)
+      child_gc = child_driver%get_gridcomp()
+      child_meta => get_outer_meta(child_gc, _RC)
+
+      parent_graph => parent_meta%get_component_graph()
+      child_graph => child_meta%get_component_graph()
+
+      parent_id = register_named_node(parent_graph, 'parent_item')
+      child_id1 = register_named_node(child_graph, 'child_item1')
+      child_id2 = register_named_node(child_graph, 'child_item2')
+
+      ! The parent builds a units-conversion chain from its own item.
+      call export_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('m'))
+      call import_map%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('km'))
+      mismatched = find_mismatched_characteristics(export_map, import_map)
+      call find_or_build_extension_chain(parent_graph, &
+           parent_graph%get_forward_network_id(), parent_id, export_map, &
+           import_map, mismatched, final_id, intermediate_ids, unsupported, &
+           rc=status)
+      @assert_that(status, is(0))
+      @assertEqual('', unsupported)
+
+      @assert_that(parent_graph%owns_node(parent_id), is(true()))
+      @assert_that(parent_graph%owns_node(final_id), is(true()))
+      @assert_that(parent_graph%owns_node(child_id1), is(false()))
+      @assert_that(parent_graph%owns_node(child_id2), is(false()))
+      @assert_that(child_graph%owns_node(child_id1), is(true()))
+      @assert_that(child_graph%owns_node(child_id2), is(true()))
+      @assert_that(child_graph%owns_node(parent_id), is(false()))
+      @assert_that(child_graph%owns_node(final_id), is(false()))
+
+      parent_ids = parent_graph%get_node_ids()
+      child_ids = child_graph%get_node_ids()
+      @assert_that(int(child_ids%size()), is(2))
+      @assert_that(int(parent_ids%count(parent_id)), is(1))
+      @assert_that(int(parent_ids%count(final_id)), is(1))
+      ! Source item, conversion transform and extension item at least.
+      @assert_that(int(parent_ids%size()) >= 3, is(true()))
+
+      ! No node appears in both sets.
+      iter = parent_ids%ftn_begin()
+      do while (iter /= parent_ids%ftn_end())
+         call iter%next()
+         @assert_that(child_graph%owns_node(iter%of()), is(false()))
+      end do
+      iter = child_ids%ftn_begin()
+      do while (iter /= child_ids%ftn_end())
+         call iter%next()
+         @assert_that(parent_graph%owns_node(iter%of()), is(false()))
+      end do
+
+      ! Finalizing the child empties its own view only.
+      call child_graph%finalize(rc=status)
+      @assert_that(status, is(0))
+      @assert_that(child_graph%owns_node(child_id1), is(false()))
+      child_ids = child_graph%get_node_ids()
+      @assert_that(child_ids%empty(), is(true()))
+
+      @assert_that(parent_graph%owns_node(final_id), is(true()))
+      child_ids = parent_graph%get_node_ids()
+      @assert_that(int(child_ids%size()) == int(parent_ids%size()), is(true()))
+      hierarchy_graph => parent_meta%get_hierarchy_graph()
+      @assert_that(hierarchy_graph%has_node(child_id1), is(true()))
+
+      _UNUSED_DUMMY(this)
+   end subroutine test_node_ownership_partitions_parent_and_child
 
    ! -- port-table scans: find_export_port / has_export_port /
    ! -- has_import_port_value ---------------------------------------------
