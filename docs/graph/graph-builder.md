@@ -55,7 +55,7 @@ All ten were originally mechanically split out of one monolithic
 moved verbatim, `subroutine`→`module subroutine`/`function`→`module
 function` only. `GraphBuilder_ConnectionResolution_smod.F90` was later
 split by concern into the five further submodules listed above (plan
-task D1, `docs/graph/plans/separation-of-concerns.md`), so the tree now
+task D1, `docs/graph/history/separation-of-concerns.md`), so the tree now
 has fifteen. The interface declarations for every moved procedure
 still live in `GraphBuilder.F90` itself (the interface block from `:280`).
 
