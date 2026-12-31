@@ -83,7 +83,6 @@ contains
       character(:), allocatable :: conflict
       integer :: status
 
-      allocate(mismatched(0))
       call resolve_characteristics(export_map, import_map, ESMF_STATEITEM_FIELD, mismatched, adopted, conflict, _RC)
       _ASSERT(conflict == '', 'ExtensionResolution: ' // conflict)
       if (size(adopted) > 0) then

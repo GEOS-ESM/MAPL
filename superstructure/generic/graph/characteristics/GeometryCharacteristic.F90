@@ -82,9 +82,7 @@ module mapl_GeometryCharacteristic_mod
    type, extends(ReferenceCharacteristic) :: GeometryCharacteristic
       private
       ! Opaque identity token carried alongside the inherited
-      ! referenced_node_id (same deliberate mix as
-      ! VerticalGridCharacteristic.F90: NodeId for item-level sharing,
-      ! string token for component-level wiring).
+      ! referenced_node_id, as in VerticalGridCharacteristic.
       character(:), allocatable :: geom_id
       type(ESMF_Geom), allocatable :: geom
       type(EsmfRegridderParam), allocatable :: regridder_param
