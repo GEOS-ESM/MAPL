@@ -76,7 +76,9 @@ target_sources(MAPL.generic PRIVATE
   transforms/BundleMemberSupport.F90
   transforms/HorizontalBundleRegridTransform.F90
   transforms/VerticalFlipTransform.F90
+  transforms/VerticalColumnKernels.F90
   transforms/VerticalColumnRegridTransform.F90
+  transforms/VerticalLiveRegridTransform.F90
   transforms/SnapshotTransform.F90
   transforms/WeightedDeltaBackTransform.F90
   transforms/ConservativeColumnFillTransform.F90
@@ -88,6 +90,7 @@ target_sources(MAPL.generic PRIVATE
   StateItemKeyPrefix.F90
   CompositeStateMaterialization.F90
 
+  VerticalRegridParam.F90
   characteristics/CharacteristicStatus.F90
   characteristics/BuildTransformOutcome.F90
   characteristics/StateItemCharacteristicKind.F90

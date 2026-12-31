@@ -59,6 +59,9 @@ set(test_srcs
   Test_HorizontalBundleRegridTransform.pf
   Test_BundleMemberSupport.pf
   Test_VerticalColumnRegridTransform.pf
+  Test_VerticalColumnKernels.pf
+  Test_VerticalLiveRegridTransform.pf
+  Test_VerticalRegridParam.pf
   Test_SnapshotTransform.pf
   Test_WeightedDeltaBackTransform.pf
   Test_ConservativeColumnFillTransform.pf

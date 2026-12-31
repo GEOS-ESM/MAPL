@@ -4,6 +4,8 @@
 ! Profiles are not constant, so a reversed level order shows: a source
 ! value at pressure p is 2p+1, so a regridded level at p must hold 2p+1.
 ! Data is read through the condensed (horizontal, level, ungridded) view.
+! Most tests ask for a regrid linear in value, so 2p+1 is reproduced
+! exactly; the log default on pressure has tests of its own.
 module Test_VerticalColumnRegridTransform
    use mapl_GraphStateItem_mod, only: GraphStateItem
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
@@ -23,7 +25,11 @@ module Test_VerticalColumnRegridTransform
    use mapl_VerticalAlignment_mod, only: VALIGN_WITH_GRID
    use mapl_VerticalAlignment_mod, only: VALIGN_UP, VALIGN_DOWN
    use mapl_VerticalAlignment_mod, only: VALIGN_INVALID, operator(==)
-   use mapl_VerticalRegridMethod_mod, only: VERTICAL_REGRID_CONSERVATIVE
+   use mapl_VerticalRegridParam_mod, only: VerticalRegridParam
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_METHOD_CONSERVATIVE
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_COORDINATE_VALUE
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_EXTRAPOLATION_NEAREST
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL
    use mapl_ModelVerticalGrid_mod, only: ModelVerticalGrid
    use pflogger, only: logging, Logger, AbstractHandler
    use PFL_LogRecord, only: LogRecord
@@ -300,9 +306,24 @@ contains
       call ports%insert(port, item)
    end subroutine bind
 
-   ! Regrids f_in to f_out with a new linear transform; returns compute rc.
-   function regrid(f_in, f_out) result(status)
+   ! Linear in the level value; with nearest, out-of-range takes end values.
+   function value_param(nearest) result(param)
+      logical, optional, intent(in) :: nearest
+      type(VerticalRegridParam) :: param
+
+      param = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_VALUE)
+      if (present(nearest)) then
+         if (nearest) param = VerticalRegridParam( &
+              coordinate=VERTICAL_COORDINATE_VALUE, &
+              extrapolation=VERTICAL_EXTRAPOLATION_NEAREST)
+      end if
+   end function value_param
+
+   ! Regrids f_in to f_out with a new transform (linear in value unless
+   ! param is given); returns compute rc.
+   function regrid(f_in, f_out, param) result(status)
       type(ESMF_Field), intent(in) :: f_in, f_out
+      type(VerticalRegridParam), optional, intent(in) :: param
       integer :: status
 
       type(VerticalColumnRegridTransform) :: transform
@@ -310,7 +331,8 @@ contains
 
       call bind(inputs, SRC_PORT, f_in)
       call bind(outputs, DST_PORT, f_out)
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
+      if (present(param)) transform = VerticalColumnRegridTransform(param)
       call transform%compute(inputs, outputs, status)
    end function regrid
 
@@ -448,10 +470,10 @@ contains
       @assertEqual(expected, got, tolerance=TOL)
    end subroutine test_columns_and_ungridded_independent
 
-   ! Destination levels outside the source range get the end value, and
-   ! the count is recorded (a warning is logged; no debug abort).
+   ! With nearest, destination levels outside the source range get the end
+   ! value, and the count is recorded (a warning is logged).
    @test
-   subroutine test_out_of_range_copies_end_value()
+   subroutine test_out_of_range_nearest_copies_end_value()
       type(CaptureHandler), target, save :: handler
       class(Logger), pointer :: lgr
       integer :: status2
@@ -474,7 +496,7 @@ contains
       call bind(outputs, DST_PORT, f_out)
       lgr => logging%get_logger('mapl.generic')
       call lgr%add_handler(handler)
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param(nearest=.true.))
       call transform%compute(inputs, outputs, status)
       ! Same inputs: no new weights, so no second warning.
       call transform%compute(inputs, outputs, status2)
@@ -488,7 +510,96 @@ contains
       @assertEqual(1, handler%num_messages)
       @assertTrue(index(handler%last_message, 'vertical regrid of T') > 0)
       @assertTrue(index(handler%last_message, ': 2 destination levels') > 0)
-   end subroutine test_out_of_range_copies_end_value
+   end subroutine test_out_of_range_nearest_copies_end_value
+
+   ! By default a destination level outside the source range is undefined,
+   ! and nothing is logged.
+   @test
+   subroutine test_out_of_range_undefined_by_default()
+      type(CaptureHandler), target, save :: handler
+      class(Logger), pointer :: lgr
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: f_in, f_out
+      class(mapl_VerticalGrid), pointer :: g_in, g_out
+      type(VerticalColumnRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status, n
+      real, allocatable :: c(:)
+      real :: expected
+
+      geom = make_geom()
+      g_in => make_fixed('pressure', [1000., 850., 700.], 'hPa')
+      g_out => make_fixed('pressure', [1050., 800.], 'hPa')
+      f_in = make_field(geom, g_in, 'T')
+      f_out = make_field(geom, g_out, 'T')
+      call fill(f_in, [2001., 1701., 1401.])
+
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(outputs, DST_PORT, f_out)
+      lgr => logging%get_logger('mapl.generic')
+      call lgr%add_handler(handler)
+      transform = VerticalColumnRegridTransform()
+      call transform%compute(inputs, outputs, status)
+      call lgr%remove_handler(handler)
+      c = column(f_out)
+      n = transform%get_num_out_of_range()
+      ! The default on pressure is linear in log p.
+      expected = 1701. - 300. * &
+           real(log(850.d0 / 800.d0) / log(850.d0 / 700.d0))
+      @assertEqual(0, status)
+      @assertEqual(1, n)
+      @assertEqual(MAPL_UNDEFINED_REAL, c(1))
+      @assertEqual(expected, c(2), tolerance=TOL)
+      @assertEqual(0, handler%num_messages)
+   end subroutine test_out_of_range_undefined_by_default
+
+   ! No parameter on a pressure grid: linear in log p, which differs from
+   ! linear in p for a profile linear in p.
+   @test
+   subroutine test_log_default_on_pressure()
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: f_in, f_out
+      class(mapl_VerticalGrid), pointer :: g_in, g_out
+      integer :: status
+      real, allocatable :: c(:)
+      real :: expected(2)
+
+      geom = make_geom()
+      g_in => make_fixed('pressure', [1000., 500., 100.], 'hPa')
+      g_out => make_fixed('pressure', [800., 300.], 'hPa')
+      f_in = make_field(geom, g_in, 'T')
+      f_out = make_field(geom, g_out, 'T')
+      call fill(f_in, [2001., 1001., 201.])
+
+      status = regrid(f_in, f_out, VerticalRegridParam())
+      c = column(f_out)
+      expected(1) = 2001. - 1000. * real(log(1000.d0 / 800.d0) / log(2.d0))
+      expected(2) = 1001. - 800. * real(log(500.d0 / 300.d0) / log(5.d0))
+      @assertEqual(0, status)
+      @assertEqual(expected, c, tolerance=TOL)
+   end subroutine test_log_default_on_pressure
+
+   ! No parameter on a height grid: linear in value.
+   @test
+   subroutine test_value_default_on_height()
+      type(ESMF_Geom) :: geom
+      type(ESMF_Field) :: f_in, f_out
+      class(mapl_VerticalGrid), pointer :: g_in, g_out
+      integer :: status
+      real, allocatable :: c(:)
+
+      geom = make_geom()
+      g_in => make_fixed('height', [0., 100., 500.], 'm')
+      g_out => make_fixed('height', [50., 300.], 'm')
+      f_in = make_field(geom, g_in, 'T')
+      f_out = make_field(geom, g_out, 'T')
+      call fill(f_in, [1., 201., 1001.])
+
+      status = regrid(f_in, f_out, VerticalRegridParam())
+      c = column(f_out)
+      @assertEqual(0, status)
+      @assertEqual([101., 601.], c, tolerance=TOL)
+   end subroutine test_value_default_on_height
 
    ! Fixed levels are level centers: an EDGE field between different
    ! grids fails.
@@ -667,7 +778,7 @@ contains
       call fill(f4_in, [2001., 1001., 201.])
       call fill8(f8_in, [2001.d0, 1001.d0, 201.d0])
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call bind(inputs, SRC_PORT, f4_in)
       call bind(outputs, DST_PORT, f4_out)
       call transform%compute(inputs, outputs, status(1))
@@ -715,7 +826,7 @@ contains
       call bind_bundle(inputs, SRC_PORT, fb_in)
       call bind_bundle(outputs, DST_PORT, fb_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status(1))
       builds = transform%get_num_builds()
 
@@ -757,7 +868,7 @@ contains
       call bind_bundle(inputs, SRC_PORT, fb_in)
       call bind_bundle(outputs, DST_PORT, fb_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status(1))
       call MAPL_FieldBundleGet(fb_out, fieldList=out_members, rc=status(2))
       c1 = column(out_members(1))
@@ -788,7 +899,7 @@ contains
       call bind_bundle(inputs, SRC_PORT, fb_in)
       call bind_bundle(outputs, DST_PORT, fb_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status)
       @assertTrue(status /= 0)
    end subroutine test_bundle_mixed_typekinds_fail
@@ -815,7 +926,7 @@ contains
       call inputs%insert(SRC_PORT, item)
       call bind(outputs, DST_PORT, f_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status)
       @assertTrue(status /= 0)
    end subroutine test_bundle_input_with_field_output_fails
@@ -842,7 +953,7 @@ contains
       members(1) = make_field(geom, g_in, 'u')
       fb_in = make_vbundle(geom, g_in, members, VALIGN_WITH_GRID)
       fb_out = make_vbundle_empty(geom, g_out, VALIGN_WITH_GRID)
-      regrid_transform = VerticalColumnRegridTransform()
+      regrid_transform = VerticalColumnRegridTransform(value_param())
       flip_transform = VerticalFlipTransform()
 
       ! Field input, bundle output
@@ -884,7 +995,7 @@ contains
       call bind_bundle(inputs, SRC_PORT, fb_in)
       call bind_bundle(outputs, DST_PORT, fb_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status)
       @assertTrue(status /= 0)
    end subroutine test_bundle_output_without_vgrid_fails
@@ -920,7 +1031,7 @@ contains
       call bind_bundle(inputs, SRC_PORT, fb_in)
       call bind_bundle(outputs, DST_PORT, fb_out)
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status)
       builds = transform%get_num_builds()
 
@@ -977,7 +1088,7 @@ contains
            rc=status(1))
       call ensure_vertical_output_members(fb_in, fb_out, recreated(2), &
            rc=status(2))
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call transform%compute(inputs, outputs, status(3))
       call transform%compute(inputs, outputs, status(4))
       builds = transform%get_num_builds()
@@ -1129,7 +1240,7 @@ contains
       f_out2 = make_field(geom, g_out2, 'T')
       call fill(f_in, [2001., 1001., 201.])
 
-      transform = VerticalColumnRegridTransform()
+      transform = VerticalColumnRegridTransform(value_param())
       call bind(inputs, SRC_PORT, f_in)
       call bind(outputs, DST_PORT, f_out)
       call transform%compute(inputs, outputs, status(1))
@@ -1362,7 +1473,8 @@ contains
       call bind(inputs, SRC_PORT, f_in)
       call bind(outputs, DST_PORT, f_out)
 
-      transform = VerticalColumnRegridTransform(VERTICAL_REGRID_CONSERVATIVE)
+      transform = VerticalColumnRegridTransform( &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
       call transform%compute(inputs, outputs, status)
       @assertTrue(status /= 0)
    end subroutine test_conservative_unsupported
@@ -1534,7 +1646,8 @@ contains
    end subroutine test_both_alignments_opposite_grids
 
    ! A single-level grid has no direction; an explicit alignment on it
-   ! changes nothing. Both as destination and as source.
+   ! changes nothing. Both as destination and as source (nearest, since
+   ! every target lies outside a single source level).
    @test
    subroutine test_single_level_grid()
       type(ESMF_Geom) :: geom
@@ -1554,7 +1667,7 @@ contains
 
       status(1) = regrid(f_in, f_one)
       c1 = column(f_one)
-      status(2) = regrid(f_one, f_out)
+      status(2) = regrid(f_one, f_out, value_param(nearest=.true.))
       c2 = column(f_out)
       @assertEqual([0, 0], status)
       @assertEqual([1601.], c1, tolerance=TOL)
@@ -1581,7 +1694,8 @@ contains
       call bind(inputs, SRC_PORT, f_in)
       call bind(outputs, DST_PORT, f_out)
 
-      transform = VerticalColumnRegridTransform(VERTICAL_REGRID_CONSERVATIVE)
+      transform = VerticalColumnRegridTransform( &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
       call transform%compute(inputs, outputs, status)
       c = column(f_out)
       @assertEqual(0, status)

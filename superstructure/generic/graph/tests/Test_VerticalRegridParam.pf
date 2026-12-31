@@ -1,0 +1,172 @@
+! VerticalRegridParam: defaults resolution, explicit values winning,
+! the conservative-with-log refusal, equality and formatting.
+module Test_VerticalRegridParam
+   use mapl_VerticalRegridParam_mod
+   use funit
+   implicit none
+
+contains
+
+   @test
+   subroutine test_default_is_unset()
+      type(VerticalRegridParam) :: param
+
+      @assertTrue(param%is_unset())
+      @assertFalse(param%has_method())
+      @assertFalse(param%has_coordinate())
+      @assertFalse(param%has_extrapolation())
+      @assertEqual(VERTICAL_METHOD_UNSET, param%get_method())
+      @assertTrue(param == VerticalRegridParam())
+   end subroutine test_default_is_unset
+
+   @test
+   subroutine test_resolve_defaults_on_pressure()
+      type(VerticalRegridParam) :: resolved
+      integer :: code
+
+      resolved = VerticalRegridParam()
+      resolved = resolved%resolve('pressure')
+      @assertEqual(VERTICAL_METHOD_LINEAR, resolved%get_method())
+      @assertEqual(VERTICAL_COORDINATE_LOG, resolved%get_coordinate())
+      code = resolved%get_extrapolation()
+      @assertEqual(VERTICAL_EXTRAPOLATION_UNDEFINED, code)
+      @assertTrue(resolved%is_valid())
+   end subroutine test_resolve_defaults_on_pressure
+
+   @test
+   subroutine test_resolve_defaults_on_height()
+      type(VerticalRegridParam) :: resolved
+      integer :: code
+
+      resolved = VerticalRegridParam()
+      resolved = resolved%resolve('height')
+      @assertEqual(VERTICAL_METHOD_LINEAR, resolved%get_method())
+      @assertEqual(VERTICAL_COORDINATE_VALUE, resolved%get_coordinate())
+      code = resolved%get_extrapolation()
+      @assertEqual(VERTICAL_EXTRAPOLATION_UNDEFINED, code)
+   end subroutine test_resolve_defaults_on_height
+
+   @test
+   subroutine test_conservative_defaults_to_value_on_pressure()
+      type(VerticalRegridParam) :: param, resolved
+
+      param = VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE)
+      resolved = param%resolve('pressure')
+      @assertEqual(VERTICAL_METHOD_CONSERVATIVE, resolved%get_method())
+      @assertEqual(VERTICAL_COORDINATE_VALUE, resolved%get_coordinate())
+      @assertTrue(resolved%is_valid())
+   end subroutine test_conservative_defaults_to_value_on_pressure
+
+   @test
+   subroutine test_explicit_coordinate_wins()
+      type(VerticalRegridParam) :: param, resolved
+
+      param = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_VALUE)
+      resolved = param%resolve('pressure')
+      @assertEqual(VERTICAL_COORDINATE_VALUE, resolved%get_coordinate())
+
+      param = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_LOG)
+      resolved = param%resolve('height')
+      @assertEqual(VERTICAL_COORDINATE_LOG, resolved%get_coordinate())
+   end subroutine test_explicit_coordinate_wins
+
+   @test
+   subroutine test_explicit_extrapolation_wins()
+      type(VerticalRegridParam) :: param, resolved
+
+      param = VerticalRegridParam( &
+           extrapolation=VERTICAL_EXTRAPOLATION_NEAREST)
+      resolved = param%resolve('pressure')
+      @assertEqual(VERTICAL_EXTRAPOLATION_NEAREST, resolved%get_extrapolation())
+      @assertEqual(VERTICAL_METHOD_LINEAR, resolved%get_method())
+   end subroutine test_explicit_extrapolation_wins
+
+   @test
+   subroutine test_resolve_keeps_set_values()
+      type(VerticalRegridParam) :: param, resolved
+
+      param = VerticalRegridParam(method=VERTICAL_METHOD_LINEAR, &
+           coordinate=VERTICAL_COORDINATE_VALUE, &
+           extrapolation=VERTICAL_EXTRAPOLATION_NEAREST)
+      resolved = param%resolve('pressure')
+      @assertTrue(resolved == param)
+   end subroutine test_resolve_keeps_set_values
+
+   @test
+   subroutine test_conservative_with_log_is_refused()
+      type(VerticalRegridParam) :: param
+      integer :: status
+
+      param = VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE, &
+           coordinate=VERTICAL_COORDINATE_LOG)
+      @assertFalse(param%is_valid())
+      call param%check(rc=status)
+      @assertTrue(status /= 0)
+
+      param = param%resolve('pressure')
+      @assertFalse(param%is_valid())
+   end subroutine test_conservative_with_log_is_refused
+
+   @test
+   subroutine test_unknown_code_is_invalid()
+      type(VerticalRegridParam) :: param
+      integer :: status
+      character(:), allocatable :: expected
+
+      param = VerticalRegridParam(method=99)
+      @assertFalse(param%is_valid())
+      call param%check(rc=status)
+      @assertTrue(status /= 0)
+      expected = 'vertical_regrid{method=unknown, coordinate=unset,' // &
+           ' extrapolation=unset}'
+      @assertEqual(expected, param%to_string())
+   end subroutine test_unknown_code_is_invalid
+
+   @test
+   subroutine test_valid_params_pass_check()
+      type(VerticalRegridParam) :: param
+      integer :: status
+
+      param = VerticalRegridParam()
+      call param%check(rc=status)
+      @assertEqual(0, status)
+      param = VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE, &
+           coordinate=VERTICAL_COORDINATE_VALUE)
+      call param%check(rc=status)
+      @assertEqual(0, status)
+   end subroutine test_valid_params_pass_check
+
+   @test
+   subroutine test_equality()
+      type(VerticalRegridParam) :: a, b
+
+      a = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_LOG)
+      b = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_VALUE)
+      @assertTrue(a /= b)
+      @assertFalse(a == b)
+      b = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_LOG)
+      @assertTrue(a == b)
+   end subroutine test_equality
+
+   @test
+   subroutine test_to_string()
+      type(VerticalRegridParam) :: param
+      character(:), allocatable :: expected
+
+      param = VerticalRegridParam()
+      expected = 'vertical_regrid{method=unset, coordinate=unset,' // &
+           ' extrapolation=unset}'
+      @assertEqual(expected, param%to_string())
+      param = param%resolve('pressure')
+      expected = 'vertical_regrid{method=linear, coordinate=log,' // &
+           ' extrapolation=undefined}'
+      @assertEqual(expected, param%to_string())
+      param = VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE, &
+           coordinate=VERTICAL_COORDINATE_VALUE, &
+           extrapolation=VERTICAL_EXTRAPOLATION_NEAREST)
+      expected = 'vertical_regrid{method=conservative, coordinate=value,' // &
+           ' extrapolation=nearest}'
+      @assertEqual(expected, param%to_string())
+   end subroutine test_to_string
+
+end module Test_VerticalRegridParam

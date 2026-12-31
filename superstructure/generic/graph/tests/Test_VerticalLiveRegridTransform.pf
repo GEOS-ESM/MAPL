@@ -1,0 +1,848 @@
+#include "MAPL.h"
+
+! VerticalLiveRegridTransform on real fields, NX = 2 columns. A model grid's
+! levels come from a bound coordinate field (edges, hPa) that differs per
+! column; column 2's surface is at 600 hPa. Data at a level center p is
+! 2p+1, so a regrid linear in value reproduces 2p+1 exactly.
+module Test_VerticalLiveRegridTransform
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
+   use mapl_VerticalLiveRegridTransform_mod, only: VerticalLiveRegridTransform
+   use mapl_VerticalLiveRegridTransform_mod, only: SOURCE_COORDINATE_PORT
+   use mapl_VerticalLiveRegridTransform_mod, only: DESTINATION_COORDINATE_PORT
+   use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_PortSpecMap_mod, only: PortSpecMap
+   use mapl_NodeId_mod, only: NodeIdGenerator
+   use mapl_VerticalRegridParam_mod, only: VerticalRegridParam
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_METHOD_CONSERVATIVE
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_COORDINATE_VALUE
+   use mapl_VerticalRegridParam_mod, only: VERTICAL_EXTRAPOLATION_NEAREST
+   use mapl_FixedLevelsVerticalGrid_mod, only: FixedLevelsVerticalGrid
+   use mapl_FixedLevelsVerticalGrid_mod, only: FixedLevelsVerticalGridSpec
+   use mapl_ModelVerticalGrid_mod, only: ModelVerticalGrid
+   use mapl_vertical_grid_api, only: mapl_VerticalGrid
+   use mapl_vertical_grid_api, only: mapl_VerticalGridManager
+   use mapl_vertical_grid_api, only: mapl_get_vertical_grid_manager
+   use mapl_VerticalStaggerLoc_mod, only: VerticalStaggerLoc
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_EDGE
+   use mapl_VerticalAlignment_mod, only: VerticalAlignment
+   use mapl_VerticalAlignment_mod, only: VALIGN_WITH_GRID, VALIGN_UP
+   use mapl_field_api, only: MAPL_FieldCreate
+   use mapl_field_bundle_api, only: MAPL_FieldBundleGet, MAPL_FieldBundleSet
+   use mapl_enums_api, only: MAPL_FIELDBUNDLETYPE_VECTOR
+   use mapl_FieldCondensedArray_mod, only: assign_fptr_condensed_array
+   use StateItemTestSupport_mod, only: make_test_bundle
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL, MAPL_UNDEFINED_REAL64
+   use pflogger, only: logging, Logger, AbstractHandler
+   use PFL_LogRecord, only: LogRecord
+   use PFL_KeywordEnforcer, only: KeywordEnforcer
+   use ESMF, only: ESMF_Field, ESMF_FieldBundle, ESMF_Geom, ESMF_Grid
+   use ESMF, only: ESMF_GridCreateNoPeriDim, ESMF_GeomCreate
+   use ESMF, only: ESMF_TypeKind_Flag, ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R8
+   use ESMF, only: ESMF_KIND_R4, ESMF_KIND_R8, ESMF_FieldGet
+   use ESMF, only: operator(==)
+   use funit
+   implicit none
+
+   character(*), parameter :: SRC_PORT = 'source_field'
+   character(*), parameter :: DST_PORT = 'destination_field'
+   real, parameter :: TOL = 1.0e-3
+   real(ESMF_KIND_R8), parameter :: TOL8 = 1.0d-9
+   integer, parameter :: NX = 2
+
+   ! Counts the warnings logged while it is attached to a logger.
+   type, extends(AbstractHandler) :: CaptureHandler
+      integer :: num_messages = 0
+   contains
+      procedure :: emit_message => capture_emit
+      procedure :: close => capture_close
+      procedure :: flush => capture_flush
+      procedure :: free => capture_free
+      procedure :: equal => capture_equal
+   end type CaptureHandler
+
+contains
+
+   subroutine capture_emit(this, record, unusable, rc)
+      class(CaptureHandler), intent(inout) :: this
+      type(LogRecord), intent(in) :: record
+      class(KeywordEnforcer), optional, intent(in) :: unusable
+      integer, optional, intent(out) :: rc
+
+      this%num_messages = this%num_messages + 1
+      if (present(rc)) rc = 0
+   end subroutine capture_emit
+
+   subroutine capture_close(this)
+      class(CaptureHandler), intent(inout) :: this
+   end subroutine capture_close
+
+   subroutine capture_flush(this)
+      class(CaptureHandler), intent(in) :: this
+   end subroutine capture_flush
+
+   subroutine capture_free(this, rc)
+      class(CaptureHandler), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      if (present(rc)) rc = 0
+   end subroutine capture_free
+
+   logical function capture_equal(a, b)
+      class(CaptureHandler), intent(in) :: a
+      class(AbstractHandler), intent(in) :: b
+
+      capture_equal = same_type_as(a, b)
+   end function capture_equal
+
+   function make_geom() result(geom)
+      type(ESMF_Geom) :: geom
+
+      type(ESMF_Grid) :: grid
+      integer :: status
+
+      grid = ESMF_GridCreateNoPeriDim(maxIndex=[NX, 1], regDecomp=[1, 1], &
+           rc=status)
+      @assertEqual(0, status)
+      geom = ESMF_GeomCreate(grid, rc=status)
+      @assertEqual(0, status)
+   end function make_geom
+
+   function make_fixed(levels) result(vgrid)
+      real, intent(in) :: levels(:)
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(FixedLevelsVerticalGrid) :: fixed
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      call fixed%initialize( &
+           FixedLevelsVerticalGridSpec('pressure', levels, 'hPa'), rc=status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid(fixed, rc=status)
+      @assertEqual(0, status)
+   end function make_fixed
+
+   function make_model(short_name, num_layers) result(vgrid)
+      character(*), intent(in) :: short_name
+      integer, intent(in) :: num_layers
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid( &
+           ModelVerticalGrid('pressure', short_name, num_layers), rc=status)
+      @assertEqual(0, status)
+   end function make_model
+
+   function make_field(geom, vgrid, name, typekind, stagger, alignment, &
+        units) result(field)
+      type(ESMF_Geom), intent(in) :: geom
+      class(mapl_VerticalGrid), intent(in) :: vgrid
+      character(*), intent(in) :: name
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      type(VerticalStaggerLoc), optional, intent(in) :: stagger
+      type(VerticalAlignment), optional, intent(in) :: alignment
+      character(*), optional, intent(in) :: units
+      type(ESMF_Field) :: field
+
+      type(VerticalStaggerLoc) :: stagger_
+      type(VerticalAlignment) :: alignment_
+      character(:), allocatable :: units_
+      integer :: status
+
+      stagger_ = VERTICAL_STAGGER_CENTER
+      if (present(stagger)) stagger_ = stagger
+      alignment_ = VALIGN_WITH_GRID
+      if (present(alignment)) alignment_ = alignment
+      units_ = 'hPa'
+      if (present(units)) units_ = units
+      field = MAPL_FieldCreate(geom, typekind, name=name, vgrid=vgrid, &
+           vert_staggerloc=stagger_, vert_alignment=alignment_, units=units_, &
+           rc=status)
+      @assertEqual(0, status)
+   end function make_field
+
+   ! Coordinate of a model grid (PLE-like edges unless stagger says
+   ! otherwise); cols(:, i) is column i.
+   function make_coordinate(geom, vgrid, cols, typekind, alignment, units, &
+        stagger) result(field)
+      type(ESMF_Geom), intent(in) :: geom
+      class(mapl_VerticalGrid), intent(in) :: vgrid
+      real(ESMF_KIND_R8), intent(in) :: cols(:,:)
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      type(VerticalAlignment), optional, intent(in) :: alignment
+      character(*), optional, intent(in) :: units
+      type(VerticalStaggerLoc), optional, intent(in) :: stagger
+      type(ESMF_Field) :: field
+
+      type(VerticalStaggerLoc) :: stagger_
+
+      stagger_ = VERTICAL_STAGGER_EDGE
+      if (present(stagger)) stagger_ = stagger
+      field = make_field(geom, vgrid, 'PLE', typekind, stagger=stagger_, &
+           alignment=alignment, units=units)
+      call fill_columns(field, cols)
+   end function make_coordinate
+
+   ! Column i of every ungridded slice gets cols(:, i).
+   subroutine fill_columns(field, cols)
+      type(ESMF_Field), intent(inout) :: field
+      real(ESMF_KIND_R8), intent(in) :: cols(:,:)
+
+      type(ESMF_TypeKind_Flag) :: tk
+      real(ESMF_KIND_R4), pointer :: x4(:,:,:)
+      real(ESMF_KIND_R8), pointer :: x8(:,:,:)
+      integer :: status, i
+
+      call get_typekind(field, tk)
+      if (tk == ESMF_TYPEKIND_R8) then
+         call assign_fptr_condensed_array(field, x8, rc=status)
+         @assertEqual(0, status)
+         do i = 1, NX
+            x8(i, :, 1) = cols(:, i)
+         end do
+      else
+         call assign_fptr_condensed_array(field, x4, rc=status)
+         @assertEqual(0, status)
+         do i = 1, NX
+            x4(i, :, 1) = real(cols(:, i), ESMF_KIND_R4)
+         end do
+      end if
+   end subroutine fill_columns
+
+   subroutine get_typekind(field, tk)
+      type(ESMF_Field), intent(in) :: field
+      type(ESMF_TypeKind_Flag), intent(out) :: tk
+
+      integer :: status
+
+      call ESMF_FieldGet(field, typekind=tk, rc=status)
+      @assertEqual(0, status)
+   end subroutine get_typekind
+
+   ! Column i of field, widened to R8.
+   function column(field, i) result(c)
+      type(ESMF_Field), intent(inout) :: field
+      integer, intent(in) :: i
+      real(ESMF_KIND_R8), allocatable :: c(:)
+
+      type(ESMF_TypeKind_Flag) :: tk
+      real(ESMF_KIND_R4), pointer :: x4(:,:,:)
+      real(ESMF_KIND_R8), pointer :: x8(:,:,:)
+      integer :: status
+
+      call get_typekind(field, tk)
+      if (tk == ESMF_TYPEKIND_R8) then
+         call assign_fptr_condensed_array(field, x8, rc=status)
+         c = x8(i, :, 1)
+      else
+         call assign_fptr_condensed_array(field, x4, rc=status)
+         c = real(x4(i, :, 1), ESMF_KIND_R8)
+      end if
+   end function column
+
+   subroutine bind(ports, port, field)
+      type(PortNameGraphStateItemMap), intent(inout) :: ports
+      character(*), intent(in) :: port
+      type(ESMF_Field), intent(in) :: field
+
+      type(GraphStateItem) :: item
+      integer :: status
+
+      call item%set(field, rc=status)
+      @assertEqual(0, status)
+      call ports%insert(port, item)
+   end subroutine bind
+
+   subroutine bind_bundle(ports, port, bundle)
+      type(PortNameGraphStateItemMap), intent(inout) :: ports
+      character(*), intent(in) :: port
+      type(ESMF_FieldBundle), intent(in) :: bundle
+
+      type(GraphStateItem) :: item
+      integer :: status
+
+      call item%set(bundle, rc=status)
+      @assertEqual(0, status)
+      call ports%insert(port, item)
+   end subroutine bind_bundle
+
+   function value_param(nearest) result(param)
+      logical, intent(in) :: nearest
+      type(VerticalRegridParam) :: param
+
+      param = VerticalRegridParam(coordinate=VERTICAL_COORDINATE_VALUE)
+      if (nearest) param = VerticalRegridParam( &
+           coordinate=VERTICAL_COORDINATE_VALUE, &
+           extrapolation=VERTICAL_EXTRAPOLATION_NEAREST)
+   end function value_param
+
+   ! Model edges: column 1 from 1000 hPa, column 2 from 600 hPa.
+   function model_edges() result(cols)
+      real(ESMF_KIND_R8) :: cols(4, NX)
+
+      cols(:, 1) = [1000d0, 800d0, 500d0, 100d0]
+      cols(:, 2) = [600d0, 500d0, 300d0, 100d0]
+   end function model_edges
+
+   ! 2p+1 at the centers of model_edges().
+   function model_data() result(cols)
+      real(ESMF_KIND_R8) :: cols(3, NX)
+
+      cols(:, 1) = [1801d0, 1301d0, 601d0]
+      cols(:, 2) = [1101d0, 801d0, 401d0]
+   end function model_data
+
+   ! Runs a model (3 layers) to fixed [850, 400] hPa regrid of R4 data with
+   ! an R4 coordinate; returns both output columns.
+   subroutine model_to_fixed(param, status, c1, c2, n_out, num_messages)
+      type(VerticalRegridParam), optional, intent(in) :: param
+      integer, intent(out) :: status
+      real(ESMF_KIND_R8), allocatable, intent(out) :: c1(:), c2(:)
+      integer, intent(out) :: n_out, num_messages
+
+      type(CaptureHandler), target, save :: handler
+      class(Logger), pointer :: lgr
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([850., 400.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      call fill_columns(f_in, model_data())
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., param)
+      handler%num_messages = 0
+      lgr => logging%get_logger('mapl.generic')
+      call lgr%add_handler(handler)
+      call transform%compute(inputs, outputs, status)
+      call lgr%remove_handler(handler)
+      num_messages = handler%num_messages
+      n_out = transform%get_num_out_of_range()
+      c1 = column(f_out, 1)
+      c2 = column(f_out, 2)
+   end subroutine model_to_fixed
+
+   @test
+   subroutine test_ports_follow_constructor()
+      type(VerticalLiveRegridTransform) :: t
+
+      t = VerticalLiveRegridTransform(.true., .false.)
+      @assertTrue(t%is_input_port(SRC_PORT))
+      @assertTrue(t%is_input_port(SOURCE_COORDINATE_PORT))
+      @assertFalse(t%is_input_port(DESTINATION_COORDINATE_PORT))
+      @assertTrue(t%is_output_port(DST_PORT))
+
+      t = VerticalLiveRegridTransform(.false., .true.)
+      @assertFalse(t%is_input_port(SOURCE_COORDINATE_PORT))
+      @assertTrue(t%is_input_port(DESTINATION_COORDINATE_PORT))
+   end subroutine test_ports_follow_constructor
+
+   ! Column 2's surface (centers down to 550) is above 850: undefined.
+   @test
+   subroutine test_model_to_fixed_value_undefined()
+      integer :: status, n_out, num_messages
+      real(ESMF_KIND_R8), allocatable :: c1(:), c2(:)
+
+      call model_to_fixed(value_param(.false.), status, c1, c2, n_out, &
+           num_messages)
+      @assertEqual(0, status)
+      @assertEqual([1701d0, 801d0], c1, 1d-3)
+      @assertEqual(real(MAPL_UNDEFINED_REAL, ESMF_KIND_R8), c2(1))
+      @assertEqual(801d0, c2(2), 1d-3)
+      @assertEqual(1, n_out)
+      @assertEqual(0, num_messages)
+   end subroutine test_model_to_fixed_value_undefined
+
+   @test
+   subroutine test_model_to_fixed_value_nearest()
+      integer :: status, n_out, num_messages
+      real(ESMF_KIND_R8), allocatable :: c1(:), c2(:)
+
+      call model_to_fixed(value_param(.true.), status, c1, c2, n_out, &
+           num_messages)
+      @assertEqual(0, status)
+      @assertEqual([1701d0, 801d0], c1, 1d-3)
+      @assertEqual([1101d0, 801d0], c2, 1d-3)
+      @assertEqual(1, n_out)
+      @assertEqual(1, num_messages)
+   end subroutine test_model_to_fixed_value_nearest
+
+   ! No parameter on pressure: linear in log p between centers 900 and 650.
+   @test
+   subroutine test_model_to_fixed_log_default()
+      integer :: status, n_out, num_messages
+      real(ESMF_KIND_R8), allocatable :: c1(:), c2(:)
+      real(ESMF_KIND_R8) :: expected
+
+      call model_to_fixed(status=status, c1=c1, c2=c2, n_out=n_out, &
+           num_messages=num_messages)
+      expected = 1801d0 - 500d0 * log(900d0 / 850d0) / &
+           log(900d0 / 650d0)
+      @assertEqual(0, status)
+      @assertEqual(expected, c1(1), 1d-3)
+      @assertEqual(real(MAPL_UNDEFINED_REAL, ESMF_KIND_R8), c2(1))
+   end subroutine test_model_to_fixed_log_default
+
+   ! Fixed [1000, 700, 400, 100] to a model grid whose edges are bound; R8
+   ! data with an R4 coordinate.
+   @test
+   subroutine test_fixed_to_model()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: src(4, NX)
+      integer :: status
+
+      geom = make_geom()
+      g_fixed => make_fixed([1000., 700., 400., 100.])
+      g_model => make_model('PLE', 3)
+      f_in = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R8)
+      f_out = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R8)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      src(:, 1) = [2001d0, 1401d0, 801d0, 201d0]
+      src(:, 2) = src(:, 1)
+      call fill_columns(f_in, src)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, DESTINATION_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.false., .true., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      @assertEqual([1801d0, 1301d0, 601d0], column(f_out, 1), TOL8)
+      @assertEqual([1101d0, 801d0, 401d0], column(f_out, 2), TOL8)
+   end subroutine test_fixed_to_model
+
+   ! Two model grids, both coordinates bound; then the source coordinate
+   ! changes and a second compute follows it.
+   @test
+   subroutine test_model_to_model_and_changed_coordinate()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_src, g_dst
+      type(ESMF_Field) :: f_in, f_out, ple_src, ple_dst
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: dst_edges(3, NX), shifted(4, NX)
+      real(ESMF_KIND_R8), allocatable :: c(:)
+      integer :: status(2)
+
+      geom = make_geom()
+      g_src => make_model('PLE', 3)
+      g_dst => make_model('PLE_D', 2)
+      f_in = make_field(geom, g_src, 'T', ESMF_TYPEKIND_R8)
+      f_out = make_field(geom, g_dst, 'T', ESMF_TYPEKIND_R8)
+      ple_src = make_coordinate(geom, g_src, model_edges(), ESMF_TYPEKIND_R8)
+      dst_edges(:, 1) = [950d0, 600d0, 200d0]
+      dst_edges(:, 2) = [600d0, 450d0, 200d0]
+      ple_dst = make_coordinate(geom, g_dst, dst_edges, ESMF_TYPEKIND_R8)
+      call fill_columns(f_in, model_data())
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple_src)
+      call bind(inputs, DESTINATION_COORDINATE_PORT, ple_dst)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .true., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status(1))
+      @assertEqual(0, status(1))
+      @assertEqual([1551d0, 801d0], column(f_out, 1), TOL8)
+      @assertEqual([1051d0, 651d0], column(f_out, 2), TOL8)
+
+      ! Every source edge 50 hPa lower, data unchanged: column 1 centers are
+      ! now 850, 600, 250, so the 775 target sits 0.7 of the way to 600.
+      shifted = model_edges() - 50d0
+      call fill_columns(ple_src, shifted)
+      call transform%compute(inputs, outputs, status(2))
+      @assertEqual(0, status(2))
+      c = column(f_out, 1)
+      @assertEqual(1651d0, c(1), TOL8)
+      @assertEqual(901d0, c(2), 1d-6)
+      @assertEqual(2, transform%get_num_builds())
+   end subroutine test_model_to_model_and_changed_coordinate
+
+   ! The source data is stored opposite to its grid (and to its coordinate):
+   ! the coordinate is reversed to match. The destination grid increases.
+   @test
+   subroutine test_mixed_orientation()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: data(3, NX)
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([400., 850.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4, &
+           alignment=VALIGN_UP)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      data = model_data()
+      data = data(3:1:-1, :)
+      call fill_columns(f_in, data)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      @assertEqual([801d0, 1701d0], column(f_out, 1), 1d-3)
+   end subroutine test_mixed_orientation
+
+   ! A VECTOR bundle: both members regridded with the same coordinates.
+   @test
+   subroutine test_vector_bundle()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: members(2), ple
+      type(ESMF_Field), allocatable :: out_members(:), none(:)
+      type(ESMF_FieldBundle) :: fb_in, fb_out
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([850., 400.])
+      members(1) = make_field(geom, g_model, 'u', ESMF_TYPEKIND_R4)
+      members(2) = make_field(geom, g_model, 'v', ESMF_TYPEKIND_R4)
+      call fill_columns(members(1), model_data())
+      call fill_columns(members(2), 2 * model_data())
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      fb_in = make_test_bundle(geom, MAPL_FIELDBUNDLETYPE_VECTOR, members, &
+           status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(fb_in, vgrid=g_model, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           vert_alignment=VALIGN_WITH_GRID, rc=status)
+      @assertEqual(0, status)
+      allocate(none(0))
+      fb_out = make_test_bundle(geom, MAPL_FIELDBUNDLETYPE_VECTOR, none, &
+           status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleSet(fb_out, vgrid=g_fixed, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           vert_alignment=VALIGN_WITH_GRID, rc=status)
+      @assertEqual(0, status)
+      call bind_bundle(inputs, SRC_PORT, fb_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple)
+      call bind_bundle(outputs, DST_PORT, fb_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      call MAPL_FieldBundleGet(fb_out, fieldList=out_members, rc=status)
+      @assertEqual(0, status)
+      @assertEqual(2, size(out_members))
+      @assertEqual([1701d0, 801d0], column(out_members(1), 1), 1d-3)
+      @assertEqual([3402d0, 1602d0], column(out_members(2), 1), 1d-2)
+      @assertEqual(1, transform%get_num_builds())
+   end subroutine test_vector_bundle
+
+   ! Conservative model to model, destination inside the source column:
+   ! each column's sum of value times thickness is preserved.
+   @test
+   subroutine test_conservative_column_integral()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_src, g_dst
+      type(ESMF_Field) :: f_in, f_out, ple_src, ple_dst
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: src_edges(4, NX), dst_edges(3, NX), data(3, NX)
+      real(ESMF_KIND_R8) :: got, expected
+      integer :: status, i
+
+      geom = make_geom()
+      g_src => make_model('PLE', 3)
+      g_dst => make_model('PLE_D', 2)
+      f_in = make_field(geom, g_src, 'Q', ESMF_TYPEKIND_R8)
+      f_out = make_field(geom, g_dst, 'Q', ESMF_TYPEKIND_R8)
+      src_edges = model_edges()
+      dst_edges(:, 1) = [1000d0, 600d0, 100d0]
+      dst_edges(:, 2) = [600d0, 350d0, 100d0]
+      ple_src = make_coordinate(geom, g_src, src_edges, ESMF_TYPEKIND_R8)
+      ple_dst = make_coordinate(geom, g_dst, dst_edges, ESMF_TYPEKIND_R8)
+      data(:, 1) = [3d0, 1d0, 7d0]
+      data(:, 2) = [2d0, 5d0, 4d0]
+      call fill_columns(f_in, data)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple_src)
+      call bind(inputs, DESTINATION_COORDINATE_PORT, ple_dst)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .true., &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      do i = 1, NX
+         expected = sum(data(:, i) * abs(src_edges(2:, i) - &
+              src_edges(:3, i)))
+         got = sum(column(f_out, i) * abs(dst_edges(2:, i) - &
+              dst_edges(:2, i)))
+         @assertEqual(expected, got, 1d-9)
+      end do
+      ! Column 1: (200*3 + 200*1) / 400 and (100*1 + 400*7) / 500.
+      @assertEqual([2d0, 5.8d0], column(f_out, 1), 1d-12)
+   end subroutine test_conservative_column_integral
+
+   ! Fixed levels have no edges: conservative onto them fails.
+   @test
+   subroutine test_conservative_to_fixed_fails()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([850., 400.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
+      call transform%compute(inputs, outputs, status)
+      @assertTrue(status /= 0)
+   end subroutine test_conservative_to_fixed_fails
+
+   ! A model side with no coordinate port has no levels: fails.
+   @test
+   subroutine test_model_without_coordinate_fails()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([850., 400.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.false., .false.)
+      call transform%compute(inputs, outputs, status)
+      @assertTrue(status /= 0)
+   end subroutine test_model_without_coordinate_fails
+
+   ! A node holding the transform is copied, plainly and polymorphically:
+   ! the ports answered from the flags survive both copies.
+   @test
+   subroutine test_ports_survive_graph_node_copy()
+      type(NodeIdGenerator) :: gen
+      type(TransformGraphNode) :: node, copy
+      class(TransformGraphNode), allocatable :: poly
+      type(PortSpecMap) :: ports
+      integer :: num_ports
+
+      node = TransformGraphNode(gen%next(), &
+           VerticalLiveRegridTransform(.true., .true.))
+      copy = node
+      allocate(poly, source=copy)
+
+      @assertTrue(copy%is_input_port(SRC_PORT))
+      @assertTrue(copy%is_input_port(SOURCE_COORDINATE_PORT))
+      @assertTrue(copy%is_input_port(DESTINATION_COORDINATE_PORT))
+      @assertTrue(copy%is_output_port(DST_PORT))
+      @assertFalse(copy%is_input_port(DST_PORT))
+      @assertTrue(poly%is_input_port(SOURCE_COORDINATE_PORT))
+      @assertTrue(poly%is_input_port(DESTINATION_COORDINATE_PORT))
+      @assertTrue(poly%is_output_port(DST_PORT))
+      ports = poly%get_input_ports()
+      num_ports = ports%size()
+      @assertEqual(3, num_ports)
+   end subroutine test_ports_survive_graph_node_copy
+
+   ! A bound coordinate at level centers (n levels, not n+1).
+   @test
+   subroutine test_center_coordinate()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, pl
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: centers(3, NX)
+      real(ESMF_KIND_R8), allocatable :: c2(:)
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PL', 3)
+      g_fixed => make_fixed([850., 400.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      centers(:, 1) = [900d0, 650d0, 300d0]
+      centers(:, 2) = [550d0, 400d0, 200d0]
+      pl = make_coordinate(geom, g_model, centers, ESMF_TYPEKIND_R8, &
+           stagger=VERTICAL_STAGGER_CENTER)
+      call fill_columns(f_in, model_data())
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, pl)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      @assertEqual([1701d0, 801d0], column(f_out, 1), 1d-3)
+      c2 = column(f_out, 2)
+      @assertEqual(real(MAPL_UNDEFINED_REAL, ESMF_KIND_R8), c2(1))
+
+      ! Centers have no edges, so conservative fails.
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
+      call transform%compute(inputs, outputs, status)
+      @assertTrue(status /= 0)
+   end subroutine test_center_coordinate
+
+   ! The coordinate is in Pa, the fixed destination in hPa.
+   @test
+   subroutine test_coordinate_units_converted()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      g_fixed => make_fixed([850., 400.])
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R4)
+      f_out = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R4)
+      ple = make_coordinate(geom, g_model, 100d0 * model_edges(), &
+           ESMF_TYPEKIND_R8, units='Pa')
+      call fill_columns(f_in, model_data())
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, SOURCE_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.true., .false., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      @assertEqual([1701d0, 801d0], column(f_out, 1), 1d-3)
+   end subroutine test_coordinate_units_converted
+
+   ! The same model grid on both sides: a copy, or a flip when the
+   ! destination is stored the other way. No coordinate is needed.
+   @test
+   subroutine test_matching_grid_copy_and_flip()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model
+      type(ESMF_Field) :: f_in, f_copy, f_flip
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, out_copy, out_flip
+      integer :: status(2)
+
+      geom = make_geom()
+      g_model => make_model('PLE', 3)
+      f_in = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R8)
+      f_copy = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R8)
+      f_flip = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R8, &
+           alignment=VALIGN_UP)
+      call fill_columns(f_in, model_data())
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(out_copy, DST_PORT, f_copy)
+      call bind(out_flip, DST_PORT, f_flip)
+
+      transform = VerticalLiveRegridTransform(.false., .false.)
+      call transform%compute(inputs, out_copy, status(1))
+      call transform%compute(inputs, out_flip, status(2))
+      @assertEqual([0, 0], status)
+      @assertEqual([1801d0, 1301d0, 601d0], column(f_copy, 1))
+      @assertEqual([601d0, 1301d0, 1801d0], column(f_flip, 1))
+   end subroutine test_matching_grid_copy_and_flip
+
+   ! The destination data is stored opposite to its grid and coordinate:
+   ! the destination coordinate is reversed to match.
+   @test
+   subroutine test_destination_orientation()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      real(ESMF_KIND_R8) :: src(4, NX)
+      integer :: status
+
+      geom = make_geom()
+      g_fixed => make_fixed([1000., 700., 400., 100.])
+      g_model => make_model('PLE', 3)
+      f_in = make_field(geom, g_fixed, 'T', ESMF_TYPEKIND_R8)
+      f_out = make_field(geom, g_model, 'T', ESMF_TYPEKIND_R8, &
+           alignment=VALIGN_UP)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R4)
+      src(:, 1) = [2001d0, 1401d0, 801d0, 201d0]
+      src(:, 2) = src(:, 1)
+      call fill_columns(f_in, src)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, DESTINATION_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.false., .true., &
+           value_param(.false.))
+      call transform%compute(inputs, outputs, status)
+      @assertEqual(0, status)
+      @assertEqual([601d0, 1301d0, 1801d0], column(f_out, 1), TOL8)
+      @assertEqual([401d0, 801d0, 1101d0], column(f_out, 2), TOL8)
+   end subroutine test_destination_orientation
+
+   ! A fixed source has no edges: conservative from it fails.
+   @test
+   subroutine test_conservative_from_fixed_fails()
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: g_model, g_fixed
+      type(ESMF_Field) :: f_in, f_out, ple
+      type(VerticalLiveRegridTransform) :: transform
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+      integer :: status
+
+      geom = make_geom()
+      g_fixed => make_fixed([1000., 700., 400., 100.])
+      g_model => make_model('PLE', 3)
+      f_in = make_field(geom, g_fixed, 'Q', ESMF_TYPEKIND_R8)
+      f_out = make_field(geom, g_model, 'Q', ESMF_TYPEKIND_R8)
+      ple = make_coordinate(geom, g_model, model_edges(), ESMF_TYPEKIND_R8)
+      call bind(inputs, SRC_PORT, f_in)
+      call bind(inputs, DESTINATION_COORDINATE_PORT, ple)
+      call bind(outputs, DST_PORT, f_out)
+
+      transform = VerticalLiveRegridTransform(.false., .true., &
+           VerticalRegridParam(method=VERTICAL_METHOD_CONSERVATIVE))
+      call transform%compute(inputs, outputs, status)
+      @assertTrue(status /= 0)
+   end subroutine test_conservative_from_fixed_fails
+
+end module Test_VerticalLiveRegridTransform
