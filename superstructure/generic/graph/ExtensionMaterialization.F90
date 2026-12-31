@@ -22,7 +22,6 @@
 ! an ESMF_State or importer holding the old Field is not updated.
 !------------------------------------------------------------------------------
 module mapl_ExtensionMaterialization_mod
-   use mapl_ComponentGraph_mod, only: ComponentGraph
    use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_NodeId_mod, only: NodeId
    use mapl_GraphNode_mod, only: GraphNode
@@ -93,8 +92,9 @@ contains
    ! into an ESMF_State (ESMF_StateGet is by name). `with_members` (default
    ! false) gives a VECTOR or BRACKET bundle its members: an export the graph
    ! owns needs them, a chain link does not.
-   subroutine materialize_field_extension(graph, node_id, name, with_members, rc)
-      class(ComponentGraph), target, intent(inout) :: graph
+   subroutine materialize_field_extension(hierarchy_graph, node_id, name, &
+        with_members, rc)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       character(*), optional, intent(in) :: name
       logical, optional, intent(in) :: with_members
@@ -102,7 +102,6 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       type(ESMF_Field) :: field
@@ -111,7 +110,6 @@ contains
       members = .false.
       if (present(with_members)) members = with_members
 
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
 
@@ -153,20 +151,18 @@ contains
    ! field's name. Unlike materialize_field_extension this does not stop
    ! at an existing Field. A Field already inserted into an ESMF_State, or
    ! aliased by importers, is not replaced there.
-   subroutine rebuild_field_extension(graph, node_id, rc)
-      class(ComponentGraph), target, intent(in) :: graph
+   subroutine rebuild_field_extension(hierarchy_graph, node_id, rc)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       integer, optional, intent(out) :: rc
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem) :: payload
       type(ESMF_Field) :: old_field
       type(ESMF_StateItem_Flag) :: kind_flag
       character(len=ESMF_MAXSTR) :: old_name
 
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'rebuild: NodeId not found in graph')
 
@@ -191,21 +187,19 @@ contains
    ! Gives node_id's StateItemNode an empty ESMF_Field with allocation
    ! status CREATED: no geometry, no allocation. A no-op if the payload
    ! already is a Field.
-   subroutine create_field_extension(graph, node_id, name, rc)
-      class(ComponentGraph), target, intent(inout) :: graph
+   subroutine create_field_extension(hierarchy_graph, node_id, name, rc)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       type(ESMF_Field) :: field
       character(:), allocatable :: msg
 
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       msg = 'ExtensionMaterialization: NodeId not found in graph'
       _ASSERT(associated(node), msg)
@@ -233,20 +227,18 @@ contains
    ! (VECTOR or BRACKET) with allocation status CREATED and no members, as
    ! legacy creates it. A no-op for any other class or if the payload is
    ! already a Field or a FieldBundle.
-   subroutine create_bundle_extension(graph, node_id, name, rc)
-      class(ComponentGraph), target, intent(inout) :: graph
+   subroutine create_bundle_extension(hierarchy_graph, node_id, name, rc)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       character(:), allocatable :: msg
 
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       msg = 'ExtensionMaterialization: NodeId not found in graph'
       _ASSERT(associated(node), msg)
@@ -296,15 +288,14 @@ contains
    end function is_passthrough_node
 
    ! is_passthrough_node for the node node_id names; false for an unknown id.
-   logical function node_id_is_passthrough(graph, node_id) result(is_plain)
-      class(ComponentGraph), target, intent(in) :: graph
+   logical function node_id_is_passthrough(hierarchy_graph, node_id) &
+        result(is_plain)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
 
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
 
       is_plain = .false.
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       if (.not. associated(node)) return
       select type (node)
@@ -317,18 +308,16 @@ contains
    ! ESMF_FieldBundle as its payload, as legacy StateClassAspect and
    ! FieldBundleClassAspect create one. A no-op for any other node or if the
    ! node already has a payload.
-   subroutine create_passthrough_extension(graph, node_id, name, rc)
-      class(ComponentGraph), target, intent(inout) :: graph
+   subroutine create_passthrough_extension(hierarchy_graph, node_id, name, rc)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
 
       integer :: status
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       logical :: has_payload
 
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
 
@@ -393,17 +382,16 @@ contains
 
    ! True when node_id's payload is a Field or FieldBundle that has only been
    ! created, not yet completed and allocated.
-   function field_extension_is_created(graph, node_id) result(is_created)
-      class(ComponentGraph), target, intent(in) :: graph
+   function field_extension_is_created(hierarchy_graph, node_id) &
+        result(is_created)
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       logical :: is_created
 
       class(GraphNode), pointer :: node
-      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
 
       is_created = .false.
-      hierarchy_graph => graph%get_hierarchy_graph()
       node => hierarchy_graph%get_node(node_id)
       if (.not. associated(node)) return
       select type (node)

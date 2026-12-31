@@ -225,7 +225,7 @@ contains
                  MAPL_STATEITEM_FIELD) then
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
                     back=.true.)+1:)
-               call create_field_extension(graph, id, leaf, _RC)
+               call create_field_extension(hierarchy_graph, id, leaf, _RC)
             else if (descriptor%get_declared_item_type() == &
                  MAPL_STATEITEM_VECTOR .or. &
                  (descriptor%get_declared_item_type() == &
@@ -235,7 +235,7 @@ contains
                ! so one declared as an import or internal gets none.
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
                     back=.true.)+1:)
-               call create_bundle_extension(graph, id, leaf, _RC)
+               call create_bundle_extension(hierarchy_graph, id, leaf, _RC)
             else if (descriptor%get_declared_item_type() == &
                  MAPL_STATEITEM_SERVICE) then
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
@@ -247,7 +247,7 @@ contains
                ! nothing would free the placeholder.
                leaf = var_spec%short_name(index(var_spec%short_name, '/', &
                     back=.true.)+1:)
-               call create_passthrough_extension(graph, id, leaf, _RC)
+               call create_passthrough_extension(hierarchy_graph, id, leaf, _RC)
             end if
             ! Gated like connection activation: only graph-owned user
             ! states hold the graph's items.

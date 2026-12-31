@@ -70,7 +70,7 @@ contains
       graph => meta%get_component_graph()
       id_ptr => graph%get_resource_index( &
            item_key(ESMF_STATEINTENT_IMPORT, 'A/X'))
-      created = field_extension_is_created(graph, id_ptr)
+      created = field_extension_is_created(graph%get_hierarchy_graph(), id_ptr)
 
       _RETURN(_SUCCESS)
    end function advertise_creates_field

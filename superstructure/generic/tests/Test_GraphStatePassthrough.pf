@@ -566,7 +566,8 @@ contains
          node_id => graph%get_resource_index( &
               item_key(ESMF_STATEINTENT_EXPORT, name))
          @assertTrue(associated(node_id))
-         created = field_extension_is_created(graph, node_id)
+         created = field_extension_is_created(graph%get_hierarchy_graph(), &
+              node_id)
       end function created
    end subroutine test_basic_bundle_is_not_a_created_payload
 

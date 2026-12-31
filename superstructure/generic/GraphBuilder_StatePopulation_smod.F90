@@ -4,6 +4,7 @@
 ! ESMF import/export States.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: ESMF_StateAddReplace, ESMF_STATEITEM_FIELD, &
         ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE, &
         ESMF_STATEITEM_NOTFOUND, operator(==), &
@@ -249,6 +250,7 @@ contains
       character(:), allocatable :: inner_name
       class(GraphNode), pointer :: import_node
       type(CallbackInterfaceId) :: import_callback_interface_id
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       if (.not. associated(id_ptr)) then
          _RETURN(_SUCCESS)
@@ -340,10 +342,12 @@ contains
          _RETURN(_SUCCESS)
       end if
       if (.not. owns) then
+         hierarchy_graph => graph%get_hierarchy_graph()
          if (state_intent == ESMF_STATEINTENT_IMPORT) then
-            created_only = field_extension_is_created(graph, field_node_id)
+            created_only = field_extension_is_created(hierarchy_graph, &
+                 field_node_id)
          else
-            created_only = field_extension_is_created(graph, item_id)
+            created_only = field_extension_is_created(hierarchy_graph, item_id)
          end if
          if (created_only) then
             _RETURN(_SUCCESS)
@@ -749,6 +753,7 @@ contains
       integer, parameter :: MAX_CHAIN_HOPS = 64
       type(NodeId) :: current
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: kind_flag
       ! target required: the ftn_begin() iterator points into preds.
@@ -758,6 +763,7 @@ contains
 
       found = .false.
       current = start_id
+      hierarchy_graph => graph%get_hierarchy_graph()
 
       do hop = 1, MAX_CHAIN_HOPS
          node => graph%get_node(current)
@@ -776,7 +782,8 @@ contains
                  kind_flag == ESMF_STATEITEM_FIELDBUNDLE .or. &
                  (kind_flag == ESMF_STATEITEM_STATE .and. &
                  is_passthrough_node(node)))) then
-               if (.not. field_extension_is_created(graph, current)) then
+               if (.not. field_extension_is_created(hierarchy_graph, &
+                    current)) then
                   field_node_id = current
                   found = .true.
                   return

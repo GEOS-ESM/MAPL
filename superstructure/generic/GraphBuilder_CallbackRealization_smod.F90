@@ -12,6 +12,7 @@
 ! fill-then-insert shape.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackRealization_smod
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use esmf, only: ESMF_StateAddReplace, ESMF_StateAdd, ESMF_StateRemove, ESMF_StateGet, ESMF_StateCreate
    use esmf, only: ESMF_MethodGet
    use esmf, only: ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, &
@@ -45,6 +46,7 @@ contains
       integer :: status
       type(ComponentSpec), pointer :: spec
       type(ComponentGraph), pointer :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(VariableSpecVectorIterator) :: iter
       type(VariableSpec), pointer :: var_spec
       type(NodeId), pointer :: id_ptr
@@ -62,6 +64,7 @@ contains
 
       handler_name = this%get_name(_RC)
       graph => this%get_component_graph()
+      hierarchy_graph => graph%get_hierarchy_graph()
       spec => this%get_component_spec()
       associate (e => spec%var_specs%ftn_end())
          iter = spec%var_specs%ftn_begin()
@@ -125,7 +128,7 @@ contains
             ! composite; skip it here.
             kind_flag = payload%itemType(_RC)
             if (.not. (kind_flag == ESMF_STATEITEM_STATE)) cycle
-            if (node_id_is_passthrough(graph, id_ptr)) cycle
+            if (node_id_is_passthrough(hierarchy_graph, id_ptr)) cycle
             call realize_callback_state(graph, id_ptr, var_spec%short_name, export_state, handler_name, _RC)
          end do
       end associate
@@ -253,6 +256,7 @@ contains
 
       integer :: status
       class(GraphNode), pointer :: generic_node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(StateItemDescriptor), pointer :: descriptor
       type(StateItemCharacteristicKind), allocatable :: incomplete(:)
@@ -291,7 +295,9 @@ contains
            '" has an incomplete characteristic at REALIZE_ACCEPTED'
       _ASSERT(size(incomplete) == 0, msg)
 
-      call materialize_field_extension(graph, member_id, name=member_name, with_members=.true., _RC)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, member_id, &
+           name=member_name, with_members=.true., _RC)
       kind_flag = payload%itemType(_RC)
       if (kind_flag == ESMF_STATEITEM_FIELD) field = payload%get_field(_RC)
       if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) bundle = payload%get_field_bundle(_RC)
@@ -517,6 +523,7 @@ contains
       integer :: status
       type(NodeId), pointer :: view_id, copy_id
       class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(GraphStateItem), pointer :: payload
       type(StateItemMemberMap), pointer :: copies
       type(StateItemMemberMapIterator) :: iter
@@ -525,6 +532,7 @@ contains
       character(:), allocatable :: msg, view_key, prefix
       integer :: i
 
+      hierarchy_graph => graph%get_hierarchy_graph()
       view_key = callback_view_key(collection_id, member_name)
       view_id => graph%get_reuse_entry(view_key, _RC)
       if (.not. associated(view_id)) then
@@ -570,7 +578,7 @@ contains
          msg = prefix // ' has an incomplete characteristic at ' // &
               'REALIZE_ACCEPTED'
          _ASSERT(size(incomplete) == 0, msg)
-         call materialize_field_extension(graph, copy_id, &
+         call materialize_field_extension(hierarchy_graph, copy_id, &
               name=names%of(i), _RC)
       end do
 

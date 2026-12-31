@@ -150,7 +150,8 @@ contains
       id_ptr => graph%get_resource_index( &
            item_key(ESMF_STATEINTENT_IMPORT, 'A/X'))
       @assert_that(associated(id_ptr), is(true()))
-      is_created = field_extension_is_created(graph, id_ptr)
+      is_created = field_extension_is_created(graph%get_hierarchy_graph(), &
+           id_ptr)
       node => graph%get_node(id_ptr)
       field_name = ''
       status_name = -1
@@ -847,7 +848,8 @@ contains
       integer :: status
 
       is_bundle = .false.
-      is_created = field_extension_is_created(graph, id_ptr)
+      is_created = field_extension_is_created(graph%get_hierarchy_graph(), &
+           id_ptr)
       node => graph%get_node(id_ptr)
       select type (node)
       class is (StateItemNode)

@@ -138,7 +138,8 @@ contains
            item_key(ESMF_STATEINTENT_IMPORT, 'T'))
       graph_has_field = .false.
       if (associated(id_ptr)) then
-         graph_has_field = field_extension_is_created(dst_graph, id_ptr)
+         graph_has_field = field_extension_is_created( &
+              dst_graph%get_hierarchy_graph(), id_ptr)
       end if
       if (graph_has_field) then
          call ESMF_StateGet(dst_states%importState, 'T', state_field, _RC)

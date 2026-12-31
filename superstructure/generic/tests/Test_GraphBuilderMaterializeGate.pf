@@ -57,6 +57,7 @@ module Test_GraphBuilderMaterializeGate
    use mapl_TransformGraphNode_mod, only: TransformGraphNode
    use mapl_GraphStateItem_mod, only: GraphStateItem, operator(==)
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, complete_created_field
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_StateItemDescriptor_mod, only: StateItemDescriptor
    use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic
    use mapl_CharacteristicStatus_mod, only: CHARACTERISTIC_STATUS_SPECIFIED, &
@@ -3868,6 +3869,7 @@ contains
       type(OuterMetaComponent), pointer :: meta
       type(ComponentSpec), pointer :: spec
       type(ComponentGraph), pointer :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(ESMF_GridComp) :: gc
       type(VariableSpec) :: exp_spec, imp_spec, unconn_spec
       type(ESMF_Grid) :: grid
@@ -3927,14 +3929,15 @@ contains
       @assertEqual(0, status)
 
       graph => meta%get_component_graph()
+      hierarchy_graph => graph%get_hierarchy_graph()
       imp_id => graph%get_resource_index(item_key(ESMF_STATEINTENT_IMPORT, 'I'))
       @assertTrue(associated(imp_id))
-      @assertTrue(field_extension_is_created(graph, imp_id))
+      @assertTrue(field_extension_is_created(hierarchy_graph, imp_id))
 
       unconn_id => graph%get_resource_index( &
            item_key(ESMF_STATEINTENT_IMPORT, 'I_UNCONN'))
       @assertTrue(associated(unconn_id))
-      @assertFalse(field_extension_is_created(graph, unconn_id))
+      @assertFalse(field_extension_is_created(hierarchy_graph, unconn_id))
 
       _UNUSED_DUMMY(this)
    end subroutine test_activate_all_imports_skips_connected_import
@@ -5622,6 +5625,7 @@ contains
       type(ESMF_FieldBundle) :: legacy_bundle
       type(GraphResolutionEntryVector) :: unresolved, unsupported
       type(ComponentGraph), pointer :: src_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId), pointer :: export_id
       type(ESMF_Field) :: node_v
       logical :: still_created
@@ -5645,9 +5649,10 @@ contains
       ! (try_materialize_field_extension); a found = .true. without a payload
       ! would leave it merely created.
       src_graph => src_meta%get_component_graph()
+      hierarchy_graph => src_graph%get_hierarchy_graph()
       export_id => src_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, 'V'))
       @assertTrue(associated(export_id))
-      still_created = field_extension_is_created(src_graph, export_id)
+      still_created = field_extension_is_created(hierarchy_graph, export_id)
       @assertFalse(still_created)
 
       _UNUSED_DUMMY(this)
@@ -6374,6 +6379,7 @@ contains
       type(ESMF_State) :: p_import, p_export
       type(ESMF_Field) :: legacy(3), node_conn, import_field
       type(ComponentGraph), pointer :: src_graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId), pointer :: id_ptr
       logical :: payload_aliased, import_aliased, is_created
       integer :: status, st_n, st_i, st_a, st_b
@@ -6400,9 +6406,10 @@ contains
            node_conn, st_n)
       payload_aliased = FieldsAreAliased(legacy(2), node_conn, rc=st_a)
       src_graph => src_meta%get_component_graph()
+      hierarchy_graph => src_graph%get_hierarchy_graph()
       id_ptr => src_graph%get_resource_index(item_key(ESMF_STATEINTENT_EXPORT, &
            'E_conn'))
-      is_created = field_extension_is_created(src_graph, id_ptr)
+      is_created = field_extension_is_created(hierarchy_graph, id_ptr)
       dst_own_driver => dst_meta%get_user_gc_driver()
       dst_states = dst_own_driver%get_states()
       call ESMF_StateGet(dst_states%importState, 'E_conn', import_field, &

@@ -146,14 +146,15 @@ contains
             ! per-alias metadata (standard_name/long_name/restart_mode), as
             ! populate_one does.
             alias = MAPL_NamedAlias(field, name=leaf, _RC)
-            call destroy_created_payload(payload, graph, node_id, kept=field, _RC)
+            call destroy_created_payload(payload, hierarchy_graph, node_id, &
+                 kept=field, _RC)
             call payload%set(alias, _RC)
          else
             ! A created payload is replaced and destroyed (nothing else holds
             ! it): the placeholder Field of a node declared FIELD whose legacy
             ! item is a bundle, or a created VECTOR or BRACKET bundle with its
             ! members.
-            call destroy_created_payload(payload, graph, node_id, _RC)
+            call destroy_created_payload(payload, hierarchy_graph, node_id, _RC)
             call ESMF_StateGet(holder, itemName=leaf, fieldBundle=bundle, _RC)
             bundle_alias = MAPL_NamedAlias(bundle, name=leaf, _RC)
             call payload%set(bundle_alias, _RC)
@@ -260,9 +261,10 @@ contains
    ! Destroys node_id's payload if the graph created it, before it is
    ! replaced by an alias. A created Field is kept when it shares its host
    ! with `kept`; without `kept` (a bundle item) it is always destroyed.
-   subroutine destroy_created_payload(payload, graph, node_id, kept, rc)
+   subroutine destroy_created_payload(payload, hierarchy_graph, node_id, &
+        kept, rc)
       type(GraphStateItem), intent(in) :: payload
-      type(ComponentGraph), target, intent(in) :: graph
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       type(ESMF_Field), optional, intent(in) :: kept
       integer, optional, intent(out) :: rc
@@ -273,7 +275,7 @@ contains
       type(ESMF_FieldBundle) :: created_bundle
 
       payload_kind = payload%itemType(_RC)
-      _RETURN_UNLESS(field_extension_is_created(graph, node_id))
+      _RETURN_UNLESS(field_extension_is_created(hierarchy_graph, node_id))
       if (payload_kind == ESMF_STATEITEM_FIELD) then
          created = payload%get_field(_RC)
          if (present(kept)) then
@@ -317,10 +319,10 @@ contains
    ! graph-native state population can find the field by name once it is
    ! inserted into an ESMF_State.
    subroutine try_materialize_field_extension(export_item, import_item, &
-        graph, node_id, failure_reason, name, rc)
+        hierarchy_graph, node_id, failure_reason, name, rc)
       type(StateItemDescriptor), intent(in) :: export_item
       type(StateItemDescriptor), intent(in) :: import_item
-      type(ComponentGraph), target, intent(inout) :: graph
+      type(HierarchyGraph), target, intent(in) :: hierarchy_graph
       type(NodeId), intent(in) :: node_id
       character(:), allocatable, intent(out) :: failure_reason
       character(*), optional, intent(in) :: name
@@ -331,7 +333,7 @@ contains
       call check_materializable(export_item, import_item, export_item, &
            failure_reason)
       _RETURN_IF(failure_reason /= '')
-      call materialize_field_extension(graph, node_id, name=name, &
+      call materialize_field_extension(hierarchy_graph, node_id, name=name, &
            with_members=.true., _RC)
 
       _RETURN(_SUCCESS)
@@ -362,6 +364,7 @@ contains
       logical :: alias_found
       type(GraphStateItem), pointer :: payload
       type(ESMF_StateItem_Flag) :: payload_type
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       failure = ''
       _RETURN_IF(this%graph_mode() == GRAPH_MODE_REGISTRY)
@@ -372,9 +375,10 @@ contains
       end if
       _RETURN_IF(alias_found)
 
+      hierarchy_graph => graph%get_hierarchy_graph()
       ! Advertise already made the empty payload the component fills.
       if (this%graph_populates_user_states()) then
-         _RETURN_IF(node_id_is_passthrough(graph, node_id))
+         _RETURN_IF(node_id_is_passthrough(hierarchy_graph, node_id))
       end if
 
       if (present(chain_input) .and. &
@@ -385,8 +389,8 @@ contains
             failure = 'unsupported_item_class:' // itemtype_name(export_item%get_declared_item_type())
          end if
       else
-         call try_materialize_field_extension(export_item, import_item, graph, node_id, failure, &
-              name=materialize_name, _RC)
+         call try_materialize_field_extension(export_item, import_item, &
+              hierarchy_graph, node_id, failure, name=materialize_name, _RC)
       end if
 
       _RETURN(_SUCCESS)
@@ -465,8 +469,8 @@ contains
             _FAIL('GraphBuilder: materialize_extension_chain - link NodeId is not a StateItemNode')
          end select
          _RETURN_IF(failure_reason /= '')
-         call materialize_field_extension(graph, intermediate_node_ids(i), &
-              name=name, _RC)
+         call materialize_field_extension(hierarchy_graph, &
+              intermediate_node_ids(i), name=name, _RC)
       end do
 
       _RETURN(_SUCCESS)

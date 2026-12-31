@@ -28,6 +28,7 @@
 !------------------------------------------------------------------------------
 module mapl_SetSharedCharacteristic_mod
    use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_DependencyNetwork_mod, only: DependencyNetwork
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GraphStateItem_mod, only: GraphStateItem
@@ -69,6 +70,7 @@ contains
       integer :: i
       type(GraphStateItem) :: payload
       type(ESMF_StateItem_Flag) :: payload_kind
+      type(HierarchyGraph), pointer :: hierarchy_graph
 
       ! Step 1: replace the characteristic on the shared node itself.
       generic_node => graph%get_node(node_id)
@@ -88,7 +90,8 @@ contains
          payload = shared_node%get_payload()
          payload_kind = payload%itemType(_RC)
          if (payload_kind == ESMF_STATEITEM_FIELD) then
-            call rebuild_field_extension(graph, node_id, _RC)
+            hierarchy_graph => graph%get_hierarchy_graph()
+            call rebuild_field_extension(hierarchy_graph, node_id, _RC)
          end if
       end if
 

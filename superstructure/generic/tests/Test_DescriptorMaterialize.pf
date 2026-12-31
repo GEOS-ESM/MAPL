@@ -334,8 +334,8 @@ contains
       call build_pair(f, .true., vertical=.true., materialize=.false., &
            rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(f%graph, f%tip_id, &
-           name='descriptor_field', rc=status)
+      call materialize_field_extension(f%graph%get_hierarchy_graph(), &
+           f%tip_id, name='descriptor_field', rc=status)
       @assertEqual(0, status)
       if (status /= 0) return
       call tip_field(f, field, rc=status)
@@ -378,7 +378,8 @@ contains
       call registered_vgrid(f%vgrid, rc=status)
       @assertEqual(0, status)
       call f%src%set_vertical_grid(f%vgrid)
-      call materialize_field_extension(f%graph, f%tip_id, rc=status)
+      call materialize_field_extension(f%graph%get_hierarchy_graph(), &
+           f%tip_id, rc=status)
       @assertEqual(0, status)
       if (status /= 0) return
       call tip_field(f, field, rc=status)
@@ -520,7 +521,8 @@ contains
       @assertEqual(0, status)
       call gb%resolve_connections(f%parent, rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(f%graph, f%tip_id, rc=status)
+      call materialize_field_extension(f%graph%get_hierarchy_graph(), &
+           f%tip_id, rc=status)
       @assertEqual(0, status)
       call tip_field(f, second, rc=status)
       @assertEqual(0, status)

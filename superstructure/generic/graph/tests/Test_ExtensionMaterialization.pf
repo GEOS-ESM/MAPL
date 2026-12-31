@@ -8,6 +8,7 @@
 ! is a real, allocated ESMF_Field, not a synthetic MockPayload.
 module Test_ExtensionMaterialization
    use mapl_ComponentGraph_mod, only: ComponentGraph
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_GraphNode_mod, only: GraphNode
@@ -69,6 +70,7 @@ contains
    @test
    subroutine test_materialize_creates_real_field_with_correct_metadata()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
       type(NodeId) :: export_id, final_id
       type(StateItemNode) :: export_node
@@ -130,7 +132,8 @@ contains
       end select
       @assertTrue(result_payload%itemType(rc=status) == ESMF_STATEITEM_NOTFOUND)
 
-      call materialize_field_extension(graph, final_id, rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, final_id, rc=status)
       @assertEqual(0, status)
 
       node => graph%get_node(final_id)
@@ -159,6 +162,7 @@ contains
    @test
    subroutine test_materialize_is_idempotent_on_reuse()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
       type(NodeId) :: export_id, final_id
       type(StateItemNode) :: export_node
@@ -204,7 +208,8 @@ contains
            mismatched, final_id, intermediate_ids, unsupported, rc=status)
 
 
-      call materialize_field_extension(graph, final_id, rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, final_id, rc=status)
       @assertEqual(0, status)
 
       node => graph%get_node(final_id)
@@ -214,7 +219,7 @@ contains
       end select
       field1 = result_payload%get_field(rc=status)
 
-      call materialize_field_extension(graph, final_id, rc=status)
+      call materialize_field_extension(hierarchy_graph, final_id, rc=status)
       @assertEqual(0, status)
 
 
@@ -235,6 +240,7 @@ contains
    @test
    subroutine test_materialized_field_supports_correct_unit_conversion()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
       type(NodeId) :: export_id, final_id
       type(StateItemNode) :: export_node
@@ -297,7 +303,8 @@ contains
          call node%set_payload(input_payload)
       end select
 
-      call materialize_field_extension(graph, final_id, rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, final_id, rc=status)
       @assertEqual(0, status)
 
       call graph%update(final_id, rc=status)
@@ -327,6 +334,7 @@ contains
       integer, intent(out) :: rc
 
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(DependencyNetworkId) :: net_id
       type(NodeId) :: export_id, final_id
       type(StateItemNode), target :: export_node
@@ -376,7 +384,8 @@ contains
            unsupported, rc=rc)
       if (rc /= 0) return
 
-      call materialize_field_extension(graph, final_id, rc=rc)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, final_id, rc=rc)
       if (rc /= 0) return
 
       node => graph%get_node(final_id)
@@ -423,6 +432,7 @@ contains
       real, optional, intent(in) :: fill
       integer, intent(out) :: rc
 
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(ESMF_Grid) :: grid
       type(StateItemNode), target :: node
       type(GraphStateItem) :: payload
@@ -446,7 +456,9 @@ contains
            TypeKindCharacteristic('R4'), rc=rc)
       if (present(fill)) call descriptor%set_fill_value(fill)
       call graph%register_node(node, rc=rc)
-      call materialize_field_extension(graph, node_id, name='f1', rc=rc)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, node_id, &
+           name='f1', rc=rc)
    end subroutine make_named_field_node
 
    subroutine get_node_field(graph, node_id, field, rc)
@@ -561,6 +573,7 @@ contains
    @test
    subroutine test_create_then_materialize_keeps_one_field()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(StateItemNode) :: item_node
       type(GraphStateItem) :: payload, after_payload
@@ -598,9 +611,10 @@ contains
       call descriptor%set_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, &
            TypeKindCharacteristic('R4'), rc=status)
 
-      call create_field_extension(graph, node_id, 'T', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_field_extension(hierarchy_graph, node_id, 'T', rc=status)
       @assertEqual(0, status)
-      was_created = field_extension_is_created(graph, node_id)
+      was_created = field_extension_is_created(hierarchy_graph, node_id)
       select type (node)
       class is (StateItemNode)
          payload = node%get_payload()
@@ -616,13 +630,13 @@ contains
       @assertTrue(created_alloc == MAPL_STATEITEM_ALLOCATION_CREATED)
 
       ! Nothing to rebuild on a Field that is only created.
-      call rebuild_field_extension(graph, node_id, rc=status)
+      call rebuild_field_extension(hierarchy_graph, node_id, rc=status)
       @assertEqual(0, status)
-      @assertTrue(field_extension_is_created(graph, node_id))
+      @assertTrue(field_extension_is_created(hierarchy_graph, node_id))
 
-      call materialize_field_extension(graph, node_id, rc=status)
+      call materialize_field_extension(hierarchy_graph, node_id, rc=status)
       @assertEqual(0, status)
-      is_created_after = field_extension_is_created(graph, node_id)
+      is_created_after = field_extension_is_created(hierarchy_graph, node_id)
       select type (node)
       class is (StateItemNode)
          after_payload = node%get_payload()
@@ -640,7 +654,7 @@ contains
       @assertTrue(completed_alloc == MAPL_STATEITEM_ALLOCATION_ALLOCATED)
       @assertTrue(same_field)
 
-      call materialize_field_extension(graph, node_id, rc=status)
+      call materialize_field_extension(hierarchy_graph, node_id, rc=status)
       @assertEqual(0, status)
       select type (node)
       class is (StateItemNode)
@@ -657,6 +671,7 @@ contains
    @test
    subroutine test_active_field_still_counts_as_created()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(StateItemNode) :: item_node
       type(GraphStateItem) :: payload, after_payload
@@ -693,7 +708,8 @@ contains
       call descriptor%set_characteristic(TYPE_KIND_CHARACTERISTIC_KIND, &
            TypeKindCharacteristic('R4'), rc=status)
 
-      call create_field_extension(graph, node_id, 'T', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_field_extension(hierarchy_graph, node_id, 'T', rc=status)
       @assertEqual(0, status)
       select type (node)
       class is (StateItemNode)
@@ -708,12 +724,12 @@ contains
       call MAPL_FieldGet(created, allocation_status=active_alloc, rc=st3)
       @assertEqual(0, st3)
       @assertTrue(active_alloc == MAPL_STATEITEM_ALLOCATION_ACTIVE)
-      created_when_active = field_extension_is_created(graph, node_id)
+      created_when_active = field_extension_is_created(hierarchy_graph, node_id)
       @assertTrue(created_when_active)
 
-      call materialize_field_extension(graph, node_id, rc=status)
+      call materialize_field_extension(hierarchy_graph, node_id, rc=status)
       @assertEqual(0, status)
-      created_after = field_extension_is_created(graph, node_id)
+      created_after = field_extension_is_created(hierarchy_graph, node_id)
       select type (node)
       class is (StateItemNode)
          after_payload = node%get_payload()
@@ -821,6 +837,7 @@ contains
    @test
    subroutine test_vector_link_is_allocated_bundle_without_members()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: final_id
       type(NodeId), allocatable :: intermediate_ids(:)
       type(ESMF_FieldBundle) :: bundle
@@ -835,7 +852,8 @@ contains
            MAPL_STATEITEM_VECTOR, final_id, intermediate_ids)
       @assertEqual(1, size(intermediate_ids))
 
-      call materialize_field_extension(graph, intermediate_ids(1), &
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, intermediate_ids(1), &
            name='uv', rc=status)
       @assertEqual(0, status)
 
@@ -859,6 +877,7 @@ contains
    @test
    subroutine test_bracket_chain_links_are_bundle_then_field()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: final_id
       type(NodeId), allocatable :: intermediate_ids(:)
       type(ESMF_FieldBundle) :: bundle
@@ -872,9 +891,12 @@ contains
            MAPL_STATEITEM_FIELD, final_id, intermediate_ids)
       @assertEqual(2, size(intermediate_ids))
 
-      call materialize_field_extension(graph, intermediate_ids(1), rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, &
+           intermediate_ids(1), rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, intermediate_ids(2), rc=status)
+      call materialize_field_extension(hierarchy_graph, &
+           intermediate_ids(2), rc=status)
       @assertEqual(0, status)
 
       call bundle_of(graph, intermediate_ids(1), bundle)
@@ -902,6 +924,7 @@ contains
    @test
    subroutine test_bundle_link_is_not_rebuilt()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: final_id
       type(NodeId), allocatable :: intermediate_ids(:)
       type(ESMF_FieldBundle) :: first, second
@@ -910,11 +933,14 @@ contains
 
       call build_bundle_chain(graph, MAPL_STATEITEM_VECTOR, &
            MAPL_STATEITEM_VECTOR, final_id, intermediate_ids)
-      call materialize_field_extension(graph, intermediate_ids(1), rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, &
+           intermediate_ids(1), rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, intermediate_ids(1), first)
 
-      call materialize_field_extension(graph, intermediate_ids(1), rc=status)
+      call materialize_field_extension(hierarchy_graph, &
+           intermediate_ids(1), rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, intermediate_ids(1), second)
 
@@ -977,6 +1003,7 @@ contains
    @test
    subroutine test_created_bundle_export_is_memberless_and_created()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: vector_id, bracket_id
       type(ESMF_FieldBundle) :: bundle
       type(MAPL_FieldBundleType_Flag) :: bundle_type
@@ -988,9 +1015,10 @@ contains
       call make_bundle_export(graph, vector_id, MAPL_STATEITEM_VECTOR, &
            status, basis=MAPL_VECTOR_BASIS_KIND_GRID)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, vector_id, 'uv', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, vector_id, 'uv', rc=status)
       @assertEqual(0, status)
-      vector_created = field_extension_is_created(graph, vector_id)
+      vector_created = field_extension_is_created(hierarchy_graph, vector_id)
       call bundle_of(graph, vector_id, bundle)
       call MAPL_FieldBundleGet(bundle, fieldBundleType=bundle_type, &
            allocation_status=alloc_status, vector_basis_kind=basis, rc=status)
@@ -1006,9 +1034,10 @@ contains
       call make_bundle_export(graph, bracket_id, MAPL_STATEITEM_BRACKET, &
            status, bracket_size=2)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, bracket_id, 'b', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, bracket_id, 'b', rc=status)
       @assertEqual(0, status)
-      bracket_created = field_extension_is_created(graph, bracket_id)
+      bracket_created = field_extension_is_created(hierarchy_graph, bracket_id)
       call bundle_of(graph, bracket_id, bundle)
       call MAPL_FieldBundleGet(bundle, fieldBundleType=bundle_type, &
            allocation_status=alloc_status, bracket_updated=updated, rc=status)
@@ -1027,6 +1056,7 @@ contains
    @test
    subroutine test_create_bundle_extension_only_for_bundle_classes()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: field_id, vector_id
       type(ESMF_FieldBundle) :: first, second
       type(GraphStateItem), pointer :: payload
@@ -1037,7 +1067,8 @@ contains
 
       call make_bundle_export(graph, field_id, MAPL_STATEITEM_FIELD, status)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, field_id, 'f', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, field_id, 'f', rc=status)
       @assertEqual(0, status)
       node => graph%get_node(field_id)
       select type (node)
@@ -1050,10 +1081,11 @@ contains
 
       call make_bundle_export(graph, vector_id, MAPL_STATEITEM_VECTOR, status)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, vector_id, 'uv', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, vector_id, 'uv', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, vector_id, first)
-      call create_bundle_extension(graph, vector_id, 'uv', rc=status)
+      call create_bundle_extension(hierarchy_graph, vector_id, 'uv', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, vector_id, second)
       same_bundle = MAPL_FieldBundlesAreAliased(first, second, rc=status)
@@ -1068,6 +1100,7 @@ contains
    @test
    subroutine test_vector_export_completed_in_place_with_two_members()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: created, completed
       type(ESMF_Field), allocatable :: members(:)
@@ -1087,14 +1120,15 @@ contains
            fill=3.0, names=['eastward wind ', 'northward wind'], &
            basis=MAPL_VECTOR_BASIS_KIND_GRID)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, node_id, 'uv', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, node_id, 'uv', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, created)
 
-      call materialize_field_extension(graph, node_id, name='uv', &
+      call materialize_field_extension(hierarchy_graph, node_id, name='uv', &
            with_members=.true., rc=status)
       @assertEqual(0, status)
-      still_created = field_extension_is_created(graph, node_id)
+      still_created = field_extension_is_created(hierarchy_graph, node_id)
       call bundle_of(graph, node_id, completed)
       same_bundle = MAPL_FieldBundlesAreAliased(created, completed, rc=status)
       @assertEqual(0, status)
@@ -1151,6 +1185,7 @@ contains
    @test
    subroutine test_vector_export_defaults_basis_to_ns()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: bundle
       type(MAPL_VectorBasisKind) :: basis
@@ -1158,7 +1193,8 @@ contains
 
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_VECTOR, status)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, node_id, 'uv', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, node_id, 'uv', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, bundle)
       call MAPL_FieldBundleGet(bundle, vector_basis_kind=basis, rc=status)
@@ -1172,6 +1208,7 @@ contains
    @test
    subroutine test_bracket_export_completed_with_bracket_size_members()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: created, completed
       type(ESMF_Field), allocatable :: members(:)
@@ -1186,10 +1223,11 @@ contains
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_BRACKET, status, &
            bracket_size=2, fill=5.0)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, node_id, 'b', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, node_id, 'b', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, created)
-      call materialize_field_extension(graph, node_id, name='b', &
+      call materialize_field_extension(hierarchy_graph, node_id, name='b', &
            with_members=.true., rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, completed)
@@ -1219,6 +1257,7 @@ contains
    @test
    subroutine test_bracket_export_of_size_one_has_one_member()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: bundle
       integer :: n_members, status
@@ -1226,7 +1265,8 @@ contains
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_BRACKET, status, &
            bracket_size=1)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='b', &
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, node_id, name='b', &
            with_members=.true., rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, bundle)
@@ -1240,12 +1280,14 @@ contains
    @test
    subroutine test_bracket_export_without_size_fails()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       integer :: status
 
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_BRACKET, status)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='b', &
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, node_id, name='b', &
            with_members=.true., rc=status)
       @assertTrue(status /= 0)
    end subroutine test_bracket_export_without_size_fails
@@ -1254,13 +1296,15 @@ contains
    @test
    subroutine test_bracket_export_larger_than_two_fails()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       integer :: status
 
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_BRACKET, status, &
            bracket_size=3)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='b', &
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call materialize_field_extension(hierarchy_graph, node_id, name='b', &
            with_members=.true., rc=status)
       @assertTrue(status /= 0)
    end subroutine test_bracket_export_larger_than_two_fails
@@ -1270,6 +1314,7 @@ contains
    @test
    subroutine test_created_bundle_without_members_flag_stays_memberless()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: bundle
       type(MAPL_StateItemAllocation) :: alloc_status
@@ -1277,9 +1322,11 @@ contains
 
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_BRACKET, status)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, node_id, 'b', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, node_id, 'b', rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='b', rc=status)
+      call materialize_field_extension(hierarchy_graph, node_id, &
+           name='b', rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, bundle)
       call MAPL_FieldBundleGet(bundle, allocation_status=alloc_status, rc=status)
@@ -1294,18 +1341,20 @@ contains
    @test
    subroutine test_completed_export_bundle_is_not_completed_again()
       type(ComponentGraph), target :: graph
+      type(HierarchyGraph), pointer :: hierarchy_graph
       type(NodeId) :: node_id
       type(ESMF_FieldBundle) :: bundle
       integer :: n_members, status
 
       call make_bundle_export(graph, node_id, MAPL_STATEITEM_VECTOR, status)
       @assertEqual(0, status)
-      call create_bundle_extension(graph, node_id, 'uv', rc=status)
+      hierarchy_graph => graph%get_hierarchy_graph()
+      call create_bundle_extension(hierarchy_graph, node_id, 'uv', rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='uv', &
+      call materialize_field_extension(hierarchy_graph, node_id, name='uv', &
            with_members=.true., rc=status)
       @assertEqual(0, status)
-      call materialize_field_extension(graph, node_id, name='uv', &
+      call materialize_field_extension(hierarchy_graph, node_id, name='uv', &
            with_members=.true., rc=status)
       @assertEqual(0, status)
       call bundle_of(graph, node_id, bundle)
