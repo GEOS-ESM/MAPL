@@ -6,7 +6,7 @@
 ! been added to it, without changing any column's mass total.
 !
 ! Input ports:
-!   owner        X,  on O: the owner field after the delta
+!   owner_in     X,  on O: the owner field after the delta
 !   weight_owner mO, on O: the owner's own weight
 ! Output ports:
 !   owner_out    X filled, on O
@@ -64,7 +64,7 @@ module mapl_ConservativeColumnFillTransform_mod
       module procedure new_ConservativeColumnFillTransform
    end interface ConservativeColumnFillTransform
 
-   character(*), parameter :: OWNER_PORT = 'owner'
+   character(*), parameter :: OWNER_IN_PORT = 'owner_in'
    character(*), parameter :: OWNER_OUT_PORT = 'owner_out'
    character(*), parameter :: WEIGHT_OWNER_PORT = 'weight_owner'
    character(*), parameter :: FILL_PORT = 'fill'
@@ -87,7 +87,7 @@ contains
 
    function input_port_names() result(names)
       character(len=MAX_PORT_NAME_LEN), allocatable :: names(:)
-      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_PORT, WEIGHT_OWNER_PORT]
+      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_IN_PORT, WEIGHT_OWNER_PORT]
    end function input_port_names
 
    function output_port_names() result(names)
@@ -174,7 +174,7 @@ contains
       character(len=ESMF_MAXSTR) :: field_name
       logical :: supported
 
-      call get_port_field(inputs, OWNER_PORT, f_owner_in, _RC)
+      call get_port_field(inputs, OWNER_IN_PORT, f_owner_in, _RC)
       call get_port_field(inputs, WEIGHT_OWNER_PORT, f_weight, _RC)
       call get_port_field(outputs, OWNER_OUT_PORT, f_owner_out, _RC)
       call get_port_field(outputs, FILL_PORT, f_fill, _RC)
