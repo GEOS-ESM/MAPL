@@ -55,6 +55,7 @@ module mapl_GeomManager_mod
            get_mapl_geom_from_spec, &
            get_mapl_geom_from_id
       procedure :: has_mapl_geom
+      procedure :: add_external_geom
 
       ! Internal API
       ! ------------
@@ -70,6 +71,7 @@ module mapl_GeomManager_mod
       generic :: make_mapl_geom => make_mapl_geom_from_spec
 
       procedure :: add_mapl_geom
+      procedure :: store_mapl_geom
 
    end type GeomManager
 
@@ -152,6 +154,26 @@ module mapl_GeomManager_mod
          class(GeomSpec), intent(in) :: geom_spec
          integer, optional, intent(out) :: rc
       end function add_mapl_geom
+
+      ! Register a geom built and owned by the caller. The same grid
+      ! (ESMF_GridMatch EXACT) gives the same MaplGeom each time; a
+      ! different grid gets a new id. The grid is never destroyed here.
+      module function add_external_geom(this, geom, rc) result(mapl_geom)
+         type(MaplGeom), pointer :: mapl_geom
+         class(GeomManager), target, intent(inout) :: this
+         type(ESMF_Geom), intent(in) :: geom
+         integer, optional, intent(out) :: rc
+      end function add_external_geom
+
+      ! Record an already-built MaplGeom under a new id.
+      module function store_mapl_geom(this, geom_spec, new_mapl_geom, rc) &
+           result(mapl_geom)
+         type(MaplGeom), pointer :: mapl_geom
+         class(GeomManager), target, intent(inout) :: this
+         class(GeomSpec), intent(in) :: geom_spec
+         type(MaplGeom), intent(inout) :: new_mapl_geom
+         integer, optional, intent(out) :: rc
+      end function store_mapl_geom
 
       module function make_geom_spec_from_metadata(this, file_metadata, rc) result(geom_spec)
          class(GeomSpec), allocatable :: geom_spec
