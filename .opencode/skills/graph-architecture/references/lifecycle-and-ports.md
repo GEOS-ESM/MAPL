@@ -107,8 +107,14 @@ component sets `activate_all_exports`, every non-callback IMPORT when it
 sets `activate_all_imports`. `populate` only describes created items; at
 realize_accepted `allocate_activated` allocates each ACTIVE item whose
 descriptor is complete by then, an IMPORT only under `activate_all_imports`
-and with no producer edge. Any other unconnected export or import stays
-created, never allocated. With the switch on, `populate` also walks the component's
+and with no producer edge. A connected export and each chain link or
+expression result the connection added are only marked ACTIVE at connect;
+the same pass allocates them (unnamed nodes through
+`for_each_state_item_node`, memberless). Beyond the first hop,
+`find_materialized_predecessor` counts an ACTIVE node that this pass will
+allocate (`will_be_allocated`) as the producer, so an import can alias it
+before allocation. Any other unconnected export or import stays created, never
+allocated. With the switch on, `populate` also walks the component's
 export-port table (`populate_export_ports`, `populate_export_port`). Each port's bound-node
 Field is aliased into the user export state under the PORT's name: a renamed
 re-export or a re-exported INTERNAL. A port is skipped only when the

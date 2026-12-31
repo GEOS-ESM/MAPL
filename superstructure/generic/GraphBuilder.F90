@@ -760,14 +760,17 @@ module mapl_GraphBuilder_mod
    ! wiring (GraphBuilder_CallbackWiring_smod.F90), not only ordinary
    ! connection resolution.
    module subroutine materialize_extension_chain(export_item, import_item, &
-        intermediate_node_ids, graph, failure_reason, rc, name)
+        intermediate_node_ids, graph, failure_reason, unusable, name, &
+        activate_only, rc)
       type(StateItemDescriptor), intent(in) :: export_item
       type(StateItemDescriptor), intent(in) :: import_item
       type(NodeId), intent(in) :: intermediate_node_ids(:)
       type(ComponentGraph), target, intent(inout) :: graph
       character(:), allocatable, intent(out) :: failure_reason
-      integer, optional, intent(out) :: rc
+      class(KE), optional, intent(in) :: unusable
       character(*), optional, intent(in) :: name
+      logical, optional, intent(in) :: activate_only
+      integer, optional, intent(out) :: rc
 
    end subroutine materialize_extension_chain
       ! Expression-item evaluation builder implemented in

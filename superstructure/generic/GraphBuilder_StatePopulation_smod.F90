@@ -15,6 +15,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_StatePopulation_smod
         describe_created_field, field_extension_is_created, &
         write_advertised_keys, &
         is_passthrough_node, node_is_active
+   use mapl_StateItemNodeWalk_mod, only: for_each_state_item_node
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_GriddedComponentDriver_mod, only: GriddedComponentDriver
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator
@@ -557,7 +558,8 @@ contains
    ! declares, whatever activated it: the default (INTERNAL, activate_all_*)
    ! or a connection. An IMPORT is allocated only under activate_all_imports
    ! and when unconnected: a connected one aliases its producer and a
-   ! callback one has its own realization.
+   ! callback one has its own realization. Then every ACTIVE chain link
+   ! and expression result this component's graph made for a connection.
    ! Incomplete descriptors stay unallocated.
    module subroutine graphbuilder_allocate_activated(this, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -602,8 +604,44 @@ contains
          call prepare_created_field(graph, item_id, .true., _RC)
       end do
 
+      call for_each_state_item_node(graph, allocate_unnamed, _RC)
+
       _RETURN(_SUCCESS)
+   contains
+
+      ! A node this graph made for a connection (a chain link or an
+      ! expression result) has no name, so no declared item covers it. A
+      ! bundle stays memberless: its Transform creates the members.
+      subroutine allocate_unnamed(node, rc)
+         class(StateItemNode), target, intent(inout) :: node
+         integer, optional, intent(out) :: rc
+
+         integer :: status
+
+         _RETURN_IF(node%has_short_name())
+         _RETURN_UNLESS(will_be_allocated(node))
+         call materialize_field_extension(graph, node%get_node_id(), _RC)
+
+         _RETURN(_SUCCESS)
+      end subroutine allocate_unnamed
+
    end subroutine graphbuilder_allocate_activated
+
+   ! True for an ACTIVE item that allocate_activated completes: not an
+   ! import (one aliases its producer) and with a complete descriptor.
+   logical function will_be_allocated(node)
+      class(StateItemNode), target, intent(in) :: node
+
+      type(StateItemDescriptor), pointer :: descriptor
+      type(StateItemCharacteristicKind), allocatable :: incomplete(:)
+
+      will_be_allocated = .false.
+      if (node%get_state_intent() == ESMF_STATEINTENT_IMPORT) return
+      if (.not. node_is_active(node)) return
+      descriptor => node%get_descriptor()
+      incomplete = descriptor%get_incomplete_kinds()
+      will_be_allocated = (size(incomplete) == 0)
+   end function will_be_allocated
 
    ! A created Field whose descriptor is complete gets its description
    ! (geom first), so a user sees a GRIDSET Field. With allocate_it it is
@@ -755,6 +793,7 @@ contains
       type(NodeIdSet), target :: preds
       type(NodeIdSetIterator) :: pred_iter
       integer :: hop, status
+      logical :: is_producer
 
       found = .false.
       current = start_id
@@ -776,15 +815,21 @@ contains
                  kind_flag == ESMF_STATEITEM_FIELDBUNDLE .or. &
                  (kind_flag == ESMF_STATEITEM_STATE .and. &
                  is_passthrough_node(node)))) then
-               if (.not. field_extension_is_created(graph, current)) then
+               ! An unallocated Field its owner will allocate is already the
+               ! producer: completion keeps the Field object, so an alias
+               ! taken now stays valid.
+               is_producer = .not. field_extension_is_created(graph, current)
+               if (.not. is_producer .and. hop > 1) then
+                  is_producer = will_be_allocated(node)
+               end if
+               if (is_producer) then
                   field_node_id = current
                   found = .true.
                   return
                end if
-               ! A Field that is only created is no producer. The start
-               ! node is the import itself, whose own created Field is
-               ! walked past; further along, a created-only Field means the
-               ! connection did not complete it, so there is nothing to find.
+               ! Any other created Field is no producer. The start node is
+               ! the import itself, whose own created Field is walked past;
+               ! further along there is nothing to find.
                if (hop > 1) return
             end if
          end select

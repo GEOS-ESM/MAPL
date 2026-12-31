@@ -31,7 +31,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_PayloadMaterialization_smod
    use mapl_GraphMode_mod, only: GRAPH_MODE_REGISTRY
    use mapl_ItemClassPredicates_mod, only: is_graph_creatable_class
    use mapl_ExtensionMaterialization_mod, only: field_extension_is_created, &
-        node_id_is_passthrough
+        node_id_is_passthrough, activate_field_extension
    use mapl_FieldCreate_mod, only: FieldsAreAliased
    use mapl_field_bundle_api, only: MAPL_FieldBundleDestroy
    use mapl_GraphNode_mod, only: GraphNode
@@ -340,9 +340,10 @@ contains
    ! Gives export node node_id a real payload outside GRAPH_MODE_REGISTRY:
    ! an alias of the export component's field (alias_name) if try_alias and
    ! one exists, else one created from export_item/import_item. Creating
-   ! after an alias would overwrite it. failure is empty unless creation was
-   ! refused. With chain_input, a class that cannot be created is accepted
-   ! when chain_input already holds a bundle payload.
+   ! after an alias would overwrite it. Where the graph fills the user
+   ! states the payload is only marked ACTIVE. failure is empty unless
+   ! creation was refused. With chain_input, a class that cannot be created
+   ! is accepted when chain_input already holds a bundle payload.
    module subroutine ensure_export_payload(this, alias_comp, alias_name, graph, node_id, export_item, import_item, &
         materialize_name, try_alias, failure, chain_input, rc)
       class(OuterMetaComponent), target, intent(inout) :: this
@@ -384,6 +385,14 @@ contains
          if (.not. (payload_type == ESMF_STATEITEM_FIELDBUNDLE)) then
             failure = 'unsupported_item_class:' // itemtype_name(export_item%get_declared_item_type())
          end if
+      else if (this%graph_populates_user_states()) then
+         ! Its owner allocates it with its other ACTIVE items, at
+         ! realize_accepted.
+         call check_materializable(export_item, import_item, export_item, &
+              failure)
+         _RETURN_IF(failure /= '')
+         call activate_field_extension(graph, node_id, name=materialize_name, &
+              _RC)
       else
          call try_materialize_field_extension(export_item, import_item, graph, node_id, failure, &
               name=materialize_name, _RC)
@@ -427,24 +436,32 @@ contains
    ! check_materializable's failure_reason, or unsupported_item_class when
    ! the link itself is declared neither Field, Vector nor Bracket. `name`
    ! names the links, for consumers that look their inputs up by name.
+   ! With `activate_only` a link is only marked ACTIVE; graph's
+   ! allocate_activated allocates it.
    module subroutine materialize_extension_chain(export_item, import_item, &
-        intermediate_node_ids, graph, failure_reason, rc, name)
+        intermediate_node_ids, graph, failure_reason, unusable, name, &
+        activate_only, rc)
       type(StateItemDescriptor), intent(in) :: export_item
       type(StateItemDescriptor), intent(in) :: import_item
       type(NodeId), intent(in) :: intermediate_node_ids(:)
       type(ComponentGraph), target, intent(inout) :: graph
       character(:), allocatable, intent(out) :: failure_reason
-      integer, optional, intent(out) :: rc
+      class(KE), optional, intent(in) :: unusable
       character(*), optional, intent(in) :: name
+      logical, optional, intent(in) :: activate_only
+      integer, optional, intent(out) :: rc
 
       integer :: status
       integer :: i
+      logical :: only_activate
       class(GraphNode), pointer :: link_node
       type(HierarchyGraph), pointer :: hierarchy_graph
       type(ESMF_StateItem_Flag) :: link_type
       type(StateItemDescriptor), pointer :: link_descriptor
 
       failure_reason = ''
+      only_activate = .false.
+      if (present(activate_only)) only_activate = activate_only
       hierarchy_graph => graph%get_hierarchy_graph()
       do i = 1, size(intermediate_node_ids)
          link_node => hierarchy_graph%get_node(intermediate_node_ids(i))
@@ -465,11 +482,17 @@ contains
             _FAIL('GraphBuilder: materialize_extension_chain - link NodeId is not a StateItemNode')
          end select
          _RETURN_IF(failure_reason /= '')
-         call materialize_field_extension(graph, intermediate_node_ids(i), &
-              name=name, _RC)
+         if (only_activate) then
+            call activate_field_extension(graph, intermediate_node_ids(i), &
+                 name=name, link=.true., _RC)
+         else
+            call materialize_field_extension(graph, intermediate_node_ids(i), &
+                 name=name, _RC)
+         end if
       end do
 
       _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(unusable)
    end subroutine materialize_extension_chain
 
 end submodule GraphBuilder_PayloadMaterialization_smod

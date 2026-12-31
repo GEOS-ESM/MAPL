@@ -76,6 +76,7 @@ module mapl_ExtensionMaterialization_mod
    public :: describe_created_field
    public :: write_advertised_keys
    public :: activate_node
+   public :: activate_field_extension
    public :: node_is_active
 
 contains
@@ -506,6 +507,56 @@ contains
       _RETURN(_SUCCESS)
    end subroutine activate_node
 
+   ! Gives node_id an empty CREATED Field (or a memberless bundle for a
+   ! VECTOR or BRACKET) if it has neither, then marks a created payload
+   ! ACTIVE; its owner allocates it. An allocated payload is left alone, so
+   ! a reused chain or a repeated connect pass keeps it. A chain link's
+   ! bundle (`link`) skips the legacy attributes, as materialization does.
+   subroutine activate_field_extension(graph, node_id, name, link, rc)
+      class(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(in) :: node_id
+      character(*), optional, intent(in) :: name
+      logical, optional, intent(in) :: link
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(GraphNode), pointer :: node
+      type(HierarchyGraph), pointer :: hierarchy_graph
+      type(GraphStateItem), pointer :: payload
+      type(ESMF_StateItem_Flag) :: kind_flag
+      type(ESMF_Field) :: field
+      logical :: is_link
+
+      is_link = .false.
+      if (present(link)) is_link = link
+
+      hierarchy_graph => graph%get_hierarchy_graph()
+      node => hierarchy_graph%get_node(node_id)
+      _ASSERT(associated(node), 'ExtensionMaterialization: NodeId not found in graph')
+
+      select type (node)
+      class is (StateItemNode)
+         payload => node%get_payload_ptr()
+         kind_flag = payload%itemType(_RC)
+         if (kind_flag == ESMF_STATEITEM_FIELD .or. &
+              kind_flag == ESMF_STATEITEM_FIELDBUNDLE) then
+            _RETURN_UNLESS(payload_is_created(payload))
+         else if (is_bundle_class(node)) then
+            call new_bundle(node, name, .not. is_link, _RC)
+         else
+            field = ESMF_FieldEmptyCreate(name=name, _RC)
+            call payload%set(field, _RC)
+            call MAPL_FieldSet(field, &
+                 allocation_status=MAPL_STATEITEM_ALLOCATION_CREATED, _RC)
+         end if
+         call activate_node(node, _RC)
+      class default
+         _FAIL('ExtensionMaterialization: NodeId is not a StateItemNode')
+      end select
+
+      _RETURN(_SUCCESS)
+   end subroutine activate_field_extension
+
    ! True when the node's Field or FieldBundle is ACTIVE. Errors are
    ! swallowed: a payload with no allocation status is not ACTIVE.
    logical function node_is_active(node) result(is_active)
@@ -526,6 +577,12 @@ contains
       if (kind_flag == ESMF_STATEITEM_FIELD) then
          field = payload%get_field(rc=status)
          if (status /= 0) return
+         ! A Field the graph did not create (a Transform's output) may
+         ! carry no status; reading it would record an error.
+         call ESMF_InfoGetFromHost(field, info, rc=status)
+         if (status /= 0) return
+         if (.not. ESMF_InfoIsPresent(info, &
+              key=INFO_INTERNAL_NAMESPACE // KEY_ALLOCATION_STATUS)) return
          call MAPL_FieldGet(field, allocation_status=alloc_status, rc=status)
          if (status /= 0) return
       else if (kind_flag == ESMF_STATEITEM_FIELDBUNDLE) then
