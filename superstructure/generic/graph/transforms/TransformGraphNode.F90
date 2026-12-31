@@ -33,6 +33,7 @@ module mapl_TransformGraphNode_mod
    use mapl_Transform_mod, only: Transform, operator(==), operator(/=)
    use mapl_PortSpec_mod, only: PortSpec
    use mapl_PortSpecMap_mod, only: PortSpecMap, PortSpecMapIterator
+   use gFTL2_StringVector, only: StringVector
    use mapl_PortNameRevisionMap_mod
    use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
    use mapl_NodeRevision_mod, only: NodeRevision, operator(==), operator(/=)
@@ -68,6 +69,7 @@ module mapl_TransformGraphNode_mod
       procedure :: get_input_port => node_get_input_port
       procedure :: get_output_port => node_get_output_port
       procedure :: get_input_ports => node_get_input_ports
+      procedure :: get_required_input_ports => node_get_required_input_ports
       procedure :: get_output_ports => node_get_output_ports
       procedure :: get_transformer => node_get_transformer
       ! -- staleness / execution bookkeeping -----------
@@ -106,13 +108,16 @@ contains
    ! for callers (including synthetic test doubles) that prefer to
    ! configure a generic Transform instance after construction instead.
 
-   subroutine node_declare_input_port(this, name, rc, expected_kind)
+   subroutine node_declare_input_port(this, name, rc, expected_kind, &
+        required)
       class(TransformGraphNode), intent(inout) :: this
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
       type(MAPL_StateItem_Flag), optional, intent(in) :: expected_kind
+      logical, optional, intent(in) :: required
 
-      call this%transformer%declare_input_port(name, rc=rc, expected_kind=expected_kind)
+      call this%transformer%declare_input_port(name, rc=rc, &
+           expected_kind=expected_kind, required=required)
    end subroutine node_declare_input_port
 
    subroutine node_declare_output_port(this, name, rc, expected_kind)
@@ -155,6 +160,13 @@ contains
 
       spec = this%transformer%get_output_port(name, rc=rc)
    end function node_get_output_port
+
+   subroutine node_get_required_input_ports(this, names)
+      class(TransformGraphNode), intent(in) :: this
+      type(StringVector), intent(out) :: names
+
+      call this%transformer%get_required_input_ports(names)
+   end subroutine node_get_required_input_ports
 
    function node_get_input_ports(this) result(ports)
       class(TransformGraphNode), intent(in) :: this

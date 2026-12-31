@@ -1,0 +1,159 @@
+! AuxiliaryInputRequest: construction, independent scalar and array copies,
+! the message text, and the base characteristic's default
+! of asking for no auxiliary input.
+module Test_AuxiliaryInputRequest
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
+        StateItemCharacteristicMap, AuxiliaryInputRequest, &
+        copy_auxiliary_input_requests
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        PHYSICAL_UNITS_CHARACTERISTIC_KIND, TYPE_KIND_CHARACTERISTIC_KIND
+   use mapl_PhysicalUnitsCharacteristic_mod, only: PhysicalUnitsCharacteristic
+   use mapl_TypeKindCharacteristic_mod, only: TypeKindCharacteristic
+   use funit
+   implicit none
+
+contains
+
+   subroutine make_request(request, units)
+      type(AuxiliaryInputRequest), intent(out) :: request
+      character(*), intent(in) :: units
+
+      type(StateItemCharacteristicMap) :: goal
+
+      call goal%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic(units))
+      call request%initialize('source_coordinate', 'DYN', 'PLE', goal)
+   end subroutine make_request
+
+   ! The goal entry under units, as a signature ('' when absent).
+   function goal_units(request) result(signature)
+      type(AuxiliaryInputRequest), target, intent(in) :: request
+      character(:), allocatable :: signature
+
+      type(StateItemCharacteristicMap), pointer :: goal
+      class(StateItemCharacteristic), pointer :: value
+      integer :: status
+
+      signature = ''
+      goal => request%get_goal()
+      if (goal%count(PHYSICAL_UNITS_CHARACTERISTIC_KIND) == 0) return
+      value => goal%at(PHYSICAL_UNITS_CHARACTERISTIC_KIND, rc=status)
+      signature = value%get_signature()
+   end function goal_units
+
+   @test
+   subroutine test_construct()
+      type(AuxiliaryInputRequest), target :: request
+      type(StateItemCharacteristicMap), pointer :: goal
+
+      call make_request(request, 'hPa')
+      @assertEqual('source_coordinate', request%get_port_name())
+      @assertEqual('DYN', request%get_component_name())
+      @assertEqual('PLE', request%get_item_name())
+      goal => request%get_goal()
+      @assertEqual(1, int(goal%size()))
+      @assertEqual('units=hPa', goal_units(request))
+   end subroutine test_construct
+
+   @test
+   subroutine test_unset_request_names_are_empty()
+      type(AuxiliaryInputRequest) :: request
+
+      @assertEqual('', request%get_port_name())
+      @assertEqual('', request%get_component_name())
+      @assertEqual('', request%get_item_name())
+      @assertEqual('port  <- / {}', request%to_string())
+   end subroutine test_unset_request_names_are_empty
+
+   ! Re-initializing the original must leave the copy's goal intact.
+   @test
+   subroutine test_copy_is_independent()
+      type(AuxiliaryInputRequest), target :: original, copy
+      type(StateItemCharacteristicMap) :: empty
+
+      call make_request(original, 'hPa')
+      copy = original
+      call original%initialize('other_port', 'OCN', 'T', empty)
+
+      @assertEqual('source_coordinate', copy%get_port_name())
+      @assertEqual('DYN', copy%get_component_name())
+      @assertEqual('PLE', copy%get_item_name())
+      @assertEqual('units=hPa', goal_units(copy))
+      @assertEqual('', goal_units(original))
+   end subroutine test_copy_is_independent
+
+   ! The array copy survives freeing its source and re-initializing it.
+   @test
+   subroutine test_array_copy_is_independent()
+      type(AuxiliaryInputRequest), allocatable, target :: array(:), other(:)
+      type(StateItemCharacteristicMap) :: empty
+
+      allocate(array(2))
+      call make_request(array(1), 'hPa')
+      call make_request(array(2), 'Pa')
+      call copy_auxiliary_input_requests(other, array)
+      call array(1)%initialize('other_port', 'OCN', 'T', empty)
+      deallocate(array)
+
+      @assertEqual(2, size(other))
+      @assertEqual('units=hPa', goal_units(other(1)))
+      @assertEqual('units=Pa', goal_units(other(2)))
+      @assertEqual('PLE', other(2)%get_item_name())
+
+      ! A second copy replaces what the destination held.
+      allocate(array(1))
+      call make_request(array(1), 'mb')
+      call copy_auxiliary_input_requests(other, array)
+      deallocate(array)
+      @assertEqual(1, size(other))
+      @assertEqual('units=mb', goal_units(other(1)))
+   end subroutine test_array_copy_is_independent
+
+   @test
+   subroutine test_to_string_names_port_component_item_and_goal()
+      type(AuxiliaryInputRequest) :: request
+      character(*), parameter :: EXPECTED = &
+           'port source_coordinate <- DYN/PLE {units=hPa}'
+
+      call make_request(request, 'hPa')
+      @assertEqual(EXPECTED, request%to_string())
+   end subroutine test_to_string_names_port_component_item_and_goal
+
+   @test
+   subroutine test_to_string_lists_every_goal_signature()
+      type(AuxiliaryInputRequest) :: request
+      type(StateItemCharacteristicMap) :: goal
+      character(:), allocatable :: text
+
+      call goal%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, &
+           PhysicalUnitsCharacteristic('hPa'))
+      call goal%insert(TYPE_KIND_CHARACTERISTIC_KIND, &
+           TypeKindCharacteristic('R8'))
+      call request%initialize('source_coordinate', 'DYN', 'PLE', goal)
+      text = request%to_string()
+      @assertTrue(index(text, 'port source_coordinate <- DYN/PLE {') == 1)
+      @assertTrue(index(text, 'units=hPa') > 0)
+      @assertTrue(index(text, 'typekind=R8') > 0)
+      @assertTrue(index(text, ', ') > 0)
+   end subroutine test_to_string_lists_every_goal_signature
+
+   ! A characteristic that does not override auxiliary_input_requests asks
+   ! for nothing.
+   @test
+   subroutine test_base_characteristic_requests_none()
+      type(PhysicalUnitsCharacteristic) :: export_units, import_units
+      type(StateItemCharacteristicMap) :: tip
+      type(AuxiliaryInputRequest), allocatable :: requests(:)
+      integer :: status
+
+      export_units = PhysicalUnitsCharacteristic('Pa')
+      import_units = PhysicalUnitsCharacteristic('hPa')
+      call tip%insert(PHYSICAL_UNITS_CHARACTERISTIC_KIND, export_units)
+      call export_units%auxiliary_input_requests(import_units, tip, &
+           requests, rc=status)
+      @assertEqual(0, status)
+      @assertTrue(allocated(requests))
+      @assertEqual(0, size(requests))
+   end subroutine test_base_characteristic_requests_none
+
+end module Test_AuxiliaryInputRequest

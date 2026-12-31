@@ -15,6 +15,7 @@ module Test_ComponentGraph_PortBindings
    use mapl_NodeId_mod, only: NodeId, operator(==)
    use mapl_PortId_mod, only: PortId
    use mapl_DependencyNetworkId_mod, only: DependencyNetworkId
+   use mapl_HierarchyGraph_mod, only: HierarchyGraph
    use mapl_StateItemFlag_mod, only: MAPL_STATEITEM_FIELD
    use StateItemTestSupport_mod, only: make_test_field
    use ESMF, only: ESMF_Field
@@ -314,6 +315,102 @@ contains
       call graph%bind_port(default_id, transform_id, 'x', never_registered_id, rc=status)
       @assertTrue(status /= 0)
    end subroutine test_bind_port_rejects_foreign_ids
+
+   ! A step in the forward network whose required input port is unbound
+   ! fails freeze, and the failure names the step and the port.
+   @test
+   subroutine test_unbound_required_input_fails_freeze()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: transform_id
+      type(HierarchyGraph), pointer :: hierarchy_graph
+      character(:), allocatable :: message
+      integer :: status
+
+      graph = ComponentGraph()
+      call add_step_with_required_port(graph, transform_id, &
+           bind_required=.false.)
+
+      hierarchy_graph => graph%get_hierarchy_graph()
+      message = hierarchy_graph%unbound_required_input( &
+           graph%get_forward_network_id())
+      @assertTrue(index(message, transform_id%to_string()) > 0)
+      @assertTrue(index(message, '"source_coordinate"') > 0)
+      @assertTrue(index(message, 'unbound') > 0)
+
+      call graph%freeze_forward_network(rc=status)
+      @assertTrue(status /= 0)
+   end subroutine test_unbound_required_input_fails_freeze
+
+   @test
+   subroutine test_bound_required_input_freezes()
+      type(ComponentGraph), target :: graph
+      type(NodeId) :: transform_id
+      type(HierarchyGraph), pointer :: hierarchy_graph
+      character(:), allocatable :: message
+      integer :: status
+
+      graph = ComponentGraph()
+      call add_step_with_required_port(graph, transform_id, &
+           bind_required=.true.)
+
+      hierarchy_graph => graph%get_hierarchy_graph()
+      message = hierarchy_graph%unbound_required_input( &
+           graph%get_forward_network_id())
+      @assertEqual('', message)
+      call graph%freeze_forward_network(rc=status)
+      @assertEqual(0, status)
+   end subroutine test_bound_required_input_freezes
+
+   ! A step from item a to item b with a required input port
+   ! source_coordinate, bound to a third item only when bind_required.
+   subroutine add_step_with_required_port(graph, transform_id, bind_required)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(NodeId), intent(out) :: transform_id
+      logical, intent(in) :: bind_required
+
+      type(NodeId) :: a_id, b_id, c_id
+      type(TransformGraphNode) :: transform
+      type(StateItemNode) :: item
+      type(GraphStateItem) :: payload
+      type(NodeRevision) :: revision
+      type(NoOpCompute) :: strategy
+      type(DependencyNetworkId) :: net_id
+      integer :: status
+
+      net_id = graph%get_forward_network_id()
+      transform_id = graph%next_node_id(rc=status)
+      transform = TransformGraphNode(transform_id, strategy)
+      call transform%declare_input_port('source_field', rc=status)
+      call transform%declare_input_port('source_coordinate', rc=status, &
+           required=.true.)
+      call transform%declare_output_port('destination_field', rc=status)
+      call graph%register_node(transform, rc=status)
+      @assertEqual(0, status)
+
+      a_id = graph%next_node_id(rc=status)
+      item = StateItemNode(a_id, payload, revision)
+      call graph%register_node(item, rc=status)
+      b_id = graph%next_node_id(rc=status)
+      item = StateItemNode(b_id, payload, revision)
+      call graph%register_node(item, rc=status)
+      c_id = graph%next_node_id(rc=status)
+      item = StateItemNode(c_id, payload, revision)
+      call graph%register_node(item, rc=status)
+
+      call graph%bind_port(net_id, transform_id, 'source_field', a_id, &
+           rc=status)
+      call graph%bind_port(net_id, transform_id, 'destination_field', b_id, &
+           rc=status)
+      call graph%add_dependency(net_id, a_id, transform_id, rc=status)
+      call graph%add_dependency(net_id, transform_id, b_id, rc=status)
+      @assertEqual(0, status)
+      if (bind_required) then
+         call graph%bind_port(net_id, transform_id, 'source_coordinate', &
+              c_id, rc=status)
+         call graph%add_dependency(net_id, c_id, transform_id, rc=status)
+         @assertEqual(0, status)
+      end if
+   end subroutine add_step_with_required_port
 
    ! An unbound export port has an allocated, empty name.
    @test

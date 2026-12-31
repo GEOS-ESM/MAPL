@@ -43,6 +43,7 @@ module mapl_HierarchyGraph_mod
    use mapl_PortSpecMap_mod, only: PortSpecMap, PortSpecMapIterator, &
         operator(/=)
    use mapl_PortSpec_mod, only: PortSpec
+   use gFTL2_StringVector, only: StringVector
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag, operator(==)
    use mapl_NodeIdSet_mod, only: NodeIdSet, NodeIdSetIterator, &
         operator(/=)
@@ -76,6 +77,10 @@ module mapl_HierarchyGraph_mod
       type(DependencyNetworkId) :: forward_network_id
       type(PortBindingTable) :: port_bindings
       type(StateItemMemberMap) :: reuse_index
+      ! Required input ports of registered transforms, read at registration:
+      ! a stored transform's port map shares storage with the registered one.
+      type(NodeId), allocatable :: required_port_nodes(:)
+      type(StringVector) :: required_port_names
    contains
       procedure :: initialize => hgraph_initialize
       procedure :: get_forward_network_id => hgraph_get_forward_network_id
@@ -99,6 +104,7 @@ module mapl_HierarchyGraph_mod
       procedure :: forward_producer_conflict => hgraph_forward_producer_conflict
       procedure :: bind_port => hgraph_bind_port
       procedure :: validate_network => hgraph_validate_network
+      procedure :: unbound_required_input => hgraph_unbound_required_input
       procedure :: freeze_forward_network => hgraph_freeze_forward_network
       procedure :: update => hgraph_update_item
       procedure, private :: classify_nodes => hgraph_classify_nodes
@@ -225,6 +231,9 @@ contains
          call register_state_item_node(this, node, _RC)
       type is (MethodGraphNode)
          call register_method_node(this, node, _RC)
+      class is (TransformGraphNode)
+         call record_required_ports(this, node)
+         call this%nodes%insert(id, node)
       class default
          call this%nodes%insert(id, node)
       end select
@@ -232,6 +241,24 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_register_node
+
+   subroutine record_required_ports(this, node)
+      class(HierarchyGraph), intent(inout) :: this
+      class(TransformGraphNode), intent(in) :: node
+
+      type(StringVector) :: names
+      integer :: i
+
+      if (.not. allocated(this%required_port_nodes)) then
+         allocate(this%required_port_nodes(0))
+      end if
+      call node%get_required_input_ports(names)
+      do i = 1, int(names%size())
+         this%required_port_nodes = [this%required_port_nodes, &
+              node%get_node_id()]
+         call this%required_port_names%push_back(names%of(i))
+      end do
+   end subroutine record_required_ports
 
    ! The map stores a copy made by a sourced allocation, which under gfortran
    ! shares a StateItemNode's nested containers with the original. Insert an
@@ -554,6 +581,7 @@ contains
       type(NodeIdSet), target :: referenced_ids, state_item_ids
       type(NodeIdSetIterator) :: ref_iter
       type(NodeId) :: ref_id
+      character(:), allocatable :: message
       integer :: status
 
       network => this%get_network(network_id)
@@ -571,9 +599,55 @@ contains
       call network%validate(valid_ids=referenced_ids, &
            state_item_ids=state_item_ids, _RC)
       call check_input_edges(this, network_id, _RC)
+      message = this%unbound_required_input(network_id)
+      _ASSERT(message == '', message)
 
       _RETURN(_SUCCESS)
    end subroutine hgraph_validate_network
+
+   ! '' when every transform in the network (by edge or binding) has each
+   ! required input port bound in it; otherwise names the first step and port.
+   ! A transform with neither edges nor bindings belongs to no network.
+   function hgraph_unbound_required_input(this, network_id) result(message)
+      class(HierarchyGraph), target, intent(in) :: this
+      type(DependencyNetworkId), intent(in) :: network_id
+      character(:), allocatable :: message
+
+      type(DependencyNetwork), pointer :: network
+      type(NodeIdSet), target :: candidates
+      type(NodeIdSet), pointer :: bound_ids
+      type(NodeIdSetIterator) :: iter
+      type(NodeId) :: transform_id
+      type(NodeId), pointer :: bound
+      character(:), allocatable :: port_name
+      integer :: i
+
+      message = ''
+      network => this%get_network(network_id)
+      if (.not. associated(network)) return
+      candidates = network%get_referenced_ids()
+      bound_ids => this%port_bindings%get_bound_node_ids_ptr(network_id)
+      if (associated(bound_ids)) then
+         iter = bound_ids%ftn_begin()
+         do while (iter /= bound_ids%ftn_end())
+            call iter%next()
+            call candidates%insert(iter%of())
+         end do
+      end if
+
+      if (.not. allocated(this%required_port_nodes)) return
+      do i = 1, size(this%required_port_nodes)
+         transform_id = this%required_port_nodes(i)
+         if (candidates%count(transform_id) == 0) cycle
+         port_name = this%required_port_names%of(i)
+         bound => this%get_port_binding(network_id, transform_id, port_name)
+         if (associated(bound)) cycle
+         message = 'HierarchyGraph: validate - step ' // &
+              transform_id%to_string() // ' required input port "' // &
+              port_name // '" is unbound'
+         return
+      end do
+   end function hgraph_unbound_required_input
 
    ! An input port bound with no edge is read as it is: never pulled and never
    ! a reason to re-run. That is legal only for an in-place input, whose edge
