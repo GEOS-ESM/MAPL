@@ -108,14 +108,14 @@ task: gfortran and ifx `ESSENTIAL` pass; no source comment cites this change.
 
 ## 6. Vertical delta-back operator
 
-- [ ] 6.1 *(independent)* Stand-alone vertical delta-back Transform in
+- [x] 6.1 *(independent)* Stand-alone vertical delta-back Transform in
   `graph/transforms/` (Decision 8): ports `value`, `snapshot`,
   `weight_invoker`, `weight_owner`, `owner`; cumulative-weight remap;
   orientation from each field; undefined and invalid-weight handling;
   scaling warning. Tests: 91 to 72 budget closure, no change, opposite
   orientations, equal levels equal the same-grid formula, zero-weight
   column, different geometries refused, R4 and R8.
-- [ ] 6.2 `docs/graph/callbacks.md` ("What is not built yet") names the
+- [x] 6.2 `docs/graph/callbacks.md` ("What is not built yet") names the
   operator as the vertical piece for slice 3 and the named error for a
   combined pair. Depends 6.1.
 

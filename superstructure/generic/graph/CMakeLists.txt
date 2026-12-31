@@ -82,6 +82,7 @@ target_sources(MAPL.generic PRIVATE
   transforms/SnapshotTransform.F90
   transforms/WeightedDeltaBackTransform.F90
   transforms/ConservativeColumnFillTransform.F90
+  transforms/VerticalDeltaBackTransform.F90
   ExtensionResolution.F90
   ItemClassPredicates.F90
   GraphModeConfig.F90

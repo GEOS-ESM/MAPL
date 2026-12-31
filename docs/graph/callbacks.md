@@ -762,7 +762,8 @@ stand-alone, but nothing wires them: `SnapshotTransform`,
 `WeightedDeltaBackTransform` (a mass-weighted delta applied to the owner's
 Field) and `ConservativeColumnFillTransform` (refills negative columns from
 `max(c, 0)` with a fill diagnostic, enabled by the `non_negative: {fill:
-column}` item key).
+column}` item key). `VerticalDeltaBackTransform` is the vertical
+counterpart of `WeightedDeltaBackTransform`, for an Invoker on other levels.
 
 ## Units conversion
 
@@ -951,6 +952,15 @@ tests in `gridcomps/callback_test/tests/`.
   built. The
   budget closure and column fill on other grids wait with it. See the
   same-grid limit.
+- **An Invoker on other levels** (issue #5653, slice 3). The vertical piece
+  exists stand-alone and is not wired into a put network:
+  `VerticalDeltaBackTransform` returns the change made on the Invoker's
+  levels to the owner's levels on the same horizontal geometry, by a remap
+  in cumulative weight that closes each column budget. A pair that differs
+  both horizontally and vertically has no combined operator. The Transform
+  fails it with a named error saying that a combined horizontal and
+  vertical delta-back is not supported, and the callback wiring is to
+  report such a pair the same way.
 - **A match-count option on a callback import** (`>= 0` default, `>= 1`,
   `== 1`), for an empty template or plain-name match.
 - **A dedicated high-level Fortran API for declaring a Handler's callback-State members**

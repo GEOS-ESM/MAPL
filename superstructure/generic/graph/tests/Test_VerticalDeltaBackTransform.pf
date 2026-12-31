@@ -1,0 +1,828 @@
+! VerticalDeltaBackTransform returns an Invoker change on its levels to the
+! owner's levels on the same horizontal geometry. Real ESMF fields, no
+! graph wiring. Data is read through the condensed (horizontal, level,
+! ungridded) view; profiles are given in storage order.
+module Test_VerticalDeltaBackTransform
+   use mapl_GraphStateItem_mod, only: GraphStateItem
+   use mapl_PortNameGraphStateItemMap_mod, only: PortNameGraphStateItemMap
+   use mapl_VerticalDeltaBackTransform_mod, only: VerticalDeltaBackTransform
+   use mapl_VerticalDeltaBackTransform_mod, only: SCALING_WARNING_THRESHOLD
+   use mapl_PortSpecMap_mod, only: PortSpecMap
+   use mapl_geom_api, only: mapl_GeomManager, mapl_get_geom_manager
+   use mapl_geom_api, only: mapl_MaplGeom
+   use mapl_field_api, only: MAPL_FieldCreate
+   use mapl_vertical_grid_api, only: mapl_VerticalGrid
+   use mapl_vertical_grid_api, only: mapl_BasicVerticalGridSpec
+   use mapl_vertical_grid_api, only: mapl_VerticalGridManager
+   use mapl_vertical_grid_api, only: mapl_get_vertical_grid_manager
+   use mapl_FixedLevelsVerticalGrid_mod, only: FixedLevelsVerticalGrid
+   use mapl_FixedLevelsVerticalGrid_mod, only: FixedLevelsVerticalGridSpec
+   use mapl_VerticalStaggerLoc_mod, only: VERTICAL_STAGGER_CENTER
+   use mapl_VerticalAlignment_mod, only: VerticalAlignment
+   use mapl_VerticalAlignment_mod, only: VALIGN_WITH_GRID
+   use mapl_VerticalAlignment_mod, only: VALIGN_UP, VALIGN_DOWN
+   use mapl_FieldCondensedArray_mod, only: assign_fptr_condensed_array
+   use MAPL_Constants, only: MAPL_UNDEFINED_REAL64
+   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+   use, intrinsic :: ieee_arithmetic, only: ieee_positive_inf
+   use pflogger, only: logging, Logger, AbstractHandler
+   use PFL_LogRecord, only: LogRecord
+   use PFL_KeywordEnforcer, only: KeywordEnforcer
+   use ESMF, only: ESMF_Field, ESMF_Geom
+   use ESMF, only: ESMF_HConfig, ESMF_HConfigCreate, ESMF_HConfigDestroy
+   use ESMF, only: ESMF_TypeKind_Flag, ESMF_TYPEKIND_R4, ESMF_TYPEKIND_R8
+   use ESMF, only: ESMF_KIND_R4, ESMF_KIND_R8
+   use ESMF, only: operator(==)
+   use funit
+   implicit none
+
+   integer, parameter :: R4 = ESMF_KIND_R4
+   integer, parameter :: R8 = ESMF_KIND_R8
+   integer, parameter :: IM = 4, JM = 2
+   real(R8), parameter :: TOL = 1.0e-12_R8
+   real(R8), parameter :: UNDEF = MAPL_UNDEFINED_REAL64
+
+   ! Counts the warnings logged while it is attached to a logger.
+   type, extends(AbstractHandler) :: CaptureHandler
+      integer :: num_messages = 0
+      character(:), allocatable :: last_message
+   contains
+      procedure :: emit_message => capture_emit
+      procedure :: close => capture_close
+      procedure :: flush => capture_flush
+      procedure :: free => capture_free
+      procedure :: equal => capture_equal
+   end type CaptureHandler
+
+   ! The six port fields of one compute; owner is bound to owner_in and
+   ! owner_out, so it is updated in place.
+   type :: Setup
+      type(ESMF_Field) :: value, snapshot, weight_invoker, weight_owner
+      type(ESMF_Field) :: owner
+   end type Setup
+
+contains
+
+   subroutine capture_emit(this, record, unusable, rc)
+      class(CaptureHandler), intent(inout) :: this
+      type(LogRecord), intent(in) :: record
+      class(KeywordEnforcer), optional, intent(in) :: unusable
+      integer, optional, intent(out) :: rc
+
+      this%num_messages = this%num_messages + 1
+      this%last_message = record%get_message()
+      if (present(rc)) rc = 0
+   end subroutine capture_emit
+
+   subroutine capture_close(this)
+      class(CaptureHandler), intent(inout) :: this
+   end subroutine capture_close
+
+   subroutine capture_flush(this)
+      class(CaptureHandler), intent(in) :: this
+   end subroutine capture_flush
+
+   subroutine capture_free(this, rc)
+      class(CaptureHandler), intent(inout) :: this
+      integer, optional, intent(out) :: rc
+
+      if (present(rc)) rc = 0
+   end subroutine capture_free
+
+   logical function capture_equal(a, b)
+      class(CaptureHandler), intent(in) :: a
+      class(AbstractHandler), intent(in) :: b
+
+      capture_equal = same_type_as(a, b)
+   end function capture_equal
+
+   function make_geom(im_world) result(geom)
+      integer, intent(in) :: im_world
+      type(ESMF_Geom) :: geom
+
+      type(mapl_GeomManager), pointer :: geom_mgr
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      type(ESMF_HConfig) :: hconfig
+      character(200) :: content
+      integer :: status
+
+      write(content, '(a,i0,a,i0,a)') '{class: latlon, im_world: ', &
+           im_world, ', jm_world: ', JM, &
+           ', pole: PE, dateline: DE, nx: 1, ny: 1}'
+      hconfig = ESMF_HConfigCreate(content=trim(content), rc=status)
+      @assertEqual(0, status)
+      geom_mgr => mapl_get_geom_manager()
+      mapl_geom => geom_mgr%get_mapl_geom(hconfig, rc=status)
+      @assertEqual(0, status)
+      geom = mapl_geom%get_geom()
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      @assertEqual(0, status)
+   end function make_geom
+
+   function make_basic(num_levels) result(vgrid)
+      integer, intent(in) :: num_levels
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%create_grid( &
+           mapl_BasicVerticalGridSpec(num_levels=num_levels), rc=status)
+      @assertEqual(0, status)
+   end function make_basic
+
+   function make_fixed(levels) result(vgrid)
+      real, intent(in) :: levels(:)
+      class(mapl_VerticalGrid), pointer :: vgrid
+
+      type(FixedLevelsVerticalGrid) :: fixed
+      type(mapl_VerticalGridManager), pointer :: manager
+      integer :: status
+
+      call fixed%initialize( &
+           FixedLevelsVerticalGridSpec('pressure', levels, 'hPa'), &
+           rc=status)
+      @assertEqual(0, status)
+      manager => mapl_get_vertical_grid_manager()
+      vgrid => manager%add_grid(fixed, rc=status)
+      @assertEqual(0, status)
+   end function make_fixed
+
+   ! Every column holds `profile` (storage order) times (1 + slope * h)
+   ! for condensed horizontal index h.
+   function make_field(geom, vgrid, profile, typekind, alignment, slope) &
+        result(field)
+      type(ESMF_Geom), intent(in) :: geom
+      class(mapl_VerticalGrid), intent(in) :: vgrid
+      real(R8), intent(in) :: profile(:)
+      type(ESMF_TypeKind_Flag), optional, intent(in) :: typekind
+      type(VerticalAlignment), optional, intent(in) :: alignment
+      real(R8), optional, intent(in) :: slope
+      type(ESMF_Field) :: field
+
+      type(ESMF_TypeKind_Flag) :: typekind_
+      type(VerticalAlignment) :: alignment_
+      real(R8) :: slope_
+      real(R4), pointer :: x4(:,:,:)
+      real(R8), pointer :: x8(:,:,:)
+      integer :: h, status
+
+      typekind_ = ESMF_TYPEKIND_R8
+      if (present(typekind)) typekind_ = typekind
+      alignment_ = VALIGN_WITH_GRID
+      if (present(alignment)) alignment_ = alignment
+      slope_ = 0
+      if (present(slope)) slope_ = slope
+
+      field = MAPL_FieldCreate(geom, typekind_, vgrid=vgrid, &
+           vert_staggerloc=VERTICAL_STAGGER_CENTER, &
+           vert_alignment=alignment_, rc=status)
+      @assertEqual(0, status)
+      if (typekind_ == ESMF_TYPEKIND_R4) then
+         call assign_fptr_condensed_array(field, x4, rc=status)
+         @assertEqual(0, status)
+         @assertEqual(size(profile), size(x4, 2))
+         do h = 1, size(x4, 1)
+            x4(h, :, 1) = real(column_profile(profile, slope_, h), R4)
+         end do
+      else
+         call assign_fptr_condensed_array(field, x8, rc=status)
+         @assertEqual(0, status)
+         @assertEqual(size(profile), size(x8, 2))
+         do h = 1, size(x8, 1)
+            x8(h, :, 1) = column_profile(profile, slope_, h)
+         end do
+      end if
+   end function make_field
+
+   ! Undefined entries stay undefined when scaled.
+   function column_profile(profile, slope, h) result(p)
+      real(R8), intent(in) :: profile(:), slope
+      integer, intent(in) :: h
+      real(R8) :: p(size(profile))
+
+      p = merge(UNDEF, profile * (1 + slope * h), profile == UNDEF)
+   end function column_profile
+
+   function view8(field) result(x)
+      type(ESMF_Field), intent(inout) :: field
+      real(R8), pointer :: x(:,:,:)
+
+      integer :: status
+
+      call assign_fptr_condensed_array(field, x, rc=status)
+      @assertEqual(0, status)
+   end function view8
+
+   function view4(field) result(x)
+      type(ESMF_Field), intent(inout) :: field
+      real(R4), pointer :: x(:,:,:)
+
+      integer :: status
+
+      call assign_fptr_condensed_array(field, x, rc=status)
+      @assertEqual(0, status)
+   end function view4
+
+   ! Condensed view of any R4 or R8 field, widened to R8.
+   function values(field, typekind) result(x)
+      type(ESMF_Field), intent(inout) :: field
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      real(R8), allocatable :: x(:,:,:)
+
+      if (typekind == ESMF_TYPEKIND_R4) then
+         x = real(view4(field), R8)
+      else
+         x = view8(field)
+      end if
+   end function values
+
+   ! Sets every column of an R8 field to `profile` (storage order).
+   subroutine set_columns(field, profile)
+      type(ESMF_Field), intent(inout) :: field
+      real(R8), intent(in) :: profile(:)
+
+      real(R8), pointer :: x(:,:,:)
+      integer :: h
+
+      x => view8(field)
+      do h = 1, size(x, 1)
+         x(h, :, 1) = profile
+      end do
+   end subroutine set_columns
+
+   subroutine bind(ports, port, field)
+      type(PortNameGraphStateItemMap), intent(inout) :: ports
+      character(*), intent(in) :: port
+      type(ESMF_Field), intent(in) :: field
+
+      type(GraphStateItem) :: item
+      integer :: status
+
+      call item%set(field, rc=status)
+      @assertEqual(0, status)
+      call ports%insert(port, item)
+   end subroutine bind
+
+   function run_delta_back(transform, s) result(status)
+      type(VerticalDeltaBackTransform), intent(inout) :: transform
+      type(Setup), intent(in) :: s
+      integer :: status
+
+      type(PortNameGraphStateItemMap) :: inputs, outputs
+
+      call bind(inputs, 'value', s%value)
+      call bind(inputs, 'snapshot', s%snapshot)
+      call bind(inputs, 'weight_invoker', s%weight_invoker)
+      call bind(inputs, 'weight_owner', s%weight_owner)
+      call bind(inputs, 'owner_in', s%owner)
+      call bind(outputs, 'owner_out', s%owner)
+      call transform%compute(inputs, outputs, status)
+   end function run_delta_back
+
+   ! A setup with n_t Invoker and n_o owner levels on Basic grids.
+   ! The columns differ by a slope in h so that a column mix-up shows.
+   function make_setup(c, c0, m_t, m_o, x, typekind, alignment_t, &
+        alignment_o, im_owner) result(s)
+      real(R8), intent(in) :: c(:), c0(:), m_t(:), m_o(:), x(:)
+      type(ESMF_TypeKind_Flag), optional, intent(in) :: typekind
+      type(VerticalAlignment), optional, intent(in) :: alignment_t
+      type(VerticalAlignment), optional, intent(in) :: alignment_o
+      integer, optional, intent(in) :: im_owner
+      type(Setup) :: s
+
+      type(ESMF_Geom) :: geom_t, geom_o
+      class(mapl_VerticalGrid), pointer :: grid_t, grid_o
+      integer :: im_o
+
+      im_o = IM
+      if (present(im_owner)) im_o = im_owner
+      geom_t = make_geom(IM)
+      geom_o = make_geom(im_o)
+      grid_t => make_basic(size(c))
+      grid_o => make_basic(size(x))
+      s%value = make_field(geom_t, grid_t, c, typekind, alignment_t, &
+           slope=0.25_R8)
+      s%snapshot = make_field(geom_t, grid_t, c0, typekind, alignment_t)
+      s%weight_invoker = make_field(geom_t, grid_t, m_t, typekind, &
+           alignment_t, slope=0.1_R8)
+      s%weight_owner = make_field(geom_o, grid_o, m_o, typekind, &
+           alignment_o, slope=0.1_R8)
+      s%owner = make_field(geom_o, grid_o, x, typekind, alignment_o)
+   end function make_setup
+
+   ! Invoker weights on n levels, slowly varying, total `total`.
+   function weights(n, total, phase) result(m)
+      integer, intent(in) :: n
+      real(R8), intent(in) :: total, phase
+      real(R8) :: m(n)
+
+      integer :: k
+
+      m = [(1 + 0.5_R8 * sin(phase + 0.3_R8 * k), k = 1, n)]
+      m = m * (total / sum(m))
+   end function weights
+
+   function ramp(n, base, step) result(p)
+      integer, intent(in) :: n
+      real(R8), intent(in) :: base, step
+      real(R8) :: p(n)
+
+      integer :: k
+
+      p = [(base + step * k, k = 1, n)]
+   end function ramp
+
+   ! Column totals sum_k m dX per (horizontal, ungridded) index.
+   function column_totals(m, d) result(t)
+      real(R8), intent(in) :: m(:,:,:), d(:,:,:)
+      real(R8), allocatable :: t(:,:)
+
+      t = sum(m * d, dim=2)
+   end function column_totals
+
+   ! Checks that the owner's column totals changed by the Invoker's.
+   subroutine check_budget(s, x_in, typekind, tolerance)
+      type(Setup), intent(inout) :: s
+      real(R8), intent(in) :: x_in(:,:,:)
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      real(R8), intent(in) :: tolerance
+
+      real(R8), allocatable :: owner_change(:,:), invoker_change(:,:)
+      real(R8), allocatable :: c(:,:,:), c0(:,:,:), m_t(:,:,:)
+      real(R8) :: scale
+
+      c = values(s%value, typekind)
+      c0 = values(s%snapshot, typekind)
+      m_t = values(s%weight_invoker, typekind)
+      invoker_change = column_totals(m_t, c - c0)
+      owner_change = column_totals(values(s%weight_owner, typekind), &
+           values(s%owner, typekind) - x_in)
+      @assertTrue(all(abs(invoker_change) > 0))
+      scale = tolerance * maxval(abs(invoker_change))
+      @assertEqual(invoker_change, owner_change, scale)
+   end subroutine check_budget
+
+   @test
+   subroutine test_ports_declared()
+      type(VerticalDeltaBackTransform) :: transform
+      type(PortSpecMap) :: ports
+
+      transform = VerticalDeltaBackTransform()
+      @assertTrue(transform%is_input_port('value'))
+      @assertTrue(transform%is_input_port('snapshot'))
+      @assertTrue(transform%is_input_port('weight_invoker'))
+      @assertTrue(transform%is_input_port('weight_owner'))
+      @assertTrue(transform%is_input_port('owner_in'))
+      @assertFalse(transform%is_input_port('owner_out'))
+      @assertFalse(transform%is_input_port('owner'))
+      @assertTrue(transform%is_output_port('owner_out'))
+      @assertFalse(transform%is_output_port('owner_in'))
+      @assertFalse(transform%is_output_port('value'))
+      ports = transform%get_input_ports()
+      @assertEqual(5, ports%size())
+   end subroutine test_ports_declared
+
+   ! 91 Invoker levels, 72 owner levels, equal column totals: each column's
+   ! owner total changes by exactly the Invoker's.
+   subroutine check_91_to_72(typekind, tolerance)
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      real(R8), intent(in) :: tolerance
+
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8) :: c0(91), c(91)
+      integer :: k
+
+      c0 = ramp(91, 1.0_R8, 0.01_R8)
+      c = c0 + [(0.5_R8 + 0.1_R8 * cos(0.2_R8 * k), k = 1, 91)]
+      s = make_setup(c, c0, weights(91, 1000.0_R8, 0.0_R8), &
+           weights(72, 1000.0_R8, 1.0_R8), ramp(72, 2.0_R8, 0.01_R8), &
+           typekind=typekind)
+      x_in = values(s%owner, typekind)
+
+      @assertEqual(0, run_delta_back(transform, s))
+      call check_budget(s, x_in, typekind, tolerance)
+      @assertTrue(transform%get_max_relative_scaling() < 1.0e-5_R8)
+   end subroutine check_91_to_72
+
+   @test
+   subroutine test_91_to_72_budget_closes_r8()
+      call check_91_to_72(ESMF_TYPEKIND_R8, 1.0e-12_R8)
+   end subroutine test_91_to_72_budget_closes_r8
+
+   @test
+   subroutine test_91_to_72_budget_closes_r4()
+      call check_91_to_72(ESMF_TYPEKIND_R4, 1.0e-4_R8)
+   end subroutine test_91_to_72_budget_closes_r4
+
+   @test
+   subroutine test_no_change()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8), pointer :: x(:,:,:)
+      real(R8) :: c0(91)
+
+      c0 = ramp(91, 1.0_R8, 0.01_R8)
+      s = make_setup(c0, c0, weights(91, 1000.0_R8, 0.0_R8), &
+           weights(72, 1000.0_R8, 1.0_R8), ramp(72, 2.0_R8, 0.01_R8))
+      ! The value field has a slope in h; give it the snapshot's values.
+      x => view8(s%value)
+      x = view8(s%snapshot)
+      x_in = view8(s%owner)
+
+      @assertEqual(0, run_delta_back(transform, s))
+      @assertEqual(x_in, view8(s%owner), 0.0_R8)
+   end subroutine test_no_change
+
+   ! Same levels and weights: X + mT (c - c0) / mO layer by layer.
+   @test
+   subroutine test_equal_levels_is_same_grid_formula()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:), expected(:,:,:), m(:,:,:)
+      real(R8) :: m_col(5)
+
+      m_col = weights(5, 50.0_R8, 0.5_R8)
+      s = make_setup(ramp(5, 3.0_R8, 0.5_R8), ramp(5, 1.0_R8, 0.2_R8), &
+           m_col, m_col, ramp(5, 7.0_R8, 1.0_R8))
+      x_in = view8(s%owner)
+      m = view8(s%weight_invoker)
+      expected = x_in + m * (view8(s%value) - view8(s%snapshot)) / &
+           view8(s%weight_owner)
+
+      @assertEqual(0, run_delta_back(transform, s))
+      @assertEqual(expected, view8(s%owner), TOL)
+   end subroutine test_equal_levels_is_same_grid_formula
+
+   ! Invoker stored top first, owner bottom first: a change in the
+   ! Invoker's bottom layer reaches the owner's bottom layer, index 1.
+   @test
+   subroutine test_invoker_down_owner_up()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), pointer :: x(:,:,:)
+
+      s = make_setup([0.0_R8, 0.0_R8, 0.0_R8, 2.0_R8], [0.0_R8, 0.0_R8, &
+           0.0_R8, 0.0_R8], [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8], &
+           [2.0_R8, 2.0_R8], [5.0_R8, 5.0_R8], &
+           alignment_t=VALIGN_DOWN, alignment_o=VALIGN_UP)
+      call set_columns(s%value, [0.0_R8, 0.0_R8, 0.0_R8, 2.0_R8])
+      call set_columns(s%weight_invoker, [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8])
+      call set_columns(s%weight_owner, [2.0_R8, 2.0_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      @assertEqual(6.0_R8, x(:, 1, :), TOL)
+      @assertEqual(5.0_R8, x(:, 2, :), TOL)
+   end subroutine test_invoker_down_owner_up
+
+   ! Invoker stored bottom first, owner top first: a change in the
+   ! Invoker's bottom layer, index 1, reaches the owner's bottom layer.
+   @test
+   subroutine test_invoker_up_owner_down()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), pointer :: x(:,:,:)
+
+      s = make_setup([2.0_R8, 0.0_R8, 0.0_R8, 0.0_R8], [0.0_R8, 0.0_R8, &
+           0.0_R8, 0.0_R8], [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8], &
+           [2.0_R8, 2.0_R8], [5.0_R8, 5.0_R8], &
+           alignment_t=VALIGN_UP, alignment_o=VALIGN_DOWN)
+      call set_columns(s%value, [2.0_R8, 0.0_R8, 0.0_R8, 0.0_R8])
+      call set_columns(s%weight_invoker, [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8])
+      call set_columns(s%weight_owner, [2.0_R8, 2.0_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      @assertEqual(5.0_R8, x(:, 1, :), TOL)
+      @assertEqual(6.0_R8, x(:, 2, :), TOL)
+   end subroutine test_invoker_up_owner_down
+
+   ! The orientation also comes from the grid: a fixed pressure grid with
+   ! decreasing levels is stored bottom first.
+   @test
+   subroutine test_orientation_from_fixed_grid()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      type(ESMF_Geom) :: geom
+      class(mapl_VerticalGrid), pointer :: grid_t, grid_o
+      real(R8), pointer :: x(:,:,:)
+
+      geom = make_geom(IM)
+      grid_t => make_fixed([100., 400., 700., 1000.])
+      grid_o => make_fixed([800., 300.])
+      s%value = make_field(geom, grid_t, [0.0_R8, 0.0_R8, 0.0_R8, 2.0_R8])
+      s%snapshot = make_field(geom, grid_t, [0.0_R8, 0.0_R8, 0.0_R8, 0.0_R8])
+      s%weight_invoker = make_field(geom, grid_t, &
+           [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8])
+      s%weight_owner = make_field(geom, grid_o, [2.0_R8, 2.0_R8])
+      s%owner = make_field(geom, grid_o, [5.0_R8, 5.0_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      @assertEqual(6.0_R8, x(:, 1, :), TOL)
+      @assertEqual(5.0_R8, x(:, 2, :), TOL)
+   end subroutine test_orientation_from_fixed_grid
+
+   ! One Invoker layer's c0 is undefined: it contributes nothing and the
+   ! rest of the column is returned. An undefined owner cell stays so.
+   @test
+   subroutine test_undefined_cells()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), pointer :: x(:,:,:)
+
+      s = make_setup([1.0_R8, 3.0_R8, 1.0_R8, 1.0_R8], &
+           [0.0_R8, UNDEF, 0.0_R8, 0.0_R8], &
+           [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8], [2.0_R8, 2.0_R8], &
+           [5.0_R8, UNDEF])
+      call set_columns(s%value, [1.0_R8, 3.0_R8, 1.0_R8, 1.0_R8])
+      call set_columns(s%weight_invoker, [1.0_R8, 1.0_R8, 1.0_R8, 1.0_R8])
+      call set_columns(s%weight_owner, [2.0_R8, 2.0_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      ! Owner layer 1 receives Invoker layers 1 and 2; only layer 1 counts.
+      @assertEqual(5.5_R8, x(:, 1, :), TOL)
+      @assertEqual(UNDEF, x(:, 2, :), 0.0_R8)
+   end subroutine test_undefined_cells
+
+   ! One column's owner weights sum to zero: the compute fails and the
+   ! owner is unchanged everywhere.
+   @test
+   subroutine test_zero_weight_column_fails()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8), pointer :: m(:,:,:)
+
+      s = make_setup(ramp(6, 2.0_R8, 1.0_R8), ramp(6, 1.0_R8, 1.0_R8), &
+           weights(6, 10.0_R8, 0.0_R8), weights(3, 10.0_R8, 0.0_R8), &
+           ramp(3, 7.0_R8, 1.0_R8))
+      m => view8(s%weight_owner)
+      m(3, :, 1) = 0
+      x_in = view8(s%owner)
+
+      @assertFalse(run_delta_back(transform, s) == 0)
+      @assertEqual(x_in, view8(s%owner), 0.0_R8)
+   end subroutine test_zero_weight_column_fails
+
+   @test
+   subroutine test_zero_invoker_weight_column_fails()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8), pointer :: m(:,:,:)
+
+      s = make_setup(ramp(6, 2.0_R8, 1.0_R8), ramp(6, 1.0_R8, 1.0_R8), &
+           weights(6, 10.0_R8, 0.0_R8), weights(3, 10.0_R8, 0.0_R8), &
+           ramp(3, 7.0_R8, 1.0_R8))
+      m => view8(s%weight_invoker)
+      m(IM * JM, :, 1) = 0
+      x_in = view8(s%owner)
+
+      @assertFalse(run_delta_back(transform, s) == 0)
+      @assertEqual(x_in, view8(s%owner), 0.0_R8)
+   end subroutine test_zero_invoker_weight_column_fails
+
+   @test
+   subroutine test_different_horizontal_geoms_fail()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+
+      s = make_setup(ramp(6, 2.0_R8, 1.0_R8), ramp(6, 1.0_R8, 1.0_R8), &
+           weights(6, 10.0_R8, 0.0_R8), weights(3, 10.0_R8, 0.0_R8), &
+           ramp(3, 7.0_R8, 1.0_R8), im_owner=2 * IM)
+      x_in = view8(s%owner)
+
+      @assertFalse(run_delta_back(transform, s) == 0)
+      @assertEqual(x_in, view8(s%owner), 0.0_R8)
+   end subroutine test_different_horizontal_geoms_fail
+
+   ! Owner totals 10% above the Invoker's: the Invoker weights are scaled,
+   ! the budget still closes, and one warning is logged per compute.
+   subroutine check_scaling_warning(typekind, tolerance)
+      type(ESMF_TypeKind_Flag), intent(in) :: typekind
+      real(R8), intent(in) :: tolerance
+
+      type(CaptureHandler), target, save :: handler
+      class(Logger), pointer :: lgr
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8) :: scaling
+      integer :: status
+
+      s = make_setup(ramp(9, 2.0_R8, 0.5_R8), ramp(9, 1.0_R8, 0.25_R8), &
+           weights(9, 100.0_R8, 0.0_R8), weights(4, 110.0_R8, 2.0_R8), &
+           ramp(4, 7.0_R8, 1.0_R8), typekind=typekind)
+      x_in = values(s%owner, typekind)
+
+      handler%num_messages = 0
+      lgr => logging%get_logger('mapl.generic')
+      call lgr%add_handler(handler)
+      status = run_delta_back(transform, s)
+      call lgr%remove_handler(handler)
+
+      @assertEqual(0, status)
+      call check_budget(s, x_in, typekind, tolerance)
+      scaling = transform%get_max_relative_scaling()
+      @assertTrue(scaling > SCALING_WARNING_THRESHOLD)
+      @assertEqual(1, handler%num_messages)
+      @assertTrue(index(handler%last_message, 'VerticalDeltaBackTransform') > 0)
+      @assertTrue(index(handler%last_message, 'scaled') > 0)
+   end subroutine check_scaling_warning
+
+   @test
+   subroutine test_scaling_warning_r8()
+      call check_scaling_warning(ESMF_TYPEKIND_R8, 1.0e-12_R8)
+   end subroutine test_scaling_warning_r8
+
+   @test
+   subroutine test_scaling_warning_r4()
+      call check_scaling_warning(ESMF_TYPEKIND_R4, 1.0e-5_R8)
+   end subroutine test_scaling_warning_r4
+
+   ! Equal column totals log nothing.
+   @test
+   subroutine test_no_warning_when_totals_agree()
+      type(CaptureHandler), target, save :: handler
+      class(Logger), pointer :: lgr
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      integer :: status
+
+      s = make_setup(ramp(9, 2.0_R8, 0.5_R8), ramp(9, 1.0_R8, 0.25_R8), &
+           weights(9, 100.0_R8, 0.0_R8), weights(4, 100.0_R8, 2.0_R8), &
+           ramp(4, 7.0_R8, 1.0_R8))
+
+      handler%num_messages = 0
+      lgr => logging%get_logger('mapl.generic')
+      call lgr%add_handler(handler)
+      status = run_delta_back(transform, s)
+      call lgr%remove_handler(handler)
+
+      @assertEqual(0, status)
+      @assertEqual(0, handler%num_messages)
+   end subroutine test_no_warning_when_totals_agree
+
+   ! Invoker 3 layers of weight 1, owner 2 layers of weight 1.5: the middle
+   ! Invoker layer is split in half between the owner layers.
+   ! dX = ((1 + 2 / 2) / 1.5, (2 / 2 + 4) / 1.5).
+   @test
+   subroutine test_three_to_two_partial_overlap()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), pointer :: x(:,:,:)
+
+      s = make_setup([1.0_R8, 2.0_R8, 4.0_R8], [0.0_R8, 0.0_R8, 0.0_R8], &
+           [1.0_R8, 1.0_R8, 1.0_R8], [1.5_R8, 1.5_R8], [5.0_R8, 5.0_R8])
+      call set_columns(s%value, [1.0_R8, 2.0_R8, 4.0_R8])
+      call set_columns(s%weight_invoker, [1.0_R8, 1.0_R8, 1.0_R8])
+      call set_columns(s%weight_owner, [1.5_R8, 1.5_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      @assertEqual(5.0_R8 + 4.0_R8 / 3, x(:, 1, :), TOL)
+      @assertEqual(5.0_R8 + 10.0_R8 / 3, x(:, 2, :), TOL)
+   end subroutine test_three_to_two_partial_overlap
+
+   ! Invoker 2 layers of weight 2, owner weights (1, 2, 1): each Invoker
+   ! layer is split in half. Delta masses 2 and 6 give dX = (1, 2, 3).
+   @test
+   subroutine test_two_to_three_partial_overlap()
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), pointer :: x(:,:,:)
+
+      s = make_setup([1.0_R8, 3.0_R8], [0.0_R8, 0.0_R8], [2.0_R8, 2.0_R8], &
+           [1.0_R8, 2.0_R8, 1.0_R8], [5.0_R8, 6.0_R8, 7.0_R8])
+      call set_columns(s%value, [1.0_R8, 3.0_R8])
+      call set_columns(s%weight_invoker, [2.0_R8, 2.0_R8])
+      call set_columns(s%weight_owner, [1.0_R8, 2.0_R8, 1.0_R8])
+
+      @assertEqual(0, run_delta_back(transform, s))
+      x => view8(s%owner)
+      @assertEqual(6.0_R8, x(:, 1, :), TOL)
+      @assertEqual(8.0_R8, x(:, 2, :), TOL)
+      @assertEqual(10.0_R8, x(:, 3, :), TOL)
+   end subroutine test_two_to_three_partial_overlap
+
+   ! Sets one layer weight of the last column on one side to `bad`; the
+   ! compute must fail and leave the owner unchanged.
+   subroutine check_invalid_weight(on_owner, layer, bad)
+      logical, intent(in) :: on_owner
+      integer, intent(in) :: layer
+      real(R8), intent(in) :: bad
+
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8), pointer :: m(:,:,:)
+
+      s = make_setup(ramp(6, 2.0_R8, 1.0_R8), ramp(6, 1.0_R8, 1.0_R8), &
+           weights(6, 10.0_R8, 0.0_R8), weights(3, 10.0_R8, 0.0_R8), &
+           ramp(3, 7.0_R8, 1.0_R8))
+      if (on_owner) then
+         m => view8(s%weight_owner)
+      else
+         m => view8(s%weight_invoker)
+      end if
+      m(IM * JM, layer, 1) = bad
+      x_in = view8(s%owner)
+
+      @assertFalse(run_delta_back(transform, s) == 0)
+      @assertEqual(x_in, view8(s%owner), 0.0_R8)
+   end subroutine check_invalid_weight
+
+   ! The column total stays positive; the negative layer alone is invalid.
+   @test
+   subroutine test_negative_owner_weight_fails()
+      call check_invalid_weight(.true., 2, -1.0_R8)
+   end subroutine test_negative_owner_weight_fails
+
+   @test
+   subroutine test_negative_invoker_weight_fails()
+      call check_invalid_weight(.false., 4, -0.5_R8)
+   end subroutine test_negative_invoker_weight_fails
+
+   @test
+   subroutine test_undefined_invoker_weight_fails()
+      call check_invalid_weight(.false., 3, UNDEF)
+   end subroutine test_undefined_invoker_weight_fails
+
+   @test
+   subroutine test_undefined_owner_weight_fails()
+      call check_invalid_weight(.true., 1, UNDEF)
+   end subroutine test_undefined_owner_weight_fails
+
+   @test
+   subroutine test_nan_owner_weight_fails()
+      call check_invalid_weight(.true., 3, &
+           ieee_value(0.0_R8, ieee_quiet_nan))
+   end subroutine test_nan_owner_weight_fails
+
+   @test
+   subroutine test_infinite_invoker_weight_fails()
+      call check_invalid_weight(.false., 1, &
+           ieee_value(0.0_R8, ieee_positive_inf))
+   end subroutine test_infinite_invoker_weight_fails
+
+   ! Invoker total 100, owner total `owner_total`, in every column; the
+   ! relative scaling is |owner_total / 100 - 1|.
+   subroutine check_threshold(owner_total, expect_warning)
+      real(R8), intent(in) :: owner_total
+      logical, intent(in) :: expect_warning
+
+      type(CaptureHandler), target, save :: handler
+      class(Logger), pointer :: lgr
+      type(VerticalDeltaBackTransform) :: transform
+      type(Setup) :: s
+      real(R8), allocatable :: x_in(:,:,:)
+      real(R8) :: expected
+      integer :: status
+
+      s = make_setup(ramp(9, 2.0_R8, 0.5_R8), ramp(9, 1.0_R8, 0.25_R8), &
+           weights(9, 100.0_R8, 0.0_R8), weights(4, owner_total, 2.0_R8), &
+           ramp(4, 7.0_R8, 1.0_R8))
+      x_in = view8(s%owner)
+
+      handler%num_messages = 0
+      lgr => logging%get_logger('mapl.generic')
+      call lgr%add_handler(handler)
+      status = run_delta_back(transform, s)
+      call lgr%remove_handler(handler)
+
+      @assertEqual(0, status)
+      call check_budget(s, x_in, ESMF_TYPEKIND_R8, 1.0e-12_R8)
+      expected = abs(owner_total / 100.0_R8 - 1)
+      @assertEqual(expected, transform%get_max_relative_scaling(), 1.0e-12_R8)
+      @assertEqual(merge(1, 0, expect_warning), handler%num_messages)
+   end subroutine check_threshold
+
+   @test
+   subroutine test_owner_larger_above_threshold_warns()
+      call check_threshold(101.1_R8, .true.)
+   end subroutine test_owner_larger_above_threshold_warns
+
+   @test
+   subroutine test_owner_larger_below_threshold_is_quiet()
+      call check_threshold(100.9_R8, .false.)
+   end subroutine test_owner_larger_below_threshold_is_quiet
+
+   @test
+   subroutine test_owner_smaller_above_threshold_warns()
+      call check_threshold(98.9_R8, .true.)
+   end subroutine test_owner_smaller_above_threshold_warns
+
+   @test
+   subroutine test_owner_smaller_below_threshold_is_quiet()
+      call check_threshold(99.1_R8, .false.)
+   end subroutine test_owner_smaller_below_threshold_is_quiet
+
+end module Test_VerticalDeltaBackTransform
