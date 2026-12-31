@@ -15,9 +15,10 @@
 ! Operations that need no component identity (add_dependency, bind_port,
 ! update, forward-network freeze) are forwarders here: they check this
 ! instance's lifecycle and write-back ownership, then call HierarchyGraph.
-! Each instance also keeps explicit NodeIdSet/DependencyNetworkIdSet
-! records of the ids it registered itself: "owned" means "recorded in this
-! instance's set", since every component's ids share the one HierarchyGraph.
+! Each instance holds a ComponentId: a node is "owned" when the HierarchyGraph
+! owner map records that id for it, since every component's nodes share the
+! one HierarchyGraph. Write-back networks are owned through a per-instance
+! DependencyNetworkIdSet.
 !
 ! MUST NOT depend on OuterComponent, StateRegistry, GriddedComponentDriver,
 ! GraphBuilder, or any component-hierarchy type.
@@ -43,6 +44,7 @@
 !------------------------------------------------------------------------------
 module mapl_ComponentGraph_mod
    use mapl_NodeId_mod
+   use mapl_ComponentId_mod, only: ComponentId
    use mapl_DependencyNetworkId_mod
    use mapl_PortId_mod
    use mapl_HierarchyId_mod, only: HierarchyId
@@ -90,12 +92,12 @@ module mapl_ComponentGraph_mod
    type :: ComponentGraph
       private
       type(HierarchyId) :: hierarchy_id
-      ! Explicit record of which ids this instance registered itself (not a
-      ! reverse hierarchy-wide lookup); filled by graph_register_node/
-      ! graph_create_network, read by owns_node()/owns_network().
-      ! own_network_ids holds only write-back networks; the forward network
-      ! belongs to the hierarchy.
-      type(NodeIdSet) :: own_node_ids
+      ! Key of this instance's nodes in the HierarchyGraph owner map.
+      type(ComponentId) :: component_id
+      ! Explicit record of which networks this instance created (not a
+      ! reverse hierarchy-wide lookup); filled by graph_create_network, read
+      ! by owns_network(). It holds only write-back networks; the forward
+      ! network belongs to the hierarchy.
       type(DependencyNetworkIdSet) :: own_network_ids
       type(PortIdGenerator) :: port_generator
       type(GraphPortRegistry) :: ports
@@ -174,11 +176,15 @@ contains
       type(HierarchyId), optional, intent(in) :: hierarchy_id
       type(ComponentGraph) :: graph
 
+      type(HierarchyResources), pointer :: resources
+
       if (present(hierarchy_id)) then
          graph%hierarchy_id = hierarchy_id
       else
          graph%hierarchy_id = request_new_hierarchy()
       end if
+      resources => get_hierarchy_resources(graph%hierarchy_id)
+      graph%component_id = resources%graph%next_component_id()
    end function new_ComponentGraph
 
    function graph_get_hierarchy_graph(this) result(hierarchy_graph)
@@ -215,7 +221,7 @@ contains
    ! The shared HierarchyGraph is authoritative; a
    ! node cannot make itself a member by claiming an id, and no second node
    ! silently replaces a registered one anywhere in the hierarchy.
-   ! own_node_ids records that THIS instance registered id.
+   ! The hierarchy records that THIS instance registered id.
    subroutine graph_register_node(this, node, rc)
       class(ComponentGraph), intent(inout) :: this
       class(GraphNode), target, intent(in) :: node
@@ -232,10 +238,8 @@ contains
       _ASSERT(id%is_valid(), 'ComponentGraph: register_node requires a NodeId obtained via next_node_id()')
 
       resources => get_hierarchy_resources(this%hierarchy_id)
-      call resources%graph%register_node(node, status)
+      call resources%graph%register_node(node, this%component_id, status)
       _ASSERT(status == 0, 'ComponentGraph: register_node - NodeId is already registered')
-
-      call this%own_node_ids%insert(id)
 
       _RETURN(_SUCCESS)
    end subroutine graph_register_node
@@ -255,13 +259,20 @@ contains
       node => resources%graph%get_node(id)
    end function graph_get_node
 
-   ! Ownership is the explicit own_node_ids record, not presence in the
-   ! shared HierarchyGraph (every component's nodes are present there).
+   ! Ownership is the HierarchyGraph owner-map entry for this component, not
+   ! presence in the shared node map (every component's nodes are present
+   ! there).
    logical function graph_owns_node(this, id) result(owns)
       class(ComponentGraph), intent(in) :: this
       type(NodeId), intent(in) :: id
 
-      owns = (.not. this%is_finalized()) .and. (this%own_node_ids%count(id) > 0)
+      type(HierarchyResources), pointer :: resources
+
+      owns = .false.
+      if (this%is_finalized()) return
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      if (.not. associated(resources)) return
+      owns = resources%graph%owns_node(this%component_id, id)
    end function graph_owns_node
 
    ! -- network registry ------------------------------------------------------
@@ -861,14 +872,18 @@ contains
    ! -- exporter (REQ-VIZ-003) and any other caller that must walk the -----
    ! -- whole graph via public API only) -----------------------------------
 
-   ! Copy of this instance's own_node_ids record; empty once finalized like
-   ! every other post-finalize accessor.
+   ! The ids this instance registered, as recorded by the HierarchyGraph;
+   ! empty once finalized like every other post-finalize accessor.
    function graph_get_node_ids(this) result(ids)
       class(ComponentGraph), target, intent(in) :: this
       type(NodeIdSet) :: ids
 
+      type(HierarchyResources), pointer :: resources
+
       if (this%is_finalized()) return
-      ids = this%own_node_ids
+      resources => get_hierarchy_resources(this%hierarchy_id)
+      if (.not. associated(resources)) return
+      call resources%graph%get_node_ids(this%component_id, ids)
    end function graph_get_node_ids
 
    ! The forward network plus the write-back networks this instance created.

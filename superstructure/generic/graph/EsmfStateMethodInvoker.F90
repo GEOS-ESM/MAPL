@@ -59,7 +59,7 @@ contains
    ! component owns (OuterMetaComponent%get_component_graph()), not a
    ! throwaway value copy: invoke_method runs at RUN phase, long after the
    ! graph that built this invoker was constructed, and ComponentGraph's own
-   ! lifecycle_status/own_node_ids are tracked per instance, not through the
+   ! lifecycle_status/own_network_ids are tracked per instance, not through the
    ! shared hierarchy storage its node/network lookups otherwise read from.
    function new_EsmfStateMethodInvoker(graph) result(invoker)
       type(ComponentGraph), pointer, intent(in) :: graph
