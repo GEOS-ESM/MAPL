@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cancel in-progress PR CI workflow runs when a pull request is closed or merged (#5694).
 - MAPL3G graph mode: default activation (`INTERNAL`, `activate_all_exports`, `activate_all_imports`) is now recorded as `ACTIVE` at advertise, and a single `graphbuilder_allocate_activated` pass (renamed from `graphbuilder_allocate_default_activated`) allocates every `ACTIVE` item at realize-accepted; `populate_state` no longer allocates `INTERNAL` items (#5682).
 - Renamed graphbuilder_allocate_internals to graphbuilder_allocate_default_activated to reflect that not only `INTERNAL` items are allocated, but now also `EXPORT` items and unconnected non-callback `IMPORT` items as necessary (#5678).
 
