@@ -136,6 +136,7 @@ module mapl_GraphBuilder_mod
    public :: callback_method_binding_key
    public :: callback_member_key
    public :: callback_view_key
+   public :: callback_snapshot_key
    public :: extend_callback_collection
    public :: invoke_callback_method
 
@@ -1210,6 +1211,15 @@ contains
       key = 'CALLBACK_VIEW:' // collection_id%to_string() // '|' // &
            member_qualified_name
    end function callback_view_key
+
+   ! Reuse key of the snapshot of one Invoker copy, so realize can give the
+   ! snapshot its Field next to the copy's.
+   function callback_snapshot_key(copy_id) result(key)
+      type(NodeId), intent(in) :: copy_id
+      character(:), allocatable :: key
+
+      key = 'CALLBACK_SNAPSHOT:' // copy_id%to_string()
+   end function callback_snapshot_key
 
    ! Name under which one matched Handler sits in its Invoker import's
    ! collection (and the name its method bindings are keyed by). A Handler

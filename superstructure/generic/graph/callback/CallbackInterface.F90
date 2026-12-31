@@ -88,6 +88,8 @@ module mapl_CallbackInterface_mod
       procedure :: is_argument => interface_is_argument
       procedure :: get_argument => interface_get_argument
       procedure :: get_arguments => interface_get_arguments
+      procedure :: get_weight_argument_name => &
+           interface_get_weight_argument_name
       procedure :: declare_method => interface_declare_method
       procedure :: is_method => interface_is_method
       procedure :: get_method => interface_get_method
@@ -408,6 +410,30 @@ contains
       access = spec%get_argument_access(argument_name, rc=status)
       found = status == 0
    end function interface_find_method_access
+
+   ! The name of the argument declared as the weight of argument_name
+   ! (weight_for), or '' when there is none. Read in place.
+   function interface_get_weight_argument_name(this, argument_name) &
+        result(weight_name)
+      class(CallbackInterface), target, intent(in) :: this
+      character(*), intent(in) :: argument_name
+      character(:), allocatable :: weight_name
+
+      type(CallbackArgumentSpecMapIterator) :: iter
+      type(CallbackArgumentSpec), pointer :: spec
+
+      weight_name = ''
+      iter = this%arguments%ftn_begin()
+      do while (iter /= this%arguments%ftn_end())
+         call iter%next()
+         spec => iter%second()
+         if (.not. spec%has_weight_for()) cycle
+         if (spec%get_weight_for() /= argument_name) cycle
+         deallocate(weight_name)
+         allocate(weight_name, source=iter%first())
+         return
+      end do
+   end function interface_get_weight_argument_name
 
    ! Whether some method hands argument_name to the Handler (in or inout).
    logical function interface_is_argument_returned(this, argument_name) &

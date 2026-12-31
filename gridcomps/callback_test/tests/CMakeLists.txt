@@ -41,10 +41,13 @@ set(lifecycle_files
   bridge_owner_bad.yaml
   bridge_owner_plain.yaml
   bridge_owner_undef.yaml
+  bridge_owner_coarse.yaml
   bridge_invoker_bad.yaml
   bridge_invoker_milli.yaml
   bridge_invoker_plain.yaml
   bridge_invoker_units.yaml
+  bridge_invoker_grid.yaml
+  bridge_invoker_grid_fine.yaml
   cap_bridge_bad.yaml
   cap_bridge_kgkg.yaml
   cap_bridge_plain.yaml
@@ -52,6 +55,8 @@ set(lifecycle_files
   cap_bridge_two.yaml
   cap_bridge_undef.yaml
   cap_bridge_units.yaml
+  cap_bridge_grid.yaml
+  cap_bridge_grid_two.yaml
   cap_one_owner.yaml
   cap_one_owner_two_invokers.yaml
   cap_one_owner_unattached.yaml

@@ -65,13 +65,14 @@ module mapl_GeometryCharacteristic_mod
    use mapl_HorizontalRegridTransform_mod, only: HorizontalRegridTransform
    use mapl_HorizontalBundleRegridTransform_mod, only: &
         HorizontalBundleRegridTransform
+   use mapl_WeightedDeltaBackTransform_mod, only: WeightedDeltaBackTransform
    use mapl_GeomId_mod, only: GeomId
    use mapl_geom_api, only: mapl_SameGeom, mapl_GeomGetId
    use mapl_field_api, only: MAPL_FieldSet, MAPL_FieldGet
    use mapl_field_bundle_api, only: MAPL_FieldBundleSet, MAPL_FieldBundleGet
    use ESMF, only: ESMF_Geom, ESMF_Field, ESMF_FieldBundle, ESMF_Info, ESMF_InfoDestroy
    use ESMF, only: ESMF_StateItem_Flag, ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE
-   use ESMF, only: operator(==)
+   use ESMF, only: operator(==), ESMF_REGRIDMETHOD_CONSERVE
    use mapl_ErrorHandling_mod
    implicit none(type, external)
    private
@@ -92,6 +93,9 @@ module mapl_GeometryCharacteristic_mod
       procedure :: needs_extension_for => geometry_needs_extension_for
       procedure :: build_transform => geometry_build_transform
       procedure :: build_transform_for_item => geometry_build_transform_for_item
+      procedure :: build_return_transform => geometry_build_return_transform
+      procedure :: returns_delta => geometry_returns_delta
+      procedure :: callback_copy_goal => geometry_callback_copy_goal
       procedure :: get_signature => geometry_get_signature
       procedure :: write_info => geometry_write_info
       procedure :: is_structural => geometry_is_structural
@@ -274,6 +278,77 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine geometry_build_transform_for_item
+
+   ! The return of a regridded callback argument is the Invoker's change, not
+   ! its value: a regrid back would not close the owner's budget. The
+   ! transform is the unweighted delta-back (first-order conservative); the
+   ! callback wiring chooses the weighted form and binds its ports itself.
+   ! Only a Field on two held geoms can be returned.
+   subroutine geometry_build_return_transform(this, goal, tip, transformer, &
+        outcome, rc)
+      class(GeometryCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      class(TransformBase), allocatable, intent(out) :: transformer
+      type(BuildTransformOutcome), intent(out) :: outcome
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(StateItemCharacteristic), pointer :: item_shape
+
+      outcome = BUILD_TRANSFORM_UNSUPPORTED
+      if (tip%count(ITEM_SHAPE_CHARACTERISTIC_KIND) > 0) then
+         item_shape => tip%at(ITEM_SHAPE_CHARACTERISTIC_KIND, _RC)
+         select type (item_shape)
+         type is (ItemShapeCharacteristic)
+            _RETURN_UNLESS(item_shape%get_item_class() == MAPL_STATEITEM_FIELD)
+         class default
+            _FAIL('GeometryCharacteristic: ITEM_SHAPE entry has the wrong type')
+         end select
+      end if
+
+      select type (goal)
+      class is (GeometryCharacteristic)
+         if (allocated(this%regridder_param) .and. &
+              allocated(goal%regridder_param)) then
+            outcome = BUILD_TRANSFORM_INCOMPATIBLE
+            _RETURN(_SUCCESS)
+         end if
+         _RETURN_UNLESS(allocated(this%geom) .and. allocated(goal%geom))
+         allocate(transformer, &
+              source=WeightedDeltaBackTransform(weighted=.false.))
+         outcome = BUILD_TRANSFORM_OK
+      class default
+         _FAIL('GeometryCharacteristic: a return needs a geometry goal')
+      end select
+
+      _RETURN(_SUCCESS)
+   end subroutine geometry_build_return_transform
+
+   logical function geometry_returns_delta(this) result(returns)
+      class(GeometryCharacteristic), intent(in) :: this
+
+      returns = .true.
+      _UNUSED_DUMMY(this)
+   end function geometry_returns_delta
+
+   ! A callback copy on another grid is regridded first-order conservatively
+   ! unless either side names a method, so the copy keeps the owner budget.
+   subroutine geometry_callback_copy_goal(this, goal, copy_goal)
+      class(GeometryCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      class(StateItemCharacteristic), allocatable, intent(out) :: copy_goal
+
+      allocate(copy_goal, source=goal)
+      if (allocated(this%regridder_param)) return
+      select type (copy_goal)
+      type is (GeometryCharacteristic)
+         if (.not. allocated(copy_goal%regridder_param)) then
+            allocate(copy_goal%regridder_param, source=EsmfRegridderParam( &
+                 regridmethod=ESMF_REGRIDMETHOD_CONSERVE))
+         end if
+      end select
+   end subroutine geometry_callback_copy_goal
 
    ! The regridder param is part of the signature so that imports asking for
    ! different regrid methods do not share one extension chain.

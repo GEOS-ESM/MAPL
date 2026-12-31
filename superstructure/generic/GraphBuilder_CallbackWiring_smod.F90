@@ -3,7 +3,7 @@
 ! Callback wiring: callback states and the method nodes that run a server's attached procedures.
 
 submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
-   use esmf, only: ESMF_StateCreate
+   use esmf, only: ESMF_StateCreate, ESMF_KIND_R4
    use mapl_AccessSpec_mod, only: AccessSpec, MAPL_ACCESS_IN, MAPL_ACCESS_OUT, &
         MAPL_ACCESS_INOUT, operator(==)
    use mapl_AccessSpecMap_mod, only: AccessSpecMap, AccessSpecMapIterator, operator(/=)
@@ -17,6 +17,11 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackWiring_smod
    use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
         BUILD_TRANSFORM_OK, BUILD_TRANSFORM_UNSUPPORTED, operator(==)
    use mapl_TransformBase_mod, only: TransformBase
+   use mapl_TransformGraphNode_mod, only: TransformGraphNode
+   use mapl_SnapshotTransform_mod, only: SnapshotTransform
+   use mapl_WeightedDeltaBackTransform_mod, only: WeightedDeltaBackTransform
+   use mapl_StateItemCharacteristic_mod, only: &
+        StateItemCharacteristicMapIterator, operator(/=)
    use mapl_GraphNode_mod, only: GraphNode
    use mapl_HorizontalDimsSpec_mod, only: HORIZONTAL_DIMS_GEOM, HORIZONTAL_DIMS_NONE, operator(==)
    use mapl_MethodGraphNode_mod, only: MethodGraphNode
@@ -765,6 +770,9 @@ contains
             call resolve_characteristics(member_map, caller_map, member_descriptor%get_declared_item_type(), &
                  mismatched, adopted, conflict, rc=status, waiting=waiting)
             _VERIFY(status)
+            call take_callback_copy_goals(caller_descriptor, member_map, &
+                 mismatched, _RC)
+            caller_map => caller_descriptor%get_characteristics_ptr()
 
             prefix = "callback argument '" // argument_name // "' of Handler '" // handler_name // &
                  "' differs from Invoker '" // caller_component_name // "'"
@@ -792,12 +800,15 @@ contains
          end block
       end do
 
+      call build_delta_put_legs(graph, iface, state_binding, converted, &
+           put_network_id, handler_name, caller_component_name, _RC)
+
       _RETURN(_SUCCESS)
    end subroutine check_callback_members_compatible
 
    ! Fails, naming the reason, unless MAPL can convert this argument for the
    ! Invoker. Every differing kind must opt in to callback conversion
-   ! (build_return_transform): today only units do. A pair that can never
+   ! (build_return_transform); units and geometry do. A pair that can never
    ! convert, a member that is not a Field, and a contract with call scalars
    ! (they are not copied between the two States) are errors too.
    subroutine check_callback_argument_convertible(iface, member_descriptor, &
@@ -818,11 +829,13 @@ contains
       type(BuildTransformOutcome) :: outcome
       logical :: is_field
 
+      ! The tip of a return is the Invoker's copy, which has the member's
+      ! item shape; the probe has none.
       kinds = ''
       do i = 1, size(mismatched)
          member_char => member_map%at(mismatched(i))
          caller_char => caller_map%at(mismatched(i))
-         call caller_char%build_return_transform(member_char, caller_map, &
+         call caller_char%build_return_transform(member_char, member_map, &
               probe, outcome, _RC)
          if (outcome == BUILD_TRANSFORM_UNSUPPORTED) then
             if (len(kinds) > 0) kinds = kinds // ', '
@@ -835,6 +848,21 @@ contains
            '(cross-grid callbacks are not supported yet)'
       _ASSERT(len(kinds) == 0, msg)
 
+      ! A delta return has one step: a delta in other units, for example,
+      ! is not built.
+      if (size(mismatched) > 1 .and. &
+           any_returns_delta(member_map, mismatched)) then
+         kinds = ''
+         do i = 1, size(mismatched)
+            if (len(kinds) > 0) kinds = kinds // ', '
+            kinds = kinds // mismatched(i)%to_string()
+         end do
+         msg = prefix // ' in ' // kinds // &
+              '; a callback argument whose return is a delta cannot ' // &
+              'need another conversion yet'
+         _FAIL(msg)
+      end if
+
       do i = 1, size(mismatched)
          member_char => member_map%at(mismatched(i))
          caller_char => caller_map%at(mismatched(i))
@@ -842,7 +870,7 @@ contains
               probe, outcome, _RC)
          if (outcome == BUILD_TRANSFORM_OK) then
             call caller_char%build_return_transform(member_char, &
-                 caller_map, probe, outcome, _RC)
+                 member_map, probe, outcome, _RC)
          end if
          msg = prefix // ' in ' // mismatched(i)%to_string() // &
               ": the owner's " // member_char%get_signature() // &
@@ -866,12 +894,59 @@ contains
       _RETURN(_SUCCESS)
    end subroutine check_callback_argument_convertible
 
+   ! Replaces each differing kind of the Invoker's side by the goal the
+   ! owner's characteristic builds a callback copy to
+   ! (StateItemCharacteristic%callback_copy_goal).
+   subroutine take_callback_copy_goals(caller_descriptor, member_map, &
+        kinds, rc)
+      type(StateItemDescriptor), target, intent(inout) :: caller_descriptor
+      type(StateItemCharacteristicMap), target, intent(in) :: member_map
+      type(StateItemCharacteristicKind), intent(in) :: kinds(:)
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: i
+      type(StateItemCharacteristicMap), pointer :: caller_map
+      class(StateItemCharacteristic), pointer :: member_char, caller_char
+      class(StateItemCharacteristic), allocatable :: copy_goal
+
+      do i = 1, size(kinds)
+         caller_map => caller_descriptor%get_characteristics_ptr()
+         member_char => member_map%at(kinds(i))
+         caller_char => caller_map%at(kinds(i))
+         call member_char%callback_copy_goal(caller_char, copy_goal)
+         call caller_descriptor%set_characteristic(kinds(i), copy_goal, _RC)
+         deallocate(copy_goal)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine take_callback_copy_goals
+
+   ! Whether the owner's characteristic of some differing kind returns a
+   ! delta (StateItemCharacteristic%returns_delta).
+   logical function any_returns_delta(member_map, kinds) result(any_delta)
+      type(StateItemCharacteristicMap), target, intent(in) :: member_map
+      type(StateItemCharacteristicKind), intent(in) :: kinds(:)
+
+      class(StateItemCharacteristic), pointer :: member_char
+      integer :: i
+
+      any_delta = .false.
+      do i = 1, size(kinds)
+         member_char => member_map%at(kinds(i))
+         if (member_char%returns_delta()) any_delta = .true.
+      end do
+   end function any_returns_delta
+
    ! Builds the conversion of one argument for the Invoker: a private
    ! forward chain from the member to a new Invoker item and, when some method
    ! hands the argument to the Handler, a put chain from that item back into
    ! the member, in the member's put network (created by the first argument
    ! that needs one). Both legs are one step: two chained return transforms
-   ! are not supported.
+   ! are not supported. An argument whose return is a delta (a regrid) and
+   ! that is sent back gets a snapshot of the Invoker item instead; its put
+   ! leg needs the weights of every argument, so build_delta_put_legs wires
+   ! it afterwards.
    subroutine convert_callback_argument(graph, iface, argument_name, &
         member_id, member_map, caller_map, mismatched, prefix, converted, &
         put_network_id, rc)
@@ -911,12 +986,21 @@ contains
       _ASSERT(conflict == '', prefix // ': ' // conflict)
       _ASSERT(size(steps) == 1, one_step)
 
+      argument%delta_return = any_returns_delta(member_map, mismatched)
       if (iface%is_argument_returned(argument_name)) then
          call check_one_return_per_item(graph, iface, member_id, converted, &
               prefix, _RC)
          if (.not. put_network_id%is_valid()) then
             put_network_id = graph%create_network(_RC)
          end if
+      end if
+      if (iface%is_argument_returned(argument_name) .and. &
+           argument%delta_return) then
+         argument%snapshot_item_id = add_snapshot(graph, forward_id, &
+              invoker_id, _RC)
+         call graph%add_reuse_entry(callback_snapshot_key(invoker_id), &
+              argument%snapshot_item_id, _RC)
+      else if (iface%is_argument_returned(argument_name)) then
          invoker_node => graph%get_node(invoker_id)
          msg = 'GraphBuilder: callback conversion - Invoker item not found'
          _ASSERT(associated(invoker_node), msg)
@@ -991,6 +1075,169 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_one_return_per_item
+
+   ! A new item described like the Invoker item, filled from it by a
+   ! SnapshotTransform in the forward network, so every get refreshes it.
+   function add_snapshot(graph, forward_id, invoker_id, rc) result(snapshot_id)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: forward_id
+      type(NodeId), intent(in) :: invoker_id
+      integer, optional, intent(out) :: rc
+      type(NodeId) :: snapshot_id
+
+      integer :: status
+      class(GraphNode), pointer :: node
+      type(StateItemDescriptor), pointer :: source, link
+      type(StateItemCharacteristicMap), pointer :: source_map
+      type(StateItemCharacteristicMapIterator) :: iter
+      type(StateItemNode), target :: snapshot_node
+      type(TransformGraphNode) :: transform_node
+      type(GraphStateItem) :: empty_payload
+      type(NodeRevision) :: empty_revision
+      type(NodeId) :: transform_id
+      real(ESMF_KIND_R4) :: fill_value
+      logical :: has_fill_value
+      character(:), allocatable :: msg
+
+      msg = 'GraphBuilder: callback snapshot - Invoker item is not ' // &
+           'a StateItemNode of the graph'
+      node => graph%get_node(invoker_id)
+      _ASSERT(associated(node), msg)
+      select type (node)
+      class is (StateItemNode)
+         source => node%get_descriptor()
+      class default
+         _FAIL(msg)
+      end select
+      source_map => source%get_characteristics_ptr()
+
+      snapshot_id = graph%next_node_id(_RC)
+      snapshot_node = StateItemNode(snapshot_id, empty_payload, &
+           empty_revision)
+      link => snapshot_node%get_descriptor()
+      iter = source_map%ftn_begin()
+      do while (iter /= source_map%ftn_end())
+         call iter%next()
+         call link%set_characteristic(iter%first(), iter%second(), _RC)
+      end do
+      call link%take_declared_item_type_from_shape(_RC)
+      call source%get_fill_value(fill_value, has_fill_value)
+      if (has_fill_value) call link%set_fill_value(fill_value)
+      call graph%register_node(snapshot_node, _RC)
+
+      transform_id = graph%next_node_id(_RC)
+      transform_node = TransformGraphNode(transform_id, SnapshotTransform())
+      call graph%register_node(transform_node, _RC)
+      call graph%bind_port(forward_id, transform_id, 'source_field', &
+           invoker_id, _RC)
+      call graph%bind_port(forward_id, transform_id, 'destination_field', &
+           snapshot_id, _RC)
+      call graph%add_dependency(forward_id, invoker_id, transform_id, _RC)
+      call graph%add_dependency(forward_id, transform_id, snapshot_id, _RC)
+
+      _RETURN(_SUCCESS)
+   end function add_snapshot
+
+   ! The put leg of each argument with a delta return that is sent back: a
+   ! WeightedDeltaBackTransform in the put network from the Invoker item and
+   ! its snapshot into the owner item, which it reads in place. An argument
+   ! whose contract weight is bound is weighted by it: the weight the
+   ! Invoker was given (its snapshot when it has one) and the owner's.
+   subroutine build_delta_put_legs(graph, iface, state_binding, converted, &
+        put_network_id, handler_name, caller_component_name, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(CallbackInterface), intent(in) :: iface
+      type(CallbackStateBinding), target, intent(in) :: state_binding
+      type(CallbackConvertedArgument), intent(in) :: converted(:)
+      type(DependencyNetworkId), intent(in) :: put_network_id
+      character(*), intent(in) :: handler_name, caller_component_name
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      integer :: k, w
+      character(:), allocatable :: weight_name, msg
+      type(NodeId) :: transform_id, weight_invoker_id
+      type(NodeId), pointer :: weight_id
+      type(TransformGraphNode) :: transform_node
+      logical :: weighted
+
+      do k = 1, size(converted)
+         if (.not. converted(k)%delta_return) cycle
+         if (.not. converted(k)%snapshot_item_id%is_valid()) cycle
+
+         weight_name = iface%get_weight_argument_name(converted(k)%name)
+         w = 0
+         if (len(weight_name) > 0) then
+            weight_id => state_binding%get_argument_binding(weight_name)
+            if (associated(weight_id)) then
+               w = find_converted(converted, weight_name)
+               msg = "callback argument '" // converted(k)%name // &
+                    "' of Handler '" // handler_name // &
+                    "' differs from Invoker '" // caller_component_name // &
+                    "', and its weight '" // weight_name // &
+                    "' is not converted the same way"
+               _ASSERT(w > 0, msg)
+               _ASSERT(converted(w)%delta_return, msg)
+            end if
+         end if
+         weighted = w > 0
+
+         transform_id = graph%next_node_id(_RC)
+         transform_node = TransformGraphNode(transform_id, &
+              WeightedDeltaBackTransform(weighted=weighted))
+         call graph%register_node(transform_node, _RC)
+         call wire_input(graph, put_network_id, transform_id, 'value', &
+              converted(k)%invoker_item_id, _RC)
+         call wire_input(graph, put_network_id, transform_id, 'snapshot', &
+              converted(k)%snapshot_item_id, _RC)
+         if (weighted) then
+            weight_invoker_id = converted(w)%invoker_item_id
+            if (converted(w)%snapshot_item_id%is_valid()) then
+               weight_invoker_id = converted(w)%snapshot_item_id
+            end if
+            call wire_input(graph, put_network_id, transform_id, &
+                 'weight_invoker', weight_invoker_id, _RC)
+            call wire_input(graph, put_network_id, transform_id, &
+                 'weight_owner', converted(w)%owner_item_id, _RC)
+         end if
+         ! The owner is read in place: an edge to it would close a cycle.
+         call graph%bind_port(put_network_id, transform_id, 'owner_in', &
+              converted(k)%owner_item_id, _RC)
+         call graph%bind_port(put_network_id, transform_id, 'owner_out', &
+              converted(k)%owner_item_id, _RC)
+         call graph%add_dependency(put_network_id, transform_id, &
+              converted(k)%owner_item_id, _RC)
+      end do
+
+      _RETURN(_SUCCESS)
+   end subroutine build_delta_put_legs
+
+   subroutine wire_input(graph, network_id, transform_id, port, item_id, rc)
+      type(ComponentGraph), target, intent(inout) :: graph
+      type(DependencyNetworkId), intent(in) :: network_id
+      type(NodeId), intent(in) :: transform_id, item_id
+      character(*), intent(in) :: port
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+
+      call graph%bind_port(network_id, transform_id, port, item_id, _RC)
+      call graph%add_dependency(network_id, item_id, transform_id, _RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine wire_input
+
+   integer function find_converted(converted, name) result(index)
+      type(CallbackConvertedArgument), intent(in) :: converted(:)
+      character(*), intent(in) :: name
+
+      integer :: k
+
+      index = 0
+      do k = 1, size(converted)
+         if (converted(k)%name == name) index = k
+      end do
+   end function find_converted
 
    subroutine append_converted(converted, argument)
       type(CallbackConvertedArgument), allocatable, &

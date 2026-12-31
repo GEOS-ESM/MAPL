@@ -781,4 +781,249 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_inout_first_fails
 
+   ! -- a Handler on another grid ------------------------------------------
+   ! The Handler (bridge_owner_coarse) is on a 3x2 grid, INVOKER_1 on the
+   ! parent's 4x3 grid and INVOKER_2 (cap_bridge_grid_two) on its own 8x6
+   ! grid. Each Invoker works on a regridded copy, and a put sends back only
+   ! the change since the copy was handed over, regridded conservatively.
+
+   ! The Field the handle's State holds under 'quantity'.
+   function state_field(state, rc) result(field)
+      type(ESMF_State), intent(inout) :: state
+      integer, intent(out) :: rc
+      type(ESMF_Field) :: field
+
+      call ESMF_StateGet(state, 'quantity', field, rc=rc)
+   end function state_field
+
+   ! The area integral of a 2-D R8 Field on a grid.
+   function area_integral(field, rc) result(total)
+      type(ESMF_Field), intent(inout) :: field
+      integer, intent(out) :: rc
+      real(ESMF_KIND_R8) :: total
+
+      type(ESMF_Grid) :: grid
+      type(ESMF_Field) :: area
+      real(ESMF_KIND_R8), pointer :: a(:,:), q(:,:)
+      integer :: ignored
+
+      total = 0
+      call ESMF_FieldGet(field, grid=grid, rc=rc)
+      if (rc /= 0) return
+      call ESMF_FieldGet(field, farrayPtr=q, rc=rc)
+      if (rc /= 0) return
+      area = ESMF_FieldCreate(grid, typekind=ESMF_TYPEKIND_R8, &
+           staggerloc=ESMF_STAGGERLOC_CENTER, rc=rc)
+      if (rc /= 0) return
+      call ESMF_FieldRegridGetArea(area, rc=rc)
+      if (rc == 0) call ESMF_FieldGet(area, farrayPtr=a, rc=rc)
+      if (rc == 0) total = sum(a * q)
+      call ESMF_FieldDestroy(area, noGarbage=.true., rc=ignored)
+   end function area_integral
+
+   ! get: owner 6, the copy 6 everywhere. The Invoker adds a ramp; put moves
+   ! the owner's area integral by the ramp's, on the Invoker's grid, and
+   ! leaves the copy as edited. A second put with no get in between sends
+   ! nothing more.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_regridded_put_sends_the_change_once(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(CallbackMemberHandle) :: handle
+      real(ESMF_KIND_R8), pointer :: copy(:,:)
+      real(ESMF_KIND_R8) :: copy_min, copy_max, owner_before, owner_after
+      real(ESMF_KIND_R8) :: owner_again, invoker_change, edited, tolerance
+      logical :: own_storage
+      integer :: status, drive_status
+
+      drive_status = -1
+      copy_min = 0
+      copy_max = 0
+      owner_before = 0
+      owner_after = 0
+      owner_again = 0
+      invoker_change = 0
+      edited = 0
+      own_storage = .false.
+      call start_gcm('lifecycle/cap_bridge_grid.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('idle')
+         drive_status = drive()
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, drive_status, 'driving the handle failed')
+      @assertTrue(own_storage, 'the Invoker did not get a copy of its own')
+      @assertEqual(6.0_ESMF_KIND_R8, copy_min, tolerance=TOL_MILLI)
+      @assertEqual(6.0_ESMF_KIND_R8, copy_max, tolerance=TOL_MILLI)
+      @assertTrue(abs(invoker_change) > 0, 'the Invoker changed nothing')
+      tolerance = 1.0e-10_ESMF_KIND_R8 * abs(invoker_change)
+      @assertEqual(invoker_change, owner_after - owner_before, tolerance)
+      @assertEqual(owner_after, owner_again, tolerance=TOL_MILLI)
+      @assertEqual(6.004_ESMF_KIND_R8, edited, tolerance=TOL)
+      @assertEqual(1, get_calls())
+      @assertEqual(2, put_calls())
+
+      _UNUSED_DUMMY(this)
+   contains
+
+      integer function drive() result(rc)
+         type(ESMF_State) :: state
+         type(ESMF_Field) :: owner_field, copy_field
+         integer :: i
+
+         call first_handle(g, 'INVOKER_1', handle, rc)
+         if (rc /= 0) return
+         call handle%execute('get', rc=rc)
+         if (rc /= 0) return
+         copy => view_value(handle, rc)
+         if (rc /= 0) return
+         own_storage = .not. associated(copy, owner_data)
+         copy_min = minval(copy)
+         copy_max = maxval(copy)
+         owner_field = state_field(handle%member_state, rc)
+         if (rc /= 0) return
+         owner_before = area_integral(owner_field, rc)
+         if (rc /= 0) return
+         state = handle%get_state(rc=rc)
+         if (rc /= 0) return
+         copy_field = state_field(state, rc)
+         if (rc /= 0) return
+         invoker_change = -area_integral(copy_field, rc)
+         if (rc /= 0) return
+         do i = 1, size(copy, 1)
+            copy(i,:) = copy(i,:) + 0.001_ESMF_KIND_R8 * i
+         end do
+         invoker_change = invoker_change + area_integral(copy_field, rc)
+         if (rc /= 0) return
+         call handle%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_after = area_integral(owner_field, rc)
+         if (rc /= 0) return
+         edited = copy(4,1)
+         call handle%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_again = area_integral(owner_field, rc)
+      end function drive
+
+   end subroutine test_regridded_put_sends_the_change_once
+
+   ! apply is inout: the change goes back (owner 6.001), the Handler adds 10,
+   ! and the copy and its snapshot are refreshed (16.001), so a put right
+   ! after sends nothing.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_regridded_inout_refreshes_the_copy(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(CallbackMemberHandle) :: handle
+      real(ESMF_KIND_R8), pointer :: copy(:,:)
+      real(ESMF_KIND_R8) :: copy_after, owner_after, owner_again
+      integer :: status, drive_status
+
+      drive_status = -1
+      copy_after = 0
+      owner_after = 0
+      owner_again = 0
+      call start_gcm('lifecycle/cap_bridge_grid.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('idle')
+         drive_status = drive()
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, drive_status, 'driving the handle failed')
+      @assertEqual(16.001_ESMF_KIND_R8, owner_after, tolerance=TOL_MILLI)
+      @assertEqual(16.001_ESMF_KIND_R8, copy_after, tolerance=TOL_MILLI)
+      @assertEqual(16.001_ESMF_KIND_R8, owner_again, tolerance=TOL_MILLI)
+      @assertEqual(1, apply_calls())
+
+      _UNUSED_DUMMY(this)
+   contains
+
+      integer function drive() result(rc)
+         call first_handle(g, 'INVOKER_1', handle, rc)
+         if (rc /= 0) return
+         call handle%execute('get', rc=rc)
+         if (rc /= 0) return
+         copy => view_value(handle, rc)
+         if (rc /= 0) return
+         copy = copy + 0.001_ESMF_KIND_R8
+         call handle%execute('apply', rc=rc)
+         if (rc /= 0) return
+         owner_after = owner_data(1,1)
+         copy_after = copy(1,1)
+         call handle%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_again = owner_data(1,1)
+      end function drive
+
+   end subroutine test_regridded_inout_refreshes_the_copy
+
+   ! Two Invokers on two grids, interleaved: B gets (owner 6) and edits; A
+   ! gets (owner 7), edits and puts (owner 7.001); B puts its own change on
+   ! top (owner 7.002), not its stale value.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_two_regridded_invokers_compose_their_changes(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(Gcm) :: g
+      type(CallbackMemberHandle) :: handle_a, handle_b
+      real(ESMF_KIND_R8), pointer :: a(:,:), b(:,:)
+      real(ESMF_KIND_R8) :: owner_after_a, owner_min, owner_max
+      logical :: separate
+      integer :: status, drive_status
+
+      drive_status = -1
+      owner_after_a = 0
+      owner_min = 0
+      owner_max = 0
+      separate = .false.
+      call start_gcm('lifecycle/cap_bridge_grid_two.yaml', g, status)
+      if (status == 0) then
+         call set_invoker_mode('idle')
+         drive_status = drive()
+      end if
+      call stop_gcm(g)
+
+      @assertEqual(0, status, 'initialize phases failed')
+      @assertEqual(0, drive_status, 'driving the handles failed')
+      @assertTrue(separate, 'the two Invokers share a copy')
+      @assertEqual(7.001_ESMF_KIND_R8, owner_after_a, tolerance=TOL_MILLI)
+      @assertEqual(7.002_ESMF_KIND_R8, owner_min, tolerance=TOL_MILLI)
+      @assertEqual(7.002_ESMF_KIND_R8, owner_max, tolerance=TOL_MILLI)
+
+      _UNUSED_DUMMY(this)
+   contains
+
+      integer function drive() result(rc)
+         call first_handle(g, 'INVOKER_1', handle_a, rc)
+         if (rc /= 0) return
+         call first_handle(g, 'INVOKER_2', handle_b, rc)
+         if (rc /= 0) return
+         call handle_b%execute('get', rc=rc)
+         if (rc /= 0) return
+         b => view_value(handle_b, rc)
+         if (rc /= 0) return
+         b = b + 0.001_ESMF_KIND_R8
+         call handle_a%execute('get', rc=rc)
+         if (rc /= 0) return
+         a => view_value(handle_a, rc)
+         if (rc /= 0) return
+         separate = size(a, 1) /= size(b, 1)
+         a = a + 0.001_ESMF_KIND_R8
+         call handle_a%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_after_a = owner_data(1,1)
+         call handle_b%execute('put', rc=rc)
+         if (rc /= 0) return
+         owner_min = minval(owner_data)
+         owner_max = maxval(owner_data)
+      end function drive
+
+   end subroutine test_two_regridded_invokers_compose_their_changes
+
 end module Test_BridgeProbeLifecycle

@@ -107,6 +107,8 @@ module mapl_StateItemCharacteristic_mod
       procedure :: covered_kinds => char_covered_kinds
       procedure :: build_transform_for_item => char_build_transform_for_item
       procedure :: build_return_transform => char_build_return_transform
+      procedure :: returns_delta => char_returns_delta
+      procedure :: callback_copy_goal => char_callback_copy_goal
       procedure :: get_status => char_get_status
       procedure :: set_status => char_set_status
       procedure :: is_unresolved => char_is_unresolved
@@ -290,6 +292,26 @@ contains
       _UNUSED_DUMMY(goal)
       _UNUSED_DUMMY(tip)
    end subroutine char_build_return_transform
+
+   ! True when the return transform sends the Invoker's change rather than
+   ! its value, so the copy needs a snapshot of what it was handed.
+   logical function char_returns_delta(this) result(returns)
+      class(StateItemCharacteristic), intent(in) :: this
+
+      returns = .false.
+      _UNUSED_DUMMY(this)
+   end function char_returns_delta
+
+   ! The goal an Invoker's callback copy is built to, when `this` (the
+   ! owner's) differs from `goal` (the Invoker's). Default: the goal.
+   subroutine char_callback_copy_goal(this, goal, copy_goal)
+      class(StateItemCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      class(StateItemCharacteristic), allocatable, intent(out) :: copy_goal
+
+      allocate(copy_goal, source=goal)
+      _UNUSED_DUMMY(this)
+   end subroutine char_callback_copy_goal
 
    function char_get_status(this) result(status)
       class(StateItemCharacteristic), intent(in) :: this

@@ -115,8 +115,8 @@ contains
          names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, SNAPSHOT_PORT, &
               WEIGHT_INVOKER_PORT, WEIGHT_OWNER_PORT, OWNER_IN_PORT]
       else
-         names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, SNAPSHOT_PORT, &
-              OWNER_IN_PORT]
+         names = [character(len=MAX_PORT_NAME_LEN) :: VALUE_PORT, &
+              SNAPSHOT_PORT, OWNER_IN_PORT]
       end if
    end function input_port_names
 

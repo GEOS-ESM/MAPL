@@ -1,0 +1,30 @@
+# A Handler of bridge_probe_grid on a grid coarser than the Invoker's: one
+# 2-D field of 5 kg kg-1.
+mapl:
+  geometry:
+    esmf_geom:
+      class: latlon
+      im_world: 3
+      jm_world: 2
+      pole: PC
+      dateline: DC
+    vertical_grid:
+      class: basic
+      num_levels: 2
+
+  states:
+    internal:
+      BP001: {units: 'kg kg-1', typekind: R8, vertical_dim_spec: NONE}
+    export:
+      BP_CB:
+        callback_interface: bridge_probe_grid
+        members:
+          quantity: {alias: BP001}
+
+  setServices:
+    sharedObj: libcallback_test_gridcomp
+    userRoutine: setservicesbridgeprobehandler_
+
+bridge_probe_handler:
+  field: BP001
+  initial: 5.0
