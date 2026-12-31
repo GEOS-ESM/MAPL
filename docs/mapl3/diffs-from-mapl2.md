@@ -352,7 +352,7 @@ SERVICE is being retired in favor of callbacks. Until every GEOS use has
 moved to callbacks or explicit imports, the graph layer gets temporary,
 limited SERVICE support that is written to be deleted (owner decision
 2026-12-04; plan task `C2-service-exports` in
-`docs/graph/plans/separation-of-concerns.md`; GitHub issue #5597). A
+`docs/graph/history/separation-of-concerns.md`; GitHub issue #5597). A
 callback is a State a component exports, with a written contract; it is not a
 `StateItem` flag, and today it works only between components on the same
 grid.

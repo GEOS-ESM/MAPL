@@ -124,7 +124,7 @@ logs in the main session.
 ### `reviewer`: `/review-task <label> [tier|provider/model] [focus]`
 
 Read-only review of a task from
-`docs/graph/plans/separation-of-concerns.md`. Task agents leave their
+`docs/graph/history/separation-of-concerns.md`. Task agents leave their
 work **uncommitted**, with a proposed message in `.git/PLAN_TASK_MSG`,
 so you can review the working tree yourself (e.g. magit status). The
 reviewer reads `git diff HEAD` itself, or the task's commits (via their

@@ -10,7 +10,7 @@ type (stateless; every method is `nopass` and takes the
 `OuterMetaComponent`) and cross-submodule interfaces. Eighteen submodules;
 connection resolution is split by concern across six of them (one
 holding helpers shared by more than one of the other five — see
-`docs/graph/plans/separation-of-concerns.md` task D1):
+`docs/graph/history/separation-of-concerns.md` task D1):
 
 | File | Responsibility |
 |---|---|

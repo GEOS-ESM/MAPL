@@ -1,6 +1,9 @@
 # Plan: Graph layer separation-of-concerns cleanup
 
-> Canonical copy: `docs/graph/plans/separation-of-concerns.md` (in repo).
+> **Archived 2026-12-31.** Status lines are not maintained after 2026-12;
+> remaining work is tracked in GEOS-ESM/MAPL#5601.
+
+> Canonical copy: `docs/graph/history/separation-of-concerns.md` (in repo).
 > Every task MUST record its Status (done/partial, and any deviations
 > from this plan) as part of the same change as the work: B3.x and later
 > openspec tasks in their `tasks.md` item, other tasks in their section
@@ -3178,7 +3181,7 @@ Fill in each `<...>` before pasting: the label appears twice
 the task.
 
 ```
-Task: <label, e.g. B3-UngriddedDims> from docs/graph/plans/separation-of-concerns.md.
+Task: <label, e.g. B3-UngriddedDims> from docs/graph/history/separation-of-concerns.md.
 
 Read first: that plan's header, "Context every task prompt should
 include", "Rules for every agent prompt", your phase's introduction

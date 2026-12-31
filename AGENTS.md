@@ -13,7 +13,7 @@ Repo-level instructions for coding agents working in this MAPL3 checkout.
 - A spec reference is allowed only as a stable requirement ID from
   `openspec/specs/`.
 - Existing violations are being removed (task A4 in
-  `docs/graph/plans/separation-of-concerns.md`); do not copy their
+  `docs/graph/history/separation-of-concerns.md`); do not copy their
   style, and do not add to them.
 
 ## Builds, tests, and delegation
