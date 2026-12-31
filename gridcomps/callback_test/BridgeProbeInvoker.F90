@@ -322,3 +322,18 @@ subroutine setServicesBridgeProbeInvokerBad(gridcomp, rc)
 
    _RETURN(_SUCCESS)
 end subroutine setServicesBridgeProbeInvokerBad
+
+subroutine setServicesBridgeProbeInvokerGrid(gridcomp, rc)
+   use esmf, only: ESMF_GridComp
+   use mapl_ErrorHandling_mod
+   use mapl_BridgeProbeInvoker_mod, only: invoker_setServices => setServices
+   implicit none(type, external)
+   type(ESMF_GridComp) :: gridcomp
+   integer, intent(out) :: rc
+
+   integer :: status
+
+   call invoker_setServices(gridcomp, 'bridge_probe_grid', _RC)
+
+   _RETURN(_SUCCESS)
+end subroutine setServicesBridgeProbeInvokerGrid

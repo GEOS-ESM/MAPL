@@ -16,7 +16,10 @@
 ! Invoker's copy: `puts` are sent back through the put network before the
 ! Handler's procedure (access in/inout), `gets` are pulled through the
 ! forward network after it (access out/inout). The put network is shared by
-! every method of the member.
+! every method of the member. An argument whose return is a delta (a
+! regridded one) and that is sent back also has a snapshot item: the
+! Invoker's copy as it was last handed over, which the put subtracts so only
+! the Invoker's change reaches the owner.
 !------------------------------------------------------------------------------
 module mapl_CallbackMethodBinding_mod
    use mapl_NodeId_mod, only: NodeId
@@ -31,6 +34,9 @@ module mapl_CallbackMethodBinding_mod
       character(:), allocatable :: name
       type(NodeId) :: owner_item_id
       type(NodeId) :: invoker_item_id
+      ! Valid only for an argument with a delta return that is sent back.
+      type(NodeId) :: snapshot_item_id
+      logical :: delta_return = .false.
    end type CallbackConvertedArgument
 
    type :: CallbackMethodBinding

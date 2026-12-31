@@ -1,11 +1,12 @@
 #include "MAPL_TestErr.h"
 #include "unused_dummy.H"
 
-! A callback member must share the Invoker's grid; where the interface
-! declares a concrete unit it may be in another convertible unit, and the
-! Invoker then gets a converted copy. Each test connects a server (SRC)
-! whose export "cb" has one member "quantity" (by default an alias of its
-! own INTERNAL tracer TR1) to an Invoker (INVOKER) through the same
+! A callback member may be on another known grid (a Field of its own) or,
+! where the interface declares a concrete unit, in another convertible unit;
+! the Invoker then gets a converted copy. Anything else must match. Each
+! test connects a server (SRC) whose export "cb" has one member "quantity"
+! (by default an alias of its own INTERNAL tracer TR1) to an Invoker
+! (INVOKER) through the same
 ! run_connect_hook call the accept-transfer phase makes, and checks the
 ! failure text (or the success).
 module Test_CallbackCompatibility
@@ -59,10 +60,15 @@ contains
    ! With_methods declares get (quantity out) and put (quantity in, and
    ! quantity2 in when there is one); with call_scalar the interface declares
    ! one call scalar. With second_aliases_first quantity2 aliases TR1 too.
+   ! With tracer_on_grid TR1 also holds a geom of its own (3x3, id
+   ! tracer_geom_id), so it can be regridded. With get_only the interface
+   ! declares one method, get, with quantity out. With second_is_weight
+   ! quantity2 is the (extensive) weight of quantity.
    subroutine build_compat_fixture(label, interface_units, tracer_units, tracer_geom_id, &
         parent_meta, rc, plain_member, deferred_geometry, second_tracer_units, &
         second_interface_units, with_methods, call_scalar, &
-        second_aliases_first, bundle_member)
+        second_aliases_first, bundle_member, tracer_on_grid, get_only, &
+        second_is_weight)
       character(*), intent(in) :: label
       character(*), optional, intent(in) :: interface_units
       character(*), intent(in) :: tracer_units
@@ -77,6 +83,10 @@ contains
       logical, optional, intent(in) :: with_methods
       logical, optional, intent(in) :: call_scalar
       logical, optional, intent(in) :: second_aliases_first
+      logical, optional, intent(in) :: tracer_on_grid
+      logical, optional, intent(in) :: get_only
+      logical, optional, intent(in) :: second_is_weight
+      logical :: weight
 
       integer :: status
       type(ESMF_GridComp) :: parent_gc, src_gc, invoker_gc
@@ -108,9 +118,24 @@ contains
          call iface%declare_argument('quantity', MAPL_VARIANT_FIELD, dims='xy', units=interface_units, rc=status)
       end if
       @assertEqual(0, status)
-      if (present(second_tracer_units)) then
+      weight = .false.
+      if (present(second_is_weight)) weight = second_is_weight
+      if (present(second_tracer_units) .and. weight) then
+         call iface%declare_argument('quantity2', MAPL_VARIANT_FIELD, &
+              dims='xy', extensive=.true., weight_for='quantity', rc=status)
+         @assertEqual(0, status)
+      else if (present(second_tracer_units)) then
          call iface%declare_argument('quantity2', MAPL_VARIANT_FIELD, dims='xy', units=second_interface_units, rc=status)
          @assertEqual(0, status)
+      end if
+      if (present(get_only)) then
+         if (get_only) then
+            call iface%declare_method('get', rc=status)
+            @assertEqual(0, status)
+            call iface%set_method_argument_access('get', 'quantity', &
+                 MAPL_ACCESS_OUT, rc=status)
+            @assertEqual(0, status)
+         end if
       end if
       if (present(with_methods)) then
          if (with_methods) then
@@ -191,6 +216,17 @@ contains
          tracer = make_var(ESMF_STATEINTENT_INTERNAL, 'TR1', units=tracer_units)
          tracer%itemType = MAPL_STATEITEM_FIELD
          tracer%geom_id = mapl_new_GeomId(tracer_geom_id)
+         if (present(tracer_on_grid)) then
+            if (tracer_on_grid) then
+               member_grid = ESMF_GridCreateNoPeriDim(maxIndex=[3,3], rc=status)
+               @assertEqual(0, status)
+               member_geom = ESMF_GeomCreate(member_grid, rc=status)
+               @assertEqual(0, status)
+               call GeomSetId(member_geom, tracer_geom_id, rc=status)
+               @assertEqual(0, status)
+               tracer%geom = member_geom
+            end if
+         end if
          call src_spec%add_var_spec(tracer)
 
          quantity_member = make_var(ESMF_STATEINTENT_EXPORT, 'quantity')
@@ -620,39 +656,162 @@ contains
       _UNUSED_DUMMY(this)
    end subroutine test_undeclared_interface_unit_compares_no_units
 
-   ! Same as the grid test, for a member that is a Field of its own rather
-   ! than an alias of an INTERNAL tracer.
+   ! A Field member of its own on another known grid is regridded for the
+   ! Invoker. With no method that hands it to the Handler, only the forward
+   ! leg is built: the collection, the Invoker's State, its copy and the
+   ! regrid; no snapshot, no put leg and no put network.
    @Test(type=ESMF_TestMethod, npes=[1])
-   subroutine test_plain_member_on_another_grid_fails(this)
+   subroutine test_plain_member_on_another_grid_gets_a_regridded_copy(this)
       class(ESMF_TestMethod), intent(inout) :: this
 
       type(OuterMetaComponent), pointer :: parent_meta
       type(GraphResolutionEntryVector) :: failures
-      character(:), allocatable :: expected
-      logical :: matched, bind_reported
-      integer :: status
+      integer :: status, nodes, networks
       type(GraphBuilder) :: gb
 
       call build_compat_fixture('plain-grid', tracer_units='m', tracer_geom_id=INVOKER_GEOM_ID + 1, &
            parent_meta=parent_meta, rc=status, plain_member=.true.)
       @assertEqual(0, status)
 
-      expected = "callback argument 'quantity' of Handler 'SRC/cb' differs from Invoker 'INVOKER' in GEOMETRY; " // &
-           "MAPL cannot convert that characteristic for a callback " // &
-           "argument yet, so it must match the Invoker's " // &
-           "(cross-grid callbacks are not supported yet)"
+      nodes = parent_node_count(parent_meta)
+      networks = parent_network_count(parent_meta)
       call gb%run_connect_hook(parent_meta, callback_failures=failures)
 
-      matched = catch(expected)
+      @assertEqual(0, failures%size())
+      @assertTrue(reuse_entry_registered(parent_meta), message='did not bind')
+      @assertEqual(4, parent_node_count(parent_meta) - nodes)
+      @assertEqual(networks, parent_network_count(parent_meta))
+      _UNUSED_DUMMY(this)
+   end subroutine test_plain_member_on_another_grid_gets_a_regridded_copy
+
+   ! A put hands the regridded argument to the Handler: the copy also gets a
+   ! snapshot (and its transform) and a delta-back in a new put network.
+   ! collection, two method nodes, the Invoker's State, its copy, the regrid,
+   ! the snapshot, its transform and the delta-back.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_regridded_member_with_put_gets_snapshot_and_delta(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status, nodes, networks
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('grid-put', tracer_units='m', &
+           tracer_geom_id=INVOKER_GEOM_ID + 1, parent_meta=parent_meta, &
+           rc=status, plain_member=.true., with_methods=.true.)
+      @assertEqual(0, status)
+
+      nodes = parent_node_count(parent_meta)
+      networks = parent_network_count(parent_meta)
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertEqual(9, parent_node_count(parent_meta) - nodes)
+      @assertEqual(networks + 1, parent_network_count(parent_meta))
+
+      ! A second connect pass builds nothing more.
+      nodes = parent_node_count(parent_meta)
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+      @assertEqual(0, failures%size())
+      @assertEqual(nodes, parent_node_count(parent_meta))
+      _UNUSED_DUMMY(this)
+   end subroutine test_regridded_member_with_put_gets_snapshot_and_delta
+
+   ! A regridded argument that no method hands to the Handler gets no
+   ! snapshot and no put leg: the collection, the one method node, the
+   ! Invoker's State, its copy and the regrid, and no put network.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_out_only_regridded_member_has_no_put_leg(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      integer :: status, nodes, networks
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('grid-get', tracer_units='m', &
+           tracer_geom_id=INVOKER_GEOM_ID + 1, parent_meta=parent_meta, &
+           rc=status, plain_member=.true., get_only=.true.)
+      @assertEqual(0, status)
+
+      nodes = parent_node_count(parent_meta)
+      networks = parent_network_count(parent_meta)
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      @assertEqual(0, failures%size())
+      @assertEqual(5, parent_node_count(parent_meta) - nodes)
+      @assertEqual(networks, parent_network_count(parent_meta))
+      _UNUSED_DUMMY(this)
+   end subroutine test_out_only_regridded_member_has_no_put_leg
+
+   ! The contract weights quantity by quantity2. quantity is regridded and
+   ! sent back, but its weight is on the Invoker's grid: the weighted put
+   ! cannot be built, and connect fails naming both.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_weight_not_converted_with_its_argument_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('weight-same', tracer_units='m', &
+           tracer_geom_id=INVOKER_GEOM_ID + 1, parent_meta=parent_meta, &
+           rc=status, plain_member=.true., second_tracer_units='kg m-2', &
+           second_is_weight=.true., with_methods=.true.)
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catch("callback argument 'quantity' of Handler 'SRC/cb' " // &
+           "differs from Invoker 'INVOKER', and its weight 'quantity2' " // &
+           "is not converted the same way")
+      bind_reported = catch("could not bind callback member 'cb' (the " // &
+           "error logged just before this names the cause)")
+      do while (catch('status=1'))
+      end do
+      @assertTrue(matched, message='the weight text was not raised')
+      @assertTrue(bind_reported, message='the failed binding was not reported')
+      @assertEqual(1, failures%size())
+      _UNUSED_DUMMY(this)
+   end subroutine test_weight_not_converted_with_its_argument_fails
+
+   ! A member on another grid and in other units would need a regrid and a
+   ! units conversion: connect fails naming both kinds.
+   @Test(type=ESMF_TestMethod, npes=[1])
+   subroutine test_regrid_with_units_conversion_fails(this)
+      class(ESMF_TestMethod), intent(inout) :: this
+
+      type(OuterMetaComponent), pointer :: parent_meta
+      type(GraphResolutionEntryVector) :: failures
+      logical :: matched, bind_reported
+      integer :: status
+      type(GraphBuilder) :: gb
+
+      call build_compat_fixture('grid-units', interface_units='m', &
+           tracer_units='km', tracer_geom_id=INVOKER_GEOM_ID + 1, &
+           parent_meta=parent_meta, rc=status, tracer_on_grid=.true.)
+      @assertEqual(0, status)
+
+      call gb%run_connect_hook(parent_meta, callback_failures=failures)
+
+      matched = catchMatch("callback argument 'quantity' of Handler " // &
+           "'SRC/cb' " // &
+           "differs from Invoker 'INVOKER' in .*GEOMETRY.*; a callback " // &
+           "argument whose return is a delta cannot need another " // &
+           "conversion yet")
       bind_reported = catch("could not bind callback member 'cb' (the error logged just before this names the cause)")
       do while (catch('status=1'))
       end do
-      @assertTrue(matched, message='the compatibility failure text was not raised')
+      @assertTrue(matched, message='the combined text was not raised')
       @assertTrue(bind_reported, message='the failed binding was not reported')
       @assertEqual(1, failures%size())
-      @assertFalse(reuse_entry_registered(parent_meta), message='a mismatched member left a registered collection')
+      @assertFalse(reuse_entry_registered(parent_meta), message='registered')
       _UNUSED_DUMMY(this)
-   end subroutine test_plain_member_on_another_grid_fails
+   end subroutine test_regrid_with_units_conversion_fails
 
    ! A member whose geometry is still DEFERRED cannot be compared: connect
    ! fails and names the unresolved kind.

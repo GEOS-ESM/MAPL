@@ -515,7 +515,7 @@ contains
       integer, optional, intent(out) :: rc
 
       integer :: status
-      type(NodeId), pointer :: view_id, copy_id
+      type(NodeId), pointer :: view_id, copy_id, snapshot_id
       class(GraphNode), pointer :: node
       type(GraphStateItem), pointer :: payload
       type(StateItemMemberMap), pointer :: copies
@@ -572,6 +572,12 @@ contains
          _ASSERT(size(incomplete) == 0, msg)
          call materialize_field_extension(graph, copy_id, &
               name=names%of(i), _RC)
+         snapshot_id => graph%get_reuse_entry(callback_snapshot_key(copy_id), &
+              _RC)
+         if (associated(snapshot_id)) then
+            call materialize_field_extension(graph, snapshot_id, &
+                 name=names%of(i) // '_snapshot', _RC)
+         end if
       end do
 
       _RETURN(_SUCCESS)

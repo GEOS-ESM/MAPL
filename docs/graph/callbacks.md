@@ -125,23 +125,11 @@ because the Invoker and the Handler share the same Field storage.
    attribute values in its own initialize, after the State exists.
 
 **What happens on a grid mismatch.** Suppose the Handler component `OWNER_X`
-runs on a coarser grid than the mixer, `INVOKER`. At step 2, the connect phase fails. The error
-log has one line:
-
-```
-callback argument 'air_mass' of Handler 'OWNER_X/MIXING_CB' differs from Invoker 'INVOKER' in GEOMETRY; MAPL cannot convert that characteristic for a callback argument yet, so it must match the Invoker's (cross-grid callbacks are not supported yet)
-```
-
-and the phase fails with one message per failed import:
-
-```
-GraphBuilder: callback import INVOKER:MIXING_CB: could not bind callback member 'MIXING_CB' (the error logged just before this names the cause)
-```
-
-(The check walks arguments in name order and stops at the first difference,
-which is why `air_mass` is named and not `mixed_quantity`.) Nothing runs.
-Regridding between the two grids is not built; see
-[the same-grid limit](#the-same-grid-limit).
+runs on a coarser grid than the mixer, `INVOKER`. At step 2, connect gives
+the Invoker a regridded copy of each argument, and every `put` sends back
+only the Invoker's change, weighted by `air_mass` and regridded
+conservatively, so each owner column keeps its total; see
+[regridded arguments](#regridded-arguments).
 
 The tests that run this whole example from YAML are in
 `gridcomps/callback_test/tests/Test_TurbulentMixingLifecycle.pf`, with the
@@ -730,18 +718,22 @@ Invoker still calls it. A method name that was never declared and never
 attached, for example one the Invoker's interface declares and a Handler that
 declares no interface lacks, fails at the call too, listing the attached
 methods. Both procedures are exported by `StateAddMethod.F90` and available
-through `use MAPL`. MAPL transforms around the call are not built yet, so
-today the call runs only what the Handler attached.
+through `use MAPL`. For a converted argument MAPL moves data around the
+call (see [units conversion](#units-conversion) and
+[regridded arguments](#regridded-arguments)); the call itself runs only what
+the Handler attached.
 
 **Many Invokers per server.** Each Invoker has its own collection node,
 method bindings and method nodes, all executing on the same server State, so
 Invokers run one after another: each invoke updates the tracer and a later
 one sees it. Concurrent components would need a fence; not now.
 
-**Converted callbacks assume sequential components.** A put sends the
-Invoker's whole copy back, so one caller's get and put must not interleave
-with another caller's put on the same owner item; with components that
-run one after another they cannot. If components ever run concurrently, a
+**Converted callbacks assume sequential components.** A units-converted
+put sends the Invoker's whole copy back, so one caller's get and put must not
+interleave with another caller's put on the same owner item; with components
+that run one after another they cannot. A regridded put sends only the
+Invoker's change since its snapshot, so interleaved puts from several
+Invokers add up instead. If components ever run concurrently, a
 fence that orders callbacks to the same component will be needed. MAPL
 does not check for it (`check_put_allowed` is where such a check would
 go).
@@ -753,16 +745,56 @@ allowed value must never fall through silently. The test Invoker follows it
 
 ## The same-grid limit
 
-Every member must be on the Invoker's grid. A member on another grid is a
-fatal error at connect, with the message quoted in the overview. Nothing
-regrids silently: the known GEOS use needs no regrid, and a silent regrid
-hides a configuration error. `provides:`/`receives:` are rejected at parse
-time. The transforms for a later cross-grid version exist and are tested
-stand-alone, but nothing wires them: `SnapshotTransform`,
-`WeightedDeltaBackTransform` (a mass-weighted delta applied to the owner's
-Field) and `ConservativeColumnFillTransform` (refills negative columns from
-`max(c, 0)` with a fill diagnostic, enabled by the `non_negative: {fill:
-column}` item key).
+A member on another grid is converted for the Invoker only when it is a
+Field on two known geoms (see [regridded arguments](#regridded-arguments)).
+Any other geometry difference (a bundle, or a geom known only by id) is a
+fatal error at connect, ending "cross-grid callbacks are not supported
+yet". `provides:`/`receives:` are rejected at parse time. The vertical grid
+is not compared for a callback argument yet: that check waits for the
+vertical delta-back (a later slice), since only a converted argument could
+use it. `ConservativeColumnFillTransform`
+(refills negative columns from `max(c, 0)` with a fill diagnostic, enabled
+by the `non_negative: {fill: column}` item key) exists and is tested
+stand-alone, but nothing wires it yet.
+
+## Regridded arguments
+
+A Field member on another known grid differs from the Invoker only in
+`GEOMETRY`, which opts in to callback conversion
+(`GeometryCharacteristic`'s `build_return_transform`) with a delta return
+(`returns_delta`). Unlike a units copy, whose put sends the whole copy, a
+regridded put sends only the Invoker's change. At connect, per
+(Invoker import, matched Handler State):
+
+- the forward leg is a private regrid chain from the owner item `O` to the
+  Invoker item `IA`, first-order conservative unless the member names a
+  regrid method (`StateItemCharacteristic%callback_copy_goal`);
+- an argument that some method hands to the Handler (`in`, `inout`) also
+  gets a snapshot item `S`, filled from `IA` by a `SnapshotTransform` in the
+  forward network, and a `WeightedDeltaBackTransform` in the put network:
+  `value` from `IA`, `snapshot` from `S`, and `owner_in` and `owner_out` both
+  bound to `O` (`O` is read in place, with no edge). When the contract names
+  a weight for the argument (`weight_for`) and the Handler binds it, the
+  delta is weighted: `weight_invoker` is the weight's snapshot (its copy when
+  it has none) and `weight_owner` is the weight's owner item, read as it
+  stands when the put runs. A weight that is bound but not converted with
+  the argument is a connect error;
+- an argument that is only `out` gets no snapshot and no put leg
+  (`build_regrid_put_legs`).
+
+`execute` advances every copy it sends, pulls every owner through the put
+network, then copies each sent copy into its snapshot, so a second put
+with no get between sends nothing more. After the Handler's procedure each
+returned argument's copy and then its snapshot are pulled through the
+forward network. Several Invokers on different grids have their own copies,
+snapshots and put networks, and their changes add up on `O`. A regrid
+together with another conversion (for example units) is a connect error.
+If a `put` method also changes the weight, `weight_owner` is the updated
+weight. Exact tracer-mass conservation therefore assumes the weight is not
+modified in the same `put` method as the tracer.
+The tests are in `Test_BridgeProbeLifecycle.pf` (budget, one put applied
+once, inout, two Invokers interleaved), `Test_TurbulentMixingLifecycle.pf`
+(coarser and finer owner, weighted) and `Test_CallbackCompatibility.pf`.
 
 ## Units conversion
 
@@ -770,7 +802,8 @@ Where the contract states a concrete unit for an argument and the member is
 in another unit that converts, the Invoker works on its own converted copy
 (`check_callback_members_compatible`, `convert_callback_argument`). A kind
 converts for callbacks only when its characteristic opts in through
-`build_return_transform`; today only units do. Per (Invoker import, matched
+`build_return_transform`; units and geometry do (geometry is described under
+[regridded arguments](#regridded-arguments)). Per (Invoker import, matched
 Handler State), at connect:
 
 - each converted argument gets a private forward chain (no other consumer
@@ -946,11 +979,12 @@ tests in `gridcomps/callback_test/tests/`.
 
 ## What is not built yet
 
-- **Cross-grid callbacks** (an Invoker-side copy with regrid, delta-back
-  and column fill wired in; `put_flavour` consumed). Units conversion is
-  built. The
-  budget closure and column fill on other grids wait with it. See the
-  same-grid limit.
+- **The rest of cross-grid callbacks**: column fill
+  (`ConservativeColumnFillTransform`) on the put leg, `put_flavour`
+  consumed, a regrid combined with a units conversion, bundle arguments,
+  and the vertical delta-back with the vertical-grid comparison of callback
+  arguments it needs. Regrid with delta-back is built (see regridded
+  arguments).
 - **A match-count option on a callback import** (`>= 0` default, `>= 1`,
   `== 1`), for an empty template or plain-name match.
 - **A dedicated high-level Fortran API for declaring a Handler's callback-State members**

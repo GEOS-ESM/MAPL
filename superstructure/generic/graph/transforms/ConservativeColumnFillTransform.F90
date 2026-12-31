@@ -87,7 +87,8 @@ contains
 
    function input_port_names() result(names)
       character(len=MAX_PORT_NAME_LEN), allocatable :: names(:)
-      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_IN_PORT, WEIGHT_OWNER_PORT]
+      names = [character(len=MAX_PORT_NAME_LEN) :: OWNER_IN_PORT, &
+           WEIGHT_OWNER_PORT]
    end function input_port_names
 
    function output_port_names() result(names)

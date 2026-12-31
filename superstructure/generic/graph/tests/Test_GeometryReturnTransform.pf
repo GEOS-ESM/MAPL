@@ -1,0 +1,178 @@
+! GeometryCharacteristic's callback hooks: the return transform of a
+! regridded callback argument (a delta-back for a Field on two held geoms,
+! nothing for a bundle or an id-only geom, incompatible when both sides name
+! a regrid method), that its return is a delta, and the goal a callback copy
+! is regridded to (conservative unless a side names a method).
+module Test_GeometryReturnTransform
+   use mapl_GeometryCharacteristic_mod, only: GeometryCharacteristic
+   use mapl_StateItemCharacteristic_mod, only: StateItemCharacteristic, &
+        StateItemCharacteristicMap
+   use mapl_StateItemCharacteristicKind_mod, only: &
+        ITEM_SHAPE_CHARACTERISTIC_KIND
+   use mapl_ItemShapeCharacteristic_mod, only: ItemShapeCharacteristic
+   use mapl_StateItem_mod, only: MAPL_STATEITEM_FIELD, &
+        MAPL_STATEITEM_FIELDBUNDLE
+   use mapl_BuildTransformOutcome_mod, only: BuildTransformOutcome, &
+        BUILD_TRANSFORM_OK, BUILD_TRANSFORM_UNSUPPORTED, &
+        BUILD_TRANSFORM_INCOMPATIBLE, operator(==)
+   use mapl_TransformBase_mod, only: TransformBase
+   use mapl_WeightedDeltaBackTransform_mod, only: WeightedDeltaBackTransform
+   use mapl_EsmfRegridder_mod, only: EsmfRegridderParam
+   use mapl_geom_api, only: mapl_GeomManager, mapl_get_geom_manager, &
+        mapl_MaplGeom
+   use ESMF, only: ESMF_Geom, ESMF_HConfig, ESMF_HConfigCreate, &
+        ESMF_HConfigDestroy, ESMF_StateItem_Flag
+   use ESMF, only: ESMF_REGRIDMETHOD_CONSERVE, ESMF_REGRIDMETHOD_PATCH
+   use funit
+   implicit none
+
+contains
+
+   function conserve() result(param)
+      type(EsmfRegridderParam) :: param
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_CONSERVE)
+   end function conserve
+
+   function patch() result(param)
+      type(EsmfRegridderParam) :: param
+
+      param = EsmfRegridderParam(regridmethod=ESMF_REGRIDMETHOD_PATCH)
+   end function patch
+
+   function make_geom(im, jm) result(geom)
+      integer, intent(in) :: im, jm
+      type(ESMF_Geom) :: geom
+
+      type(mapl_GeomManager), pointer :: geom_mgr
+      type(mapl_MaplGeom), pointer :: mapl_geom
+      type(ESMF_HConfig) :: hconfig
+      character(200) :: content
+      integer :: status
+
+      write(content, '(a,i0,a,i0,a)') '{class: latlon, im_world: ', im, &
+           ', jm_world: ', jm, ', pole: PE, dateline: DE, nx: 1, ny: 1}'
+      hconfig = ESMF_HConfigCreate(content=trim(content), rc=status)
+      @assertEqual(0, status)
+      geom_mgr => mapl_get_geom_manager()
+      mapl_geom => geom_mgr%get_mapl_geom(hconfig, rc=status)
+      @assertEqual(0, status)
+      geom = mapl_geom%get_geom()
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+      @assertEqual(0, status)
+   end function make_geom
+
+   function shape_tip(item_class) result(tip)
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      type(StateItemCharacteristicMap) :: tip
+
+      call tip%insert(ITEM_SHAPE_CHARACTERISTIC_KIND, &
+           ItemShapeCharacteristic(item_class))
+   end function shape_tip
+
+   ! The outcome of the Invoker side's return transform to the owner side.
+   function return_outcome(invoker, owner, item_class) result(outcome)
+      type(GeometryCharacteristic), intent(in) :: invoker, owner
+      type(ESMF_StateItem_Flag), intent(in) :: item_class
+      type(BuildTransformOutcome) :: outcome
+
+      type(StateItemCharacteristicMap), target :: tip
+      class(TransformBase), allocatable :: transformer
+      integer :: status
+
+      tip = shape_tip(item_class)
+      call invoker%build_return_transform(owner, tip, transformer, outcome, &
+           rc=status)
+      @assertEqual(0, status)
+      if (outcome == BUILD_TRANSFORM_OK) then
+         @assertTrue(allocated(transformer))
+         select type (transformer)
+         type is (WeightedDeltaBackTransform)
+         class default
+            @assertTrue(.false., 'the return is not a delta-back')
+         end select
+      end if
+   end function return_outcome
+
+   @test
+   subroutine test_field_on_two_geoms_returns_a_delta_back()
+      type(GeometryCharacteristic) :: invoker, owner
+      type(BuildTransformOutcome) :: outcome
+
+      invoker = GeometryCharacteristic(geom=make_geom(4, 3))
+      owner = GeometryCharacteristic(geom=make_geom(3, 2))
+      outcome = return_outcome(invoker, owner, MAPL_STATEITEM_FIELD)
+      @assertTrue(outcome == BUILD_TRANSFORM_OK)
+      @assertTrue(invoker%returns_delta())
+   end subroutine test_field_on_two_geoms_returns_a_delta_back
+
+   @test
+   subroutine test_bundle_has_no_return()
+      type(GeometryCharacteristic) :: invoker, owner
+      type(BuildTransformOutcome) :: outcome
+
+      invoker = GeometryCharacteristic(geom=make_geom(4, 3))
+      owner = GeometryCharacteristic(geom=make_geom(3, 2))
+      outcome = return_outcome(invoker, owner, MAPL_STATEITEM_FIELDBUNDLE)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
+   end subroutine test_bundle_has_no_return
+
+   @test
+   subroutine test_id_only_geom_has_no_return()
+      type(GeometryCharacteristic) :: invoker, owner
+      type(BuildTransformOutcome) :: outcome
+
+      invoker = GeometryCharacteristic(geom_id='1')
+      owner = GeometryCharacteristic(geom_id='2')
+      outcome = return_outcome(invoker, owner, MAPL_STATEITEM_FIELD)
+      @assertTrue(outcome == BUILD_TRANSFORM_UNSUPPORTED)
+   end subroutine test_id_only_geom_has_no_return
+
+   @test
+   subroutine test_two_regrid_methods_are_incompatible()
+      type(GeometryCharacteristic) :: invoker, owner
+      type(BuildTransformOutcome) :: outcome
+
+      invoker = GeometryCharacteristic(geom=make_geom(4, 3), &
+           regridder_param=conserve())
+      owner = GeometryCharacteristic(geom=make_geom(3, 2), &
+           regridder_param=patch())
+      outcome = return_outcome(invoker, owner, MAPL_STATEITEM_FIELD)
+      @assertTrue(outcome == BUILD_TRANSFORM_INCOMPATIBLE)
+   end subroutine test_two_regrid_methods_are_incompatible
+
+   ! The copy is conservative when neither side names a method; an owner
+   ! that names one keeps the Invoker's goal as it is.
+   @test
+   subroutine test_callback_copy_goal_defaults_to_conservative()
+      type(GeometryCharacteristic) :: invoker, owner, owner_patch
+      class(StateItemCharacteristic), allocatable :: goal
+      type(EsmfRegridderParam) :: param
+      integer :: status
+
+      invoker = GeometryCharacteristic(geom=make_geom(4, 3))
+      owner = GeometryCharacteristic(geom=make_geom(3, 2))
+      call owner%callback_copy_goal(invoker, goal)
+      select type (goal)
+      type is (GeometryCharacteristic)
+         @assertTrue(goal%has_regridder_param())
+         call goal%get_regridder_param(param, rc=status)
+         @assertEqual(0, status)
+         @assertTrue(param == conserve())
+      class default
+         @assertTrue(.false., 'the copy goal is not a geometry')
+      end select
+      deallocate(goal)
+
+      owner_patch = GeometryCharacteristic(geom=make_geom(3, 2), &
+           regridder_param=patch())
+      call owner_patch%callback_copy_goal(invoker, goal)
+      select type (goal)
+      type is (GeometryCharacteristic)
+         @assertFalse(goal%has_regridder_param())
+      class default
+         @assertTrue(.false., 'the copy goal is not a geometry')
+      end select
+   end subroutine test_callback_copy_goal_defaults_to_conservative
+
+end module Test_GeometryReturnTransform

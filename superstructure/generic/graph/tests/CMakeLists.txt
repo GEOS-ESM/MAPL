@@ -63,6 +63,7 @@ set(test_srcs
   Test_WeightedDeltaBackTransform.pf
   Test_ConservativeColumnFillTransform.pf
   Test_GeometryRegridderParam.pf
+  Test_GeometryReturnTransform.pf
   Test_StateItemCharacteristicKind.pf
   Test_StateItemCharacteristic.pf
   Test_StateItemCharacteristicSubclasses.pf

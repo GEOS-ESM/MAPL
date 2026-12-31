@@ -5,6 +5,7 @@
 # side. bridge_probe_plain states none, so the Invoker works in place; it also
 # declares a call scalar, which is fine with no conversion. bridge_probe_bad
 # states a unit that cannot be converted from the Handler's.
+# bridge_probe_grid (at the end) is for a Handler on another grid.
 #
 # Keep unique keys within an entry: a duplicate scalar key is not
 # detected by the loader.
@@ -87,3 +88,20 @@ bridge_probe_bad:
       quantity: out
     put:
       quantity: in
+
+# bridge_probe_grid states no unit and no call scalar, so a Handler on
+# another grid than the Invoker's gets a regridded copy.
+bridge_probe_grid:
+  version: 1
+  summary: get and put one field on the Invoker's grid
+  arguments:
+    quantity:
+      kind: field
+      dims: xy
+  methods:
+    get:
+      quantity: out
+    put:
+      quantity: in
+    apply:
+      quantity: inout

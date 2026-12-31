@@ -17,6 +17,7 @@ submodule (mapl_GraphBuilder_mod) GraphBuilder_CallbackExecution_smod
    use mapl_CallbackAttributeAccess_mod, only: record_callback_interface_name, &
         copy_callback_state_info, copy_callback_member_info
    use mapl_FieldNamedAlias_mod, only: MAPL_NamedAlias
+   use mapl_FieldPointerUtilities_mod, only: FieldCopy
    use esmf, only: ESMF_StateGet, ESMF_StateAdd, ESMF_MAXSTR, &
         ESMF_STATEITEM_FIELD, ESMF_STATEITEM_FIELDBUNDLE, ESMF_STATEITEM_STATE
    use mapl_ErrorHandling_mod
@@ -275,6 +276,8 @@ contains
    ! then each argument it hands back (out, inout) is pulled into the
    ! Invoker's copy through the forward network. The revisions are advanced
    ! by hand because the Invoker and the Handler write through pointers.
+   ! A regridded argument also has a snapshot: a put sends the change since
+   ! it and then resets it to the copy, and a get refreshes it after the copy.
    module subroutine callback_member_handle_execute(this, method, rc)
       class(CallbackMemberHandle), intent(in) :: this
       character(*), intent(in) :: method
@@ -296,12 +299,24 @@ contains
 
       call this%check_conformance(_RC)
 
+      ! Every copy is advanced before any owner is pulled: a weighted put
+      ! reads another argument's owner item, which its own put may write.
       do i = 1, binding%num_puts()
          argument = binding%get_put(i)
          call check_put_allowed(this, method, argument, _RC)
          call advance_item(this%graph, argument%invoker_item_id, _RC)
+      end do
+      do i = 1, binding%num_puts()
+         argument = binding%get_put(i)
          call this%graph%update(argument%owner_item_id, &
               network_id=binding%get_put_network_id(), _RC)
+      end do
+      ! The owner now holds the Invoker's change, so a second put with no
+      ! get in between must send only what changed since.
+      do i = 1, binding%num_puts()
+         argument = binding%get_put(i)
+         if (.not. argument%snapshot_item_id%is_valid()) cycle
+         call refresh_snapshot(this%graph, argument, _RC)
       end do
 
       call invoke_callback_method(this%graph, binding, _RC)
@@ -309,7 +324,14 @@ contains
       do i = 1, binding%num_gets()
          argument = binding%get_get(i)
          call advance_item(this%graph, argument%owner_item_id, _RC)
+      end do
+      do i = 1, binding%num_gets()
+         argument = binding%get_get(i)
          call this%graph%update(argument%invoker_item_id, _RC)
+         ! Taken before the Invoker can edit the copy.
+         if (argument%snapshot_item_id%is_valid()) then
+            call this%graph%update(argument%snapshot_item_id, _RC)
+         end if
       end do
 
       _RETURN(_SUCCESS)
@@ -341,6 +363,30 @@ contains
 
       _RETURN(_SUCCESS)
    end subroutine check_put_allowed
+
+   ! Copies the Invoker's copy into its snapshot by hand: a forward pull of
+   ! the snapshot would first refill the copy from the owner.
+   subroutine refresh_snapshot(graph, argument, rc)
+      type(ComponentGraph), intent(in) :: graph
+      type(CallbackConvertedArgument), intent(in) :: argument
+      integer, optional, intent(out) :: rc
+
+      integer :: status
+      class(StateItemNode), pointer :: copy_node, snapshot_node
+      type(GraphStateItem), pointer :: copy_payload, snapshot_payload
+      type(ESMF_Field) :: copy, snapshot
+
+      copy_node => state_item_node(graph, argument%invoker_item_id, _RC)
+      snapshot_node => state_item_node(graph, argument%snapshot_item_id, _RC)
+      copy_payload => copy_node%get_payload_ptr()
+      snapshot_payload => snapshot_node%get_payload_ptr()
+      copy = copy_payload%get_field(_RC)
+      snapshot = snapshot_payload%get_field(_RC)
+      call FieldCopy(copy, snapshot, _RC)
+      call snapshot_node%advance_revision(_RC)
+
+      _RETURN(_SUCCESS)
+   end subroutine refresh_snapshot
 
    subroutine advance_item(graph, node_id, rc)
       type(ComponentGraph), intent(in) :: graph

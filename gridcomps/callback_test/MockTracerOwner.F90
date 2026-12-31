@@ -13,8 +13,9 @@
 ! can do at run time: the tracer's name, the callback attributes this owner
 ! sets (mix_like, and bottom_boundary when it differs from the interface
 ! default), the initial column profile, the air mass (one number for every
-! layer, or one per layer), a constant source this owner adds
-! to its own tracer on every Run (the part the owner computes itself;
+! layer, or one per layer; first_layer_mass_ramp r scales layer 1 by
+! 1 + r*(i-1) along the first horizontal index), a constant source this
+! owner adds to its own tracer on every Run (the part the owner computes itself;
 ! mixing is the callback's), a constant dry_deposition_velocity, and
 ! whether it attaches the get and put methods, and with put_noop true,
 ! attaches MAPL_NOOP_METHOD for put.
@@ -129,8 +130,9 @@ contains
       type(ESMF_Field) :: field
       real(ESMF_KIND_R8), pointer :: air_mass(:,:,:)
       real(ESMF_KIND_R8), allocatable :: per_layer(:)
-      logical :: is_sequence
-      integer :: k, status
+      logical :: is_sequence, is_present
+      real(ESMF_KIND_R8) :: ramp
+      integer :: i, k, status
 
       call ESMF_StateGet(internal_state, AIR_MASS_NAME, field, _RC)
       call ESMF_FieldGet(field, farrayPtr=air_mass, _RC)
@@ -143,6 +145,17 @@ contains
          end do
       else
          air_mass = ESMF_HConfigAsR8(owner_cfg, keyString='air_mass', _RC)
+      end if
+      ! Layer 1 grows along the first horizontal index, so the layers' mass
+      ! ratio differs from column to column.
+      is_present = ESMF_HConfigIsDefined(owner_cfg, &
+           keyString='first_layer_mass_ramp', _RC)
+      if (is_present) then
+         ramp = ESMF_HConfigAsR8(owner_cfg, keyString='first_layer_mass_ramp', &
+              _RC)
+         do i = 1, size(air_mass, 1)
+            air_mass(i,:,1) = air_mass(i,:,1) * (1 + ramp * (i - 1))
+         end do
       end if
 
       _RETURN(_SUCCESS)
