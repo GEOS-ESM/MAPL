@@ -65,6 +65,7 @@ set(test_srcs
   Test_GeometryRegridderParam.pf
   Test_StateItemCharacteristicKind.pf
   Test_StateItemCharacteristic.pf
+  Test_AuxiliaryInputRequest.pf
   Test_StateItemCharacteristicSubclasses.pf
   Test_SetSharedCharacteristic.pf
   Test_CallbackArgumentSpec.pf

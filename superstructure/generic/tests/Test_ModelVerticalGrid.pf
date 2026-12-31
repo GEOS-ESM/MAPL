@@ -158,6 +158,74 @@ contains
       @assert_that(vgrid%get_num_layers(), is(num_levels))
    end subroutine test_num_levels
 
+   @test
+   subroutine test_component_name_empty_unless_declared()
+      type(ModelVerticalGrid) :: vgrid
+
+      vgrid = ModelVerticalGrid(physical_dimension="pressure", &
+           short_name='PLE', num_levels=3)
+      @assertEqual('', vgrid%get_component_name())
+      call vgrid%set_component_name('DYN')
+      @assertEqual('DYN', vgrid%get_component_name())
+   end subroutine test_component_name_empty_unless_declared
+
+   ! The parser records the declaring component on a model grid.
+   @test
+   subroutine test_parse_vertical_grid_records_component_name()
+      use mapl_ComponentSpecParser_mod, only: parse_vertical_grid
+      type(ESMF_HConfig) :: hconfig
+      type(StateRegistry), target :: registry
+      class(mapl_VerticalGrid), allocatable :: vgrid
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content= &
+           '{grid_type: model, fields: {pressure: PLE}, num_levels: 3}', &
+           rc=status)
+      @assert_that(status, is(0))
+      registry = StateRegistry('DYN')
+      call parse_vertical_grid(hconfig, registry, 'DYN', vgrid, rc=status)
+      @assert_that(status, is(0))
+      select type (vgrid)
+      type is (ModelVerticalGrid)
+         @assertEqual('DYN', vgrid%get_component_name())
+         @assert_that(vgrid%get_num_layers(), is(3))
+      class default
+         @assertTrue(.false., 'parsed grid is not a ModelVerticalGrid')
+      end select
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+   end subroutine test_parse_vertical_grid_records_component_name
+
+   ! An item-level model grid belongs to the component, not to the item.
+   @test
+   subroutine test_item_vertical_grid_records_plain_component_name()
+      use mapl_ComponentSpecParser_mod, only: parse_var_specs
+      use mapl_VariableSpecVector_mod, only: VariableSpecVector
+      type(ESMF_HConfig) :: hconfig
+      type(StateRegistry), target :: registry
+      type(VariableSpecVector), target :: var_specs
+      type(VariableSpec), pointer :: var_spec
+      integer :: status
+
+      hconfig = ESMF_HConfigCreate(content='{states: {export: {T: ' // &
+           '{typekind: R4, vertical_dim_spec: center, geometry: ' // &
+           '{vertical_grid: {grid_type: model, fields: {pressure: PLE}, ' // &
+           'num_levels: 3}}}}}}', rc=status)
+      @assert_that(status, is(0))
+      registry = StateRegistry('DYN')
+      call parse_var_specs(hconfig, registry, 'DYN', var_specs, rc=status)
+      @assert_that(status, is(0))
+      @assert_that(int(var_specs%size()), is(1))
+      var_spec => var_specs%of(1)
+      @assertTrue(allocated(var_spec%vertical_grid))
+      select type (vgrid => var_spec%vertical_grid)
+      type is (ModelVerticalGrid)
+         @assertEqual('DYN', vgrid%get_component_name())
+      class default
+         @assertTrue(.false., 'item grid is not a ModelVerticalGrid')
+      end select
+      call ESMF_HConfigDestroy(hconfig, rc=status)
+   end subroutine test_item_vertical_grid_records_plain_component_name
+
    @test(type=ESMF_TestMethod, npes=[1])
    subroutine test_created_fields_have_num_levels(this)
       class(ESMF_TestMethod), intent(inout) :: this

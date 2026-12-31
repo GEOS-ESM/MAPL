@@ -20,8 +20,12 @@ module mapl_PortSpec_mod
       character(:), allocatable :: name
       logical :: kind_constrained = .false.
       type(MAPL_StateItem_Flag) :: expected_kind = MAPL_STATEITEM_NOTFOUND
+      ! A required input must be bound before its network freezes.
+      logical :: required = .false.
    contains
       procedure :: get_name => portspec_get_name
+      procedure :: set_required => portspec_set_required
+      procedure :: is_required => portspec_is_required
       procedure :: is_kind_constrained => portspec_is_kind_constrained
       procedure :: get_expected_kind => portspec_get_expected_kind
    end type PortSpec
@@ -64,6 +68,19 @@ contains
 
       name = this%name
    end function portspec_get_name
+
+   subroutine portspec_set_required(this, required)
+      class(PortSpec), intent(inout) :: this
+      logical, intent(in) :: required
+
+      this%required = required
+   end subroutine portspec_set_required
+
+   logical function portspec_is_required(this) result(required)
+      class(PortSpec), intent(in) :: this
+
+      required = this%required
+   end function portspec_is_required
 
    logical function portspec_is_kind_constrained(this) result(constrained)
       class(PortSpec), intent(in) :: this

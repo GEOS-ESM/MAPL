@@ -33,6 +33,7 @@
 module mapl_TransformBase_mod
    use mapl_PortSpec_mod, only: PortSpec
    use mapl_PortSpecMap_mod
+   use gFTL2_StringVector, only: StringVector
    use mapl_StateItemFlag_mod, only: MAPL_StateItem_Flag
    use mapl_ErrorHandling_mod
    implicit none(type, external)
@@ -63,6 +64,8 @@ module mapl_TransformBase_mod
       procedure :: get_input_port => transform_get_input_port
       procedure :: get_output_port => transform_get_output_port
       procedure :: get_input_ports => transform_get_input_ports
+      procedure :: get_required_input_ports => &
+           transform_get_required_input_ports
       procedure :: get_output_ports => transform_get_output_ports
    end type TransformBase
 
@@ -70,11 +73,14 @@ contains
 
    ! -- port declarations -------------------------
 
-   subroutine transform_declare_input_port(this, name, rc, expected_kind)
+   ! `required` (default .false.): freeze fails while the port is unbound.
+   subroutine transform_declare_input_port(this, name, rc, expected_kind, &
+        required)
       class(TransformBase), intent(inout) :: this
       character(*), intent(in) :: name
       integer, optional, intent(out) :: rc
       type(MAPL_StateItem_Flag), optional, intent(in) :: expected_kind
+      logical, optional, intent(in) :: required
 
       type(PortSpec) :: spec
 
@@ -85,6 +91,7 @@ contains
       else
          spec = PortSpec(name)
       end if
+      if (present(required)) call spec%set_required(required)
       call this%input_ports%insert(name, spec)
 
       _RETURN(_SUCCESS)
@@ -160,6 +167,22 @@ contains
 
       ports = this%input_ports
    end function transform_get_input_ports
+
+   ! Read in place; copying the port map is not needed to list names.
+   subroutine transform_get_required_input_ports(this, names)
+      class(TransformBase), target, intent(in) :: this
+      type(StringVector), intent(out) :: names
+
+      type(PortSpecMapIterator) :: iter
+      type(PortSpec), pointer :: spec
+
+      iter = this%input_ports%ftn_begin()
+      do while (iter /= this%input_ports%ftn_end())
+         call iter%next()
+         spec => iter%second()
+         if (spec%is_required()) call names%push_back(spec%get_name())
+      end do
+   end subroutine transform_get_required_input_ports
 
    function transform_get_output_ports(this) result(ports)
       class(TransformBase), intent(in) :: this

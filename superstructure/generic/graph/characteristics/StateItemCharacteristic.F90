@@ -80,6 +80,8 @@ module mapl_StateItemCharacteristic_mod
    public :: StateItemCharacteristic
    public :: ValueCharacteristic
    public :: ReferenceCharacteristic
+   public :: AuxiliaryInputRequest
+   public :: copy_auxiliary_input_requests
    public :: SYNC_PHASE_STRUCTURAL
    public :: SYNC_PHASE_DESCRIPTIVE
    public :: SYNC_PHASE_ADVERTISED
@@ -107,6 +109,8 @@ module mapl_StateItemCharacteristic_mod
       procedure :: covered_kinds => char_covered_kinds
       procedure :: build_transform_for_item => char_build_transform_for_item
       procedure :: build_return_transform => char_build_return_transform
+      procedure :: auxiliary_input_requests => &
+           char_auxiliary_input_requests
       procedure :: get_status => char_get_status
       procedure :: set_status => char_set_status
       procedure :: is_unresolved => char_is_unresolved
@@ -145,6 +149,25 @@ module mapl_StateItemCharacteristic_mod
    end type ReferenceCharacteristic
 
 #include "map/specification.inc"
+
+   ! An export of another component a chain step reads on one of its ports.
+   ! Names no characteristic kind, so a resolver needs no knowledge of it.
+   type :: AuxiliaryInputRequest
+      private
+      character(:), allocatable :: port_name
+      character(:), allocatable :: component_name
+      character(:), allocatable :: item_name
+      type(StateItemCharacteristicMap) :: goal
+   contains
+      procedure :: initialize => request_initialize
+      procedure :: get_port_name => request_get_port_name
+      procedure :: get_component_name => request_get_component_name
+      procedure :: get_item_name => request_get_item_name
+      procedure :: get_goal => request_get_goal
+      procedure :: to_string => request_to_string
+      procedure, private :: request_copy
+      generic :: assignment(=) => request_copy
+   end type AuxiliaryInputRequest
 
    abstract interface
 
@@ -290,6 +313,23 @@ contains
       _UNUSED_DUMMY(goal)
       _UNUSED_DUMMY(tip)
    end subroutine char_build_return_transform
+
+   ! Items besides the tip that the step built by build_transform_for_item
+   ! for goal reads. Default: none.
+   subroutine char_auxiliary_input_requests(this, goal, tip, requests, rc)
+      class(StateItemCharacteristic), intent(in) :: this
+      class(StateItemCharacteristic), intent(in) :: goal
+      type(StateItemCharacteristicMap), target, intent(in) :: tip
+      type(AuxiliaryInputRequest), allocatable, intent(out) :: requests(:)
+      integer, optional, intent(out) :: rc
+
+      allocate(requests(0))
+
+      _RETURN(_SUCCESS)
+      _UNUSED_DUMMY(this)
+      _UNUSED_DUMMY(goal)
+      _UNUSED_DUMMY(tip)
+   end subroutine char_auxiliary_input_requests
 
    function char_get_status(this) result(status)
       class(StateItemCharacteristic), intent(in) :: this
@@ -489,6 +529,125 @@ contains
 
       this%referenced_node_id = node_id
    end subroutine refchar_set_referenced_node_id
+
+   ! -- AuxiliaryInputRequest --
+
+   ! A subroutine, not a constructor function: the type holds a gFTL map.
+   subroutine request_initialize(this, port_name, component_name, item_name, &
+        goal)
+      class(AuxiliaryInputRequest), intent(out) :: this
+      character(*), intent(in) :: port_name
+      character(*), intent(in) :: component_name
+      character(*), intent(in) :: item_name
+      type(StateItemCharacteristicMap), target, intent(in) :: goal
+
+      this%port_name = port_name
+      this%component_name = component_name
+      this%item_name = item_name
+      call copy_entries(goal, this%goal)
+   end subroutine request_initialize
+
+   ! The goal map is rebuilt entry by entry: gfortran leaves nested container
+   ! storage shared when a polymorphic container copies its element.
+   subroutine request_copy(this, source)
+      class(AuxiliaryInputRequest), intent(out) :: this
+      type(AuxiliaryInputRequest), target, intent(in) :: source
+
+      if (allocated(source%port_name)) this%port_name = source%port_name
+      if (allocated(source%component_name)) then
+         this%component_name = source%component_name
+      end if
+      if (allocated(source%item_name)) this%item_name = source%item_name
+      call copy_entries(source%goal, this%goal)
+   end subroutine request_copy
+
+   ! Array assignment would copy elements intrinsically and share map storage
+   ! (an elemental defined assignment crashes gfortran 15), so copy here.
+   subroutine copy_auxiliary_input_requests(destination, source)
+      type(AuxiliaryInputRequest), allocatable, intent(inout) :: destination(:)
+      type(AuxiliaryInputRequest), intent(in) :: source(:)
+
+      integer :: i
+
+      if (allocated(destination)) deallocate(destination)
+      allocate(destination(size(source)))
+      do i = 1, size(source)
+         call request_copy(destination(i), source(i))
+      end do
+   end subroutine copy_auxiliary_input_requests
+
+   subroutine copy_entries(source, destination)
+      type(StateItemCharacteristicMap), target, intent(in) :: source
+      type(StateItemCharacteristicMap), intent(inout) :: destination
+
+      type(StateItemCharacteristicMapIterator) :: iter
+
+      call destination%clear()
+      associate (e => source%ftn_end())
+         iter = source%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            call destination%insert(iter%first(), iter%second())
+         end do
+      end associate
+   end subroutine copy_entries
+
+   function request_get_port_name(this) result(name)
+      class(AuxiliaryInputRequest), intent(in) :: this
+      character(:), allocatable :: name
+
+      name = ''
+      if (allocated(this%port_name)) name = this%port_name
+   end function request_get_port_name
+
+   function request_get_component_name(this) result(name)
+      class(AuxiliaryInputRequest), intent(in) :: this
+      character(:), allocatable :: name
+
+      name = ''
+      if (allocated(this%component_name)) name = this%component_name
+   end function request_get_component_name
+
+   function request_get_item_name(this) result(name)
+      class(AuxiliaryInputRequest), intent(in) :: this
+      character(:), allocatable :: name
+
+      name = ''
+      if (allocated(this%item_name)) name = this%item_name
+   end function request_get_item_name
+
+   ! The goal itself, read in place; valid while the request lives.
+   function request_get_goal(this) result(goal)
+      class(AuxiliaryInputRequest), target, intent(in) :: this
+      type(StateItemCharacteristicMap), pointer :: goal
+
+      goal => this%goal
+   end function request_get_goal
+
+   ! e.g. "port source_coordinate <- DYN/PLE {units=hPa}"; the goal's
+   ! signatures in key order.
+   function request_to_string(this) result(text)
+      class(AuxiliaryInputRequest), target, intent(in) :: this
+      character(:), allocatable :: text
+
+      type(StateItemCharacteristicMapIterator) :: iter
+      class(StateItemCharacteristic), pointer :: value
+      character(:), allocatable :: separator
+
+      text = 'port ' // this%get_port_name() // ' <- ' // &
+           this%get_component_name() // '/' // this%get_item_name() // ' {'
+      separator = ''
+      associate (e => this%goal%ftn_end())
+         iter = this%goal%ftn_begin()
+         do while (iter /= e)
+            call iter%next()
+            value => iter%second()
+            text = text // separator // value%get_signature()
+            separator = ', '
+         end do
+      end associate
+      text = text // '}'
+   end function request_to_string
 
 #include "map/procedures.inc"
 #include "map/tail.inc"
